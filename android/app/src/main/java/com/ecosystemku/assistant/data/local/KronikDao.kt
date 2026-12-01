@@ -30,6 +30,16 @@ interface KronikDao {
     @Query("SELECT * FROM kronik_entries ORDER BY pinned DESC, date DESC, updatedAt DESC")
     suspend fun getAllEntries(): List<KronikEntryEntity>
 
+    @Query(
+        """
+        SELECT kronik_entries.* FROM kronik_entries
+        JOIN kronik_fts ON kronik_entries.rowid = kronik_fts.rowid
+        WHERE kronik_entries.isArchived = 0 AND kronik_fts MATCH :matchQuery
+        LIMIT :limit
+        """
+    )
+    suspend fun searchFtsVisible(matchQuery: String, limit: Int = 40): List<KronikEntryEntity>
+
     @Query("SELECT * FROM kronik_entries WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): KronikEntryEntity?
 

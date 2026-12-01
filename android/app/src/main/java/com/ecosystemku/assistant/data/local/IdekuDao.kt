@@ -14,6 +14,16 @@ interface IdekuDao {
     @Query("SELECT * FROM ideku_ideas ORDER BY id DESC")
     suspend fun getAll(): List<IdekuIdeaEntity>
 
+    @Query(
+        """
+        SELECT ideku_ideas.* FROM ideku_ideas
+        JOIN ideku_fts ON ideku_ideas.rowid = ideku_fts.rowid
+        WHERE ideku_fts MATCH :matchQuery
+        LIMIT :limit
+        """
+    )
+    suspend fun searchFts(matchQuery: String, limit: Int = 50): List<IdekuIdeaEntity>
+
     @Query("SELECT * FROM ideku_ideas WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): IdekuIdeaEntity?
 

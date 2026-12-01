@@ -18,6 +18,16 @@ interface UserMemoryDao {
     @Query("SELECT * FROM user_memories WHERE status = 'active' ORDER BY updatedAt ASC, id ASC")
     suspend fun getActiveMemories(): List<UserMemoryEntity>
 
+    @Query(
+        """
+        SELECT user_memories.* FROM user_memories
+        JOIN user_memories_fts ON user_memories.rowid = user_memories_fts.rowid
+        WHERE user_memories.status = 'active' AND user_memories_fts MATCH :matchQuery
+        LIMIT :limit
+        """
+    )
+    suspend fun searchFtsActive(matchQuery: String, limit: Int = 30): List<UserMemoryEntity>
+
     @Query("SELECT * FROM user_memories WHERE factKey = :factKey LIMIT 1")
     suspend fun getByFactKey(factKey: String): UserMemoryEntity?
 

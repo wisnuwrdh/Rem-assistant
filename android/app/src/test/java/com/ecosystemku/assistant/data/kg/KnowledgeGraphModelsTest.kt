@@ -244,4 +244,21 @@ class KnowledgeGraphModelsTest {
         assertTrue(KnowledgeGraphHelpers.VALID_RELATIONS.containsAll(expected))
         assertTrue(KnowledgeGraphHelpers.DECISION_POLICY_RELATIONS.containsAll(expected))
     }
+
+    @Test
+    fun similarActiveNodeMatchesShortLabelWithMinorTypoViaTrigramDice() {
+        val existing = KgNodeEntity(
+            id = 12L,
+            nodeKey = "minat:kopi_manual_brew",
+            nodeType = "MINAT",
+            label = "Kopi Manual Brew",
+            status = "active"
+        )
+        val matched = KnowledgeGraphHelpers.findSimilarActiveNode(
+            nodes = listOf(existing),
+            candidateType = "MINAT",
+            candidateLabel = "Kopi Manual Breww"
+        )
+        assertEquals(12L, matched?.id)
+    }
 }

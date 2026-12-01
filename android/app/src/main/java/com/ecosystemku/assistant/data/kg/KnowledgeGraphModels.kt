@@ -4,6 +4,7 @@ import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.KgEdgeEntity
 import com.ecosystemku.assistant.data.local.KgNodeEntity
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
+import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
 import java.time.Instant
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -189,41 +190,6 @@ object KnowledgeGraphHelpers {
         "BERTENTANGAN"
     )
 
-    private val STOPWORDS = setOf(
-        "yang", "dan", "atau", "untuk", "dengan", "karena", "dari", "pada", "saat",
-        "dalam", "tentang", "merasa", "rasa", "selalu", "sering", "sangat", "lebih",
-        "kurang", "buat", "agar", "supaya", "jika", "bila", "kalau", "itu", "ini"
-    )
-
-    private val SYNONYM_CANON = mapOf(
-        "uang" to "keuangan",
-        "duit" to "keuangan",
-        "finansial" to "keuangan",
-        "keuangan" to "keuangan",
-        "stres" to "tekanan",
-        "stress" to "tekanan",
-        "tekanan" to "tekanan",
-        "tertekan" to "tekanan",
-        "beban" to "tekanan",
-        "berat" to "tekanan",
-        "cemas" to "cemas",
-        "khawatir" to "cemas",
-        "gelisah" to "cemas",
-        "capek" to "lelah",
-        "lelah" to "lelah",
-        "letih" to "lelah",
-        "burnout" to "lelah",
-        "tidur" to "tidur",
-        "begadang" to "tidur",
-        "kerja" to "kerja",
-        "pekerjaan" to "kerja",
-        "karier" to "kerja",
-        "karir" to "kerja",
-        "olahraga" to "olahraga",
-        "gym" to "olahraga",
-        "lari" to "olahraga"
-    )
-
     val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -254,13 +220,7 @@ object KnowledgeGraphHelpers {
         return "${normType.lowercase()}:$slug"
     }
 
-    fun semanticTokens(label: String): Set<String> {
-        return label.lowercase()
-            .split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 3 && it !in STOPWORDS }
-            .map { tok -> SYNONYM_CANON[tok] ?: tok }
-            .toSet()
-    }
+    fun semanticTokens(label: String): Set<String> = IndonesianQueryExpander.semanticTokens(label)
 
     fun findSimilarActiveNode(
         nodes: List<KgNodeEntity>,
@@ -283,13 +243,15 @@ object KnowledgeGraphHelpers {
             val nodeTokens = semanticTokens(node.label)
             if (nodeTokens.isEmpty()) return@forEach
             val inter = candTokens.intersect(nodeTokens).size
-            if (inter == 0) return@forEach
             val union = candTokens.union(nodeTokens).size.coerceAtLeast(1)
             val jaccard = inter.toFloat() / union.toFloat()
-            val sameTypeBonus = if (node.nodeType == normType) 0.12f else 0f
-            val score = jaccard + sameTypeBonus
-            val minMatch = (minOf(candTokens.size, nodeTokens.size) >= 2 && inter >= 2) || jaccard >= 0.55f
-            if (minMatch && score > bestScore) {
+            val dice = IndonesianQueryExpander.characterTrigramDice(candidateLabel, node.label)
+            val sameType = node.nodeType == normType
+            val sameTypeBonus = if (sameType) 0.12f else 0f
+            val tokenMatch = inter > 0 && ((minOf(candTokens.size, nodeTokens.size) >= 2 && inter >= 2) || jaccard >= 0.55f)
+            val trigramMatch = (sameType && dice >= 0.68f) || dice >= 0.78f
+            val score = maxOf(jaccard, dice * 0.9f) + sameTypeBonus
+            if ((tokenMatch || trigramMatch) && score > bestScore) {
                 bestScore = score
                 bestNode = node
             }
@@ -307,18 +269,18 @@ object KnowledgeGraphHelpers {
         if (nodes.isEmpty() || edges.isEmpty()) return emptyList()
         val nodeById = nodes.associateBy { it.id }
 
-        val queryTokens = userMessage.lowercase()
-            .split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 3 }
-            .distinct()
+        val expandedTokens = IndonesianQueryExpander.expandTokens(userMessage)
+        val semanticQuery = IndonesianQueryExpander.semanticTokens(userMessage)
 
-        val hop1SeedIds = if (queryTokens.isEmpty()) {
+        val hop1SeedIds = if (expandedTokens.isEmpty() && semanticQuery.isEmpty()) {
             emptySet()
         } else {
             nodes.filter { node ->
                 if (node.nodeKey == "self" || !isActiveNode(node)) return@filter false
                 val hay = "${node.label} ${node.summary}".lowercase()
-                queryTokens.any { token -> hay.contains(token) }
+                val nodeSem = IndonesianQueryExpander.semanticTokens("${node.label} ${node.summary}")
+                expandedTokens.any { token -> hay.contains(token) } ||
+                    (semanticQuery.isNotEmpty() && semanticQuery.intersect(nodeSem).isNotEmpty())
             }.map { it.id }.toSet()
         }
 
@@ -380,24 +342,30 @@ object KnowledgeGraphHelpers {
     ): List<KgTripleSummary> {
         val nodeById = nodes.associateBy { it.id }
         val clean = query.trim().lowercase()
+        val expanded = IndonesianQueryExpander.expandTokens(clean)
+        val semQuery = IndonesianQueryExpander.semanticTokens(clean)
         val matchingNodeIds = if (clean.isEmpty()) {
             nodes.map { it.id }.toSet()
         } else {
-            nodes.filter {
-                it.label.contains(clean, ignoreCase = true) ||
-                    it.summary.contains(clean, ignoreCase = true) ||
-                    it.nodeType.contains(clean, ignoreCase = true)
+            nodes.filter { node ->
+                val hay = "${node.label} ${node.summary} ${node.nodeType}".lowercase()
+                val nodeSem = IndonesianQueryExpander.semanticTokens("${node.label} ${node.summary}")
+                hay.contains(clean) ||
+                    expanded.any { hay.contains(it) } ||
+                    (semQuery.isNotEmpty() && semQuery.intersect(nodeSem).isNotEmpty())
             }.map { it.id }.toSet()
         }
 
         return edges.mapNotNull { edge ->
             val from = nodeById[edge.fromNodeId] ?: return@mapNotNull null
             val to = nodeById[edge.toNodeId] ?: return@mapNotNull null
+            val evLower = edge.evidence.lowercase()
             val matches = clean.isEmpty() ||
                 edge.fromNodeId in matchingNodeIds ||
                 edge.toNodeId in matchingNodeIds ||
                 edge.relation.contains(clean, ignoreCase = true) ||
-                edge.evidence.contains(clean, ignoreCase = true)
+                evLower.contains(clean) ||
+                expanded.any { evLower.contains(it) }
             if (!matches) null else KgTripleSummary(from, edge, to)
         }.sortedWith(
             compareBy<KgTripleSummary> {

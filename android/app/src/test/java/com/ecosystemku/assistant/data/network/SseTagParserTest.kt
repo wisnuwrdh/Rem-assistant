@@ -215,4 +215,29 @@ class SseTagParserTest {
         assertTrue(SseTagParser.claimsPendingSearch("Sebentar Tuan, Rem cek dulu datanya."))
         assertFalse(SseTagParser.claimsPendingSearch("Sebentar, Rem cek totalnya Rp500.000."))
     }
+
+    @Test
+    fun dailyOsCheckTagParsesOptionalChecklistItem() {
+        val plain = SseTagParser.parseFinal("Sip. [DAILYOS:CHECK|olahraga]")
+        val plainAction = plain.dailyOsActions.single() as SseTagParser.DailyOsChatAction.CheckItem
+        assertEquals("olahraga", plainAction.query)
+        assertEquals("", plainAction.item)
+
+        val withItem = SseTagParser.parseFinal("[DAILYOS:CHECK|hab_1|Minum air]")
+        val itemAction = withItem.dailyOsActions.single() as SseTagParser.DailyOsChatAction.CheckItem
+        assertEquals("hab_1", itemAction.query)
+        assertEquals("Minum air", itemAction.item)
+    }
+
+    @Test
+    fun dailyOsUncheckTagParsesOptionalChecklistItem() {
+        val plain = SseTagParser.parseFinal("[DAILYOS:UNCHECK|todo_1]")
+        val plainAction = plain.dailyOsActions.single() as SseTagParser.DailyOsChatAction.UncheckItem
+        assertEquals("", plainAction.item)
+
+        val withItem = SseTagParser.parseFinal("[DAILYOS:UNCHECK|todo_1|ts_2]")
+        val itemAction = withItem.dailyOsActions.single() as SseTagParser.DailyOsChatAction.UncheckItem
+        assertEquals("todo_1", itemAction.query)
+        assertEquals("ts_2", itemAction.item)
+    }
 }

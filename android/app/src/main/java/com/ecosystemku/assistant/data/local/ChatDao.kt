@@ -29,6 +29,17 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY createdAt DESC, id DESC LIMIT :limit")
     suspend fun getRecentBySessionDesc(sessionId: Long, limit: Int): List<ChatMessageEntity>
 
+    @Query(
+        """
+        SELECT chat_messages.* FROM chat_messages
+        JOIN chat_messages_fts ON chat_messages.rowid = chat_messages_fts.rowid
+        WHERE chat_messages_fts MATCH :matchQuery
+        ORDER BY chat_messages.createdAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchFts(matchQuery: String, limit: Int = 40): List<ChatMessageEntity>
+
     @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
     suspend fun getMessageById(id: Long): ChatMessageEntity?
 

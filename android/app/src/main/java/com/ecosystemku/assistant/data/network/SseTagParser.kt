@@ -190,11 +190,13 @@ object SseTagParser {
         ) : DailyOsChatAction()
 
         data class CheckItem(
-            val query: String
+            val query: String,
+            val item: String = "" // id atau teks sub-task checklist; kosong = seluruh habit/to-do
         ) : DailyOsChatAction()
 
         data class UncheckItem(
-            val query: String
+            val query: String,
+            val item: String = "" // id atau teks sub-task checklist; kosong = seluruh habit/to-do
         ) : DailyOsChatAction()
 
         data class EditTodo(
@@ -377,7 +379,7 @@ object SseTagParser {
         )
     }
 
-    private fun parseSearchPayload(payload: String): SearchQueryAction? {
+    internal fun parseSearchPayload(payload: String): SearchQueryAction? {
         val parts = payload.split("|").map { it.trim() }
         if (parts.isEmpty()) return null
         val rawScope = parts[0].lowercase()
@@ -742,7 +744,7 @@ object SseTagParser {
         return digits.toLongOrNull()?.takeIf { it > 0L }
     }
 
-    private fun normalizeCuciDate(raw: String): String {
+    internal fun normalizeCuciDate(raw: String): String {
         val clean = raw.trim()
         if (clean.isEmpty()) return ""
         return when (clean.lowercase()) {
@@ -862,7 +864,7 @@ object SseTagParser {
         }
     }
 
-    private fun normalizeIdekuStatus(raw: String): String? {
+    internal fun normalizeIdekuStatus(raw: String): String? {
         return when (raw.trim().lowercase()) {
             "selesai", "done", "finish", "finished", "complete", "completed" -> "Selesai"
             "proses", "process", "aktif", "fokus", "in progress" -> "Proses"
@@ -872,7 +874,7 @@ object SseTagParser {
         }
     }
 
-    private fun normalizeIdekuPriority(raw: String): String {
+    internal fun normalizeIdekuPriority(raw: String): String {
         return when (raw.trim().lowercase()) {
             "penting", "tinggi", "urgent", "high" -> "Penting"
             "kapan-kapan", "kapan2", "rendah", "low" -> "Kapan-kapan"
@@ -910,12 +912,16 @@ object SseTagParser {
                 }
             }
             "CHECK", "DONE", "COMPLETE" -> {
+                // [DAILYOS:CHECK|id_atau_query|item_checklist_opsional]
                 val q = parts.getOrNull(1).orEmpty()
-                if (q.isBlank()) null else DailyOsChatAction.CheckItem(query = q)
+                val item = parts.getOrNull(2).orEmpty()
+                if (q.isBlank()) null else DailyOsChatAction.CheckItem(query = q, item = item)
             }
             "UNCHECK", "REOPEN", "BATAL" -> {
+                // [DAILYOS:UNCHECK|id_atau_query|item_checklist_opsional]
                 val q = parts.getOrNull(1).orEmpty()
-                if (q.isBlank()) null else DailyOsChatAction.UncheckItem(query = q)
+                val item = parts.getOrNull(2).orEmpty()
+                if (q.isBlank()) null else DailyOsChatAction.UncheckItem(query = q, item = item)
             }
             "EDIT_TODO", "UPDATE_TODO", "EDIT", "UPDATE" -> {
                 // [DAILYOS:EDIT_TODO|id_atau_query|judul_baru|priority_baru|deadline_baru]
@@ -1319,7 +1325,7 @@ object SseTagParser {
         }
     }
 
-    private fun parseHourMinute(raw: String): Pair<Int, Int>? {
+    internal fun parseHourMinute(raw: String): Pair<Int, Int>? {
         val m = Regex("""^(\d{1,2})[:.](\d{2})$""").matchEntire(raw.trim()) ?: return null
         val h = m.groupValues[1].toIntOrNull() ?: return null
         val min = m.groupValues[2].toIntOrNull() ?: return null
@@ -1327,7 +1333,7 @@ object SseTagParser {
         return h to min
     }
 
-    private fun parseTimerSeconds(raw: String): Int? {
+    internal fun parseTimerSeconds(raw: String): Int? {
         val clean = raw.trim().lowercase()
         if (clean.isEmpty()) return null
         val m = Regex("""^(\d+)\s*(s|sec|detik|m|min|menit|h|jam)?$""").matchEntire(clean) ?: return null
@@ -1343,7 +1349,7 @@ object SseTagParser {
         return secs.coerceIn(1, 86_400)
     }
 
-    private fun normalizeDeviceDate(raw: String): String {
+    internal fun normalizeDeviceDate(raw: String): String {
         val clean = raw.trim().lowercase()
         if (clean.isEmpty()) return ""
         return when (clean) {

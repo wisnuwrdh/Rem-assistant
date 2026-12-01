@@ -137,7 +137,9 @@ import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
+import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.notifications.ProactiveCategory
@@ -148,12 +150,25 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private enum class SetelanSubPage(
+    val title: String,
+    val subtitle: String
+) {
+    AI_SUARA("AI & Suara", "Model LLM, mode tool, max_tokens, & TTS"),
+    MEMORI_KG("Memori & Otak Digital", "Auto-learn, fakta personal, ringkasan, & KG"),
+    NOTIFIKASI_IZIN("Notifikasi & Izin", "Pengingat Daily OS, proaktif, & akses perangkat"),
+    BACKUP_DATA("Backup & Data", "Export/Import ZIP v3, Drive, & reset aplikasi")
+}
+
 /**
- * Tab 3 — Setelan (Fase 1 & Fase 2 Aktif Penuh).
+ * Tab 3 — Setelan (Hub Ringkas + Sub-Halaman Kategori).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -167,6 +182,8 @@ fun SetelanScreen(
     apiConnectionOk: Boolean = false,
     apiConnectionLabel: String = "LLM belum diatur",
     isTestingApi: Boolean = false,
+    toolCallMode: ToolCallMode = ToolCallMode.AUTO,
+    maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     notifHabitEnabled: Boolean = true,
     notifTodoEnabled: Boolean = true,
     notifHabitTime: String = "07:00",
@@ -200,6 +217,8 @@ fun SetelanScreen(
     onGetAiConfigValue: (AiConfigField) -> String = { "" },
     onSaveAiConfigValue: (AiConfigField, String) -> Unit = { _, _ -> },
     onTestApiConnection: () -> Unit = {},
+    onSetToolCallMode: (ToolCallMode) -> Unit = {},
+    onSetMaxTokensPreset: (MaxTokensPreset) -> Unit = {},
     onSetNotifHabitEnabled: (Boolean) -> Unit = {},
     onSetNotifTodoEnabled: (Boolean) -> Unit = {},
     onSetNotifTimes: (String, String) -> Unit = { _, _ -> },
@@ -272,6 +291,11 @@ fun SetelanScreen(
         } else {
             onShowBanner("Otorisasi Google Drive dibatalkan")
         }
+    }
+
+    var activeSubPage by remember { mutableStateOf<SetelanSubPage?>(null) }
+    BackHandler(enabled = activeSubPage != null) {
+        activeSubPage = null
     }
 
     var showProfileDialog by remember { mutableStateOf(false) }
@@ -616,36 +640,85 @@ fun SetelanScreen(
             .background(DominantBg)
             .statusBarsPadding()
     ) {
-        // Sticky Top Header
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(DominantBg.copy(alpha = 0.94f))
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-        ) {
-            Text(
-                text = "Setelan",
-                fontFamily = EditorialSerif,
-                fontSize = 28.sp,
-                color = TextPrimary
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Preferensi, AI, & Backup Data",
-                fontFamily = UiSans,
-                fontSize = 12.5.sp,
-                color = TextMuted
-            )
+        // Sticky Top Header (Hub atau Sub-Halaman)
+        val currentPage = activeSubPage
+        if (currentPage == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(DominantBg.copy(alpha = 0.94f))
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "Setelan",
+                    fontFamily = EditorialSerif,
+                    fontSize = 28.sp,
+                    color = TextPrimary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Preferensi, AI, Memori, & Backup Data",
+                    fontFamily = UiSans,
+                    fontSize = 12.5.sp,
+                    color = TextMuted
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(DominantBg.copy(alpha = 0.94f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(ElevatedSurface)
+                        .border(1.dp, BorderLight, CircleShape)
+                        .clickable { activeSubPage = null },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Kembali ke Setelan",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = currentPage.title,
+                        fontFamily = EditorialSerif,
+                        fontSize = 22.sp,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = currentPage.subtitle,
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
         HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            // 1. Profil
-            item {
+        key(currentPage) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                if (currentPage == null) {
+                    // 1. Profil
+                    item {
                 SettingsSection(title = "PROFIL") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -711,7 +784,73 @@ fun SetelanScreen(
                 }
             }
 
-            // 1B. Memori AI & Personalisasi
+                    // 1A. Kategori Pengaturan Lanjutan (Hub -> Sub-Halaman)
+                    item {
+                        val aiBadgeText = when {
+                            isTestingApi -> "Menguji"
+                            apiConnectionOk -> "Siap"
+                            else -> "Belum diatur"
+                        }
+                        val aiBadgeColor = when {
+                            isTestingApi -> SemanticWarning
+                            apiConnectionOk -> SemanticSuccess
+                            else -> SemanticWarning
+                        }
+                        val notifActive = hasNotifPerm && (notifHabitEnabled || notifTodoEnabled || proactiveNotifEnabled)
+                        val notifSummary = buildString {
+                            append(if (notifHabitEnabled || notifTodoEnabled) "Daily OS" else "Jadwal mati")
+                            append(" • ")
+                            append(if (proactiveNotifEnabled) "Proaktif aktif" else "Proaktif mati")
+                            append(" • ")
+                            append(if (hasCalPerm) "Kalender OK" else "Kalender off")
+                        }
+                        val backupSummary = if (cloudState.connected) {
+                            "ZIP: $lastBackupLabel • Drive: ${cloudState.lastBackupLabel}"
+                        } else {
+                            "Backup: $lastBackupLabel • Cloud belum terhubung"
+                        }
+
+                        SettingsSection(title = "PENGATURAN LANJUTAN", trailing = "Pilih kategori") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SetelanNavRow(
+                                    icon = Icons.Outlined.Settings,
+                                    iconTint = AccentBlue,
+                                    title = "AI & Suara",
+                                    summary = "${aiConfig.displayFor(AiConfigField.LLM_MODEL)} • ${toolCallMode.label} • ${maxTokensPreset.label}",
+                                    badgeText = aiBadgeText,
+                                    badgeColor = aiBadgeColor,
+                                    onClick = { activeSubPage = SetelanSubPage.AI_SUARA }
+                                )
+                                SetelanNavRow(
+                                    icon = Icons.Outlined.Psychology,
+                                    iconTint = AppIdeKu,
+                                    title = "Memori & Otak Digital",
+                                    summary = "${memories.size} fakta • $kgNodeCount simpul KG • ${if (autoLearnMemory) "Auto-learn aktif" else "Manual"}",
+                                    badgeText = if (autoLearnMemory) "Aktif" else null,
+                                    onClick = { activeSubPage = SetelanSubPage.MEMORI_KG }
+                                )
+                                SetelanNavRow(
+                                    icon = Icons.Outlined.Notifications,
+                                    iconTint = AppDailyOs,
+                                    title = "Notifikasi & Izin",
+                                    summary = notifSummary,
+                                    badgeText = if (notifActive) "Aktif" else null,
+                                    onClick = { activeSubPage = SetelanSubPage.NOTIFIKASI_IZIN }
+                                )
+                                SetelanNavRow(
+                                    icon = Icons.Outlined.CloudUpload,
+                                    iconTint = AppCuciMoney,
+                                    title = "Backup & Data",
+                                    summary = backupSummary,
+                                    badgeText = if (cloudState.connected) "Drive" else null,
+                                    onClick = { activeSubPage = SetelanSubPage.BACKUP_DATA }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (currentPage == SetelanSubPage.MEMORI_KG) {
+                    // 1B. Memori AI & Personalisasi
             item {
                 var selectedCategory by remember { mutableStateOf("preferensi") }
                 var labelInput by remember { mutableStateOf("") }
@@ -1225,8 +1364,9 @@ fun SetelanScreen(
                     }
                 }
             }
-
-            // 2. AI & Suara (Full Custom LLM + TTS — Android Keystore)
+                }
+                if (currentPage == SetelanSubPage.AI_SUARA) {
+                    // 2. AI & Suara (Full Custom LLM + TTS — Android Keystore)
             item {
                 SettingsSection(title = "AI & SUARA", trailing = "Full Custom") {
                     val openFieldEditor: (AiConfigField) -> Unit = { field ->
@@ -1256,6 +1396,92 @@ fun SetelanScreen(
                                     isSecret = field.isSecret,
                                     onClick = { openFieldEditor(field) }
                                 )
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Mode Tool Calling AI",
+                                fontFamily = UiSans,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextMuted
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ToolCallMode.entries.forEach { mode ->
+                                    val active = toolCallMode == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
+                                            .border(
+                                                1.dp,
+                                                if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { onSetToolCallMode(mode) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) AccentBlue else TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = when (toolCallMode) {
+                                    ToolCallMode.AUTO -> "Otomatis: kirim skema tool native OpenAI dan otomatis fallback ke tag teks jika tidak didukung."
+                                    ToolCallMode.NATIVE_TOOLS -> "Tool Native: selalu kirim skema function/tool terstruktur."
+                                    ToolCallMode.TEXT_TAGS_ONLY -> "Tag Teks: mode klasik berbasis tag teks tersembunyi."
+                                },
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                color = TextSubtle
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Panjang Respons LLM (max_tokens)",
+                                fontFamily = UiSans,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextMuted
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MaxTokensPreset.entries.forEach { preset ->
+                                    val active = maxTokensPreset == preset
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
+                                            .border(
+                                                1.dp,
+                                                if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { onSetMaxTokensPreset(preset) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = preset.label,
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) AccentBlue else TextMuted
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -1348,8 +1574,9 @@ fun SetelanScreen(
                     }
                 }
             }
-
-            // 3. Backup & Restore
+                }
+                if (currentPage == SetelanSubPage.BACKUP_DATA) {
+                    // 3. Backup & Restore
             item {
                 SettingsSection(title = "BACKUP & RESTORE", trailing = "Format ZIP v3") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1498,8 +1725,9 @@ fun SetelanScreen(
                     }
                 }
             }
-
-            // 4. Notifikasi (AKTIF — AlarmManager, WorkManager Proaktif, & Runtime Permission)
+                }
+                if (currentPage == SetelanSubPage.NOTIFIKASI_IZIN) {
+                    // 4. Notifikasi (AKTIF — AlarmManager, WorkManager Proaktif, & Runtime Permission)
             item {
                 SettingsSection(
                     title = "NOTIFIKASI",
@@ -1832,8 +2060,9 @@ fun SetelanScreen(
                     }
                 }
             }
-
-            // 5. Tampilan (AKTIF — Mode Warna Sistem / Terang / Gelap Fase 2)
+                }
+                if (currentPage == null) {
+                    // 5. Tampilan (AKTIF — Mode Warna Sistem / Terang / Gelap Fase 2)
             item {
                 SettingsSection(title = "TAMPILAN") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2070,8 +2299,9 @@ fun SetelanScreen(
                     }
                 }
             }
-
-            // 6. Data per App
+                }
+                if (currentPage == SetelanSubPage.BACKUP_DATA) {
+                    // 6. Data per App
             item {
                 val appDataRows = listOf(
                     "Daily OS" to AppDailyOs,
@@ -2132,8 +2362,9 @@ fun SetelanScreen(
                     }
                 }
             }
-
-            // 7. Tentang
+                }
+                if (currentPage == null) {
+                    // 7. Tentang
             item {
                 SettingsSection(title = "TENTANG") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2187,6 +2418,105 @@ fun SetelanScreen(
                     }
                 }
             }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetelanNavRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    summary: String,
+    badgeText: String? = null,
+    badgeColor: Color = SemanticSuccess,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(ElevatedSurface)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconTint.copy(alpha = 0.12f))
+                    .border(1.dp, iconTint.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    fontFamily = UiSans,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    fontFamily = UiSans,
+                    fontSize = 11.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (!badgeText.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(badgeColor.copy(alpha = 0.12f))
+                        .border(1.dp, badgeColor.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(badgeColor))
+                    Text(
+                        text = badgeText,
+                        fontFamily = UiSans,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = badgeColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = "Buka $title",
+                tint = TextMuted,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

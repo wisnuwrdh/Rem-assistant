@@ -116,25 +116,40 @@ object RemSkillSelector {
         sessionTitle: String?,
         isKenaliAku: Boolean
     ): String? {
+        return selectSkills(
+            userMessage = userMessage,
+            sessionTitle = sessionTitle,
+            isKenaliAku = isKenaliAku,
+            maxSkills = 1
+        ).firstOrNull()
+    }
+
+    fun selectSkills(
+        userMessage: String,
+        sessionTitle: String?,
+        isKenaliAku: Boolean,
+        maxSkills: Int = 2
+    ): List<String> {
         if (isKenaliAku || sessionTitle?.contains("Kenali Aku", ignoreCase = true) == true) {
-            return SKILL_DIGITAL_TWIN
+            return listOf(SKILL_DIGITAL_TWIN)
         }
         val text = userMessage.trim().lowercase(Locale.ROOT)
-        if (text.isEmpty()) return null
+        if (text.isEmpty() || maxSkills <= 0) return emptyList()
 
+        val selected = mutableListOf<String>()
         if (WEEKLY_REVIEW_PHRASES.any { text.contains(it) }) {
-            return SKILL_WEEKLY_REVIEW
+            selected.add(SKILL_WEEKLY_REVIEW)
         }
         if (matchesFinancialAdvice(text)) {
-            return SKILL_FINANCIAL_ADVISOR
+            selected.add(SKILL_FINANCIAL_ADVISOR)
         }
         if (matchesKronikReflection(text)) {
-            return SKILL_KRONIK_THERAPIST
+            selected.add(SKILL_KRONIK_THERAPIST)
         }
         if (matchesIdekuStrategy(text)) {
-            return SKILL_IDEKU_STRATEGIST
+            selected.add(SKILL_IDEKU_STRATEGIST)
         }
-        return null
+        return selected.distinct().take(maxSkills)
     }
 
     private fun matchesFinancialAdvice(text: String): Boolean {
@@ -183,18 +198,44 @@ class RemSkillRegistry(private val context: Context) {
         sessionTitle: String?,
         isKenaliAku: Boolean
     ): ActiveRemSkill? {
-        val skillId = RemSkillSelector.selectSkillId(
+        return resolveSkills(
             userMessage = userMessage,
             sessionTitle = sessionTitle,
-            isKenaliAku = isKenaliAku
-        ) ?: return null
+            isKenaliAku = isKenaliAku,
+            maxSkills = 1
+        ).firstOrNull()
+    }
 
-        val body = loadSkillBody(skillId) ?: return null
-        return ActiveRemSkill(
-            id = skillId,
-            title = RemSkillSelector.titleFor(skillId),
-            body = body
+    fun resolveSkills(
+        userMessage: String,
+        sessionTitle: String?,
+        isKenaliAku: Boolean,
+        maxSkills: Int = 2,
+        maxTotalChars: Int = 2600
+    ): List<ActiveRemSkill> {
+        val skillIds = RemSkillSelector.selectSkills(
+            userMessage = userMessage,
+            sessionTitle = sessionTitle,
+            isKenaliAku = isKenaliAku,
+            maxSkills = maxSkills
         )
+        if (skillIds.isEmpty()) return emptyList()
+
+        val loaded = skillIds.mapNotNull { skillId ->
+            val body = loadSkillBody(skillId) ?: return@mapNotNull null
+            ActiveRemSkill(
+                id = skillId,
+                title = RemSkillSelector.titleFor(skillId),
+                body = body
+            )
+        }
+        if (loaded.size <= 1) return loaded
+
+        val perSkillBudget = (maxTotalChars / loaded.size).coerceAtLeast(600)
+        return loaded.map { skill ->
+            if (skill.body.length <= perSkillBudget) skill
+            else skill.copy(body = skill.body.take(perSkillBudget).trimEnd() + "\n...")
+        }
     }
 
     private fun loadSkillBody(skillId: String): String? {

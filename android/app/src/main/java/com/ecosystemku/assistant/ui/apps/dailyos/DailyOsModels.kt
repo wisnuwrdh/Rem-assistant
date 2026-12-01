@@ -459,6 +459,55 @@ object DailyOsHelpers {
 
     fun encodeTodoSubtasks(subs: List<DailyOsTodoSubtask>): String = json.encodeToString(subs)
 
+    /** Cocokkan item checklist habit berdasarkan id, teks persis, lalu teks parsial (case-insensitive). */
+    fun findHabitSubTask(subs: List<DailyOsSubTask>, item: String): DailyOsSubTask? {
+        val q = item.trim()
+        if (q.isEmpty()) return null
+        return subs.firstOrNull { it.id.equals(q, ignoreCase = true) }
+            ?: subs.firstOrNull { it.text.equals(q, ignoreCase = true) }
+            ?: subs.firstOrNull { it.text.contains(q, ignoreCase = true) }
+    }
+
+    /** Cocokkan sub-task to-do berdasarkan id, teks persis, lalu teks parsial (case-insensitive). */
+    fun findTodoSubtask(subs: List<DailyOsTodoSubtask>, item: String): DailyOsTodoSubtask? {
+        val q = item.trim()
+        if (q.isEmpty()) return null
+        return subs.firstOrNull { it.id.equals(q, ignoreCase = true) }
+            ?: subs.firstOrNull { it.text.equals(q, ignoreCase = true) }
+            ?: subs.firstOrNull { it.text.contains(q, ignoreCase = true) }
+    }
+
+    /**
+     * Ringkasan checklist habit untuk konteks Rem, mis. `[sub_1] Minum air ✓; [sub_2] Jalan kaki ✗`.
+     * Habit tanpa sub-task mengembalikan string kosong.
+     */
+    fun formatHabitChecklist(subs: List<DailyOsSubTask>, todayLogs: List<DailyOsHistoryLog>): String {
+        if (subs.isEmpty()) return ""
+        val doneIds = todayLogs.map { it.id }.toSet()
+        return subs.joinToString("; ") { s -> "[${s.id}] ${s.text} ${if (s.id in doneIds) "✓" else "✗"}" }
+    }
+
+    /** Ringkasan checklist to-do untuk konteks Rem. To-do tanpa sub-task mengembalikan string kosong. */
+    fun formatTodoChecklist(subs: List<DailyOsTodoSubtask>): String {
+        if (subs.isEmpty()) return ""
+        return subs.joinToString("; ") { s -> "[${s.id}] ${s.text} ${if (s.done) "✓" else "✗"}" }
+    }
+
+    /**
+     * Label status habit hari ini untuk konteks Rem. "Selesai penuh" hanya jika semua item checklist
+     * tercentang (habit tanpa sub-task dianggap 1 item), konsisten dengan [calculateTodayProgress].
+     */
+    fun habitTodayStatus(subs: List<DailyOsSubTask>, todayLogs: List<DailyOsHistoryLog>, scheduledToday: Boolean): String {
+        val total = if (subs.isEmpty()) 1 else subs.size
+        val done = todayLogs.size
+        return when {
+            done >= total -> "selesai penuh hari ini"
+            done > 0 -> "sebagian hari ini ($done/$total)"
+            !scheduledToday -> "tidak terjadwal hari ini"
+            else -> "belum hari ini"
+        }
+    }
+
     fun isHabitScheduled(habit: DailyOsHabitEntity, dateStr: String): Boolean {
         val activeDays = parseActiveDays(habit.activeDaysJson)
         if (activeDays.isEmpty()) return true

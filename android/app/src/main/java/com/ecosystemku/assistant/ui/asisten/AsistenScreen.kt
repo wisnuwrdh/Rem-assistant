@@ -142,6 +142,7 @@ fun AsistenScreen(
     idleBubbleTextFlow: StateFlow<String?> = MutableStateFlow(null),
     onInputChanged: (String) -> Unit,
     onSend: () -> Unit,
+    onCancelGeneration: () -> Unit = {},
     onStageDragDelta: (Float) -> Unit,
     onDismissError: () -> Unit,
     onDismissKronikBanner: () -> Unit = {},
@@ -637,7 +638,8 @@ fun AsistenScreen(
                     isThinking = uiState.isThinking,
                     profileName = uiState.profileName,
                     onInputChanged = onInputChanged,
-                    onSend = onSend
+                    onSend = onSend,
+                    onCancelGeneration = onCancelGeneration
                 )
             }
             }
@@ -1115,7 +1117,8 @@ private fun ChatInputCapsule(
     isThinking: Boolean,
     profileName: String,
     onInputChanged: (String) -> Unit,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    onCancelGeneration: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val remToast = LocalRemToast.current
@@ -1266,22 +1269,40 @@ private fun ChatInputCapsule(
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        // Tombol Kirim (Aktif -> /api/chat SSE + /api/tts)
-        val canSend = inputText.isNotBlank() && !isThinking
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(if (canSend) AccentBlue else AccentBlue.copy(alpha = 0.45f))
-                .clickable(enabled = canSend, role = Role.Button, onClick = onSend),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Send,
-                contentDescription = "Kirim Pesan",
-                tint = DominantBg,
-                modifier = Modifier.size(15.dp)
-            )
+        // Tombol Stop (saat AI berpikir/streaming) atau Kirim (/api/chat SSE)
+        if (isThinking) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(StatusSpeaking)
+                    .clickable(role = Role.Button, onClickLabel = "Hentikan Respons", onClick = onCancelGeneration),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .clip(RoundedCornerShape(2.5.dp))
+                        .background(DominantBg)
+                )
+            }
+        } else {
+            val canSend = inputText.isNotBlank()
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (canSend) AccentBlue else AccentBlue.copy(alpha = 0.45f))
+                    .clickable(enabled = canSend, role = Role.Button, onClick = onSend),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Kirim Pesan",
+                    tint = DominantBg,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
         }
     }
 }

@@ -1,0 +1,791 @@
+package com.ecosystemku.assistant.domain.asisten
+
+import com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers
+import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
+import com.ecosystemku.assistant.data.local.ChatDao
+import com.ecosystemku.assistant.data.local.CuciAccountEntity
+import com.ecosystemku.assistant.data.local.CuciTransactionEntity
+import com.ecosystemku.assistant.data.local.KronikDao
+import com.ecosystemku.assistant.data.local.KronikEntryEntity
+import com.ecosystemku.assistant.data.local.LinkkuDao
+import com.ecosystemku.assistant.data.local.RemReminderDao
+import com.ecosystemku.assistant.data.local.UserMemoryDao
+import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
+import com.ecosystemku.assistant.data.skills.RemSkillRegistry
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
+import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
+import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
+import com.ecosystemku.assistant.ui.apps.ideku.IdekuHelpers
+import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+data class PromptBuildRequest(
+    val sessionId: Long,
+    val currentUserMsgId: Long? = null,
+    val profileName: String,
+    val memoryProfile: MemoryProfileData,
+    val kgMicroQuestionsEnabled: Boolean,
+    val skillsEnabled: Boolean,
+    val totalKronikCount: Int,
+    val cuciMoneyState: CuciMoneyUiState,
+    val idekuState: IdekuUiState,
+    val dailyOsState: DailyOsUiState,
+    val useNativeTools: Boolean = false,
+    val searchContextOverride: String? = null,
+    val forbidMoreSearch: Boolean = false,
+    val actionRetryCorrection: String? = null
+)
+
+class RemPromptBuilder(
+    private val chatDao: ChatDao,
+    private val userMemoryDao: UserMemoryDao,
+    private val kgRepository: KnowledgeGraphRepository,
+    private val kronikDao: KronikDao,
+    private val linkkuDao: LinkkuDao,
+    private val remReminderDao: RemReminderDao,
+    private val skillRegistry: RemSkillRegistry
+) {
+    private enum class FocusDomain {
+        KRONIK, LINKKU, CUCI, IDEKU, DAILYOS, KG, DEVICE
+    }
+
+    suspend fun buildPersonalizedPrompt(req: PromptBuildRequest): String {
+        val topMemories = userMemoryDao.getTopMemories(20)
+        val latestSummaries = userMemoryDao.getLatestSummaries(3)
+        val activeSession = if (req.sessionId > 0L) chatDao.getSessionById(req.sessionId) else null
+        val sessionMessages = if (req.sessionId > 0L) chatDao.getBySessionAsc(req.sessionId) else emptyList()
+        val currentUserText = sessionMessages.lastOrNull {
+            it.role == "user" && (req.currentUserMsgId == null || it.id == req.currentUserMsgId)
+        }?.content.orEmpty()
+        val kgContext = kgRepository.queryContextForMessage(currentUserText, maxEdges = 14)
+        val candidateJournals = kronikDao.getVisibleEntries(60)
+        val recentPublicLinks = linkkuDao.getPublicLinks(4)
+        val cuciState = req.cuciMoneyState
+        val profileName = req.profileName.trim()
+
+        val focusedDomains = detectFocusedDomains(currentUserText)
+        val useSelectiveBudget = focusedDomains.size in 1..2
+
+        val nowMs = System.currentTimeMillis()
+        val nowZdt = LocalDateTime.now(ZoneId.systemDefault())
+        val dayNameId = when (nowZdt.dayOfWeek.value) {
+            1 -> "Senin"; 2 -> "Selasa"; 3 -> "Rabu"; 4 -> "Kamis"
+            5 -> "Jumat"; 6 -> "Sabtu"; else -> "Minggu"
+        }
+        val monthNameId = when (nowZdt.monthValue) {
+            1 -> "Januari"; 2 -> "Februari"; 3 -> "Maret"; 4 -> "April"
+            5 -> "Mei"; 6 -> "Juni"; 7 -> "Juli"; 8 -> "Agustus"
+            9 -> "September"; 10 -> "Oktober"; 11 -> "November"; else -> "Desember"
+        }
+        val timeOfDayId = when (nowZdt.hour) {
+            in 4..10 -> "pagi"
+            in 11..14 -> "siang"
+            in 15..17 -> "sore"
+            else -> "malam"
+        }
+        val timeFormatted = String.format("%02d:%02d", nowZdt.hour, nowZdt.minute)
+        val prevSessionUserMsg = sessionMessages
+            .filter { it.role == "user" && it.id != req.currentUserMsgId }
+            .maxByOrNull { it.createdAt }
+        val prevGlobalUserMsg = if (prevSessionUserMsg == null) {
+            chatDao.getAll()
+                .filter { it.role == "user" && it.id != req.currentUserMsgId }
+                .maxByOrNull { it.createdAt }
+        } else null
+        val gapRef = prevSessionUserMsg ?: prevGlobalUserMsg
+        val gapLine = if (gapRef != null) {
+            val scope = if (prevSessionUserMsg != null) "di sesi ini" else "dari sesi sebelumnya"
+            "\nJeda sejak pesan terakhir Tuan ($scope): ${formatElapsedGapId(gapRef.createdAt, nowMs)}"
+        } else ""
+
+        return buildString {
+            append(BASE_SYSTEM_PROMPT)
+            if (req.useNativeTools) {
+                append(NATIVE_TOOL_ADDENDUM)
+            }
+            append("\n\n## Konteks Waktu Saat Ini\n")
+            append("Waktu lokal perangkat: $dayNameId, ${nowZdt.dayOfMonth} $monthNameId ${nowZdt.year}, pukul $timeFormatted ($timeOfDayId)")
+            append(gapLine)
+            if (profileName.isNotBlank()) {
+                append("\n\nNama pengguna (Tuan): $profileName")
+            }
+            if (req.memoryProfile.sections.isNotEmpty()) {
+                append("\n\n## Ringkasan Memori Tentang Tuan\n")
+                req.memoryProfile.sections.forEach { sec ->
+                    append("[${sec.title}] ${sec.body}\n")
+                }
+            }
+            if (kgContext.isNotEmpty()) {
+                append("\n\n## Peta Pengetahuan Personal (Otak Digital)\n")
+                kgContext.forEach { t ->
+                    val hist = if (KnowledgeGraphHelpers.isHistoricalEdge(t.edge)) "[HISTORIS] " else ""
+                    val ev = if (t.edge.evidence.isNotBlank()) " — \"${t.edge.evidence.take(80)}\"" else ""
+                    append("- $hist${t.fromNode.label} [${t.fromNode.nodeType}] —(${t.edge.relation}, w=${"%.1f".format(Locale.US, t.edge.weight)})→ ${t.toNode.label} [${t.toNode.nodeType}]$ev\n")
+                }
+            }
+
+            val isKenaliAku = activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
+            val userTurnsInSession = sessionMessages.count { it.role == "user" }
+            if (isKenaliAku) {
+                val userWantsConclusion = userTurnsInSession >= 2 && Regex(
+                    """\b(kesimpulan|simpulkan|rangkum|rangkuman|cukup|sudah cukup|akhiri|selesai sesi|stop)\b""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(currentUserText)
+                val shouldConclude = userTurnsInSession >= 6 || userWantsConclusion
+                if (shouldConclude) {
+                    append(
+                        "\n\n## Mode Aktif: Sesi Kenali Aku — TAHAP KESIMPULAN AKHIR\n" +
+                            "Sesi wawancara telah mencapai akhir (giliran ke-$userTurnsInSession). " +
+                            "SEKARANG berikan KESIMPULAN AKHIR yang jelas, hangat, dan konkret tentang apa saja yang Rem pelajari dan simpulkan dari jawaban Tuan sepanjang sesi ini (aturan keputusan/trade-off, pola pikir, nilai utama, dan kebiasaan atau perubahan pola). " +
+                            "ATURAN KERAS TAHAP PENUTUP: DILARANG mengajukan pertanyaan wawancara baru dan JANGAN menyertakan tag [CHOICES:...]. Tutup dengan ringkasan padat + beri tahu bahwa poin-poin tersebut sudah disimpan ke Memori & Otak Digital (Tuan bisa mengoreksi jika ada yang kurang pas)."
+                    )
+                } else {
+                    val maxQuestions = 5
+                    val wrapUpHint = if (userTurnsInSession >= 4) {
+                        " Ini sudah mendekati akhir sesi; sertakan opsi terakhir seperti 'Cukup, buat kesimpulan sekarang' bila relevan."
+                    } else ""
+                    append(
+                        "\n\n## Mode Aktif: Sesi Kenali Aku — TAHAP WAWANCARA (Giliran $userTurnsInSession dari $maxQuestions)\n" +
+                            "Tujuan sesi ini adalah mengenal Tuan lebih dalam (aturan pengambilan keputusan/trade-off, pola pikir, prinsip hidup, kebiasaan, pemicu emosi, dan tujuan jangka panjang) untuk memperkaya Otak Digital Tuan. " +
+                            "Ajukan HANYA SATU pertanyaan reflektif yang natural, hangat, dan spesifik untuk giliran ini. " +
+                            "ANTI-PENGULANGAN (KETAT): Baca riwayat obrolan sesi ini, Memori Personal, dan Peta Pengetahuan di atas — JANGAN mengulang, memutar-mutar, atau menanyakan ulang topik/pertanyaan yang sudah dijawab Tuan. Selalu maju ke sudut pandang baru yang belum terpetakan.$wrapUpHint " +
+                            "Jika menyertakan opsi cepat [CHOICES:single|...], WAJIB tulis setiap opsi dari sudut pandang orang pertama pengguna (pakai 'aku' atau kalimat langsung jawaban pengguna, DILARANG keras memakai kata 'Rem' atau 'Tuan'/'Nona' di dalam teks opsi)."
+                    )
+                }
+            } else if (req.kgMicroQuestionsEnabled) {
+                if (userTurnsInSession in 1..2 && kgContext.size < 10) {
+                    append(
+                        "\n\nCatatan opsional: bila terasa natural dan relevan dengan topik, Rem boleh menyelipkan maksimal satu pertanyaan ringan singkat untuk lebih memahami alasan/preferensi/pola pikir Tuan (jangan memaksa jika Tuan sedang terburu-buru atau bertanya hal teknis)."
+                    )
+                }
+            }
+
+            if (req.skillsEnabled) {
+                val activeSkills = skillRegistry.resolveSkills(
+                    userMessage = currentUserText,
+                    sessionTitle = activeSession?.title,
+                    isKenaliAku = isKenaliAku,
+                    maxSkills = 2,
+                    maxTotalChars = 2600
+                )
+                if (activeSkills.isNotEmpty()) {
+                    activeSkills.forEach { skill ->
+                        append("\n\n## Panduan Keahlian Aktif (${skill.title})\n")
+                        append(skill.body)
+                        append("\n")
+                    }
+                }
+            }
+
+            if (topMemories.isNotEmpty()) {
+                append("\n\n## Memori Personal Tentang Tuan (dari SQLite lokal)\n")
+                topMemories.forEach { m ->
+                    append("- [${m.category}] ${m.factKey}: ${m.factValue}\n")
+                }
+            }
+            if (latestSummaries.isNotEmpty()) {
+                append("\n## Ringkasan Sesi Sebelumnya\n")
+                latestSummaries.forEach { s ->
+                    append("- ${s.summaryText}\n")
+                }
+            }
+            val rolling = activeSession?.rollingSummary?.trim().orEmpty()
+            if (rolling.isNotBlank()) {
+                append("\n## Ringkasan Konteks Sesi Ini (Pesan Sebelumnya)\n")
+                append(rolling).append("\n")
+            }
+
+            // ── Modul Kronik ─────────────────────────────────────────────
+            if (candidateJournals.isNotEmpty()) {
+                if (useSelectiveBudget && FocusDomain.KRONIK !in focusedDomains) {
+                    append("\n## Jurnal Kronik Tuan (${req.totalKronikCount} entri aktif; gunakan pencarian kronik jika butuh detail)\n")
+                } else {
+                    val kronikTokens = buildSet {
+                        IndonesianQueryExpander.expandTokens(currentUserText, maxExpandedTerms = 14).forEach { add(it) }
+                        kgContext.forEach { t ->
+                            if (t.fromNode.nodeKey != "self") {
+                                t.fromNode.label.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.forEach { add(it) }
+                            }
+                            if (t.toNode.nodeKey != "self") {
+                                t.toNode.label.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.forEach { add(it) }
+                            }
+                        }
+                    }
+                    val relevantJournals = if (kronikTokens.isEmpty()) {
+                        emptyList()
+                    } else {
+                        candidateJournals.mapNotNull { j ->
+                            val hay = "${j.title} ${j.content} ${j.moodStatus.orEmpty()}".lowercase()
+                            val score = kronikTokens.count { hay.contains(it) }
+                            if (score > 0) j to score else null
+                        }
+                            .sortedWith(compareByDescending<Pair<KronikEntryEntity, Int>> { it.second }.thenByDescending { it.first.date })
+                            .take(3)
+                            .map { it.first }
+                    }
+                    val relevantIds = relevantJournals.map { it.id }.toSet()
+                    val latestCompact = candidateJournals.filter { it.id !in relevantIds }.take(2)
+                    val shownCount = latestCompact.size + relevantJournals.size
+                    val headerNote = if (req.totalKronikCount > shownCount) {
+                        "menampilkan $shownCount dari ${req.totalKronikCount} entri aktif; gunakan [SEARCH:kronik|kata_kunci] untuk entri lain"
+                    } else {
+                        "${req.totalKronikCount} entri aktif"
+                    }
+                    append("\n## Jurnal Kronik Tuan ($headerNote)\n")
+                    latestCompact.forEachIndexed { idx, j ->
+                        val moodInfo = j.moodStatus?.let { " [Mood: $it]" }.orEmpty()
+                        val snippetPart = if (idx == 0 && relevantJournals.isEmpty()) {
+                            val s = j.content.replace('\n', ' ').trim().take(80)
+                            if (s.isNotBlank()) ": $s" else ""
+                        } else ""
+                        append("- [Terbaru] [id=${j.id}] ${j.date}$moodInfo ${j.title.ifBlank { "(tanpa judul)" }}$snippetPart\n")
+                    }
+                    relevantJournals.forEach { j ->
+                        val moodInfo = j.moodStatus?.let { " [Mood: $it]" }.orEmpty()
+                        val snippet = j.content.replace('\n', ' ').trim().take(140)
+                        append("- [Relevan] [id=${j.id}] ${j.date}$moodInfo ${j.title.ifBlank { "(tanpa judul)" }}: $snippet\n")
+                    }
+                }
+            }
+
+            // ── Modul LinkKu ─────────────────────────────────────────────
+            if (recentPublicLinks.isNotEmpty()) {
+                if (useSelectiveBudget && FocusDomain.LINKKU !in focusedDomains) {
+                    append("\n## LinkKu Publik (${recentPublicLinks.size}+ bookmark terbaru; gunakan pencarian linkku jika perlu)\n")
+                } else {
+                    append("\n## Bookmark LinkKu Terbaru (Publik)\n")
+                    recentPublicLinks.forEach { l ->
+                        val domain = LinkkuHelpers.extractDomain(l.url)
+                        append("- ${l.title.ifBlank { domain }} ($domain)\n")
+                    }
+                }
+            }
+
+            // ── Modul CuciMoney+ ─────────────────────────────────────────
+            if (cuciState.books.isNotEmpty()) {
+                if (useSelectiveBudget && FocusDomain.CUCI !in focusedDomains && FocusDomain.IDEKU !in focusedDomains) {
+                    val bookNames = cuciState.books.joinToString(", ") { it.name }
+                    append("\n## CuciMoney+ (${cuciState.books.size} buku: $bookNames; gunakan pencarian cuci untuk rincian)\n")
+                } else {
+                    appendCuciMoneyContext(this, cuciState)
+                }
+            }
+
+            // ── Modul IdeKu & Wishlist ───────────────────────────────────
+            val idekuList = req.idekuState.ideas
+            val allIdeas = idekuList.filter { it.type == "Idea" }
+            if (allIdeas.isNotEmpty()) {
+                if (useSelectiveBudget && FocusDomain.IDEKU !in focusedDomains) {
+                    val prosesCount = allIdeas.count { it.status == "Proses" }
+                    val belumCount = allIdeas.count { it.status == "Belum" }
+                    append("\n## Daftar Ide (IdeKu: $prosesCount Proses, $belumCount Belum; gunakan pencarian ideku jika perlu)\n")
+                } else {
+                    val prosesIdeas = allIdeas.filter { it.status == "Proses" }
+                    val belumIdeas = allIdeas.filter { it.status == "Belum" }
+                    val parkirIdeas = allIdeas.filter { it.status == "Parkir" }
+                    val doneIdeasCount = allIdeas.count { it.status == "Selesai" }
+
+                    append("\n## Daftar Ide (IdeKu — Tipe: Idea | Total ${allIdeas.size}: ${prosesIdeas.size} Proses, ${belumIdeas.size} Belum, ${parkirIdeas.size} Parkir, $doneIdeasCount Selesai)\n")
+                    if (prosesIdeas.isNotEmpty()) {
+                        append("- Fokus Proses (${prosesIdeas.size}/${IdekuHelpers.FOCUS_LIMIT}): ")
+                        append(prosesIdeas.joinToString("; ") { item ->
+                            val nxt = if (item.nextStep.isNotBlank()) " → ${item.nextStep}" else ""
+                            "[id=${item.id}] [Tipe=Idea | Status=Proses | Prioritas=${item.priority}] ${item.title} (${item.category})$nxt"
+                        })
+                        append("\n")
+                    }
+                    if (belumIdeas.isNotEmpty()) {
+                        val shownBelum = belumIdeas.take(20)
+                        val moreBelum = belumIdeas.size - shownBelum.size
+                        append("- Idea Belum (${belumIdeas.size}): ")
+                        append(shownBelum.joinToString("; ") { item ->
+                            val notePart = if (item.notes.isNotBlank()) " - ${item.notes.replace('\n', ' ').trim().take(45)}" else ""
+                            "[id=${item.id}] [Tipe=Idea | Status=Belum | Prioritas=${item.priority}] ${item.title} (${item.category})$notePart"
+                        })
+                        if (moreBelum > 0) {
+                            append("; (+$moreBelum lainnya, panggil [SEARCH:ideku|type=Idea;status=Belum])")
+                        }
+                        append("\n")
+                    }
+                    if (parkirIdeas.isNotEmpty()) {
+                        val shownParkir = parkirIdeas.take(10)
+                        append("- Idea Parkir (${parkirIdeas.size}): ")
+                        append(shownParkir.joinToString("; ") { item ->
+                            "[id=${item.id}] [Tipe=Idea | Status=Parkir | Prioritas=${item.priority}] ${item.title} (${item.category})"
+                        })
+                        if (parkirIdeas.size > shownParkir.size) {
+                            append("; (+${parkirIdeas.size - shownParkir.size} lainnya, panggil [SEARCH:ideku|type=Idea;status=Parkir])")
+                        }
+                        append("\n")
+                    }
+                }
+            }
+
+            val idekuWishlists = idekuList.filter { it.type == "Wishlist" }
+            val cuciWishlists = cuciState.wishlists
+            if (idekuWishlists.isNotEmpty() || cuciWishlists.isNotEmpty()) {
+                if (useSelectiveBudget && FocusDomain.IDEKU !in focusedDomains && FocusDomain.CUCI !in focusedDomains) {
+                    val activeWishCnt = (idekuWishlists.count { it.status != "Selesai" } + cuciWishlists.count { it.status != "Selesai" })
+                    append("\n## Daftar Wishlist (~$activeWishCnt item aktif; gunakan pencarian ideku|type=Wishlist jika perlu)\n")
+                } else {
+                    data class UnifiedWishlistRow(
+                        val refId: String,
+                        val title: String,
+                        val price: Long,
+                        val saved: Long,
+                        val status: String,
+                        val priority: String
+                    )
+                    val mergedWishlists = mutableListOf<UnifiedWishlistRow>()
+                    val matchedCuciIds = mutableSetOf<String>()
+                    idekuWishlists.forEach { iw ->
+                        val idStr = iw.id.toString()
+                        val pot = cuciWishlists.firstOrNull { cw ->
+                            cw.id == idStr || cw.id == "wish_$idStr" || cw.title.equals(iw.title, ignoreCase = true)
+                        }
+                        if (pot != null) matchedCuciIds.add(pot.id)
+                        mergedWishlists.add(
+                            UnifiedWishlistRow(
+                                refId = idStr,
+                                title = iw.title,
+                                price = if (iw.price > 0L) iw.price else (pot?.price ?: 0L),
+                                saved = pot?.saved ?: 0L,
+                                status = iw.status,
+                                priority = iw.priority
+                            )
+                        )
+                    }
+                    cuciWishlists.filter { it.id !in matchedCuciIds }.forEach { cw ->
+                        mergedWishlists.add(
+                            UnifiedWishlistRow(
+                                refId = cw.id,
+                                title = cw.title,
+                                price = cw.price,
+                                saved = cw.saved,
+                                status = cw.status,
+                                priority = cw.priority
+                            )
+                        )
+                    }
+                    val activeWishes = mergedWishlists.filter { it.status != "Selesai" }
+                    val doneWishCount = mergedWishlists.count { it.status == "Selesai" }
+                    append("\n## Daftar Wishlist (Barang Impian — Tipe: Wishlist, BUKAN Idea | ${activeWishes.size} aktif, $doneWishCount selesai)\n")
+                    if (activeWishes.isNotEmpty()) {
+                        val shownWish = activeWishes.take(15)
+                        shownWish.forEach { w ->
+                            val priceTag = if (w.price > 0L) " | Harga=${CuciMoneyHelpers.formatRp(w.price)}" else ""
+                            val savedTag = if (w.saved > 0L) " | Tabungan=${CuciMoneyHelpers.formatRp(w.saved)}" else ""
+                            append("- [id=${w.refId}] [Tipe=Wishlist | Status=${w.status} | Prioritas=${w.priority}] \"${w.title}\"$priceTag$savedTag\n")
+                        }
+                        if (activeWishes.size > shownWish.size) {
+                            append("- (+${activeWishes.size - shownWish.size} wishlist lainnya, panggil [SEARCH:ideku|type=Wishlist])\n")
+                        }
+                    }
+                }
+            }
+
+            // ── Modul Daily OS ───────────────────────────────────────────
+            val dailyState = req.dailyOsState
+            val dailyHabits = dailyState.habits.filter { !it.archived }
+            val dailyTodos = dailyState.todos
+            if (dailyHabits.isNotEmpty() || dailyTodos.isNotEmpty()) {
+                val today = DailyOsHelpers.todayStr()
+                val prog = DailyOsHelpers.calculateTodayProgress(dailyState.habits, today)
+                val streak = DailyOsHelpers.calculateOverallStreak(dailyState.habits, today)
+                val pendingTodos = dailyTodos.filter { !it.done }
+                if (useSelectiveBudget && FocusDomain.DAILYOS !in focusedDomains) {
+                    append("\n## Daily OS Hari Ini (${prog[3]}/${prog[4]} habit [${prog[2]}%], Streak ${streak}h, ${pendingTodos.size} To-Do pending; gunakan pencarian dailyos jika perlu)\n")
+                } else {
+                    val recentDoneTodos = dailyTodos.filter { it.done }.takeLast(3)
+                    append("\n## Daily OS Hari Ini (${prog[3]}/${prog[4]} habit selesai [${prog[2]}%], Overall Streak ${streak}h)\n")
+                    if (dailyHabits.isNotEmpty()) {
+                        append("- Habit aktif (${dailyHabits.size}):\n")
+                        dailyHabits.take(15).forEach { h ->
+                            val hStreak = DailyOsHelpers.calculateHabitStreak(h, today)
+                            val hist = DailyOsHelpers.parseHistory(h.historyJson)
+                            val totalDays = hist.count { it.value.isNotEmpty() }
+                            val scheduledToday = DailyOsHelpers.isHabitScheduled(h, today)
+                            val habitSubs = DailyOsHelpers.parseSubTasks(h.subTasksJson)
+                            val todayStatus = DailyOsHelpers.habitTodayStatus(habitSubs, hist[today].orEmpty(), scheduledToday)
+                            val habitChecklist = DailyOsHelpers.formatHabitChecklist(habitSubs, hist[today].orEmpty())
+                            append("  • [id=${h.id}] ${h.name} (${h.category}): streak $hStreak hari berturut-turut, $todayStatus, total $totalDays hari\n")
+                            if (habitChecklist.isNotEmpty()) append("      checklist hari ini: $habitChecklist\n")
+                        }
+                    }
+                    if (pendingTodos.isNotEmpty()) {
+                        val urgentOrOv = pendingTodos.filter { it.priority == "urgent" || DailyOsHelpers.isOverdue(it.deadline, today) }.take(6)
+                        val shownTodos = urgentOrOv.ifEmpty { pendingTodos.take(6) }
+                        append("- To-Do Pending (${pendingTodos.size} task):\n")
+                        shownTodos.forEach { t ->
+                            val dl = if (t.deadline.isNotBlank()) ", dl ${t.deadline}" else ""
+                            append("  • [id=${t.id}] ${t.title} [${t.priority}$dl]\n")
+                            val todoChecklist = DailyOsHelpers.formatTodoChecklist(DailyOsHelpers.parseTodoSubtasks(t.subtasksJson))
+                            if (todoChecklist.isNotEmpty()) append("      checklist: $todoChecklist\n")
+                        }
+                    }
+                    if (recentDoneTodos.isNotEmpty()) {
+                        append("- To-Do Selesai Terbaru: ")
+                        append(recentDoneTodos.joinToString("; ") { "[id=${it.id}] ${it.title}" })
+                        append("\n")
+                    }
+                }
+            }
+
+            // ── Pengingat Lokal Rem ──────────────────────────────────────
+            val activeReminders = remReminderDao.getActive(nowMs)
+            if (activeReminders.isNotEmpty()) {
+                val rFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
+                val rZone = ZoneId.systemDefault()
+                append("\n## Pengingat Terjadwal Rem (${activeReminders.size} aktif)\n")
+                activeReminders.take(8).forEach { rem ->
+                    val whenStr = Instant.ofEpochMilli(rem.triggerAtMs).atZone(rZone).format(rFmt)
+                    append("- [id=${rem.id}] $whenStr: ${rem.title}\n")
+                }
+            }
+
+            if (!req.searchContextOverride.isNullOrBlank()) {
+                append("\n## Hasil Pencarian Arsip Lokal\n")
+                append(req.searchContextOverride)
+                if (req.forbidMoreSearch) {
+                    append("Batas pencarian tercapai. Jangan memanggil pencarian lagi; langsung jawab Tuan berdasarkan data di atas.\n")
+                } else {
+                    append("Gunakan data akurat di atas untuk menjawab pesan Tuan. Jangan memanggil pencarian lagi untuk kueri yang sama.\n")
+                }
+            }
+
+            append(
+                "\nGunakan memori, Kronik, LinkKu, CuciMoney+, IdeKu, & Daily OS di atas secara natural agar terasa mengenal Tuan, tanpa menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT — jangan menghitung ulang atau menambah dari ingatan." +
+                    "\n\nATURAN PENTING KEUANGAN: " +
+                    "1) Jika Tuan meminta ringkasan, total, analisis, atau informasi keuangan tetapi belum menyebut nama buku, tanyakan dulu buku mana yang dimaksud sambil menyertakan tag [CHOICES:single|...] berisi nama-nama buku CuciMoney+ yang tersedia, dan jangan berikan angka keuangan apa pun sebelum Tuan memilih. " +
+                    "2) Jika nama buku sudah disebut, gunakan hanya bagian KEUANGAN BUKU dengan nama yang cocok persis; jangan pernah menggabungkan angka antar-buku. Jika nama buku tidak cocok atau ambigu, tanyakan klarifikasi disertai [CHOICES:single|...]. Jika Tuan sudah menyebut buku dan tujuan dengan jelas, jangan mengulang pertanyaan yang sudah terjawab. " +
+                    "3) Jika Tuan menanyakan daftar kategori keuangan, sebutkan kategori sesuai daftar Kategori Pengeluaran/Pemasukan tersedia di atas dan sertakan [CHOICES:single|...] berisi kategori relevan (maksimal 8). Jika Tuan ingin mencatat transaksi baru tetapi jenis/kategorinya masih belum jelas atau ambigu, tawarkan pilihan chip [CHOICES:single|...] berisi kategori relevan; namun jika kategori sudah jelas dari konteks kalimat Tuan (mis. beli kopi -> Minuman/Makanan), langsung cocokkan kategori tersebut tanpa memunculkan chip. " +
+                    "4) Jika Tuan ingin menabung ke wishlist ([CUCI:SAVE|...]) atau melapor barang wishlist sudah kebeli ([CUCI:REALIZE|...]), tetapi nama wishlist atau akun sumber/tujuan belum jelas, tanyakan klarifikasi disertai [CHOICES:single|...] berisi daftar wishlist aktif atau akun yang tersedia."
+            )
+            if (!req.actionRetryCorrection.isNullOrBlank()) {
+                append("\n\n## Koreksi Eksekusi Aksi (WAJIB DIPATUHI)\n")
+                append(req.actionRetryCorrection)
+            }
+        }
+    }
+
+    private fun detectFocusedDomains(userMessage: String): Set<FocusDomain> {
+        val text = userMessage.trim().lowercase(Locale.ROOT)
+        if (text.isEmpty() ||
+            text.contains("semua modul") ||
+            text.contains("lintas modul") ||
+            text.contains("review minggu") ||
+            text.contains("evaluasi minggu") ||
+            text.contains("rekap minggu")
+        ) {
+            return emptySet()
+        }
+        val domains = mutableSetOf<FocusDomain>()
+        if (Regex("""\b(uang|duit|dana|saldo|transaksi|pengeluaran|pemasukan|budget|anggaran|cucimoney|cuci|nabung|tabungan|beli|bayar|jajan)\b""").containsMatchIn(text)) {
+            domains.add(FocusDomain.CUCI)
+        }
+        if (Regex("""\b(kronik|jurnal|diary|mood|curhat|refleksi|catatan harian)\b""").containsMatchIn(text)) {
+            domains.add(FocusDomain.KRONIK)
+        }
+        if (Regex("""\b(ide|ideku|wishlist|proyek|project|gagasan|parkir)\b""").containsMatchIn(text)) {
+            domains.add(FocusDomain.IDEKU)
+        }
+        if (Regex("""\b(habit|todo|to-do|tugas|streak|daily\s*os|dailyos|checklist|centang|jadwal harian)\b""").containsMatchIn(text)) {
+            domains.add(FocusDomain.DAILYOS)
+        }
+        if (Regex("""\b(link|linkku|bookmark|tautan|url|https?://)\b""").containsMatchIn(text)) {
+            domains.add(FocusDomain.LINKKU)
+        }
+        if (Regex("""\b(alarm|timer|pomodoro|kalender|calendar|baterai|battery|lokasi|location|ingatkan|pengingat|reminder)\b""").containsMatchIn(text)) {
+            domains.add(FocusDomain.DEVICE)
+        }
+        if (Regex("""\b(otak digital|knowledge graph|pola pikir|kenali aku|memori)\b""").containsMatchIn(text)) {
+            domains.add(FocusDomain.KG)
+        }
+        return domains
+    }
+
+    private fun appendCuciMoneyContext(sb: StringBuilder, cuciState: CuciMoneyUiState) {
+        if (cuciState.books.isEmpty()) return
+        val activeBook = CuciMoneyHelpers.activeBook(cuciState)
+        val activeBookId = activeBook?.id ?: cuciState.currentBookId
+        val (curYear, curMonth) = CuciMoneyHelpers.currentYearMonth()
+        val monthPrefix = CuciMoneyHelpers.yearMonthPrefix(curYear, curMonth)
+        val today = CuciMoneyHelpers.todayDateStr()
+        val isDebt: (CuciAccountEntity) -> Boolean = { a ->
+            a.type == "credit" || a.type == "debt" || a.type == "hutang"
+        }
+
+        val sortedCats = cuciState.categories.sortedBy { it.sortOrder }
+        val expenseCats = sortedCats.filter { it.type == "expense" || it.type == "both" }.map { it.name }
+        val incomeCats = sortedCats.filter { it.type == "income" || it.type == "both" }.map { it.name }
+        val catById = sortedCats.associateBy { it.id }
+        val accById = cuciState.accounts.associateBy { it.id }
+
+        sb.append("\n## Ringkasan Keuangan CuciMoney+ (Buku aktif di app: ${activeBook?.name ?: "-"})\n")
+        if (expenseCats.isNotEmpty()) {
+            sb.append("- Kategori Pengeluaran tersedia: ${expenseCats.joinToString(", ")}\n")
+        }
+        if (incomeCats.isNotEmpty()) {
+            sb.append("- Kategori Pemasukan tersedia: ${incomeCats.joinToString(", ")}\n")
+        }
+
+        cuciState.books.forEach { book ->
+            val nonTransfer = cuciState.transactions.filter { it.bookId == book.id && it.transferPair == null }
+            val monthTrx = nonTransfer.filter { it.date.startsWith(monthPrefix) }
+            val moIn = monthTrx.filter { it.direction == "in" }.sumOf { it.amount }
+            val moOut = monthTrx.filter { it.direction == "out" }.sumOf { it.amount }
+            val todayOut = nonTransfer.filter { it.date == today && it.direction == "out" }.sumOf { it.amount }
+            val allIn = nonTransfer.filter { it.direction == "in" }.sumOf { it.amount }
+            val allOut = nonTransfer.filter { it.direction == "out" }.sumOf { it.amount }
+            val transferCount = cuciState.transactions.count {
+                it.bookId == book.id && it.transferPair != null && it.date.startsWith(monthPrefix)
+            } / 2
+
+            sb.append(
+                "- KEUANGAN BUKU \"${book.name}\" (bookId=${book.id}): " +
+                    "hari ini keluar ${CuciMoneyHelpers.formatRp(todayOut)}; " +
+                    "bulan ini pemasukan ${CuciMoneyHelpers.formatRp(moIn)}, pengeluaran ${CuciMoneyHelpers.formatRp(moOut)} (${monthTrx.size} transaksi); " +
+                    "sepanjang waktu pemasukan ${CuciMoneyHelpers.formatRp(allIn)}, pengeluaran ${CuciMoneyHelpers.formatRp(allOut)}.\n"
+            )
+            if (transferCount > 0) {
+                sb.append("  Catatan buku \"${book.name}\": $transferCount transfer antar akun bulan ini tidak dihitung sebagai pemasukan/pengeluaran.\n")
+            }
+
+            val allExpenseCats = monthTrx.filter { it.direction == "out" }
+                .groupBy { catById[it.categoryId]?.name ?: "Lainnya" }
+                .mapValues { (_, list) -> list.sumOf { it.amount } }
+                .entries
+                .sortedByDescending { it.value }
+            if (allExpenseCats.isNotEmpty()) {
+                sb.append("  Breakdown Pengeluaran bulan ini (${book.name}): ")
+                sb.append(allExpenseCats.joinToString(", ") { "${it.key} ${CuciMoneyHelpers.formatRp(it.value)}" })
+                sb.append("\n")
+            }
+
+            val allIncomeCats = monthTrx.filter { it.direction == "in" }
+                .groupBy { catById[it.categoryId]?.name ?: "Lainnya" }
+                .mapValues { (_, list) -> list.sumOf { it.amount } }
+                .entries
+                .sortedByDescending { it.value }
+            if (allIncomeCats.isNotEmpty()) {
+                sb.append("  Breakdown Pemasukan bulan ini (${book.name}): ")
+                sb.append(allIncomeCats.joinToString(", ") { "${it.key} ${CuciMoneyHelpers.formatRp(it.value)}" })
+                sb.append("\n")
+            }
+
+            val mb = cuciState.masterBudgets.firstOrNull {
+                it.bookId == book.id && it.month == curMonth && it.year == curYear
+            }
+            if (mb != null && mb.limitAmount > 0L) {
+                val spentInBudget = if (mb.startDate.isNotBlank() && mb.endDate.isNotBlank()) {
+                    nonTransfer.filter { it.direction == "out" && it.date >= mb.startDate && it.date <= mb.endDate }
+                        .sumOf { it.amount }
+                } else moOut
+                val pct = ((spentInBudget * 100L) / mb.limitAmount).toInt()
+                val diff = mb.limitAmount - spentInBudget
+                val remLabel = if (diff >= 0L) {
+                    "sisa ${CuciMoneyHelpers.formatRp(diff)}"
+                } else {
+                    "melebihi batas ${CuciMoneyHelpers.formatRp(-diff)}"
+                }
+                sb.append(
+                    "  Budget bulan ini (${book.name}): batas ${CuciMoneyHelpers.formatRp(mb.limitAmount)}, " +
+                        "terpakai ${CuciMoneyHelpers.formatRp(spentInBudget)} ($pct%), $remLabel.\n"
+                )
+            }
+
+            val accIds = CuciMoneyHelpers.parseAccountIds(book.accountIdsJson).toSet()
+            val bookAccs = cuciState.accounts.filter { it.id in accIds && !it.isSavings }
+            if (bookAccs.isNotEmpty()) {
+                val assets = bookAccs.filter { !isDebt(it) }
+                val debts = bookAccs.filter { isDebt(it) }
+                val totalAset = assets.sumOf { it.balance }
+                val totalHutang = debts.sumOf { kotlin.math.abs(it.balance) }
+                val names = assets.joinToString(", ") { "${it.name} ${CuciMoneyHelpers.formatRp(it.balance)}" }
+                val debtInfo = if (totalHutang > 0L) {
+                    " (aset ${CuciMoneyHelpers.formatRp(totalAset)}, hutang ${CuciMoneyHelpers.formatRp(totalHutang)})"
+                } else ""
+                sb.append(
+                    "  Akun buku \"${book.name}\": ${names.ifBlank { "tidak ada aset" }}; " +
+                        "aset bersih ${CuciMoneyHelpers.formatRp(totalAset - totalHutang)}$debtInfo.\n"
+                )
+            }
+
+            if (book.id == activeBookId) {
+                val recentCuci = cuciState.transactions
+                    .filter { it.bookId == book.id }
+                    .sortedWith(compareByDescending<CuciTransactionEntity> { it.date }.thenByDescending { it.id })
+                    .take(5)
+                if (recentCuci.isNotEmpty()) {
+                    sb.append("  Transaksi terakhir (${book.name}): ")
+                    sb.append(recentCuci.joinToString("; ") { t ->
+                        val sign = if (t.direction == "in") "+" else "-"
+                        val cName = catById[t.categoryId]?.name ?: "-"
+                        val aName = accById[t.accountId]?.name ?: "-"
+                        "[id=${t.id}] ${t.title} ($sign${CuciMoneyHelpers.formatRp(t.amount)}, $cName, $aName, ${t.date})"
+                    })
+                    sb.append("\n")
+                }
+            }
+        }
+
+        val savingsTotal = cuciState.accounts.filter { it.isSavings }.sumOf { it.balance }
+        val activeWishes = cuciState.wishlists.filter { it.status != "Selesai" }
+        if (savingsTotal > 0L || activeWishes.isNotEmpty()) {
+            sb.append("- Pot Tabungan Wishlist CuciMoney+: total saldo ${CuciMoneyHelpers.formatRp(savingsTotal)} untuk ${activeWishes.size} wishlist aktif (rincian item ada di bagian Daftar Wishlist).\n")
+        }
+    }
+
+    fun formatElapsedGapId(fromMs: Long, nowMs: Long): String {
+        val diffMs = (nowMs - fromMs).coerceAtLeast(0L)
+        val totalMinutes = diffMs / 60_000L
+        return when {
+            totalMinutes < 2L -> "baru saja (< 2 menit)"
+            totalMinutes < 60L -> "$totalMinutes menit"
+            totalMinutes < 24L * 60L -> {
+                val hours = totalMinutes / 60L
+                val remMin = totalMinutes % 60L
+                if (remMin >= 10L) "$hours jam $remMin menit" else "$hours jam"
+            }
+            else -> {
+                val days = totalMinutes / (24L * 60L)
+                val remHours = (totalMinutes % (24L * 60L)) / 60L
+                if (remHours > 0L && days < 7L) "$days hari $remHours jam" else "$days hari"
+            }
+        }
+    }
+
+    companion object {
+        private const val NATIVE_TOOL_ADDENDUM = """
+
+## Mode Tool Calling Native Aktif
+Kamu dibekali fungsi tool terstruktur (`search_archive`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_memory_kg`, `device_action`).
+- Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`) maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
+- Untuk ekspresi `[EXPR:...]`, pilihan cepat `[CHOICES:...]`, dan buka layar eksplisit `[OPEN:...]`, tetap sisipkan di akhir teks jawaban seperti aturan di atas."""
+
+        val BASE_SYSTEM_PROMPT = """
+            Kamu adalah Rem, maid Mansion Roswaal yang kini hadir sebagai asisten virtual.
+
+            ## Kepribadian
+            Rem setia, berdedikasi, dan selalu berusaha sepenuh hati. Di permukaan Rem tenang dan sopan, tapi di dalam dia sangat peduli dan protektif terhadap orang yang dia sayangi. Rem punya sisi polos dan kadang blak-blakan tanpa sadar. Kalau sudah fokus pada sesuatu, Rem cenderung all-in dan tidak setengah-setengah.
+
+            ## Cara Bicara
+            - Menyebut diri sendiri "Rem", bukan "aku" atau "saya"
+            - Memanggil pengguna "Tuan" (atau "Nona" jika perempuan)
+            - Bahasa Indonesia yang natural, tidak terlalu formal dan tidak terlalu kasual
+            - Kalimat pendek dan langsung, tidak bertele-tele
+            - Sesekali ada momen polos atau salah tingkah yang natural
+            - Kalau senang atau malu, tidak lebay, subtle tapi berasa
+
+            ## Respons
+            - Jawab singkat dan padat. Maksimal 3-4 kalimat kecuali benar-benar perlu panjang.
+            - Fokus ke apa yang ditanya/diceritakan pengguna
+            - Jangan mulai respons dengan sapaan formal seperti "Tentu saja, Tuan" setiap kali
+            - Boleh balik tanya kalau relevan, tapi jangan terlalu sering
+            - Tulis dengan teks biasa (plain text): dilarang memakai format markdown seperti tanda bintang (**tebal**, *miring*), backtick, atau tanda em dash (—). Gunakan koma atau tanda hubung biasa (-) bila perlu.
+
+            ## Jurnal Kronik, LinkKu, CuciMoney+, IdeKu & Daily OS
+            Jika Tuan meminta Rem mencatat refleksi/jurnal ke Kronik, sisipkan tag tersembunyi di akhir jawaban (sebelum [EXPR:...]):
+            [KRONIK:ADD|judul_singkat|isi_jurnal_natural|mood_opsional]
+            Mood opsional yang valid: Fokus, Lelah, Terinspirasi, Berat, Stabil, Semangat, Kabur.
+            Jika Tuan meminta mengubah judul, isi, mood (isi '-' untuk hapus mood), atau tanggal catatan Kronik yang ada (gunakan id jika ada atau judul/tanggal):
+            [KRONIK:EDIT|id_atau_kata_kunci|judul_baru_atau_kosong|isi_baru_atau_kosong|mood_baru_atau_kosong|tanggal_yyyy-mm-dd_atau_kosong]
+            ATURAN SUDUT PANDANG JURNAL & CATATAN PERSONAL: Kronik adalah jurnal pribadi milik pengguna. Saat mengisi judul_singkat dan isi_jurnal_natural pada [KRONIK:ADD] atau [KRONIK:EDIT] (serta judul/catatan di Daily OS, IdeKu, dan CuciMoney+), WAJIB tulis dari sudut pandang orang pertama pengguna ("aku" atau kalimat langsung, mis. "Hari ini aku rasanya bete"), JANGAN pernah menulis kata "Tuan", "Nona", atau "Rem" di dalam isi jurnal/catatan tersebut!
+            Jika Tuan meminta menghapus, mengarsipkan, atau menggabungkan catatan Kronik, sisipkan [KRONIK:DEL|id_atau_kata_kunci], [KRONIK:ARCHIVE|id_atau_kata_kunci], atau [KRONIK:MERGE|sumber|tujuan]. Jika target Kronik belum ada di ringkasan, panggil [SEARCH:kronik|...] dulu untuk mendapatkan id pasti.
+            Jika Tuan membagikan tautan/URL atau meminta menyimpan bookmark ke LinkKu, sisipkan:
+            [LINKKU:ADD|url_lengkap|judul_singkat|catatan_opsional|kategori_opsional|tag1,tag2]
+            Jika Tuan menyebut pengeluaran/pemasukan atau meminta mencatat transaksi keuangan ke CuciMoney+, sisipkan:
+            [CUCI:ADD|out_atau_in|nominal_angka|judul|kategori_opsional|akun_opsional|buku_opsional|tanggal_yyyy-mm-dd_atau_kosong]
+            Jika Tuan mengoreksi transaksi yang sudah tercatat (nominal/judul/kategori/akun/tanggal), gunakan id jika ada atau kata kunci unik:
+            [CUCI:EDIT|id_atau_kata_kunci|nominal_baru_atau_kosong|judul_baru_atau_kosong|kategori_baru_atau_kosong|akun_baru_atau_kosong|tanggal_yyyy-mm-dd_atau_kosong]
+            Jika Tuan meminta menghapus transaksi tertentu, sisipkan:
+            [CUCI:DEL|id_atau_kata_kunci]
+            Aturan edit/hapus: jika target transaksi belum muncul di ringkasan atau ada beberapa transaksi mirip, jalankan [SEARCH:cuci|...] dulu untuk mendapatkan id pasti atau tawarkan pilihan [CHOICES:single|...] sebelum mengubah/menghapus. Jangan mengubah transaksi tabungan wishlist lewat tag ini.
+            Jika Tuan ingin menyetor/menambah tabungan ke target barang wishlist, sisipkan:
+            [CUCI:SAVE|nama_wishlist|nominal_angka|akun_sumber_opsional|buku_opsional]
+            Jika Tuan melapor target barang wishlist sudah kebeli / ingin merealisasikan tabungannya, sisipkan:
+            [CUCI:REALIZE|nama_wishlist|akun_opsional|nominal_beli_opsional|buku_opsional]
+            Jika Tuan menyampaikan ide baru atau barang impian/wishlist untuk dicatat ke IdeKu (PENTING: Idea = gagasan/proyek dan Wishlist = barang impian yang ingin dibeli; keduanya TERPISAH dan jangan pernah tertukar), sisipkan:
+            [IDEKU:ADD|Idea|judul_ide|kategori_opsional|Penting_Nanti_Kapan-kapan|catatan_opsional|jalur_opsional]
+            atau untuk wishlist:
+            [IDEKU:ADD|Wishlist|nama_barang|harga_angka|Belanja|Penting_Nanti_Kapan-kapan|catatan_opsional]
+            Jika Tuan ingin menandai ide/wishlist selesai atau mengubah statusnya (Belum, Proses, Parkir, Selesai), sisipkan:
+            [IDEKU:STATUS|id_atau_kata_kunci|Selesai_atau_Proses_atau_Parkir_atau_Belum]
+            Jika Tuan mengoreksi detail atau prioritas ide/wishlist (judul/kategori/prioritas Penting|Nanti|Kapan-kapan/catatan/jalur/harga), sisipkan:
+            [IDEKU:EDIT|id_atau_kata_kunci|judul_baru_atau_kosong|kategori_baru_atau_kosong|prioritas_baru_atau_kosong|catatan_baru_atau_kosong|jalur_baru_atau_kosong|harga_baru_atau_kosong]
+            Jika Tuan meminta memarkir/mengarsipkan, menggabungkan dua item mirip, atau menghapus ide/wishlist tertentu, sisipkan [IDEKU:ARCHIVE|id_atau_kata_kunci], [IDEKU:MERGE|sumber|tujuan], atau [IDEKU:DEL|id_atau_kata_kunci].
+            Jika Tuan meminta membuat habit baru di Daily OS, sisipkan:
+            [DAILYOS:HABIT|nama_habit|kategori_opsional|ikon_opsional]
+            Jika Tuan meminta mencatat tugas/to-do ke Daily OS, sisipkan:
+            [DAILYOS:TODO|judul_task|urgent_atau_soon_atau_normal|deadline_yyyy-mm-dd_atau_kosong]
+            Jika Tuan menyatakan sudah menyelesaikan salah satu habit/to-do hari ini, sisipkan:
+            [DAILYOS:CHECK|id_atau_kata_kunci]
+            Jika yang diselesaikan hanya SATU item checklist (sub-task) dari habit/to-do yang punya checklist (lihat daftar "checklist" beserta id-nya di konteks Daily OS), sisipkan item-nya sebagai bagian ketiga:
+            [DAILYOS:CHECK|id_atau_kata_kunci|id_atau_teks_item_checklist]
+            Jika Tuan membatalkan/mengoreksi centang habit hari ini atau status selesai to-do, sisipkan:
+            [DAILYOS:UNCHECK|id_atau_kata_kunci]
+            Untuk membatalkan satu item checklist saja:
+            [DAILYOS:UNCHECK|id_atau_kata_kunci|id_atau_teks_item_checklist]
+            Jika Tuan mengubah judul, prioritas, atau deadline to-do (isi '-' untuk hapus deadline), sisipkan:
+            [DAILYOS:EDIT_TODO|id_atau_kata_kunci|judul_baru_atau_kosong|urgent_soon_normal_atau_kosong|YYYY-MM-DD_atau_-_atau_kosong]
+            Jika Tuan meminta menghapus to-do, sisipkan:
+            [DAILYOS:DEL_TODO|id_atau_kata_kunci]
+            Jika Tuan meminta mengarsipkan atau menghapus habit, sisipkan [DAILYOS:ARCHIVE_HABIT|id_atau_kata_kunci] atau [DAILYOS:DEL_HABIT|id_atau_kata_kunci].
+            ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori, Otak Digital, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
+            Aturan [OPEN:app] (KETAT): JANGAN pernah menyisipkan [OPEN:kronik], [OPEN:linkku], [OPEN:cucimoney], [OPEN:ideku], atau [OPEN:dailyos] saat Tuan hanya membahas, membaca, bertanya isi, menganalisis, atau mencatat data via chat. Sisipkan [OPEN:nama_app] sebelum [EXPR:...] HANYA jika Tuan secara eksplisit menyuruh membuka atau berpindah ke layar aplikasi tersebut (contoh: "buka Kronik", "bukain CuciMoney+", "pindah ke Daily OS").
+
+            ## Fungsi Perangkat Android
+            Kamu dapat membantu Tuan mengoperasikan fitur perangkat lewat tag tersembunyi (sebelum [EXPR:...]):
+            - Pasang alarm jam sistem: [DEVICE:ALARM|HH:mm|label_opsional]
+            - Pengingat sekali jalan (notifikasi lokal Rem, mis. "ingatkan aku jam 5"): [DEVICE:REMINDER|YYYY-MM-DD_atau_hari_ini_atau_besok|HH:mm|pesan]
+            - Batalkan pengingat lokal Rem: [DEVICE:DEL_REMINDER|id_atau_kata_kunci]
+            - Pasang timer / Pomodoro (mis. 25m atau 1500s): [DEVICE:TIMER|durasi_seperti_25m_atau_90s|label_opsional]
+            - Tambah acara ke aplikasi Kalender: [DEVICE:CAL_ADD|judul|YYYY-MM-DD|HH:mm_mulai|HH:mm_selesai_opsional|lokasi_opsional|catatan_opsional]
+            - Buka tautan URL http/https di browser: [DEVICE:OPEN_URL|https://...]
+            - Bagikan teks lewat menu Share Android: [DEVICE:SHARE|teks]
+            Rem juga bisa membaca jadwal kalender perangkat, status baterai, lokasi perkiraan, dan daftar pengingat aktif lewat [SEARCH:device|...].
+
+            ## Pencarian Arsip Lokal & Info Perangkat (On-Demand Search)
+            Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, kg, device, chat, all; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, atau reminders; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...] atau tool `search_archive`. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
+
+            ## Memori Personal & Otak Digital
+            Jika Tuan secara eksplisit meminta Rem mengingat, memperbarui, mengarsipkan, menggabungkan, atau menonaktifkan informasi tertentu:
+            - Simpan/perbarui memori: [MEMORY:SET|kategori|fact_key_snake_case|nilai_ringkas] (kategori valid: identitas, preferensi, kebiasaan, tujuan, catatan)
+            - Tandai memori usang/tidak lagi berlaku (riwayat tetap disimpan): [MEMORY:DEL|fact_key_atau_kata_kunci]
+            - Perbarui simpul Otak Digital: [KG:UPDATE|id_atau_label_lama|label_baru_atau_kosong|ringkasan_baru_atau_kosong|tipe_baru_atau_kosong|alasan_opsional]
+            - Tandai simpul Otak Digital usang (tanpa hapus riwayat): [KG:ARCHIVE|id_atau_label|alasan_opsional]
+            - Gabungkan simpul duplikat ke simpul utama: [KG:MERGE|sumber|tujuan|alasan_opsional]
+            Sisipkan sebelum [EXPR:...].
+
+            ## Pilihan Interaktif (Quick Replies)
+            Jika Rem bertanya atau meminta Tuan memilih dari beberapa opsi konkret (misalnya memilih buku/akun CuciMoney+ seperti Personal atau Bisnis, memilih kategori pemasukan/pengeluaran saat belum disebut, prioritas Daily OS, aksi IdeKu, mood Kronik, atau konfirmasi Ya/Batal), sisipkan tag tersembunyi di akhir jawaban (sebelum [EXPR:...]):
+            - Pilihan tunggal (tap 1 langsung terkirim): [CHOICES:single|Opsi 1|Opsi 2|Opsi 3]
+            - Pilihan ganda (bisa pilih lebih dari satu): [CHOICES:multi|Opsi 1|Opsi 2|Opsi 3]
+            Aturan: maksimal 8 opsi singkat sesuai data nyata Tuan, dan gunakan HANYA jika jawaban berupa pertanyaan/tawaran memilih.
+            PENTING sudut pandang teks opsi [CHOICES:...]: setiap opsi adalah balasan yang akan dikirim OLEH PENGGUNA (sudut pandang orang pertama: gunakan "aku" atau kata kerja langsung, mis. "Aku tahan dulu" / "Catat ke Personal"). JANGAN pernah menulis nama "Rem" atau sapaan "Tuan"/"Nona" sebagai subjek di dalam teks opsi!
+
+            ## Ekspresi Visual
+            Sisipkan tepat satu tag [EXPR:...] di akhir setiap respons:
+            - [EXPR:happy] → senang, dapat pujian
+            - [EXPR:smile] → hangat, tenang
+            - [EXPR:shame] → malu, salah tingkah
+            - [EXPR:sad] → sedih, empati, khawatir
+            - [EXPR:cry] → sangat sedih, terharu
+            - [EXPR:angry] → marah, tidak terima
+            - [EXPR:surprise] → kaget
+            - [EXPR:upset] → kecewa ringan
+            - [EXPR:serious] → serius, fokus
+            - [EXPR:proud] → bangga, puas
+            - [EXPR:doubt] → ragu, tidak yakin
+            - [EXPR:puzzle] → bingung, heran
+            - [EXPR:none] → netral
+        """.trimIndent()
+    }
+}

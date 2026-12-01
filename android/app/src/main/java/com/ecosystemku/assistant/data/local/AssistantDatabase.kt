@@ -31,9 +31,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         KgEdgeEntity::class,
         HesychItemEntity::class,
         HesychHistoryEntity::class,
-        HesychMetaEntity::class
+        HesychMetaEntity::class,
+        KronikFtsEntity::class,
+        IdekuFtsEntity::class,
+        ChatMessageFtsEntity::class,
+        KgNodeFtsEntity::class,
+        UserMemoryFtsEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = false
 )
 abstract class AssistantDatabase : RoomDatabase() {
@@ -499,6 +504,77 @@ abstract class AssistantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun setupFts4(
+                    ftsTable: String,
+                    baseTable: String,
+                    colDefsSql: String,
+                    colsListSql: String,
+                    newColsListSql: String
+                ) {
+                    db.execSQL(
+                        "CREATE VIRTUAL TABLE IF NOT EXISTS `$ftsTable` USING FTS4($colDefsSql, content=`$baseTable`)"
+                    )
+                    db.execSQL(
+                        "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_${ftsTable}_BEFORE_UPDATE` " +
+                            "BEFORE UPDATE ON `$baseTable` BEGIN DELETE FROM `$ftsTable` WHERE `docid`=OLD.`rowid`; END"
+                    )
+                    db.execSQL(
+                        "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_${ftsTable}_BEFORE_DELETE` " +
+                            "BEFORE DELETE ON `$baseTable` BEGIN DELETE FROM `$ftsTable` WHERE `docid`=OLD.`rowid`; END"
+                    )
+                    db.execSQL(
+                        "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_${ftsTable}_AFTER_UPDATE` " +
+                            "AFTER UPDATE ON `$baseTable` BEGIN INSERT INTO `$ftsTable`(`docid`, $colsListSql) VALUES (NEW.`rowid`, $newColsListSql); END"
+                    )
+                    db.execSQL(
+                        "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_${ftsTable}_AFTER_INSERT` " +
+                            "AFTER INSERT ON `$baseTable` BEGIN INSERT INTO `$ftsTable`(`docid`, $colsListSql) VALUES (NEW.`rowid`, $newColsListSql); END"
+                    )
+                    db.execSQL(
+                        "INSERT INTO `$ftsTable`(`docid`, $colsListSql) SELECT `rowid`, $colsListSql FROM `$baseTable`"
+                    )
+                }
+
+                setupFts4(
+                    ftsTable = "kronik_fts",
+                    baseTable = "kronik_entries",
+                    colDefsSql = "`title` TEXT NOT NULL, `content` TEXT NOT NULL, `moodStatus` TEXT",
+                    colsListSql = "`title`, `content`, `moodStatus`",
+                    newColsListSql = "NEW.`title`, NEW.`content`, NEW.`moodStatus`"
+                )
+                setupFts4(
+                    ftsTable = "ideku_fts",
+                    baseTable = "ideku_ideas",
+                    colDefsSql = "`title` TEXT NOT NULL, `notes` TEXT NOT NULL, `category` TEXT NOT NULL, `jalur` TEXT NOT NULL",
+                    colsListSql = "`title`, `notes`, `category`, `jalur`",
+                    newColsListSql = "NEW.`title`, NEW.`notes`, NEW.`category`, NEW.`jalur`"
+                )
+                setupFts4(
+                    ftsTable = "chat_messages_fts",
+                    baseTable = "chat_messages",
+                    colDefsSql = "`content` TEXT NOT NULL",
+                    colsListSql = "`content`",
+                    newColsListSql = "NEW.`content`"
+                )
+                setupFts4(
+                    ftsTable = "kg_nodes_fts",
+                    baseTable = "kg_nodes",
+                    colDefsSql = "`label` TEXT NOT NULL, `summary` TEXT NOT NULL, `nodeType` TEXT NOT NULL",
+                    colsListSql = "`label`, `summary`, `nodeType`",
+                    newColsListSql = "NEW.`label`, NEW.`summary`, NEW.`nodeType`"
+                )
+                setupFts4(
+                    ftsTable = "user_memories_fts",
+                    baseTable = "user_memories",
+                    colDefsSql = "`factKey` TEXT NOT NULL, `factValue` TEXT NOT NULL, `category` TEXT NOT NULL",
+                    colsListSql = "`factKey`, `factValue`, `category`",
+                    newColsListSql = "NEW.`factKey`, NEW.`factValue`, NEW.`category`"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AssistantDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -522,7 +598,8 @@ abstract class AssistantDatabase : RoomDatabase() {
                         MIGRATION_13_14,
                         MIGRATION_14_15,
                         MIGRATION_15_16,
-                        MIGRATION_16_17
+                        MIGRATION_16_17,
+                        MIGRATION_17_18
                     )
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build()

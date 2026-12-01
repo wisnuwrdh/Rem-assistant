@@ -121,4 +121,28 @@ class RemSkillRegistryTest {
             )
         )
     }
+
+    @Test
+    fun selectSkillsCanCombineUpToTwoRelevantSkills() {
+        val combined = RemSkillSelector.selectSkills(
+            userMessage = "Tolong audit keuangan bulan ini, uang cepat habis dan aku jadi stres overthinking banget.",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            maxSkills = 2
+        )
+        assertEquals(2, combined.size)
+        assertEquals("cucimoney-financial-advisor", combined[0])
+        assertEquals("kronik-reflection-therapist", combined[1])
+    }
+
+    @Test
+    fun selectSkillsKeepsDigitalTwinExclusiveInKenaliAku() {
+        val exclusive = RemSkillSelector.selectSkills(
+            userMessage = "Tolong audit keuangan dan review mingguan sekaligus curhat stres.",
+            sessionTitle = "Sesi Kenali Aku",
+            isKenaliAku = true,
+            maxSkills = 2
+        )
+        assertEquals(listOf("digital-twin-interviewer"), exclusive)
+    }
 }

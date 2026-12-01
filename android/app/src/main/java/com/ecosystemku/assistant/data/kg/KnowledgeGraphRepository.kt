@@ -568,7 +568,26 @@ class KnowledgeGraphRepository(
         if (nodes.isEmpty() || edges.isEmpty()) {
             return "Knowledge Graph masih kosong (belum ada koneksi pola pikir/perilaku tersimpan)."
         }
-        val hits = KnowledgeGraphHelpers.searchTriples(nodes, edges, query, maxResults = 18)
+        val ftsMatch = com.ecosystemku.assistant.data.search.IndonesianQueryExpander.buildFts4MatchQuery(query)
+        val ftsNodeIds = if (ftsMatch.isNotBlank()) {
+            runCatching { kgDao.searchFtsNodes(ftsMatch, limit = 40) }.getOrDefault(emptyList()).map { it.id }.toSet()
+        } else emptySet()
+
+        val hits = KnowledgeGraphHelpers.searchTriples(nodes, edges, query, maxResults = 18).let { direct ->
+            if (ftsNodeIds.isEmpty() || direct.size >= 18) direct
+            else {
+                val directIds = direct.map { it.edge.id }.toSet()
+                val nodeById = nodes.associateBy { it.id }
+                val extra = edges.filter { e ->
+                    e.id !in directIds && (e.fromNodeId in ftsNodeIds || e.toNodeId in ftsNodeIds)
+                }.mapNotNull { e ->
+                    val from = nodeById[e.fromNodeId] ?: return@mapNotNull null
+                    val to = nodeById[e.toNodeId] ?: return@mapNotNull null
+                    KgTripleSummary(from, e, to)
+                }.take(18 - direct.size)
+                direct + extra
+            }
+        }
         if (hits.isEmpty()) {
             return "Tidak ditemukan koneksi Knowledge Graph yang cocok untuk \"$query\"."
         }

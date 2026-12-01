@@ -21,6 +21,16 @@ interface KnowledgeGraphDao {
     @Query("SELECT * FROM kg_edges ORDER BY weight DESC, updatedAt DESC")
     suspend fun getAllEdges(): List<KgEdgeEntity>
 
+    @Query(
+        """
+        SELECT kg_nodes.* FROM kg_nodes
+        JOIN kg_nodes_fts ON kg_nodes.rowid = kg_nodes_fts.rowid
+        WHERE kg_nodes_fts MATCH :matchQuery
+        LIMIT :limit
+        """
+    )
+    suspend fun searchFtsNodes(matchQuery: String, limit: Int = 40): List<KgNodeEntity>
+
     @Query("SELECT * FROM kg_nodes WHERE nodeKey = :nodeKey LIMIT 1")
     suspend fun getNodeByKey(nodeKey: String): KgNodeEntity?
 

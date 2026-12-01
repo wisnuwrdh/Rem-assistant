@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -29,7 +30,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Serializable
 data class ChatTurnDto(
     val role: String,
-    val content: String
+    val content: String,
+    val tool_calls: List<LlmToolCallDto>? = null,
+    val tool_call_id: String? = null
 )
 
 @Serializable
@@ -37,8 +40,10 @@ private data class LlmChatRequestDto(
     val model: String,
     val messages: List<ChatTurnDto>,
     val temperature: Double = 0.75,
-    val max_tokens: Int = 1000,
-    val stream: Boolean = true
+    val max_tokens: Int = 1800,
+    val stream: Boolean = true,
+    val tools: List<LlmToolDefinitionDto>? = null,
+    val tool_choice: String? = null
 )
 
 @Serializable
@@ -51,8 +56,15 @@ private data class LlmPingRequestDto(
 
 sealed interface ChatStreamEvent {
     data class Delta(val text: String) : ChatStreamEvent
-    data class Done(val text: String, val tts: String) : ChatStreamEvent
-    data class Error(val message: String) : ChatStreamEvent
+    data class Done(
+        val text: String,
+        val tts: String,
+        val toolCalls: List<LlmToolCallDto> = emptyList()
+    ) : ChatStreamEvent
+    data class Error(
+        val message: String,
+        val toolsUnsupported: Boolean = false
+    ) : ChatStreamEvent
 }
 
 class ChatSseClient(
@@ -119,7 +131,11 @@ class ChatSseClient(
     fun streamChat(
         messages: List<ChatTurnDto>,
         systemPrompt: String,
-        @Suppress("unused") currentExpression: String
+        @Suppress("unused") currentExpression: String,
+        includeJapaneseTts: Boolean = true,
+        maxTokens: Int = 1800,
+        tools: List<LlmToolDefinitionDto>? = null,
+        toolChoice: String? = null
     ): Flow<ChatStreamEvent> = callbackFlow {
         val config = DirectLlmClient.resolveConfig()
         if (config == null) {
@@ -130,12 +146,19 @@ class ChatSseClient(
         }
 
         val sanitized = messages
-            .filter { it.content.isNotBlank() }
-            .takeLast(10)
+            .filter { it.content.isNotBlank() || !it.tool_calls.isNullOrEmpty() }
+            .takeLast(16)
             .map {
+                val safeRole = when (it.role) {
+                    "assistant" -> "assistant"
+                    "tool" -> "tool"
+                    else -> "user"
+                }
                 ChatTurnDto(
-                    role = if (it.role == "assistant") "assistant" else "user",
-                    content = it.content.take(4000)
+                    role = safeRole,
+                    content = it.content.take(4500),
+                    tool_calls = it.tool_calls,
+                    tool_call_id = it.tool_call_id
                 )
             }
 
@@ -146,18 +169,22 @@ class ChatSseClient(
             return@callbackFlow
         }
 
+        val effectiveSystem = if (includeJapaneseTts) systemPrompt + JA_RULE else systemPrompt
         val fullMessages = buildList {
-            add(ChatTurnDto(role = "system", content = systemPrompt + JA_RULE))
+            add(ChatTurnDto(role = "system", content = effectiveSystem))
             addAll(sanitized)
         }
 
+        val hasTools = !tools.isNullOrEmpty()
         val bodyJson = json.encodeToString(
             LlmChatRequestDto(
                 model = config.model,
                 messages = fullMessages,
                 temperature = 0.75,
-                max_tokens = 1000,
-                stream = true
+                max_tokens = maxTokens.coerceIn(500, 4096),
+                stream = true,
+                tools = if (hasTools) tools else null,
+                tool_choice = if (hasTools) (toolChoice ?: "auto") else null
             )
         )
 
@@ -169,15 +196,36 @@ class ChatSseClient(
             .build()
 
         val rawFull = StringBuilder()
+        val toolAccumulators = linkedMapOf<Int, ToolCallAccumulator>()
         val finished = AtomicBoolean(false)
+
+        fun collectToolCalls(): List<LlmToolCallDto> {
+            return synchronized(toolAccumulators) {
+                toolAccumulators.entries
+                    .sortedBy { it.key }
+                    .mapNotNull { (_, acc) ->
+                        val fnName = acc.name.trim()
+                        if (fnName.isEmpty()) null
+                        else LlmToolCallDto(
+                            id = acc.id.ifBlank { "call_${fnName}_${acc.index}" },
+                            type = "function",
+                            function = LlmToolCallFunctionDto(
+                                name = fnName,
+                                arguments = acc.arguments.toString().ifBlank { "{}" }
+                            )
+                        )
+                    }
+            }
+        }
 
         fun emitDoneAndClose() {
             if (!finished.compareAndSet(false, true)) return
             val (text, tts) = splitTextAndJapanese(rawFull.toString())
-            if (text.isBlank()) {
+            val calls = collectToolCalls()
+            if (text.isBlank() && calls.isEmpty()) {
                 trySend(ChatStreamEvent.Error("Respons AI kosong"))
             } else {
-                trySend(ChatStreamEvent.Done(text, tts))
+                trySend(ChatStreamEvent.Done(text = text, tts = tts, toolCalls = calls))
             }
             close()
         }
@@ -199,10 +247,22 @@ class ChatSseClient(
                     return
                 }
 
-                val delta = extractStreamDelta(payload)
-                if (!delta.isNullOrEmpty()) {
-                    rawFull.append(delta)
-                    trySend(ChatStreamEvent.Delta(delta))
+                val parsedChunk = extractStreamChunk(payload)
+                if (parsedChunk != null) {
+                    if (!parsedChunk.textDelta.isNullOrEmpty()) {
+                        rawFull.append(parsedChunk.textDelta)
+                        trySend(ChatStreamEvent.Delta(parsedChunk.textDelta))
+                    }
+                    if (parsedChunk.toolCallDeltas.isNotEmpty()) {
+                        synchronized(toolAccumulators) {
+                            parsedChunk.toolCallDeltas.forEach { d ->
+                                val acc = toolAccumulators.getOrPut(d.index) { ToolCallAccumulator(d.index) }
+                                if (!d.id.isNullOrBlank()) acc.id = d.id
+                                if (!d.nameChunk.isNullOrEmpty()) acc.name += d.nameChunk
+                                if (!d.argsChunk.isNullOrEmpty()) acc.arguments.append(d.argsChunk)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -213,8 +273,19 @@ class ChatSseClient(
                 // Fallback jika provider mengabaikan stream=true dan mengembalikan JSON 200 OK
                 if (response?.isSuccessful == true && rawBody.isNotBlank()) {
                     val fallbackText = DirectLlmClient.extractCompletionContent(rawBody)
-                    if (fallbackText.isNotBlank()) {
-                        rawFull.append(fallbackText)
+                    val fallbackCalls = extractNonStreamToolCalls(rawBody)
+                    if (fallbackText.isNotBlank() || fallbackCalls.isNotEmpty()) {
+                        if (fallbackText.isNotBlank()) rawFull.append(fallbackText)
+                        synchronized(toolAccumulators) {
+                            fallbackCalls.forEachIndexed { idx, tc ->
+                                toolAccumulators[idx] = ToolCallAccumulator(
+                                    index = idx,
+                                    id = tc.id,
+                                    name = tc.function.name,
+                                    arguments = StringBuilder(tc.function.arguments)
+                                )
+                            }
+                        }
                         emitDoneAndClose()
                         return
                     }
@@ -222,23 +293,25 @@ class ChatSseClient(
 
                 if (!finished.compareAndSet(false, true)) return
                 val upstreamErr = DirectLlmClient.extractErrorMessage(rawBody)
+                val code = response?.code ?: -1
+                val toolsRejected = hasTools && (code == 400 || code == 422) && isToolsUnsupportedError(rawBody, upstreamErr)
                 val message = when {
-                    response?.code == 429 -> "Rate limit LLM provider, coba lagi sebentar (429)"
-                    response?.code == 401 || response?.code == 403 ->
-                        upstreamErr ?: "API Key LLM ditolak (${response.code})"
-                    response?.code == 404 ->
+                    code == 429 -> "Rate limit LLM provider, coba lagi sebentar (429)"
+                    code == 401 || code == 403 ->
+                        upstreamErr ?: "API Key LLM ditolak ($code)"
+                    code == 404 ->
                         upstreamErr ?: "Base URL / Model LLM tidak ditemukan (404)"
                     upstreamErr != null -> upstreamErr
-                    response != null -> "AI provider error (HTTP ${response.code})"
+                    response != null -> "AI provider error (HTTP $code)"
                     else -> t?.message ?: "Gagal menghubungi LLM provider"
                 }
-                trySend(ChatStreamEvent.Error(message))
+                trySend(ChatStreamEvent.Error(message, toolsUnsupported = toolsRejected))
                 close()
             }
 
             override fun onClosed(eventSource: EventSource) {
                 if (!finished.get()) {
-                    if (rawFull.isNotEmpty()) {
+                    if (rawFull.isNotEmpty() || collectToolCalls().isNotEmpty()) {
                         emitDoneAndClose()
                     } else if (finished.compareAndSet(false, true)) {
                         trySend(ChatStreamEvent.Error("Koneksi stream ditutup sebelum menerima respons"))
@@ -255,22 +328,95 @@ class ChatSseClient(
         }
     }
 
-    private fun extractStreamDelta(payloadJson: String): String? {
+    private data class ToolCallAccumulator(
+        val index: Int,
+        var id: String = "",
+        var name: String = "",
+        val arguments: StringBuilder = StringBuilder()
+    )
+
+    private data class ToolCallDelta(
+        val index: Int,
+        val id: String?,
+        val nameChunk: String?,
+        val argsChunk: String?
+    )
+
+    private data class StreamChunk(
+        val textDelta: String?,
+        val toolCallDeltas: List<ToolCallDelta>
+    )
+
+    private fun extractStreamChunk(payloadJson: String): StreamChunk? {
         return runCatching {
             val root = json.parseToJsonElement(payloadJson).jsonObject
             val choices = root["choices"] as? JsonArray ?: return@runCatching null
             val first = choices.firstOrNull() as? JsonObject ?: return@runCatching null
+
             val deltaObj = first["delta"] as? JsonObject
             val deltaContent = (deltaObj?.get("content") as? JsonPrimitive)
                 ?.takeIf { it.isString }
                 ?.content
-            if (!deltaContent.isNullOrEmpty()) return@runCatching deltaContent
 
             val msgObj = first["message"] as? JsonObject
-            (msgObj?.get("content") as? JsonPrimitive)
-                ?.takeIf { it.isString }
-                ?.content
+            val textDelta = if (!deltaContent.isNullOrEmpty()) {
+                deltaContent
+            } else {
+                (msgObj?.get("content") as? JsonPrimitive)?.takeIf { it.isString }?.content
+            }
+
+            val rawToolArray = (deltaObj?.get("tool_calls") as? JsonArray)
+                ?: (msgObj?.get("tool_calls") as? JsonArray)
+
+            val toolDeltas = rawToolArray?.mapIndexedNotNull { fallbackIdx, el ->
+                val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+                val idx = (obj["index"] as? JsonPrimitive)?.intOrNull ?: fallbackIdx
+                val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val fnObj = obj["function"] as? JsonObject
+                val fnName = (fnObj?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val fnArgs = (fnObj?.get("arguments") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ToolCallDelta(index = idx, id = id, nameChunk = fnName, argsChunk = fnArgs)
+            }.orEmpty()
+
+            if (textDelta.isNullOrEmpty() && toolDeltas.isEmpty()) null
+            else StreamChunk(textDelta = textDelta, toolCallDeltas = toolDeltas)
         }.getOrNull()
+    }
+
+    private fun extractNonStreamToolCalls(rawJson: String): List<LlmToolCallDto> {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val choices = root["choices"] as? JsonArray ?: return@runCatching emptyList()
+            val first = choices.firstOrNull() as? JsonObject ?: return@runCatching emptyList()
+            val msgObj = first["message"] as? JsonObject ?: return@runCatching emptyList()
+            val arr = msgObj["tool_calls"] as? JsonArray ?: return@runCatching emptyList()
+            arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                val fn = obj["function"] as? JsonObject ?: return@mapNotNull null
+                val name = (fn["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                val args = (fn["arguments"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "{}"
+                if (name.isBlank()) null
+                else LlmToolCallDto(
+                    id = id,
+                    type = "function",
+                    function = LlmToolCallFunctionDto(name = name, arguments = args)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun isToolsUnsupportedError(rawBody: String, parsedMsg: String?): Boolean {
+        val hay = "$rawBody ${parsedMsg.orEmpty()}".lowercase()
+        val mentionsTools = hay.contains("tool") || hay.contains("function")
+        val mentionsUnsupported = hay.contains("unsupported") ||
+            hay.contains("not support") ||
+            hay.contains("does not support") ||
+            hay.contains("invalid") ||
+            hay.contains("unrecognized") ||
+            hay.contains("unknown field") ||
+            hay.contains("additional properties")
+        return mentionsTools && mentionsUnsupported
     }
 
     private fun splitTextAndJapanese(full: String): Pair<String, String> {

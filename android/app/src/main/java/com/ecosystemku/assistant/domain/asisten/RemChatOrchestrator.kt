@@ -1,0 +1,633 @@
+package com.ecosystemku.assistant.domain.asisten
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.ecosystemku.assistant.data.audio.TtsAudioManager
+import com.ecosystemku.assistant.data.kg.BehavioralSignalSync
+import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
+import com.ecosystemku.assistant.data.local.AiConfigField
+import com.ecosystemku.assistant.data.local.ApiKeyStore
+import com.ecosystemku.assistant.data.local.ChatChoicesCodec
+import com.ecosystemku.assistant.data.local.ChatDao
+import com.ecosystemku.assistant.data.local.ChatMessageEntity
+import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
+import com.ecosystemku.assistant.data.local.UserMemoryDao
+import com.ecosystemku.assistant.data.network.ChatSseClient
+import com.ecosystemku.assistant.data.network.ChatStreamEvent
+import com.ecosystemku.assistant.data.network.ChatTurnDto
+import com.ecosystemku.assistant.data.network.DirectLlmClient
+import com.ecosystemku.assistant.data.network.ExistingFactDto
+import com.ecosystemku.assistant.data.network.ExistingKgNodeDto
+import com.ecosystemku.assistant.data.network.LlmToolCallDto
+import com.ecosystemku.assistant.data.network.MemoryClient
+import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.data.network.RemToolDefinitions
+import com.ecosystemku.assistant.data.network.SseTagParser
+import com.ecosystemku.assistant.data.network.ToolCallMapper
+import com.ecosystemku.assistant.data.network.ToolCallMode
+import com.ecosystemku.assistant.device.DeviceActionEvent
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
+import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
+import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import java.time.LocalDateTime
+import java.util.Locale
+
+data class OrchestratorSnapshot(
+    val profileName: String,
+    val memoryProfile: MemoryProfileData,
+    val isMuted: Boolean,
+    val autoLearnMemory: Boolean,
+    val kgMicroQuestionsEnabled: Boolean,
+    val skillsEnabled: Boolean,
+    val currentExpression: String,
+    val totalKronikCount: Int,
+    val cuciMoneyState: CuciMoneyUiState,
+    val linkkuState: LinkkuUiState,
+    val idekuState: IdekuUiState,
+    val dailyOsState: DailyOsUiState,
+    val deviceLocationOptIn: Boolean,
+    val toolCallMode: ToolCallMode,
+    val maxTokens: Int
+)
+
+interface OrchestratorUiCallbacks {
+    fun getSnapshot(): OrchestratorSnapshot
+    fun setThinking(thinking: Boolean)
+    fun setStreamingText(text: String)
+    fun setErrorMessage(message: String?)
+    fun setPendingOpenApp(app: String?)
+    fun setLearningMemory(learning: Boolean)
+    fun applyExpression(name: String, autoRevert: Boolean)
+    fun showBanner(message: String)
+    fun onMemoryMutated(forceRefresh: Boolean)
+    fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission)
+    fun resetIdleTimer()
+    fun hideIdleBubble()
+}
+
+class RemChatOrchestrator(
+    private val appContext: Context,
+    private val scope: CoroutineScope,
+    private val asistenPrefs: SharedPreferences,
+    private val chatDao: ChatDao,
+    private val userMemoryDao: UserMemoryDao,
+    private val kgRepository: KnowledgeGraphRepository,
+    private val behavioralSignalSync: BehavioralSignalSync,
+    private val sseClient: ChatSseClient,
+    private val memoryClient: MemoryClient,
+    private val audioManager: TtsAudioManager,
+    private val promptBuilder: RemPromptBuilder,
+    private val searchEngine: LocalArchiveSearchEngine,
+    private val actionDispatcher: RemActionDispatcher,
+    private val callbacks: OrchestratorUiCallbacks
+) {
+    @Volatile
+    var lastBehavioralKgSyncAt: Long = 0L
+
+    private fun toolCapabilityPrefKey(): String? {
+        val cfg = DirectLlmClient.resolveConfig() ?: return null
+        return "tool_unsupported_${cfg.url}_${cfg.model}"
+    }
+
+    private fun shouldUseNativeTools(mode: ToolCallMode): Boolean {
+        return when (mode) {
+            ToolCallMode.TEXT_TAGS_ONLY -> false
+            ToolCallMode.NATIVE_TOOLS -> true
+            ToolCallMode.AUTO -> {
+                val key = toolCapabilityPrefKey() ?: return true
+                !asistenPrefs.getBoolean(key, false)
+            }
+        }
+    }
+
+    private fun markToolsUnsupported() {
+        val key = toolCapabilityPrefKey() ?: return
+        asistenPrefs.edit().putBoolean(key, true).apply()
+    }
+
+    suspend fun streamReply(
+        sessionId: Long,
+        sourceUserMsgId: Long,
+        historyOverride: List<ChatTurnDto>? = null
+    ) {
+        if (!ApiKeyStore.isLlmConfigured(appContext)) {
+            callbacks.setErrorMessage("LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
+            return
+        }
+
+        callbacks.resetIdleTimer()
+        callbacks.hideIdleBubble()
+        audioManager.stop()
+
+        callbacks.setStreamingText("")
+        callbacks.setErrorMessage(null)
+        callbacks.setThinking(true)
+        callbacks.applyExpression("puzzle", autoRevert = false)
+
+        val snap0 = callbacks.getSnapshot()
+        val baseRecent = historyOverride ?: chatDao.getRecentBySessionDesc(sessionId, 10)
+            .reversed()
+            .map { ChatTurnDto(role = it.role, content = it.content) }
+
+        val conversationTurns = baseRecent.toMutableList()
+        val accumulatedSearch = StringBuilder()
+        var actionRetryCorrection: String? = null
+        var parsedResult: SseTagParser.ParsedFinal? = null
+        var finalDoneTts = ""
+        var useNativeTools = shouldUseNativeTools(snap0.toolCallMode)
+        val includeJapaneseTts = !snap0.isMuted &&
+            ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
+
+        var executedWriteRoundResult: ActionDispatchResult? = null
+
+        for (round in 0..3) {
+            val snap = callbacks.getSnapshot()
+            val personalizedPrompt = promptBuilder.buildPersonalizedPrompt(
+                PromptBuildRequest(
+                    sessionId = sessionId,
+                    currentUserMsgId = sourceUserMsgId,
+                    profileName = snap.profileName,
+                    memoryProfile = snap.memoryProfile,
+                    kgMicroQuestionsEnabled = snap.kgMicroQuestionsEnabled,
+                    skillsEnabled = snap.skillsEnabled,
+                    totalKronikCount = snap.totalKronikCount,
+                    cuciMoneyState = snap.cuciMoneyState,
+                    idekuState = snap.idekuState,
+                    dailyOsState = snap.dailyOsState,
+                    useNativeTools = useNativeTools && executedWriteRoundResult == null,
+                    searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
+                    forbidMoreSearch = round >= 3,
+                    actionRetryCorrection = actionRetryCorrection
+                )
+            )
+
+            val rawAcc = StringBuilder()
+            var finalDoneText = ""
+            var roundDoneTts = ""
+            var doneToolCalls: List<LlmToolCallDto> = emptyList()
+            var streamErr: String? = null
+            var toolsRejected = false
+
+            val activeTools = if (useNativeTools && executedWriteRoundResult == null) {
+                RemToolDefinitions.ALL_TOOLS
+            } else null
+
+            sseClient.streamChat(
+                messages = conversationTurns,
+                systemPrompt = personalizedPrompt,
+                currentExpression = snap.currentExpression,
+                includeJapaneseTts = includeJapaneseTts,
+                maxTokens = snap.maxTokens,
+                tools = activeTools,
+                toolChoice = if (activeTools != null) "auto" else null
+            ).collect { event ->
+                when (event) {
+                    is ChatStreamEvent.Delta -> {
+                        rawAcc.append(event.text)
+                        val visible = SseTagParser.visibleTextDuringStream(rawAcc.toString())
+                        if (visible.isNotEmpty()) {
+                            callbacks.setStreamingText(visible)
+                        }
+                    }
+                    is ChatStreamEvent.Done -> {
+                        finalDoneText = event.text
+                        roundDoneTts = event.tts
+                        doneToolCalls = event.toolCalls
+                    }
+                    is ChatStreamEvent.Error -> {
+                        streamErr = event.message
+                        toolsRejected = event.toolsUnsupported
+                    }
+                }
+            }
+
+            if (streamErr != null) {
+                if (toolsRejected && snap.toolCallMode == ToolCallMode.AUTO && useNativeTools) {
+                    markToolsUnsupported()
+                    useNativeTools = false
+                    callbacks.setStreamingText("")
+                    continue
+                }
+                if (callbacks.getSnapshot().currentExpression == "puzzle") {
+                    callbacks.applyExpression("none", autoRevert = false)
+                }
+                callbacks.setStreamingText("")
+                callbacks.setThinking(false)
+                callbacks.setErrorMessage("Gagal menghubungi server: $streamErr")
+                return
+            }
+
+            val fallbackRaw = SseTagParser.visibleTextDuringStream(rawAcc.toString())
+            val textParsed = SseTagParser.parseFinal(finalDoneText.ifBlank { fallbackRaw })
+            val mappedTools = ToolCallMapper.mapToolCalls(doneToolCalls)
+            val candidateParsed = ToolCallMapper.mergeIntoParsedFinal(textParsed, mappedTools)
+
+            val searchActs = candidateParsed.searchActions
+            if (searchActs.isNotEmpty() && round < 3) {
+                val firstAct = searchActs.first()
+                val queryLabel = if (firstAct.query.isNotBlank()) ": ${firstAct.query}" else ""
+                callbacks.setStreamingText("Mencari arsip ${firstAct.scope}$queryLabel...")
+                audioManager.playBundledAssetClip("ack_2.mp3")
+
+                val searchResultsForCalls = mutableListOf<String>()
+                searchActs.forEach { searchAct ->
+                    val searchOutput = searchEngine.search(
+                        scope = searchAct.scope,
+                        rawQuery = searchAct.query,
+                        cuciMoneyState = snap.cuciMoneyState,
+                        linkkuState = snap.linkkuState,
+                        idekuState = snap.idekuState,
+                        dailyOsState = snap.dailyOsState,
+                        deviceLocationOptIn = snap.deviceLocationOptIn,
+                        onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded
+                    )
+                    accumulatedSearch.append("### Pencarian [${searchAct.scope} | \"${searchAct.query}\"]\n")
+                    accumulatedSearch.append(searchOutput).append("\n\n")
+                    searchResultsForCalls.add(searchOutput)
+                }
+
+                val searchToolCalls = doneToolCalls.filter { it.function.name == "search_archive" }
+                if (searchToolCalls.isNotEmpty()) {
+                    conversationTurns.add(
+                        ChatTurnDto(
+                            role = "assistant",
+                            content = finalDoneText,
+                            tool_calls = searchToolCalls
+                        )
+                    )
+                    searchToolCalls.forEachIndexed { idx, tc ->
+                        val resStr = searchResultsForCalls.getOrElse(idx) {
+                            searchResultsForCalls.lastOrNull().orEmpty()
+                        }
+                        conversationTurns.add(
+                            ChatTurnDto(
+                                role = "tool",
+                                content = resStr,
+                                tool_call_id = tc.id
+                            )
+                        )
+                    }
+                }
+
+                actionRetryCorrection = null
+                callbacks.setStreamingText("")
+                continue
+            }
+
+            // Jika LLM hanya memanggil tool mutasi tanpa teks jawaban akhir, eksekusi sekarang lalu minta balasan teks natural.
+            val nonSearchToolCalls = doneToolCalls.filter { it.function.name != "search_archive" }
+            if (nonSearchToolCalls.isNotEmpty() &&
+                candidateParsed.cleanText.isBlank() &&
+                executedWriteRoundResult == null &&
+                round < 3
+            ) {
+                val dispatchRes = actionDispatcher.dispatch(
+                    parsed = candidateParsed,
+                    sourceUserMsgId = sourceUserMsgId,
+                    cuciState = snap.cuciMoneyState
+                )
+                executedWriteRoundResult = dispatchRes
+                if (dispatchRes.didMutateMemory) {
+                    callbacks.onMemoryMutated(true)
+                }
+                dispatchRes.bannerMessage?.let(callbacks::showBanner)
+
+                val toolSummaryText = buildString {
+                    if (dispatchRes.executedSummaries.isNotEmpty()) {
+                        append("Berhasil dieksekusi: ").append(dispatchRes.executedSummaries.joinToString("; "))
+                    }
+                    if (dispatchRes.ambiguousHints.isNotEmpty()) {
+                        if (isNotEmpty()) append("\n")
+                        append("Target ambigu (tanyakan ke Tuan / sertakan [CHOICES:single|...]): ")
+                        append(dispatchRes.ambiguousHints.joinToString("; "))
+                    }
+                    if (isEmpty()) {
+                        append("Target tidak ditemukan di database sehingga belum ada perubahan.")
+                    }
+                }
+                conversationTurns.add(
+                    ChatTurnDto(
+                        role = "assistant",
+                        content = "",
+                        tool_calls = nonSearchToolCalls
+                    )
+                )
+                nonSearchToolCalls.forEach { tc ->
+                    conversationTurns.add(
+                        ChatTurnDto(
+                            role = "tool",
+                            content = toolSummaryText,
+                            tool_call_id = tc.id
+                        )
+                    )
+                }
+                callbacks.setStreamingText("")
+                continue
+            }
+
+            if (candidateParsed.choices == null &&
+                !candidateParsed.hasAnyWriteAction() &&
+                executedWriteRoundResult == null &&
+                SseTagParser.claimsPendingSearch(candidateParsed.cleanText) &&
+                round < 3
+            ) {
+                actionRetryCorrection =
+                    "KOREKSI WAJIB: Jawabanmu hanya bilang 'bentar/cari dulu' tanpa memanggil pencarian arsip. JANGAN menulis basa-basi menunggu. Jika butuh mencari data, langsung panggil tool `search_archive` atau keluarkan tag [SEARCH:...]; jika data sudah ada di Hasil Pencarian Arsip Lokal di atas, langsung jawab lengkap."
+                callbacks.setStreamingText("")
+                continue
+            }
+
+            if (candidateParsed.choices == null &&
+                !candidateParsed.hasAnyWriteAction() &&
+                executedWriteRoundResult == null &&
+                SseTagParser.claimsActionPerformed(candidateParsed.cleanText) &&
+                round < 3
+            ) {
+                actionRetryCorrection =
+                    "KOREKSI WAJIB: Jawabanmu sebelumnya mengklaim sudah mencatat/menyimpan/mengubah data, tetapi TIDAK memanggil tool maupun menyertakan tag aksi tersembunyi yang valid. Tanpa tool/tag tersebut, database TIDAK berubah. Jika data sudah cukup, ulangi jawabanmu sekarang DENGAN memanggil tool atau tag aksi yang benar; jika masih kurang detail, tanyakan klarifikasi tanpa mengaku sudah mencatat."
+                callbacks.setStreamingText("")
+                continue
+            }
+
+            parsedResult = candidateParsed
+            finalDoneTts = roundDoneTts
+            break
+        }
+
+        val parsed = parsedResult ?: return
+        val snapEnd = callbacks.getSnapshot()
+        val replyText = parsed.cleanText
+        val expr = parsed.expression
+        val choicesJson = ChatChoicesCodec.encode(parsed.choices)
+
+        val roundDispatch = if (executedWriteRoundResult == null) {
+            val res = actionDispatcher.dispatch(
+                parsed = parsed,
+                sourceUserMsgId = sourceUserMsgId,
+                cuciState = snapEnd.cuciMoneyState
+            )
+            if (res.didMutateMemory) {
+                callbacks.onMemoryMutated(true)
+            }
+            res.bannerMessage?.let(callbacks::showBanner)
+            res
+        } else {
+            executedWriteRoundResult
+        }
+
+        val didMutateModuleAction = roundDispatch.didMutateModuleAction
+        val didRealizeWishlist = roundDispatch.didRealizeWishlist
+        val hadWriteIntent = parsed.hasAnyWriteAction() || executedWriteRoundResult != null
+
+        val finalReplyText = when {
+            replyText.isBlank() -> ""
+            roundDispatch.ambiguousHints.isNotEmpty() && !didMutateModuleAction -> {
+                callbacks.showBanner("Target ambigu — pilih item spesifik")
+                "$replyText\n\n(Catatan sistem: ${roundDispatch.ambiguousHints.joinToString("; ")})"
+            }
+            hadWriteIntent && !didMutateModuleAction -> {
+                callbacks.showBanner("Target aksi tidak ditemukan — belum ada perubahan")
+                "$replyText\n\n(Catatan sistem: target tidak ditemukan di database sehingga belum ada perubahan yang tersimpan.)"
+            }
+            !hadWriteIntent && parsed.choices == null && SseTagParser.claimsActionPerformed(replyText) -> {
+                callbacks.showBanner("Belum tersimpan ke database — silakan ulangi perintah")
+                "$replyText\n\n(Catatan sistem: belum ada data yang tersimpan ke database karena perintah aksi belum terbaca. Coba ulangi dengan nominal atau detail yang jelas ya.)"
+            }
+            !hadWriteIntent && parsed.choices == null && SseTagParser.claimsPendingSearch(replyText) -> {
+                callbacks.showBanner("Pencarian belum selesai — coba tanyakan lebih spesifik")
+                "$replyText\n\n(Catatan sistem: pencarian arsip belum menghasilkan jawaban akhir. Coba sebutkan nama buku, rentang bulan, atau kata kunci lebih spesifik ya.)"
+            }
+            else -> replyText
+        }
+
+        if (finalReplyText.isNotEmpty()) {
+            val replyTs = System.currentTimeMillis()
+            chatDao.insert(
+                ChatMessageEntity(
+                    sessionId = sessionId,
+                    role = "assistant",
+                    content = finalReplyText,
+                    expressionTag = expr,
+                    createdAt = replyTs,
+                    choicesJson = choicesJson
+                )
+            )
+            chatDao.touchSession(sessionId, replyTs)
+        }
+
+        val lastUserMsg = baseRecent.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val didOpenApp = parsed.openApp in setOf("kronik", "linkku", "cucimoney", "ideku", "dailyos") &&
+            SseTagParser.shouldAllowOpenApp(lastUserMsg, parsed.openApp.orEmpty())
+        if (didOpenApp) {
+            callbacks.setPendingOpenApp(parsed.openApp)
+        }
+
+        if (expr != null) {
+            callbacks.applyExpression(expr, autoRevert = expr != "none")
+        } else if (callbacks.getSnapshot().currentExpression == "puzzle") {
+            callbacks.applyExpression("none", autoRevert = false)
+        }
+
+        callbacks.setStreamingText("")
+        callbacks.setThinking(false)
+
+        val isFirstTurnInSession = baseRecent.count { it.role == "user" } <= 1
+        val fallbackClip = selectChatVoiceClip(
+            userMessage = lastUserMsg,
+            expression = expr,
+            didRealizeWishlist = didRealizeWishlist,
+            didMutateAction = didMutateModuleAction,
+            didOpenApp = didOpenApp,
+            isFirstTurn = isFirstTurnInSession
+        )
+        val ttsTarget = finalDoneTts.ifBlank { finalReplyText }
+        if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
+            audioManager.playTts(
+                text = ttsTarget,
+                isJapanese = finalDoneTts.isNotBlank(),
+                fallbackClip = fallbackClip
+            )
+        }
+
+        if (snapEnd.autoLearnMemory && finalReplyText.isNotEmpty()) {
+            extractAndPersistMemories(
+                sourceMessageId = sourceUserMsgId,
+                sessionId = sessionId,
+                didMutateModuleAction = didMutateModuleAction
+            )
+        }
+        if (finalReplyText.isNotEmpty()) {
+            compactSessionIfNeeded(sessionId = sessionId)
+        }
+    }
+
+    fun syncKnowledgeGraphNow(profileName: String) {
+        lastBehavioralKgSyncAt = System.currentTimeMillis()
+    }
+
+    private fun extractAndPersistMemories(
+        sourceMessageId: Long,
+        sessionId: Long,
+        didMutateModuleAction: Boolean = false
+    ) {
+        scope.launch {
+            callbacks.setLearningMemory(true)
+            try {
+                val recentTurns = (if (sessionId > 0L) chatDao.getRecentBySessionDesc(sessionId, 6) else chatDao.getRecentDesc(6))
+                    .reversed()
+                    .map { ChatTurnDto(role = it.role, content = it.content) }
+                val existing = userMemoryDao.getTopMemories(35)
+                    .map { ExistingFactDto(factKey = it.factKey, factValue = it.factValue) }
+                val existingKgNodes = kgRepository.getActiveNodeHints(35)
+                    .map { ExistingKgNodeDto(nodeKey = it.nodeKey, nodeType = it.nodeType, label = it.label) }
+
+                val result = memoryClient.extractMemories(recentTurns, existing, existingKgNodes) ?: return@launch
+                var memoryChanged = false
+                result.deleteKeys.forEach { delKey ->
+                    if (actionDispatcher.deprecateMemoryByKeyOrQuery(delKey) > 0) memoryChanged = true
+                }
+                result.facts.forEach { fact ->
+                    if (fact.factKey.isNotBlank() && fact.factValue.isNotBlank()) {
+                        userMemoryDao.upsertByFactKey(
+                            category = fact.category,
+                            factKey = fact.factKey,
+                            factValue = fact.factValue,
+                            confidence = fact.confidence,
+                            sourceMessageId = sourceMessageId
+                        )
+                        memoryChanged = true
+                    }
+                }
+                val summary = result.summary?.trim().orEmpty()
+                if (summary.length > 8 && !didMutateModuleAction && recentTurns.size >= 4) {
+                    val activeSessTitle = if (sessionId > 0L) chatDao.getSessionById(sessionId)?.title.orEmpty() else ""
+                    val isKenaliSession = activeSessTitle.contains("Kenali Aku", ignoreCase = true)
+                    val lastSummaryEntity = userMemoryDao.getLatestSummaries(1).firstOrNull()
+                    val tooSoon = lastSummaryEntity != null &&
+                        !isKenaliSession &&
+                        (System.currentTimeMillis() - lastSummaryEntity.createdAt) < 300_000L
+                    if (!tooSoon && !summary.equals(lastSummaryEntity?.summaryText, ignoreCase = true)) {
+                        userMemoryDao.insertSummary(
+                            ConversationSummaryEntity(
+                                summaryText = summary,
+                                turnCount = recentTurns.size
+                            )
+                        )
+                    }
+                }
+                val profileName = callbacks.getSnapshot().profileName
+                if (result.triples.isNotEmpty()) {
+                    kgRepository.recordTriples(
+                        profileName = profileName,
+                        triples = result.triples,
+                        sourceType = "chat",
+                        weightBoost = 0.7f,
+                        sourceRef = "chat:session=$sessionId:msg=$sourceMessageId"
+                    )
+                }
+                val nowSync = System.currentTimeMillis()
+                if (nowSync - lastBehavioralKgSyncAt >= 6 * 60 * 60_000L) {
+                    runCatching {
+                        behavioralSignalSync.syncAll(profileName)
+                        lastBehavioralKgSyncAt = nowSync
+                        val lastCompactAt = asistenPrefs.getLong("asisten_kg_last_compact_at", 0L)
+                        if (nowSync - lastCompactAt >= 7L * 24L * 60L * 60L * 1000L) {
+                            kgRepository.compactOldDeprecatedNodes(olderThanDays = 90)
+                            asistenPrefs.edit().putLong("asisten_kg_last_compact_at", nowSync).apply()
+                        }
+                    }
+                }
+                if (memoryChanged) {
+                    callbacks.onMemoryMutated(false)
+                }
+            } finally {
+                callbacks.setLearningMemory(false)
+            }
+        }
+    }
+
+    private fun compactSessionIfNeeded(sessionId: Long) {
+        if (sessionId <= 0L || !ApiKeyStore.isLlmConfigured(appContext)) return
+        scope.launch {
+            runCatching {
+                val allMsgs = chatDao.getBySessionAsc(sessionId)
+                if (allMsgs.size <= 10) return@launch
+                val overflowMsgs = allMsgs.dropLast(10)
+                val overflowCount = overflowMsgs.size
+                val session = chatDao.getSessionById(sessionId) ?: return@launch
+                val alreadySummarized = session.summarizedCount.coerceIn(0, overflowCount)
+                val hasSummary = !session.rollingSummary.isNullOrBlank()
+                if (hasSummary && (overflowCount - alreadySummarized) < 4) return@launch
+
+                val slice = if (hasSummary) {
+                    overflowMsgs.drop(alreadySummarized).takeLast(20)
+                } else {
+                    overflowMsgs.takeLast(16)
+                }
+                if (slice.isEmpty()) return@launch
+
+                val turns = slice.map { ChatTurnDto(role = it.role, content = it.content) }
+                val compacted = memoryClient.compactSessionMessages(session.rollingSummary, turns)
+                if (!compacted.isNullOrBlank()) {
+                    chatDao.updateRollingSummary(sessionId, compacted, overflowCount)
+                }
+            }
+        }
+    }
+
+    private fun selectChatVoiceClip(
+        userMessage: String,
+        expression: String?,
+        didRealizeWishlist: Boolean,
+        didMutateAction: Boolean,
+        didOpenApp: Boolean,
+        isFirstTurn: Boolean
+    ): String {
+        if (didRealizeWishlist) return "action_wishlist_1.mp3"
+        if (didMutateAction) {
+            return if ((System.currentTimeMillis() and 1L) == 0L) "action_done_1.mp3" else "action_done_2.mp3"
+        }
+
+        val lower = userMessage.trim().lowercase(Locale.ROOT)
+        if (Regex("""\b(selamat tidur|tidur dulu|mau tidur|good\s?night|oyasumi|oyasuminasai)\b""").containsMatchIn(lower)) {
+            return "goodnight_1.mp3"
+        }
+        if (Regex("""\b(terima\s?kasih|makasih|thanks|thank\s?you|thx|arigatou|nuhun|suwun)\b""").containsMatchIn(lower)) {
+            return "thanks_1.mp3"
+        }
+        if (Regex("""\b(selamat pagi|ohayou?|good morning)\b|^pagi[!?. ]*$""").containsMatchIn(lower)) {
+            return "greet_morning.mp3"
+        }
+        if (Regex("""\b(selamat siang|selamat sore|konnichiwa|good afternoon)\b|^(siang|sore)[!?. ]*$""").containsMatchIn(lower)) {
+            return "greet_afternoon.mp3"
+        }
+        if (Regex("""\b(selamat malam|konbanwa|good evening)\b|^malam[!?. ]*$""").containsMatchIn(lower)) {
+            return "greet_night.mp3"
+        }
+        if (isFirstTurn && Regex("""^(hai|halo|hello|hi|rem|p|permisi)[!?. ]*$""").containsMatchIn(lower)) {
+            val hour = LocalDateTime.now().hour
+            return when {
+                hour in 4..10 -> "greet_morning.mp3"
+                hour in 11..17 -> "greet_afternoon.mp3"
+                else -> "greet_night.mp3"
+            }
+        }
+        if (didOpenApp || Regex("""^(oke|ok|siap|baik|lanjut|ya|iya|gas|sip)[!?. ]*$""").containsMatchIn(lower)) {
+            return "ack_1.mp3"
+        }
+
+        return when (expression?.lowercase(Locale.ROOT)) {
+            "happy" -> "chat_happy_1.mp3"
+            "proud" -> "chat_proud_1.mp3"
+            "serious", "angry" -> "chat_serious_1.mp3"
+            "sad", "cry", "upset" -> "chat_sad_1.mp3"
+            "surprise" -> "chat_surprise_1.mp3"
+            "puzzle", "doubt" -> "chat_puzzle_1.mp3"
+            "shame" -> "chat_shame_1.mp3"
+            else -> if ((System.currentTimeMillis() and 1L) == 0L) "chat_smile_1.mp3" else "chat_smile_2.mp3"
+        }
+    }
+}

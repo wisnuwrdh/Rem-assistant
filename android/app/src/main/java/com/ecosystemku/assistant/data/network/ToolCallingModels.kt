@@ -1,0 +1,213 @@
+package com.ecosystemku.assistant.data.network
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+enum class ToolCallMode(val key: String, val label: String) {
+    AUTO("auto", "Otomatis"),
+    NATIVE_TOOLS("native", "Tool Native"),
+    TEXT_TAGS_ONLY("tags", "Tag Teks");
+
+    companion object {
+        fun fromKey(raw: String?): ToolCallMode {
+            return entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+        }
+    }
+}
+
+enum class MaxTokensPreset(val tokens: Int, val label: String) {
+    COMPACT(1000, "Ringkas (1000)"),
+    NORMAL(1800, "Normal (1800)"),
+    LONG(3000, "Panjang (3000)");
+
+    companion object {
+        fun fromTokens(value: Int): MaxTokensPreset {
+            return entries.firstOrNull { it.tokens == value } ?: NORMAL
+        }
+    }
+}
+
+@Serializable
+data class LlmToolCallFunctionDto(
+    val name: String = "",
+    val arguments: String = "{}"
+)
+
+@Serializable
+data class LlmToolCallDto(
+    val id: String = "",
+    val type: String = "function",
+    val function: LlmToolCallFunctionDto = LlmToolCallFunctionDto()
+)
+
+@Serializable
+data class LlmFunctionSchemaDto(
+    val name: String,
+    val description: String,
+    val parameters: JsonObject
+)
+
+@Serializable
+data class LlmToolDefinitionDto(
+    val type: String = "function",
+    val function: LlmFunctionSchemaDto
+)
+
+object RemToolDefinitions {
+
+    private fun stringProp(desc: String, enumValues: List<String>? = null): JsonObject = buildJsonObject {
+        put("type", "string")
+        put("description", desc)
+        if (!enumValues.isNullOrEmpty()) {
+            put("enum", buildJsonArray { enumValues.forEach { add(JsonPrimitive(it)) } })
+        }
+    }
+
+    private fun intProp(desc: String): JsonObject = buildJsonObject {
+        put("type", "integer")
+        put("description", desc)
+    }
+
+    private fun tool(
+        name: String,
+        description: String,
+        required: List<String> = emptyList(),
+        propsBuilder: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit
+    ): LlmToolDefinitionDto {
+        val params = buildJsonObject {
+            put("type", "object")
+            putJsonObject("properties", propsBuilder)
+            if (required.isNotEmpty()) {
+                put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
+            }
+        }
+        return LlmToolDefinitionDto(
+            type = "function",
+            function = LlmFunctionSchemaDto(
+                name = name,
+                description = description,
+                parameters = params
+            )
+        )
+    }
+
+    val ALL_TOOLS: List<LlmToolDefinitionDto> = listOf(
+        tool(
+            name = "search_archive",
+            description = "Cari arsip lokal atau info perangkat secara on-demand (transaksi CuciMoney, jurnal Kronik, ide/wishlist IdeKu, bookmark LinkKu publik, habit/todo Daily OS, relasi Otak Digital/KG, obrolan lama, atau status perangkat battery/calendar/location/reminders).",
+            required = listOf("scope")
+        ) {
+            put("scope", stringProp("Scope pencarian", listOf("kronik", "linkku", "cuci", "ideku", "dailyos", "kg", "device", "chat", "all")))
+            put("query", stringProp("Kata kunci atau filter terstruktur (mis. book=Personal;from=2026-07;to=2026-11;dir=in, type=Idea;status=Belum, battery, calendar YYYY-MM-DD, location, reminders)"))
+        },
+        tool(
+            name = "manage_cucimoney",
+            description = "Catat, ubah, atau hapus transaksi CuciMoney+, serta setor atau realisasikan tabungan wishlist.",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi", listOf("add", "edit", "del", "save_wishlist", "realize_wishlist")))
+            put("direction", stringProp("Arah transaksi (untuk add)", listOf("out", "in")))
+            put("amount", intProp("Nominal rupiah bulat positif"))
+            put("title", stringProp("Judul transaksi"))
+            put("category", stringProp("Nama kategori resmi CuciMoney+"))
+            put("account", stringProp("Nama akun/dompet"))
+            put("book", stringProp("Nama buku kas (mis. Personal, Bisnis)"))
+            put("date", stringProp("Tanggal YYYY-MM-DD (atau hari ini/kemarin)"))
+            put("target", stringProp("ID atau judul transaksi untuk edit/del"))
+            put("wishlist_query", stringProp("Nama wishlist untuk save_wishlist/realize_wishlist"))
+        },
+        tool(
+            name = "manage_dailyos",
+            description = "Kelola habit dan to-do di Daily OS: tambah habit/todo, centang/batal centang (termasuk sub-task checklist), ubah atau hapus todo, arsip/hapus habit.",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi", listOf("add_habit", "add_todo", "check", "uncheck", "edit_todo", "del_todo", "archive_habit", "del_habit")))
+            put("target", stringProp("ID atau nama habit/todo target"))
+            put("title", stringProp("Nama habit atau judul todo"))
+            put("priority", stringProp("Prioritas todo", listOf("urgent", "soon", "normal")))
+            put("deadline", stringProp("Deadline YYYY-MM-DD (isi '-' untuk hapus deadline)"))
+            put("item", stringProp("ID atau teks sub-task checklist bila hanya mencentang/membatalkan satu item"))
+            put("category", stringProp("Kategori habit"))
+            put("icon", stringProp("Nama ikon habit"))
+        },
+        tool(
+            name = "manage_kronik",
+            description = "Tambah, ubah, arsipkan, gabungkan, atau hapus entri jurnal Kronik (isi jurnal wajib sudut pandang orang pertama 'aku').",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi", listOf("add", "edit", "del", "archive", "merge")))
+            put("target", stringProp("ID, tanggal, atau judul entri target (atau sumber untuk merge)"))
+            put("destination", stringProp("Target tujuan untuk merge"))
+            put("title", stringProp("Judul singkat jurnal"))
+            put("content", stringProp("Isi jurnal sudut pandang orang pertama"))
+            put("mood", stringProp("Mood opsional ('-' untuk hapus mood saat edit)", listOf("Fokus", "Lelah", "Terinspirasi", "Berat", "Stabil", "Semangat", "Kabur", "-")))
+            put("date", stringProp("Tanggal YYYY-MM-DD untuk edit"))
+        },
+        tool(
+            name = "manage_ideku",
+            description = "Kelola Idea (gagasan/proyek) dan Wishlist (barang impian) di IdeKu.",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi", listOf("add", "status", "edit", "archive", "merge", "del")))
+            put("type", stringProp("Tipe item untuk add", listOf("Idea", "Wishlist")))
+            put("target", stringProp("ID atau judul item target (atau sumber untuk merge)"))
+            put("destination", stringProp("Target tujuan untuk merge"))
+            put("title", stringProp("Judul ide atau nama wishlist"))
+            put("category", stringProp("Kategori ide/wishlist"))
+            put("priority", stringProp("Prioritas", listOf("Penting", "Nanti", "Kapan-kapan")))
+            put("status", stringProp("Status baru", listOf("Belum", "Proses", "Parkir", "Selesai")))
+            put("notes", stringProp("Catatan tambahan"))
+            put("jalur", stringProp("Jalur eksekusi (khusus Idea)"))
+            put("price", intProp("Estimasi harga rupiah (khusus Wishlist)"))
+        },
+        tool(
+            name = "manage_linkku",
+            description = "Simpan bookmark URL publik baru ke LinkKu.",
+            required = listOf("url")
+        ) {
+            put("url", stringProp("URL lengkap http/https"))
+            put("title", stringProp("Judul singkat bookmark"))
+            put("note", stringProp("Catatan opsional"))
+            put("category", stringProp("Nama kategori LinkKu publik"))
+            put("tags", stringProp("Tag dipisahkan koma, mis. ai,belajar"))
+        },
+        tool(
+            name = "manage_memory_kg",
+            description = "Simpan/hapus memori personal atau perbarui/arsipkan/gabungkan simpul Otak Digital (Knowledge Graph).",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi", listOf("memory_set", "memory_del", "kg_update", "kg_archive", "kg_merge")))
+            put("category", stringProp("Kategori memory_set", listOf("identitas", "preferensi", "kebiasaan", "tujuan", "catatan")))
+            put("fact_key", stringProp("Kunci snake_case singkat untuk memory_set"))
+            put("fact_value", stringProp("Nilai fakta ringkas untuk memory_set"))
+            put("target", stringProp("Target key/query/ID/label simpul"))
+            put("destination", stringProp("Simpul tujuan untuk kg_merge"))
+            put("label", stringProp("Label baru untuk kg_update"))
+            put("summary", stringProp("Ringkasan baru untuk kg_update"))
+            put("node_type", stringProp("Tipe simpul untuk kg_update"))
+            put("reason", stringProp("Alasan perubahan"))
+        },
+        tool(
+            name = "device_action",
+            description = "Jalankan aksi perangkat Android: pasang alarm/timer, pengingat lokal Rem, batalkan pengingat, tambah acara kalender, buka URL, atau bagikan teks.",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_url", "share")))
+            put("time", stringProp("Jam HH:mm (untuk alarm/reminder/cal_add mulai)"))
+            put("end_time", stringProp("Jam selesai HH:mm (untuk cal_add)"))
+            put("date", stringProp("Tanggal YYYY-MM-DD atau hari_ini/besok/lusa"))
+            put("duration", stringProp("Durasi timer seperti 25m, 90s, 1h"))
+            put("title", stringProp("Label/pesan/judul acara"))
+            put("location", stringProp("Lokasi acara kalender"))
+            put("description", stringProp("Catatan acara kalender"))
+            put("url", stringProp("URL http/https untuk open_url"))
+            put("text", stringProp("Teks untuk share"))
+            put("target", stringProp("ID atau kata kunci pengingat untuk del_reminder"))
+        }
+    )
+}

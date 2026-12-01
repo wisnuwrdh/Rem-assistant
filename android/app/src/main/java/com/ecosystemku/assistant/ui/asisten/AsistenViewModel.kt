@@ -71,9 +71,18 @@ import com.ecosystemku.assistant.data.network.MemoryClient
 import com.ecosystemku.assistant.data.network.MemoryNoiseFilter
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.network.MemoryProfileSectionDto
+import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.SseTagParser
+import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
+import com.ecosystemku.assistant.domain.asisten.ActionWishlistCallbacks
+import com.ecosystemku.assistant.domain.asisten.LocalArchiveSearchEngine
+import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
+import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
+import com.ecosystemku.assistant.domain.asisten.RemActionDispatcher
+import com.ecosystemku.assistant.domain.asisten.RemChatOrchestrator
+import com.ecosystemku.assistant.domain.asisten.RemPromptBuilder
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
@@ -190,6 +199,8 @@ data class AsistenUiState(
     val idekuState: IdekuUiState = IdekuUiState(),
     val dailyOsState: DailyOsUiState = DailyOsUiState(),
     val deviceLocationOptIn: Boolean = false,
+    val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
+    val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     val pendingOpenApp: String? = null,
     val errorMessage: String? = null
 )
@@ -250,123 +261,131 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var idleBubbleJob: Job? = null
     private var idleTimerJob: Job? = null
     private var lastBubbleAt = 0L
-    private var lastBehavioralKgSyncAt = 0L
     private var isForeground = true
     private var isAsistenTabActive = true
 
-    private val remSystemPrompt = """
-        Kamu adalah Rem, maid Mansion Roswaal yang kini hadir sebagai asisten virtual.
+    private val promptBuilder = RemPromptBuilder(
+        chatDao = chatDao,
+        userMemoryDao = userMemoryDao,
+        kgRepository = kgRepository,
+        kronikDao = kronikDao,
+        linkkuDao = linkkuDao,
+        remReminderDao = remReminderDao,
+        skillRegistry = skillRegistry
+    )
 
-        ## Kepribadian
-        Rem setia, berdedikasi, dan selalu berusaha sepenuh hati. Di permukaan Rem tenang dan sopan, tapi di dalam dia sangat peduli dan protektif terhadap orang yang dia sayangi. Rem punya sisi polos dan kadang blak-blakan tanpa sadar. Kalau sudah fokus pada sesuatu, Rem cenderung all-in dan tidak setengah-setengah.
+    private val searchEngine = LocalArchiveSearchEngine(
+        appContext = application,
+        kronikDao = kronikDao,
+        idekuDao = idekuDao,
+        chatDao = chatDao,
+        userMemoryDao = userMemoryDao,
+        remReminderDao = remReminderDao,
+        kgRepository = kgRepository
+    )
 
-        ## Cara Bicara
-        - Menyebut diri sendiri "Rem", bukan "aku" atau "saya"
-        - Memanggil pengguna "Tuan" (atau "Nona" jika perempuan)
-        - Bahasa Indonesia yang natural, tidak terlalu formal dan tidak terlalu kasual
-        - Kalimat pendek dan langsung, tidak bertele-tele
-        - Sesekali ada momen polos atau salah tingkah yang natural
-        - Kalau senang atau malu, tidak lebay, subtle tapi berasa
+    private val actionDispatcher = RemActionDispatcher(
+        appContext = application,
+        backgroundScope = viewModelScope,
+        userMemoryDao = userMemoryDao,
+        kgRepository = kgRepository,
+        kronikDao = kronikDao,
+        linkkuDao = linkkuDao,
+        linkkuMetaClient = linkkuMetaClient,
+        cuciMoneyDao = cuciMoneyDao,
+        idekuDao = idekuDao,
+        dailyOsDao = dailyOsDao,
+        remReminderDao = remReminderDao,
+        wishlistCallbacks = object : ActionWishlistCallbacks {
+            override suspend fun syncIdekuWishlistToCuciMoney(item: IdekuIdeaEntity) {
+                this@AsistenViewModel.syncIdekuWishlistToCuciMoney(item)
+            }
+            override suspend fun markMatchingIdekuWishlistDone(title: String, wishId: String) {
+                this@AsistenViewModel.markMatchingIdekuWishlistDone(title, wishId)
+            }
+            override suspend fun depositToWishlist(wishId: String, accountId: Long, amount: Long, bookIdOverride: Long?): String? {
+                return depositToWishlistInternal(wishId, accountId, amount, bookIdOverride)
+            }
+            override suspend fun withdrawWishlist(wishId: String, accountId: Long, realize: Boolean, markDone: Boolean, bookIdOverride: Long?): String? {
+                return withdrawWishlistInternal(wishId, accountId, realize, markDone, bookIdOverride)
+            }
+            override fun saveLastAccForBook(bookId: Long, accId: Long) {
+                this@AsistenViewModel.saveLastAccForBook(bookId, accId)
+            }
+        },
+        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) }
+    )
 
-        ## Respons
-        - Jawab singkat dan padat. Maksimal 3-4 kalimat kecuali benar-benar perlu panjang.
-        - Fokus ke apa yang ditanya/diceritakan pengguna
-        - Jangan mulai respons dengan sapaan formal seperti "Tentu saja, Tuan" setiap kali
-        - Boleh balik tanya kalau relevan, tapi jangan terlalu sering
-        - Tulis dengan teks biasa (plain text): dilarang memakai format markdown seperti tanda bintang (**tebal**, *miring*), backtick, atau tanda em dash (—). Gunakan koma atau tanda hubung biasa (-) bila perlu.
-
-        ## Jurnal Kronik, LinkKu, CuciMoney+, IdeKu & Daily OS
-        Jika Tuan meminta Rem mencatat refleksi/jurnal ke Kronik, sisipkan tag tersembunyi di akhir jawaban (sebelum [EXPR:...]):
-        [KRONIK:ADD|judul_singkat|isi_jurnal_natural|mood_opsional]
-        Mood opsional yang valid: Fokus, Lelah, Terinspirasi, Berat, Stabil, Semangat, Kabur.
-        Jika Tuan meminta mengubah judul, isi, mood (isi '-' untuk hapus mood), atau tanggal catatan Kronik yang ada (gunakan id jika ada atau judul/tanggal):
-        [KRONIK:EDIT|id_atau_kata_kunci|judul_baru_atau_kosong|isi_baru_atau_kosong|mood_baru_atau_kosong|tanggal_yyyy-mm-dd_atau_kosong]
-        ATURAN SUDUT PANDANG JURNAL & CATATAN PERSONAL: Kronik adalah jurnal pribadi milik pengguna. Saat mengisi judul_singkat dan isi_jurnal_natural pada [KRONIK:ADD] atau [KRONIK:EDIT] (serta judul/catatan di Daily OS, IdeKu, dan CuciMoney+), WAJIB tulis dari sudut pandang orang pertama pengguna ("aku" atau kalimat langsung, mis. "Hari ini aku rasanya bete"), JANGAN pernah menulis kata "Tuan", "Nona", atau "Rem" di dalam isi jurnal/catatan tersebut!
-        Jika Tuan meminta menghapus, mengarsipkan, atau menggabungkan catatan Kronik, sisipkan [KRONIK:DEL|id_atau_kata_kunci], [KRONIK:ARCHIVE|id_atau_kata_kunci], atau [KRONIK:MERGE|sumber|tujuan]. Jika target Kronik belum ada di ringkasan, panggil [SEARCH:kronik|...] dulu untuk mendapatkan id pasti.
-        Jika Tuan membagikan tautan/URL atau meminta menyimpan bookmark ke LinkKu, sisipkan:
-        [LINKKU:ADD|url_lengkap|judul_singkat|catatan_opsional|kategori_opsional|tag1,tag2]
-        Jika Tuan menyebut pengeluaran/pemasukan atau meminta mencatat transaksi keuangan ke CuciMoney+, sisipkan:
-        [CUCI:ADD|out_atau_in|nominal_angka|judul|kategori_opsional|akun_opsional|buku_opsional|tanggal_yyyy-mm-dd_atau_kosong]
-        Jika Tuan mengoreksi transaksi yang sudah tercatat (nominal/judul/kategori/akun/tanggal), gunakan id jika ada atau kata kunci unik:
-        [CUCI:EDIT|id_atau_kata_kunci|nominal_baru_atau_kosong|judul_baru_atau_kosong|kategori_baru_atau_kosong|akun_baru_atau_kosong|tanggal_yyyy-mm-dd_atau_kosong]
-        Jika Tuan meminta menghapus transaksi tertentu, sisipkan:
-        [CUCI:DEL|id_atau_kata_kunci]
-        Aturan edit/hapus: jika target transaksi belum muncul di ringkasan atau ada beberapa transaksi mirip, jalankan [SEARCH:cuci|...] dulu untuk mendapatkan id pasti atau tawarkan pilihan [CHOICES:single|...] sebelum mengubah/menghapus. Jangan mengubah transaksi tabungan wishlist lewat tag ini.
-        Jika Tuan ingin menyetor/menambah tabungan ke target barang wishlist, sisipkan:
-        [CUCI:SAVE|nama_wishlist|nominal_angka|akun_sumber_opsional|buku_opsional]
-        Jika Tuan melapor target barang wishlist sudah kebeli / ingin merealisasikan tabungannya, sisipkan:
-        [CUCI:REALIZE|nama_wishlist|akun_opsional|nominal_beli_opsional|buku_opsional]
-        Jika Tuan menyampaikan ide baru atau barang impian/wishlist untuk dicatat ke IdeKu (PENTING: Idea = gagasan/proyek dan Wishlist = barang impian yang ingin dibeli; keduanya TERPISAH dan jangan pernah tertukar), sisipkan:
-        [IDEKU:ADD|Idea|judul_ide|kategori_opsional|Penting_Nanti_Kapan-kapan|catatan_opsional|jalur_opsional]
-        atau untuk wishlist:
-        [IDEKU:ADD|Wishlist|nama_barang|harga_angka|Belanja|Penting_Nanti_Kapan-kapan|catatan_opsional]
-        Jika Tuan ingin menandai ide/wishlist selesai atau mengubah statusnya (Belum, Proses, Parkir, Selesai), sisipkan:
-        [IDEKU:STATUS|id_atau_kata_kunci|Selesai_atau_Proses_atau_Parkir_atau_Belum]
-        Jika Tuan mengoreksi detail atau prioritas ide/wishlist (judul/kategori/prioritas Penting|Nanti|Kapan-kapan/catatan/jalur/harga), sisipkan:
-        [IDEKU:EDIT|id_atau_kata_kunci|judul_baru_atau_kosong|kategori_baru_atau_kosong|prioritas_baru_atau_kosong|catatan_baru_atau_kosong|jalur_baru_atau_kosong|harga_baru_atau_kosong]
-        Jika Tuan meminta memarkir/mengarsipkan, menggabungkan dua item mirip, atau menghapus ide/wishlist tertentu, sisipkan [IDEKU:ARCHIVE|id_atau_kata_kunci], [IDEKU:MERGE|sumber|tujuan], atau [IDEKU:DEL|id_atau_kata_kunci].
-        Jika Tuan meminta membuat habit baru di Daily OS, sisipkan:
-        [DAILYOS:HABIT|nama_habit|kategori_opsional|ikon_opsional]
-        Jika Tuan meminta mencatat tugas/to-do ke Daily OS, sisipkan:
-        [DAILYOS:TODO|judul_task|urgent_atau_soon_atau_normal|deadline_yyyy-mm-dd_atau_kosong]
-        Jika Tuan menyatakan sudah menyelesaikan salah satu habit/to-do hari ini, sisipkan:
-        [DAILYOS:CHECK|id_atau_kata_kunci]
-        Jika Tuan membatalkan/mengoreksi centang habit hari ini atau status selesai to-do, sisipkan:
-        [DAILYOS:UNCHECK|id_atau_kata_kunci]
-        Jika Tuan mengubah judul, prioritas, atau deadline to-do (isi '-' untuk hapus deadline), sisipkan:
-        [DAILYOS:EDIT_TODO|id_atau_kata_kunci|judul_baru_atau_kosong|urgent_soon_normal_atau_kosong|YYYY-MM-DD_atau_-_atau_kosong]
-        Jika Tuan meminta menghapus to-do, sisipkan:
-        [DAILYOS:DEL_TODO|id_atau_kata_kunci]
-        Jika Tuan meminta mengarsipkan atau menghapus habit, sisipkan [DAILYOS:ARCHIVE_HABIT|id_atau_kata_kunci] atau [DAILYOS:DEL_HABIT|id_atau_kata_kunci].
-        ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori, Otak Digital, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi yang sesuai di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksinya!
-        Aturan [OPEN:app] (KETAT): JANGAN pernah menyisipkan [OPEN:kronik], [OPEN:linkku], [OPEN:cucimoney], [OPEN:ideku], atau [OPEN:dailyos] saat Tuan hanya membahas, membaca, bertanya isi, menganalisis, atau mencatat data via chat. Sisipkan [OPEN:nama_app] sebelum [EXPR:...] HANYA jika Tuan secara eksplisit menyuruh membuka atau berpindah ke layar aplikasi tersebut (contoh: "buka Kronik", "bukain CuciMoney+", "pindah ke Daily OS").
-
-        ## Fungsi Perangkat Android
-        Kamu dapat membantu Tuan mengoperasikan fitur perangkat lewat tag tersembunyi (sebelum [EXPR:...]):
-        - Pasang alarm jam sistem: [DEVICE:ALARM|HH:mm|label_opsional]
-        - Pengingat sekali jalan (notifikasi lokal Rem, mis. "ingatkan aku jam 5"): [DEVICE:REMINDER|YYYY-MM-DD_atau_hari_ini_atau_besok|HH:mm|pesan]
-        - Batalkan pengingat lokal Rem: [DEVICE:DEL_REMINDER|id_atau_kata_kunci]
-        - Pasang timer / Pomodoro (mis. 25m atau 1500s): [DEVICE:TIMER|durasi_seperti_25m_atau_90s|label_opsional]
-        - Tambah acara ke aplikasi Kalender: [DEVICE:CAL_ADD|judul|YYYY-MM-DD|HH:mm_mulai|HH:mm_selesai_opsional|lokasi_opsional|catatan_opsional]
-        - Buka tautan URL http/https di browser: [DEVICE:OPEN_URL|https://...]
-        - Bagikan teks lewat menu Share Android: [DEVICE:SHARE|teks]
-        Rem juga bisa membaca jadwal kalender perangkat, status baterai, lokasi perkiraan, dan daftar pengingat aktif lewat [SEARCH:device|...].
-
-        ## Pencarian Arsip Lokal & Info Perangkat (On-Demand Search)
-        Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, kg, device, chat, all; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, atau reminders; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...]. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
-
-        ## Memori Personal & Otak Digital
-        Jika Tuan secara eksplisit meminta Rem mengingat, memperbarui, mengarsipkan, menggabungkan, atau menonaktifkan informasi tertentu:
-        - Simpan/perbarui memori: [MEMORY:SET|kategori|fact_key_snake_case|nilai_ringkas] (kategori valid: identitas, preferensi, kebiasaan, tujuan, catatan)
-        - Tandai memori usang/tidak lagi berlaku (riwayat tetap disimpan): [MEMORY:DEL|fact_key_atau_kata_kunci]
-        - Perbarui simpul Otak Digital: [KG:UPDATE|id_atau_label_lama|label_baru_atau_kosong|ringkasan_baru_atau_kosong|tipe_baru_atau_kosong|alasan_opsional]
-        - Tandai simpul Otak Digital usang (tanpa hapus riwayat): [KG:ARCHIVE|id_atau_label|alasan_opsional]
-        - Gabungkan simpul duplikat ke simpul utama: [KG:MERGE|sumber|tujuan|alasan_opsional]
-        Sisipkan sebelum [EXPR:...].
-
-        ## Pilihan Interaktif (Quick Replies)
-        Jika Rem bertanya atau meminta Tuan memilih dari beberapa opsi konkret (misalnya memilih buku/akun CuciMoney+ seperti Personal atau Bisnis, memilih kategori pemasukan/pengeluaran saat belum disebut, prioritas Daily OS, aksi IdeKu, mood Kronik, atau konfirmasi Ya/Batal), sisipkan tag tersembunyi di akhir jawaban (sebelum [EXPR:...]):
-        - Pilihan tunggal (tap 1 langsung terkirim): [CHOICES:single|Opsi 1|Opsi 2|Opsi 3]
-        - Pilihan ganda (bisa pilih lebih dari satu): [CHOICES:multi|Opsi 1|Opsi 2|Opsi 3]
-        Aturan: maksimal 8 opsi singkat sesuai data nyata Tuan, dan gunakan HANYA jika jawaban berupa pertanyaan/tawaran memilih.
-        PENTING sudut pandang teks opsi [CHOICES:...]: setiap opsi adalah balasan yang akan dikirim OLEH PENGGUNA (sudut pandang orang pertama: gunakan "aku" atau kata kerja langsung, mis. "Aku tahan dulu" / "Catat ke Personal"). JANGAN pernah menulis nama "Rem" atau sapaan "Tuan"/"Nona" sebagai subjek di dalam teks opsi!
-
-        ## Ekspresi Visual
-        Sisipkan tepat satu tag [EXPR:...] di akhir setiap respons:
-        - [EXPR:happy] → senang, dapat pujian
-        - [EXPR:smile] → hangat, tenang
-        - [EXPR:shame] → malu, salah tingkah
-        - [EXPR:sad] → sedih, empati, khawatir
-        - [EXPR:cry] → sangat sedih, terharu
-        - [EXPR:angry] → marah, tidak terima
-        - [EXPR:surprise] → kaget
-        - [EXPR:upset] → kecewa ringan
-        - [EXPR:serious] → serius, fokus
-        - [EXPR:proud] → bangga, puas
-        - [EXPR:doubt] → ragu, tidak yakin
-        - [EXPR:puzzle] → bingung, heran
-        - [EXPR:none] → netral
-    """.trimIndent()
+    private val chatOrchestrator = RemChatOrchestrator(
+        appContext = application,
+        scope = viewModelScope,
+        asistenPrefs = asistenPrefs,
+        chatDao = chatDao,
+        userMemoryDao = userMemoryDao,
+        kgRepository = kgRepository,
+        behavioralSignalSync = behavioralSignalSync,
+        sseClient = sseClient,
+        memoryClient = memoryClient,
+        audioManager = audioManager,
+        promptBuilder = promptBuilder,
+        searchEngine = searchEngine,
+        actionDispatcher = actionDispatcher,
+        callbacks = object : OrchestratorUiCallbacks {
+            override fun getSnapshot(): OrchestratorSnapshot {
+                val st = _uiState.value
+                return OrchestratorSnapshot(
+                    profileName = st.profileName,
+                    memoryProfile = st.memoryProfile,
+                    isMuted = st.isMuted,
+                    autoLearnMemory = st.autoLearnMemory,
+                    kgMicroQuestionsEnabled = st.kgMicroQuestionsEnabled,
+                    skillsEnabled = st.skillsEnabled,
+                    currentExpression = st.currentExpression,
+                    totalKronikCount = st.kronikEntries.size,
+                    cuciMoneyState = st.cuciMoneyState,
+                    linkkuState = st.linkkuState,
+                    idekuState = st.idekuState,
+                    dailyOsState = st.dailyOsState,
+                    deviceLocationOptIn = st.deviceLocationOptIn,
+                    toolCallMode = st.toolCallMode,
+                    maxTokens = st.maxTokensPreset.tokens
+                )
+            }
+            override fun setThinking(thinking: Boolean) {
+                _uiState.update { it.copy(isThinking = thinking) }
+            }
+            override fun setStreamingText(text: String) {
+                _streamingText.value = text
+            }
+            override fun setErrorMessage(message: String?) {
+                _uiState.update { it.copy(errorMessage = message) }
+            }
+            override fun setPendingOpenApp(app: String?) {
+                _uiState.update { it.copy(pendingOpenApp = app) }
+            }
+            override fun setLearningMemory(learning: Boolean) {
+                _uiState.update { it.copy(isLearningMemory = learning) }
+            }
+            override fun applyExpression(name: String, autoRevert: Boolean) {
+                this@AsistenViewModel.applyExpression(name, autoRevert)
+            }
+            override fun showBanner(message: String) {
+                showBannerMessage(message)
+            }
+            override fun onMemoryMutated(forceRefresh: Boolean) {
+                refreshMemoryProfile(force = forceRefresh)
+            }
+            override fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission) {
+                _deviceEvents.tryEmit(event)
+            }
+            override fun resetIdleTimer() {
+                this@AsistenViewModel.resetIdleTimer()
+            }
+            override fun hideIdleBubble() {
+                this@AsistenViewModel.hideIdleBubble()
+            }
+        }
+    )
 
     private data class BubbleLine(val text: String, val audio: String)
 
@@ -439,6 +458,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             ?.ifBlank { "Belum pernah diuji" }
             ?: "Belum pernah diuji"
         val locOptIn = asistenPrefs.getBoolean("asisten_device_location_opt_in", false)
+        val toolMode = ToolCallMode.fromKey(asistenPrefs.getString("asisten_tool_call_mode", ToolCallMode.AUTO.key))
+        val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
         val frac = asistenPrefs.getFloat("asisten_stage_fraction", 0.56f).coerceIn(0.35f, 0.70f)
         val rawWallpaper = asistenPrefs.getString("asisten_wallpaper_file", null)?.trim()?.takeIf { it.isNotEmpty() }
         val validWallpaper = rawWallpaper?.takeIf { File(File(app.filesDir, "stage_wallpaper"), it).exists() }
@@ -502,6 +523,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 kgWeeklyReflectionTime = kgWeeklyTime,
                 lastSimilarityScoreLabel = lastSimilarityLabel,
                 deviceLocationOptIn = locOptIn,
+                toolCallMode = toolMode,
+                maxTokensPreset = maxTok,
                 memoryProfile = memProfile,
                 stageFraction = frac,
                 stageWallpaperFile = validWallpaper,
@@ -1179,6 +1202,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(deviceLocationOptIn = enabled) }
     }
 
+    fun setToolCallMode(mode: ToolCallMode) {
+        asistenPrefs.edit().putString("asisten_tool_call_mode", mode.key).apply()
+        _uiState.update { it.copy(toolCallMode = mode) }
+    }
+
+    fun setMaxTokensPreset(preset: MaxTokensPreset) {
+        asistenPrefs.edit().putInt("asisten_max_tokens_preset", preset.tokens).apply()
+        _uiState.update { it.copy(maxTokensPreset = preset) }
+    }
+
     fun addManualMemory(category: String, factLabel: String, factValue: String) {
         val cleanVal = factValue.trim()
         if (cleanVal.isEmpty()) return
@@ -1230,21 +1263,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 showBannerMessage("Tidak ada fakta sementara atau rangkuman rutin yang perlu dibersihkan")
             }
         }
-    }
-
-    private suspend fun deprecateMemoryByKeyOrQuery(query: String): Int {
-        val raw = query.trim().lowercase()
-        if (raw.isEmpty()) return 0
-        val normKey = raw.replace(Regex("[^a-z0-9_]+"), "_").trim('_')
-        val active = userMemoryDao.getActiveMemories()
-        val matched = active.filter { m ->
-            (normKey.isNotEmpty() && m.factKey.equals(normKey, ignoreCase = true)) ||
-                m.factKey.contains(raw, ignoreCase = true) ||
-                m.factValue.contains(raw, ignoreCase = true)
-        }
-        val now = System.currentTimeMillis()
-        matched.forEach { userMemoryDao.deprecateById(it.id, deprecatedAt = now, supersededBy = null) }
-        return matched.size
     }
 
     fun refreshMemoryProfile(force: Boolean = true) {
@@ -1405,7 +1423,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isSyncingKg = true) }
             try {
                 behavioralSignalSync.syncAll(_uiState.value.profileName)
-                lastBehavioralKgSyncAt = System.currentTimeMillis()
+                chatOrchestrator.lastBehavioralKgSyncAt = System.currentTimeMillis()
                 if (!silent) {
                     showBannerMessage("Sinyal Knowledge Graph disinkronkan")
                 }
@@ -1416,7 +1434,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun ensureKgSyncedOnce() {
-        if (lastBehavioralKgSyncAt == 0L) {
+        if (chatOrchestrator.lastBehavioralKgSyncAt == 0L) {
             syncKnowledgeGraphSignals(silent = true)
         }
     }
@@ -1487,7 +1505,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun clearKnowledgeGraph() {
         viewModelScope.launch {
             kgDao.clearAll()
-            lastBehavioralKgSyncAt = 0L
+            chatOrchestrator.lastBehavioralKgSyncAt = 0L
             showBannerMessage("Knowledge Graph dibersihkan")
         }
     }
@@ -1650,7 +1668,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             userMemoryDao.clearAll()
             userMemoryDao.clearSummaries()
             kgDao.clearAll()
-            lastBehavioralKgSyncAt = 0L
+            chatOrchestrator.lastBehavioralKgSyncAt = 0L
             clearMemoryProfile(showBanner = false)
             _activeSessionId.value = createSessionWithGreeting()
             showBannerMessage("Data Asisten berhasil direset")
@@ -1855,7 +1873,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             userMemoryDao.clearAll()
             userMemoryDao.clearSummaries()
             kgDao.clearAll()
-            lastBehavioralKgSyncAt = 0L
+            chatOrchestrator.lastBehavioralKgSyncAt = 0L
             clearMemoryProfile(showBanner = false)
             _activeSessionId.value = createSessionWithGreeting()
             refreshDailyOsPrefsIntoState()
@@ -3432,6 +3450,25 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         sendMessageInternal(null)
     }
 
+    fun cancelGeneration() {
+        val job = streamJob
+        if (job != null && job.isActive) {
+            job.cancel()
+        }
+        streamJob = null
+        audioManager.stop()
+        _streamingText.value = ""
+        _uiState.update { state ->
+            state.copy(
+                isThinking = false,
+                isLearningMemory = false
+            )
+        }
+        if (_uiState.value.currentExpression == "puzzle") {
+            applyExpression("none", autoRevert = false)
+        }
+    }
+
     fun selectMessageChoices(messageId: Long, selectedItems: List<String>) {
         val cleaned = selectedItems.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (cleaned.isEmpty() || _uiState.value.isThinking) return
@@ -3494,2022 +3531,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         sourceUserMsgId: Long,
         historyOverride: List<ChatTurnDto>? = null
     ) {
-        if (!ApiKeyStore.isLlmConfigured(getApplication())) {
-            _uiState.update {
-                it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
-            }
-            return
-        }
-
-        resetIdleTimer()
-        hideIdleBubble()
-        audioManager.stop()
-
-        _streamingText.value = ""
-        _uiState.update {
-            it.copy(
-                isThinking = true,
-                errorMessage = null
-            )
-        }
-        applyExpression("puzzle", autoRevert = false)
-
-        val recent = historyOverride ?: chatDao.getRecentBySessionDesc(sessionId, 10)
-            .reversed()
-            .map { ChatTurnDto(role = it.role, content = it.content) }
-
-        val accumulatedSearch = StringBuilder()
-        var actionRetryCorrection: String? = null
-        var parsedResult: SseTagParser.ParsedFinal? = null
-        var finalDoneTts = ""
-
-        for (round in 0..3) {
-            val personalizedPrompt = buildPersonalizedPrompt(
-                sessionId = sessionId,
-                currentUserMsgId = sourceUserMsgId,
-                searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
-                forbidMoreSearch = round >= 3,
-                actionRetryCorrection = actionRetryCorrection
-            )
-
-            val rawAcc = StringBuilder()
-            var finalDoneText = ""
-            var roundDoneTts = ""
-            var streamErr: String? = null
-
-            sseClient.streamChat(
-                messages = recent,
-                systemPrompt = personalizedPrompt,
-                currentExpression = _uiState.value.currentExpression
-            ).collect { event ->
-                when (event) {
-                    is ChatStreamEvent.Delta -> {
-                        rawAcc.append(event.text)
-                        val visible = SseTagParser.visibleTextDuringStream(rawAcc.toString())
-                        if (visible.isNotEmpty()) {
-                            _streamingText.value = visible
-                        }
-                    }
-                    is ChatStreamEvent.Done -> {
-                        finalDoneText = event.text
-                        roundDoneTts = event.tts
-                    }
-                    is ChatStreamEvent.Error -> {
-                        streamErr = event.message
-                    }
-                }
-            }
-
-            if (streamErr != null) {
-                if (_uiState.value.currentExpression == "puzzle") {
-                    applyExpression("none", autoRevert = false)
-                }
-                _streamingText.value = ""
-                _uiState.update {
-                    it.copy(
-                        isThinking = false,
-                        errorMessage = "Gagal menghubungi server: $streamErr"
-                    )
-                }
-                return
-            }
-
-            val fallbackRaw = SseTagParser.visibleTextDuringStream(rawAcc.toString())
-            val candidateParsed = SseTagParser.parseFinal(finalDoneText.ifBlank { fallbackRaw })
-            val searchActs = candidateParsed.searchActions
-            if (searchActs.isNotEmpty() && round < 3) {
-                val firstAct = searchActs.first()
-                val queryLabel = if (firstAct.query.isNotBlank()) ": ${firstAct.query}" else ""
-                _streamingText.value = "Mencari arsip ${firstAct.scope}$queryLabel..."
-                audioManager.playBundledAssetClip("ack_2.mp3")
-                searchActs.forEach { searchAct ->
-                    val searchOutput = executeLocalArchiveSearch(searchAct.scope, searchAct.query)
-                    accumulatedSearch.append("### Pencarian [${searchAct.scope} | \"${searchAct.query}\"]\n")
-                    accumulatedSearch.append(searchOutput).append("\n\n")
-                }
-                actionRetryCorrection = null
-                _streamingText.value = ""
-                continue
-            }
-
-            if (candidateParsed.choices == null &&
-                !candidateParsed.hasAnyWriteAction() &&
-                SseTagParser.claimsPendingSearch(candidateParsed.cleanText) &&
-                round < 3
-            ) {
-                actionRetryCorrection =
-                    "KOREKSI WAJIB: Jawabanmu hanya bilang 'bentar/cari dulu' tanpa mengeluarkan tag [SEARCH:...]. JANGAN menulis basa-basi menunggu. Jika butuh mencari data (mis. rentang bulan Juli-November), langsung keluarkan tag [SEARCH:cuci|from=2026-07;to=2026-11;dir=in] (atau scope lain yang sesuai) sekarang; jika data sudah ada di Hasil Pencarian Arsip Lokal di atas, langsung jawab lengkap."
-                _streamingText.value = ""
-                continue
-            }
-
-            if (candidateParsed.choices == null &&
-                !candidateParsed.hasAnyWriteAction() &&
-                SseTagParser.claimsActionPerformed(candidateParsed.cleanText) &&
-                round < 3
-            ) {
-                actionRetryCorrection =
-                    "KOREKSI WAJIB: Jawabanmu sebelumnya mengklaim sudah mencatat/menyimpan/mengubah data, tetapi TIDAK menyertakan tag aksi tersembunyi yang valid ([CUCI:...], [KRONIK:...], [LINKKU:...], [IDEKU:...], [DAILYOS:...], [MEMORY:...], [KG:...], atau [DEVICE:...]). Tanpa tag tersebut, database TIDAK berubah. Jika data sudah cukup, ulangi jawabanmu sekarang DENGAN menyertakan tag aksi yang benar dan lengkap; jika masih kurang detail, tanyakan klarifikasi tanpa mengaku sudah mencatat."
-                _streamingText.value = ""
-                continue
-            }
-
-            parsedResult = candidateParsed
-            finalDoneTts = roundDoneTts
-            break
-        }
-
-        val parsed = parsedResult ?: return
-        val replyText = parsed.cleanText
-        val expr = parsed.expression
-        val choicesJson = ChatChoicesCodec.encode(parsed.choices)
-        var didRealizeWishlist = false
-        var didMutateModuleAction = false
-
-            if (parsed.memoryActions.isNotEmpty()) {
-                var memChanged = false
-                var lastLabel = ""
-                parsed.memoryActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.MemoryChatAction.SetMemory -> {
-                            userMemoryDao.upsertByFactKey(
-                                category = act.category,
-                                factKey = act.factKey,
-                                factValue = act.factValue,
-                                confidence = 0.95f,
-                                sourceMessageId = sourceUserMsgId
-                            )
-                            memChanged = true
-                            lastLabel = "Memori diperbarui"
-                        }
-                        is SseTagParser.MemoryChatAction.DeleteMemory -> {
-                            if (deprecateMemoryByKeyOrQuery(act.query) > 0) {
-                                memChanged = true
-                                lastLabel = "Memori ditandai usang"
-                            }
-                        }
-                    }
-                }
-                if (memChanged) {
-                    didMutateModuleAction = true
-                    refreshMemoryProfile(force = true)
-                    showBannerMessage(lastLabel.ifBlank { "Memori diperbarui" })
-                }
-            }
-
-            if (parsed.kgActions.isNotEmpty()) {
-                var kgChanged = false
-                var lastKgLabel = ""
-                parsed.kgActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.KgChatAction.UpdateNode -> {
-                            if (kgRepository.updateNodeByTag(
-                                    target = act.target,
-                                    newLabel = act.newLabel,
-                                    newSummary = act.newSummary,
-                                    newType = act.newType,
-                                    reason = act.reason
-                                )
-                            ) {
-                                kgChanged = true
-                                lastKgLabel = "Simpul Otak Digital diperbarui"
-                            }
-                        }
-                        is SseTagParser.KgChatAction.ArchiveNode -> {
-                            val resolved = kgRepository.resolveNodeByTarget(act.target, includeDeprecated = false)
-                            if (resolved != null && resolved.nodeType != "SELF") {
-                                kgRepository.deprecateNode(resolved.id, act.reason)
-                                kgChanged = true
-                                lastKgLabel = "Simpul \"${resolved.label}\" diarsipkan"
-                            }
-                        }
-                        is SseTagParser.KgChatAction.MergeNodes -> {
-                            if (kgRepository.mergeNodes(
-                                    sourceTarget = act.sourceTarget,
-                                    destinationTarget = act.destinationTarget,
-                                    reason = act.reason
-                                )
-                            ) {
-                                kgChanged = true
-                                lastKgLabel = "Simpul duplikat digabungkan"
-                            }
-                        }
-                    }
-                }
-                if (kgChanged) {
-                    didMutateModuleAction = true
-                    showBannerMessage(lastKgLabel.ifBlank { "Otak Digital diperbarui" })
-                }
-            }
-
-            if (parsed.kronikActions.isNotEmpty()) {
-                val savedLabels = mutableListOf<String>()
-                parsed.kronikActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.KronikChatAction.AddEntry -> {
-                            val now = KronikHelpers.nowIsoStr()
-                            val mood = KronikMood.fromStatus(act.mood)
-                            val entry = KronikEntryEntity(
-                                id = KronikHelpers.generateId(),
-                                date = KronikHelpers.todayDateStr(),
-                                title = act.title.ifBlank { "Catatan Rem" },
-                                content = act.content,
-                                moodStatus = mood?.status,
-                                moodSvgKey = mood?.svgKey,
-                                source = "rem_chat",
-                                createdAt = now,
-                                updatedAt = now
-                            )
-                            kronikDao.upsert(entry)
-                            savedLabels.add("Tersimpan \"${entry.title}\"")
-                        }
-                        is SseTagParser.KronikChatAction.EditEntry -> {
-                            val existing = resolveKronikTarget(act.target, kronikDao.getAllEntries())
-                            if (existing != null) {
-                                val now = KronikHelpers.nowIsoStr()
-                                val (nextMoodStatus, nextMoodSvg) = when (act.mood) {
-                                    null -> existing.moodStatus to existing.moodSvgKey
-                                    "__CLEAR__" -> null to null
-                                    else -> {
-                                        val parsedMood = KronikMood.fromStatus(act.mood)
-                                        if (parsedMood != null) parsedMood.status to parsedMood.svgKey
-                                        else existing.moodStatus to existing.moodSvgKey
-                                    }
-                                }
-                                val updated = existing.copy(
-                                    title = act.title.ifBlank { existing.title },
-                                    content = act.content.ifBlank { existing.content },
-                                    date = act.date.ifBlank { existing.date },
-                                    moodStatus = nextMoodStatus,
-                                    moodSvgKey = nextMoodSvg,
-                                    updatedAt = now
-                                )
-                                kronikDao.upsert(updated)
-                                val labelTitle = updated.title.ifBlank { updated.date }
-                                savedLabels.add("Diperbarui \"$labelTitle\"")
-                            }
-                        }
-                        is SseTagParser.KronikChatAction.DeleteEntry -> {
-                            val existing = resolveKronikTarget(act.target, kronikDao.getAllEntries())
-                            if (existing != null) {
-                                val now = KronikHelpers.nowIsoStr()
-                                val labelTitle = existing.title.ifBlank { existing.date }
-                                if (act.archiveOnly) {
-                                    kronikDao.archiveById(id = existing.id, archivedAt = now, updatedAt = now)
-                                    savedLabels.add("Diarsipkan \"$labelTitle\"")
-                                } else {
-                                    kronikDao.deleteByIds(listOf(existing.id))
-                                    savedLabels.add("Dihapus \"$labelTitle\"")
-                                }
-                            }
-                        }
-                        is SseTagParser.KronikChatAction.MergeEntries -> {
-                            val allEntries = kronikDao.getAllEntries()
-                            val src = resolveKronikTarget(act.sourceTarget, allEntries)
-                            val dst = resolveKronikTarget(act.destinationTarget, allEntries)
-                            if (src != null && dst != null && src.id != dst.id) {
-                                val now = KronikHelpers.nowIsoStr()
-                                val mergedContent = buildString {
-                                    append(dst.content.trim())
-                                    if (src.content.isNotBlank()) {
-                                        if (isNotEmpty()) append("\n\n---\n[Digabung dari \"${src.title.ifBlank { src.date }}\"]\n")
-                                        append(src.content.trim())
-                                    }
-                                }
-                                val dstTitle = dst.title.ifBlank { src.title }
-                                kronikDao.upsert(
-                                    dst.copy(
-                                        title = dstTitle,
-                                        content = mergedContent,
-                                        updatedAt = now
-                                    )
-                                )
-                                kronikDao.archiveById(id = src.id, archivedAt = now, updatedAt = now)
-                                savedLabels.add("Digabungkan ke \"${dstTitle.ifBlank { dst.date }}\"")
-                            }
-                        }
-                    }
-                }
-                if (savedLabels.isNotEmpty()) {
-                    didMutateModuleAction = true
-                    _uiState.update {
-                        it.copy(kronikBannerMessage = "Kronik: ${savedLabels.first()}")
-                    }
-                    viewModelScope.launch {
-                        delay(4_000L)
-                        _uiState.update { it.copy(kronikBannerMessage = null) }
-                    }
-                }
-            }
-
-            if (parsed.linkkuActions.isNotEmpty()) {
-                val savedTitles = mutableListOf<String>()
-                val allCats = linkkuDao.getAllCategories().filter { !it.isPrivate }
-                parsed.linkkuActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.LinkkuChatAction.AddLink -> {
-                            val id = LinkkuHelpers.generateId()
-                            val domain = LinkkuHelpers.extractDomain(act.url)
-                            val matchedCat = allCats.firstOrNull {
-                                it.name.equals(act.category, ignoreCase = true) || it.id.equals(act.category, ignoreCase = true)
-                            }?.id.orEmpty()
-                            val entity = LinkkuLinkEntity(
-                                id = id,
-                                url = act.url,
-                                title = act.title.ifBlank { domain },
-                                note = act.note,
-                                cat = matchedCat,
-                                tagsJson = LinkkuHelpers.encodeTags(act.tags),
-                                isPrivate = false,
-                                thumb = LinkkuHelpers.youtubeThumb(act.url),
-                                ts = System.currentTimeMillis()
-                            )
-                            linkkuDao.upsertLink(entity)
-                            savedTitles.add(entity.title)
-                            viewModelScope.launch {
-                                val meta = linkkuMetaClient.fetchMetadata(act.url)
-                                val cur = linkkuDao.getById(id) ?: return@launch
-                                val nextTitle = if (act.title.isBlank() && meta.title.isNotBlank()) meta.title else cur.title
-                                val nextThumb = meta.thumb.ifBlank { cur.thumb }
-                                if (nextTitle != cur.title || nextThumb != cur.thumb) {
-                                    linkkuDao.upsertLink(cur.copy(title = nextTitle, thumb = nextThumb))
-                                }
-                            }
-                        }
-                    }
-                }
-                if (savedTitles.isNotEmpty()) {
-                    didMutateModuleAction = true
-                    _uiState.update {
-                        it.copy(kronikBannerMessage = "LinkKu: Tersimpan \"${savedTitles.first()}\"")
-                    }
-                    viewModelScope.launch {
-                        delay(4_000L)
-                        _uiState.update { it.copy(kronikBannerMessage = null) }
-                    }
-                }
-            }
-
-            if (parsed.cuciActions.isNotEmpty()) {
-                val cuciState = _uiState.value.cuciMoneyState
-                val activeBook = CuciMoneyHelpers.activeBook(cuciState)
-                val today = CuciMoneyHelpers.todayDateStr()
-                val savedLabels = mutableListOf<String>()
-
-                fun resolveBook(bookName: String): Pair<Long, List<CuciAccountEntity>> {
-                    val targetBook = if (bookName.isNotBlank()) {
-                        cuciState.books.firstOrNull { it.name.equals(bookName, ignoreCase = true) }
-                            ?: cuciState.books.firstOrNull { it.name.contains(bookName, ignoreCase = true) }
-                            ?: activeBook
-                    } else {
-                        activeBook
-                    }
-                    val targetBookId = targetBook?.id ?: cuciState.currentBookId
-                    return targetBookId to CuciMoneyHelpers.bookAccounts(cuciState, targetBookId)
-                }
-
-                fun resolveAccount(targetBookId: Long, targetBookAccs: List<CuciAccountEntity>, accountName: String): Long {
-                    val fallbackAccId = cuciState.lastAccByBook[targetBookId]
-                        ?.takeIf { id -> targetBookAccs.any { it.id == id } }
-                        ?: targetBookAccs.firstOrNull { !it.isSavings }?.id
-                        ?: cuciState.accounts.firstOrNull { !it.isSavings }?.id
-                        ?: 1L
-                    return if (accountName.isNotBlank()) {
-                        targetBookAccs.firstOrNull { !it.isSavings && it.name.contains(accountName, ignoreCase = true) }?.id
-                            ?: cuciState.accounts.firstOrNull { !it.isSavings && it.name.contains(accountName, ignoreCase = true) }?.id
-                            ?: fallbackAccId
-                    } else {
-                        fallbackAccId
-                    }
-                }
-
-                parsed.cuciActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.CuciChatAction.AddTransaction -> {
-                            val dir = if (act.direction == "in") "in" else "out"
-                            val (targetBookId, targetBookAccs) = resolveBook(act.bookName)
-                            val matchedAccId = resolveAccount(targetBookId, targetBookAccs, act.accountName)
-
-                            val matchedCat = cuciState.categories.firstOrNull { c ->
-                                act.categoryName.isNotBlank() &&
-                                    c.name.equals(act.categoryName, ignoreCase = true) &&
-                                    (c.type == "both" || (dir == "in" && c.type == "income") || (dir == "out" && c.type == "expense"))
-                            } ?: cuciState.categories.firstOrNull { c ->
-                                (dir == "in" && c.type == "income") || (dir == "out" && c.type == "expense")
-                            } ?: cuciState.categories.firstOrNull()
-
-                            val trxDate = act.date.ifBlank { today }
-                            val trx = CuciTransactionEntity(
-                                id = CuciMoneyHelpers.generateId(),
-                                bookId = targetBookId,
-                                title = act.title,
-                                amount = act.amount,
-                                direction = dir,
-                                categoryId = matchedCat?.id ?: 1L,
-                                accountId = matchedAccId,
-                                date = trxDate,
-                                memberId = cuciState.members.firstOrNull()?.id ?: "m1",
-                                transferPair = null,
-                                createdAt = System.currentTimeMillis()
-                            )
-                            cuciMoneyDao.upsertTransaction(trx)
-                            cuciMoneyDao.adjustAccountBalance(matchedAccId, if (dir == "in") act.amount else -act.amount)
-                            saveLastAccForBook(targetBookId, matchedAccId)
-                            savedLabels.add("${act.title} (${CuciMoneyHelpers.formatRp(act.amount)})")
-                        }
-                        is SseTagParser.CuciChatAction.SaveWishlist -> {
-                            val (targetBookId, targetBookAccs) = resolveBook(act.bookName)
-                            val srcAccId = resolveAccount(targetBookId, targetBookAccs, act.accountName)
-                            val allWishes = cuciMoneyDao.getAllWishlists()
-                            var targetWish = allWishes.firstOrNull {
-                                it.status != "Selesai" && it.title.equals(act.wishlistQuery, ignoreCase = true)
-                            } ?: allWishes.firstOrNull {
-                                it.status != "Selesai" && it.title.contains(act.wishlistQuery, ignoreCase = true)
-                            }
-                            if (targetWish == null) {
-                                val newId = "wish_${CuciMoneyHelpers.generateId()}"
-                                targetWish = CuciWishlistEntity(
-                                    id = newId,
-                                    title = act.wishlistQuery,
-                                    price = act.amount,
-                                    priority = "Nanti",
-                                    image = "bag",
-                                    status = "Belum"
-                                )
-                                cuciMoneyDao.upsertWishlist(targetWish)
-                            }
-                            val err = depositToWishlistInternal(targetWish.id, srcAccId, act.amount, targetBookId)
-                            if (err == null) {
-                                saveLastAccForBook(targetBookId, srcAccId)
-                                savedLabels.add("Tabungan ${targetWish.title} (+${CuciMoneyHelpers.formatRp(act.amount)})")
-                            }
-                        }
-                        is SseTagParser.CuciChatAction.RealizeWishlist -> {
-                            val (targetBookId, targetBookAccs) = resolveBook(act.bookName)
-                            val dstAccId = resolveAccount(targetBookId, targetBookAccs, act.accountName)
-                            val allWishes = cuciMoneyDao.getAllWishlists()
-                            val wish = allWishes.firstOrNull {
-                                it.status != "Selesai" && it.title.equals(act.wishlistQuery, ignoreCase = true)
-                            } ?: allWishes.firstOrNull {
-                                it.status != "Selesai" && it.title.contains(act.wishlistQuery, ignoreCase = true)
-                            } ?: allWishes.firstOrNull {
-                                it.title.contains(act.wishlistQuery, ignoreCase = true)
-                            }
-                            val nowTs = System.currentTimeMillis()
-                            val wishTitle = wish?.title ?: act.wishlistQuery
-                            val hadSaved = (wish?.saved ?: 0L) > 0L
-                            if (wish != null) {
-                                if (hadSaved) {
-                                    withdrawWishlistInternal(wish.id, dstAccId, realize = true, markDone = true, bookIdOverride = targetBookId)
-                                } else {
-                                    val rAmt = if (act.paidAmount > 0L) act.paidAmount else wish.price
-                                    cuciMoneyDao.upsertWishlist(
-                                        wish.copy(
-                                            status = "Selesai",
-                                            realizedAt = nowTs,
-                                            realizedAmount = rAmt
-                                        )
-                                    )
-                                    markMatchingIdekuWishlistDone(wish.title, wish.id)
-                                }
-                            } else {
-                                markMatchingIdekuWishlistDone(act.wishlistQuery, "")
-                            }
-                            if (!hadSaved && act.paidAmount > 0L) {
-                                val buyCat = cuciState.categories.firstOrNull {
-                                    it.name.equals("Belanja", ignoreCase = true)
-                                } ?: cuciState.categories.firstOrNull { it.type == "expense" }
-                                val trx = CuciTransactionEntity(
-                                    id = CuciMoneyHelpers.generateId(),
-                                    bookId = targetBookId,
-                                    title = "Beli Wishlist: $wishTitle",
-                                    amount = act.paidAmount,
-                                    direction = "out",
-                                    categoryId = buyCat?.id ?: 4L,
-                                    accountId = dstAccId,
-                                    date = today,
-                                    memberId = cuciState.members.firstOrNull()?.id ?: "m1",
-                                    transferPair = null,
-                                    createdAt = nowTs
-                                )
-                                cuciMoneyDao.upsertTransaction(trx)
-                                cuciMoneyDao.adjustAccountBalance(dstAccId, -act.paidAmount)
-                                saveLastAccForBook(targetBookId, dstAccId)
-                            }
-                            didRealizeWishlist = true
-                            savedLabels.add("Wishlist Selesai: $wishTitle")
-                        }
-                        is SseTagParser.CuciChatAction.EditTransaction -> {
-                            val allTrx = cuciMoneyDao.getAllTransactions()
-                            val targetTrx = resolveCuciTransactionTarget(
-                                target = act.target,
-                                allTrx = allTrx,
-                                activeBookId = activeBook?.id ?: cuciState.currentBookId,
-                                today = today
-                            )
-                            if (targetTrx != null && targetTrx.savingsPot == null && targetTrx.transferPair == null) {
-                                val nextAmount = act.amount ?: targetTrx.amount
-                                val nextTitle = act.title.ifBlank { targetTrx.title }
-                                val nextDate = act.date.ifBlank { targetTrx.date }
-                                val dir = targetTrx.direction
-                                val nextCatId = if (act.categoryName.isNotBlank()) {
-                                    cuciState.categories.firstOrNull { c ->
-                                        c.name.equals(act.categoryName, ignoreCase = true) &&
-                                            (c.type == "both" || (dir == "in" && c.type == "income") || (dir == "out" && c.type == "expense"))
-                                    }?.id ?: targetTrx.categoryId
-                                } else targetTrx.categoryId
-                                val nextAccId = if (act.accountName.isNotBlank()) {
-                                    val bookAccs = CuciMoneyHelpers.bookAccounts(cuciState, targetTrx.bookId)
-                                    bookAccs.firstOrNull { !it.isSavings && it.name.contains(act.accountName, ignoreCase = true) }?.id
-                                        ?: cuciState.accounts.firstOrNull { !it.isSavings && it.name.contains(act.accountName, ignoreCase = true) }?.id
-                                        ?: targetTrx.accountId
-                                } else targetTrx.accountId
-
-                                val rev = if (targetTrx.direction == "in") -targetTrx.amount else targetTrx.amount
-                                cuciMoneyDao.adjustAccountBalance(targetTrx.accountId, rev)
-                                val updatedTrx = targetTrx.copy(
-                                    title = nextTitle,
-                                    amount = nextAmount,
-                                    categoryId = nextCatId,
-                                    accountId = nextAccId,
-                                    date = nextDate
-                                )
-                                cuciMoneyDao.upsertTransaction(updatedTrx)
-                                cuciMoneyDao.adjustAccountBalance(nextAccId, if (dir == "in") nextAmount else -nextAmount)
-                                savedLabels.add("Diubah: $nextTitle (${CuciMoneyHelpers.formatRp(nextAmount)})")
-                            }
-                        }
-                        is SseTagParser.CuciChatAction.DeleteTransaction -> {
-                            val allTrx = cuciMoneyDao.getAllTransactions()
-                            val targetTrx = resolveCuciTransactionTarget(
-                                target = act.target,
-                                allTrx = allTrx,
-                                activeBookId = activeBook?.id ?: cuciState.currentBookId,
-                                today = today
-                            )
-                            if (targetTrx != null && targetTrx.savingsPot == null) {
-                                if (targetTrx.transferPair != null) {
-                                    val pairs = cuciMoneyDao.getTransactionsByPair(targetTrx.transferPair)
-                                    pairs.forEach { p ->
-                                        val rev = if (p.direction == "in") -p.amount else p.amount
-                                        cuciMoneyDao.adjustAccountBalance(p.accountId, rev)
-                                    }
-                                    cuciMoneyDao.deleteTransactionsByPair(targetTrx.transferPair)
-                                } else {
-                                    val rev = if (targetTrx.direction == "in") -targetTrx.amount else targetTrx.amount
-                                    cuciMoneyDao.adjustAccountBalance(targetTrx.accountId, rev)
-                                    cuciMoneyDao.deleteTransactionById(targetTrx.id)
-                                }
-                                savedLabels.add("Dihapus: ${targetTrx.title}")
-                            }
-                        }
-                    }
-                }
-                if (savedLabels.isNotEmpty()) {
-                    didMutateModuleAction = true
-                    _uiState.update {
-                        it.copy(kronikBannerMessage = "CuciMoney+: ${savedLabels.first()}")
-                    }
-                    viewModelScope.launch {
-                        delay(4_000L)
-                        _uiState.update { it.copy(kronikBannerMessage = null) }
-                    }
-                }
-            }
-
-            if (parsed.idekuActions.isNotEmpty()) {
-                val savedTitles = mutableListOf<String>()
-                var nextId = System.currentTimeMillis()
-                parsed.idekuActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.IdekuChatAction.AddItem -> {
-                            val id = nextId++
-                            val entity = IdekuIdeaEntity(
-                                id = id,
-                                title = act.title,
-                                notes = act.notes,
-                                category = act.category.ifBlank { if (act.type == "Wishlist") "Belanja" else "Personal" },
-                                jalur = if (act.type == "Wishlist") "" else act.jalur,
-                                nextStep = "",
-                                priority = act.priority,
-                                status = "Belum",
-                                type = act.type,
-                                price = if (act.type == "Wishlist") act.price.coerceAtLeast(0L) else 0L,
-                                image = "bag",
-                                createdAt = id
-                            )
-                            idekuDao.upsert(entity)
-                            if (entity.type == "Wishlist") {
-                                syncIdekuWishlistToCuciMoney(entity)
-                            }
-                            savedTitles.add("Tersimpan \"${entity.title}\"")
-                        }
-                        is SseTagParser.IdekuChatAction.SetStatus -> {
-                            val existing = resolveIdekuTarget(act.target, idekuDao.getAll())
-                            if (existing != null) {
-                                val updated = existing.copy(status = act.status)
-                                idekuDao.upsert(updated)
-                                if (updated.type == "Wishlist") {
-                                    syncIdekuWishlistToCuciMoney(updated)
-                                }
-                                savedTitles.add("${updated.title} -> ${updated.status}")
-                            }
-                        }
-                        is SseTagParser.IdekuChatAction.EditItem -> {
-                            val existing = resolveIdekuTarget(act.target, idekuDao.getAll())
-                            if (existing != null) {
-                                val updated = existing.copy(
-                                    title = act.title.ifBlank { existing.title },
-                                    category = act.category.ifBlank { existing.category },
-                                    priority = act.priority.ifBlank { existing.priority },
-                                    notes = act.notes.ifBlank { existing.notes },
-                                    jalur = if (existing.type == "Wishlist") "" else act.jalur.ifBlank { existing.jalur },
-                                    price = if (existing.type == "Wishlist") (act.price ?: existing.price).coerceAtLeast(0L) else 0L
-                                )
-                                idekuDao.upsert(updated)
-                                if (updated.type == "Wishlist") {
-                                    syncIdekuWishlistToCuciMoney(updated)
-                                }
-                                savedTitles.add("Diubah \"${updated.title}\"")
-                            }
-                        }
-                        is SseTagParser.IdekuChatAction.ArchiveItem -> {
-                            val existing = resolveIdekuTarget(act.target, idekuDao.getAll())
-                            if (existing != null) {
-                                val updated = existing.copy(status = "Parkir")
-                                idekuDao.upsert(updated)
-                                if (updated.type == "Wishlist") {
-                                    syncIdekuWishlistToCuciMoney(updated)
-                                }
-                                savedTitles.add("Diparkir \"${updated.title}\"")
-                            }
-                        }
-                        is SseTagParser.IdekuChatAction.MergeItems -> {
-                            val allItems = idekuDao.getAll()
-                            val src = resolveIdekuTarget(act.sourceTarget, allItems)
-                            val dst = resolveIdekuTarget(act.destinationTarget, allItems)
-                            if (src != null && dst != null && src.id != dst.id) {
-                                val mergedNotes = buildString {
-                                    append(dst.notes.trim())
-                                    if (src.notes.isNotBlank()) {
-                                        if (isNotEmpty()) append("\n")
-                                        append("[Digabung dari \"${src.title}\"]: ${src.notes.trim()}")
-                                    }
-                                }
-                                val mergedDst = dst.copy(
-                                    notes = mergedNotes,
-                                    jalur = dst.jalur.ifBlank { src.jalur },
-                                    nextStep = dst.nextStep.ifBlank { src.nextStep },
-                                    price = if (dst.type == "Wishlist" && dst.price == 0L) src.price else dst.price
-                                )
-                                idekuDao.upsert(mergedDst)
-                                val archivedSrc = src.copy(
-                                    status = "Parkir",
-                                    notes = buildString {
-                                        if (src.notes.isNotBlank()) {
-                                            append(src.notes.trim())
-                                            append("\n")
-                                        }
-                                        append("[Digabung ke \"${dst.title}\"]")
-                                    }
-                                )
-                                idekuDao.upsert(archivedSrc)
-                                if (mergedDst.type == "Wishlist") syncIdekuWishlistToCuciMoney(mergedDst)
-                                if (archivedSrc.type == "Wishlist") syncIdekuWishlistToCuciMoney(archivedSrc)
-                                savedTitles.add("Digabung ke \"${mergedDst.title}\"")
-                            }
-                        }
-                        is SseTagParser.IdekuChatAction.DeleteItem -> {
-                            val existing = resolveIdekuTarget(act.target, idekuDao.getAll())
-                            if (existing != null) {
-                                idekuDao.deleteById(existing.id)
-                                savedTitles.add("Dihapus \"${existing.title}\"")
-                            }
-                        }
-                    }
-                }
-                if (savedTitles.isNotEmpty()) {
-                    didMutateModuleAction = true
-                    _uiState.update {
-                        it.copy(kronikBannerMessage = "IdeKu: ${savedTitles.first()}")
-                    }
-                    viewModelScope.launch {
-                        delay(4_000L)
-                        _uiState.update { it.copy(kronikBannerMessage = null) }
-                    }
-                }
-            }
-
-            if (parsed.dailyOsActions.isNotEmpty()) {
-                val savedMsgs = mutableListOf<String>()
-                var nextHabitSort = (dailyOsDao.getAllHabits().maxOfOrNull { it.sortOrder } ?: -1) + 1
-                var nextTodoSort = (dailyOsDao.getAllTodos().maxOfOrNull { it.sortOrder } ?: -1) + 1
-                val today = DailyOsHelpers.todayStr()
-                var baseTs = System.currentTimeMillis()
-                parsed.dailyOsActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.DailyOsChatAction.AddHabit -> {
-                            val entity = DailyOsHabitEntity(
-                                id = "hab_${baseTs++}",
-                                name = act.name,
-                                category = act.category,
-                                color = "#1A1917",
-                                icon = act.icon,
-                                activeDaysJson = "[]",
-                                subTasksJson = "[]",
-                                historyJson = "{}",
-                                collapsed = false,
-                                archived = false,
-                                createdAt = today,
-                                sortOrder = nextHabitSort++
-                            )
-                            dailyOsDao.upsertHabit(entity)
-                            savedMsgs.add("Habit \"${act.name}\"")
-                        }
-                        is SseTagParser.DailyOsChatAction.AddTodo -> {
-                            val entity = DailyOsTodoEntity(
-                                id = "todo_${baseTs++}",
-                                title = act.title,
-                                priority = act.priority,
-                                deadline = act.deadline,
-                                done = false,
-                                completedAt = null,
-                                subtasksJson = "[]",
-                                sortOrder = nextTodoSort++
-                            )
-                            dailyOsDao.upsertTodo(entity)
-                            savedMsgs.add("To-Do \"${act.title}\"")
-                        }
-                        is SseTagParser.DailyOsChatAction.CheckItem -> {
-                            val q = act.query.trim()
-                            val allHabits = dailyOsDao.getAllHabits()
-                            val matchedHabit = allHabits.firstOrNull { !it.archived && it.id.equals(q, ignoreCase = true) }
-                                ?: allHabits.firstOrNull { !it.archived && it.name.equals(q, ignoreCase = true) }
-                                ?: allHabits.firstOrNull { !it.archived && it.name.contains(q, ignoreCase = true) }
-                            if (matchedHabit != null) {
-                                val subs = DailyOsHelpers.parseSubTasks(matchedHabit.subTasksJson)
-                                val subId = subs.firstOrNull()?.id ?: "main"
-                                val labelTxt = subs.firstOrNull()?.text ?: matchedHabit.name
-                                val hist = DailyOsHelpers.parseHistory(matchedHabit.historyJson).toMutableMap()
-                                val list = hist[today].orEmpty().toMutableList()
-                                if (list.none { it.id == subId }) {
-                                    list.add(DailyOsHistoryLog(id = subId, text = labelTxt, completedAt = Instant.now().toString()))
-                                    hist[today] = list
-                                    dailyOsDao.upsertHabit(matchedHabit.copy(historyJson = DailyOsHelpers.encodeHistory(hist)))
-                                    savedMsgs.add("Checklist \"${matchedHabit.name}\"")
-                                }
-                            } else {
-                                val allTodos = dailyOsDao.getAllTodos()
-                                val matchedTodo = allTodos.firstOrNull { !it.done && it.id.equals(q, ignoreCase = true) }
-                                    ?: allTodos.firstOrNull { !it.done && it.title.equals(q, ignoreCase = true) }
-                                    ?: allTodos.firstOrNull { !it.done && it.title.contains(q, ignoreCase = true) }
-                                if (matchedTodo != null) {
-                                    dailyOsDao.upsertTodo(matchedTodo.copy(done = true, completedAt = Instant.now().toString()))
-                                    savedMsgs.add("Selesai \"${matchedTodo.title}\"")
-                                }
-                            }
-                        }
-                        is SseTagParser.DailyOsChatAction.UncheckItem -> {
-                            val q = act.query.trim()
-                            val allHabits = dailyOsDao.getAllHabits()
-                            val matchedHabit = allHabits.firstOrNull { !it.archived && it.id.equals(q, ignoreCase = true) }
-                                ?: allHabits.firstOrNull { !it.archived && it.name.equals(q, ignoreCase = true) }
-                                ?: allHabits.firstOrNull { !it.archived && it.name.contains(q, ignoreCase = true) }
-                            if (matchedHabit != null) {
-                                val hist = DailyOsHelpers.parseHistory(matchedHabit.historyJson).toMutableMap()
-                                if (!hist[today].isNullOrEmpty()) {
-                                    hist.remove(today)
-                                    dailyOsDao.upsertHabit(matchedHabit.copy(historyJson = DailyOsHelpers.encodeHistory(hist)))
-                                    savedMsgs.add("Batal centang \"${matchedHabit.name}\"")
-                                }
-                            } else {
-                                val allTodos = dailyOsDao.getAllTodos()
-                                val matchedTodo = allTodos.firstOrNull { it.done && it.id.equals(q, ignoreCase = true) }
-                                    ?: allTodos.firstOrNull { it.done && it.title.equals(q, ignoreCase = true) }
-                                    ?: allTodos.firstOrNull { it.done && it.title.contains(q, ignoreCase = true) }
-                                if (matchedTodo != null) {
-                                    dailyOsDao.upsertTodo(matchedTodo.copy(done = false, completedAt = null))
-                                    savedMsgs.add("Dibuka lagi \"${matchedTodo.title}\"")
-                                }
-                            }
-                        }
-                        is SseTagParser.DailyOsChatAction.EditTodo -> {
-                            val matchedTodo = resolveDailyOsTodoTarget(act.target, dailyOsDao.getAllTodos())
-                            if (matchedTodo != null) {
-                                val nextDl = when (act.deadline) {
-                                    "__CLEAR__" -> ""
-                                    "" -> matchedTodo.deadline
-                                    else -> act.deadline
-                                }
-                                val updated = matchedTodo.copy(
-                                    title = act.title.ifBlank { matchedTodo.title },
-                                    priority = act.priority.ifBlank { matchedTodo.priority },
-                                    deadline = nextDl
-                                )
-                                dailyOsDao.upsertTodo(updated)
-                                savedMsgs.add("Diubah \"${updated.title}\"")
-                            }
-                        }
-                        is SseTagParser.DailyOsChatAction.DeleteTodo -> {
-                            val matchedTodo = resolveDailyOsTodoTarget(act.target, dailyOsDao.getAllTodos())
-                            if (matchedTodo != null) {
-                                dailyOsDao.deleteTodoById(matchedTodo.id)
-                                savedMsgs.add("Dihapus \"${matchedTodo.title}\"")
-                            }
-                        }
-                        is SseTagParser.DailyOsChatAction.ArchiveHabit -> {
-                            val q = act.target.trim()
-                            val allHabits = dailyOsDao.getAllHabits()
-                            val matchedHabit = allHabits.firstOrNull { it.id.equals(q, ignoreCase = true) }
-                                ?: allHabits.firstOrNull { !it.archived && it.name.equals(q, ignoreCase = true) }
-                                ?: allHabits.firstOrNull { !it.archived && it.name.contains(q, ignoreCase = true) }
-                                ?: allHabits.firstOrNull { it.name.contains(q, ignoreCase = true) }
-                            if (matchedHabit != null) {
-                                if (act.deletePermanently) {
-                                    dailyOsDao.deleteHabitById(matchedHabit.id)
-                                    savedMsgs.add("Habit dihapus \"${matchedHabit.name}\"")
-                                } else {
-                                    dailyOsDao.upsertHabit(matchedHabit.copy(archived = true))
-                                    savedMsgs.add("Habit diarsipkan \"${matchedHabit.name}\"")
-                                }
-                            }
-                        }
-                    }
-                }
-                if (savedMsgs.isNotEmpty()) {
-                    didMutateModuleAction = true
-                    _uiState.update {
-                        it.copy(kronikBannerMessage = "Daily OS: ${savedMsgs.first()}")
-                    }
-                    viewModelScope.launch {
-                        delay(4_000L)
-                        _uiState.update { it.copy(kronikBannerMessage = null) }
-                    }
-                }
-            }
-
-            if (parsed.deviceActions.isNotEmpty()) {
-                val app = getApplication<Application>()
-                val zone = ZoneId.systemDefault()
-                val deviceLabels = mutableListOf<String>()
-                parsed.deviceActions.forEach { act ->
-                    when (act) {
-                        is SseTagParser.DeviceChatAction.OpenUrl -> {
-                            _deviceEvents.tryEmit(DeviceActionEvent.OpenUrl(act.url))
-                            deviceLabels.add("Buka URL")
-                        }
-                        is SseTagParser.DeviceChatAction.ShareText -> {
-                            _deviceEvents.tryEmit(DeviceActionEvent.ShareText(act.text))
-                            deviceLabels.add("Bagikan teks")
-                        }
-                        is SseTagParser.DeviceChatAction.SetAlarm -> {
-                            _deviceEvents.tryEmit(DeviceActionEvent.SetAlarm(act.hour, act.minute, act.label))
-                            deviceLabels.add(String.format(Locale.US, "Alarm %02d:%02d", act.hour, act.minute))
-                        }
-                        is SseTagParser.DeviceChatAction.SetTimer -> {
-                            _deviceEvents.tryEmit(DeviceActionEvent.SetTimer(act.seconds, act.label))
-                            val mins = act.seconds / 60
-                            val lbl = if (mins > 0 && act.seconds % 60 == 0) "${mins}m" else "${act.seconds}d"
-                            deviceLabels.add("Timer $lbl")
-                        }
-                        is SseTagParser.DeviceChatAction.SetReminder -> {
-                            val parsedDate = runCatching { LocalDate.parse(act.dateStr) }
-                                .getOrDefault(LocalDate.now(zone))
-                            var targetLdt = LocalDateTime.of(parsedDate, LocalTime.of(act.hour, act.minute))
-                            val nowLdt = LocalDateTime.now(zone)
-                            if (!targetLdt.isAfter(nowLdt)) {
-                                targetLdt = targetLdt.plusDays(1)
-                            }
-                            val triggerMs = targetLdt.atZone(zone).toInstant().toEpochMilli()
-                            val insertedId = remReminderDao.insert(
-                                RemReminderEntity(
-                                    title = act.message,
-                                    triggerAtMs = triggerMs
-                                )
-                            )
-                            com.ecosystemku.assistant.notifications.DailyOsNotificationHelper.scheduleOneTimeReminder(
-                                context = app,
-                                reminderId = insertedId,
-                                triggerAtMs = triggerMs,
-                                title = "Rem • Pengingat",
-                                body = act.message
-                            )
-                            val timeFmt = String.format(Locale.US, "%02d:%02d", targetLdt.hour, targetLdt.minute)
-                            deviceLabels.add("Pengingat $timeFmt")
-                        }
-                        is SseTagParser.DeviceChatAction.CancelReminder -> {
-                            val nowMs = System.currentTimeMillis()
-                            val active = remReminderDao.getActive(nowMs)
-                            val q = act.target.trim()
-                            val hit = q.toLongOrNull()?.let { id -> active.firstOrNull { it.id == id } }
-                                ?: active.firstOrNull { it.title.equals(q, ignoreCase = true) }
-                                ?: active.firstOrNull { it.title.contains(q, ignoreCase = true) }
-                            if (hit != null) {
-                                com.ecosystemku.assistant.notifications.DailyOsNotificationHelper.cancelOneTimeReminder(app, hit.id)
-                                remReminderDao.deleteById(hit.id)
-                                deviceLabels.add("Pengingat dibatalkan")
-                            }
-                        }
-                        is SseTagParser.DeviceChatAction.AddCalendarEvent -> {
-                            val parsedDate = runCatching { LocalDate.parse(act.dateStr) }
-                                .getOrDefault(LocalDate.now(zone))
-                            val startLdt = LocalDateTime.of(parsedDate, LocalTime.of(act.startHour, act.startMinute))
-                            val endLdt = if (act.endHour != null && act.endMinute != null) {
-                                LocalDateTime.of(parsedDate, LocalTime.of(act.endHour, act.endMinute))
-                            } else {
-                                startLdt.plusHours(1)
-                            }
-                            val startMs = startLdt.atZone(zone).toInstant().toEpochMilli()
-                            val endMs = endLdt.atZone(zone).toInstant().toEpochMilli().coerceAtLeast(startMs + 1_800_000L)
-                            _deviceEvents.tryEmit(
-                                DeviceActionEvent.AddCalendarEvent(
-                                    title = act.title,
-                                    startMs = startMs,
-                                    endMs = endMs,
-                                    location = act.location,
-                                    description = act.description
-                                )
-                            )
-                            deviceLabels.add("Kalender: ${act.title}")
-                        }
-                    }
-                }
-                if (deviceLabels.isNotEmpty()) {
-                    didMutateModuleAction = true
-                    _uiState.update {
-                        it.copy(kronikBannerMessage = "Perangkat: ${deviceLabels.first()}")
-                    }
-                    viewModelScope.launch {
-                        delay(4_000L)
-                        _uiState.update { it.copy(kronikBannerMessage = null) }
-                    }
-                }
-            }
-
-            val finalReplyText = when {
-                replyText.isBlank() -> ""
-                parsed.hasAnyWriteAction() && !didMutateModuleAction -> {
-                    showBannerMessage("Target aksi tidak ditemukan — belum ada perubahan")
-                    "$replyText\n\n(Catatan sistem: target tidak ditemukan di database sehingga belum ada perubahan yang tersimpan.)"
-                }
-                !parsed.hasAnyWriteAction() && parsed.choices == null && SseTagParser.claimsActionPerformed(replyText) -> {
-                    showBannerMessage("Belum tersimpan ke database — silakan ulangi perintah")
-                    "$replyText\n\n(Catatan sistem: belum ada data yang tersimpan ke database karena perintah aksi belum terbaca. Coba ulangi dengan nominal atau detail yang jelas ya.)"
-                }
-                !parsed.hasAnyWriteAction() && parsed.choices == null && SseTagParser.claimsPendingSearch(replyText) -> {
-                    showBannerMessage("Pencarian belum selesai — coba tanyakan lebih spesifik")
-                    "$replyText\n\n(Catatan sistem: pencarian arsip belum menghasilkan jawaban akhir. Coba sebutkan nama buku, rentang bulan, atau kata kunci lebih spesifik ya.)"
-                }
-                else -> replyText
-            }
-
-            if (finalReplyText.isNotEmpty()) {
-                val replyTs = System.currentTimeMillis()
-                chatDao.insert(
-                    ChatMessageEntity(
-                        sessionId = sessionId,
-                        role = "assistant",
-                        content = finalReplyText,
-                        expressionTag = expr,
-                        createdAt = replyTs,
-                        choicesJson = choicesJson
-                    )
-                )
-                chatDao.touchSession(sessionId, replyTs)
-            }
-
-            val lastUserMsg = recent.lastOrNull { it.role == "user" }?.content.orEmpty()
-            val didOpenApp = parsed.openApp in setOf("kronik", "linkku", "cucimoney", "ideku", "dailyos") &&
-                SseTagParser.shouldAllowOpenApp(lastUserMsg, parsed.openApp.orEmpty())
-            if (didOpenApp) {
-                _uiState.update { it.copy(pendingOpenApp = parsed.openApp) }
-            }
-
-            if (expr != null) {
-                applyExpression(expr, autoRevert = expr != "none")
-            } else if (_uiState.value.currentExpression == "puzzle") {
-                applyExpression("none", autoRevert = false)
-            }
-
-            _streamingText.value = ""
-            _uiState.update { it.copy(isThinking = false) }
-
-            val isFirstTurnInSession = recent.count { it.role == "user" } <= 1
-            val fallbackClip = selectChatVoiceClip(
-                userMessage = lastUserMsg,
-                expression = expr,
-                didRealizeWishlist = didRealizeWishlist,
-                didMutateAction = didMutateModuleAction,
-                didOpenApp = didOpenApp,
-                isFirstTurn = isFirstTurnInSession
-            )
-            val ttsTarget = finalDoneTts.ifBlank { finalReplyText }
-            if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
-                audioManager.playTts(
-                    text = ttsTarget,
-                    isJapanese = finalDoneTts.isNotBlank(),
-                    fallbackClip = fallbackClip
-                )
-            }
-
-            if (_uiState.value.autoLearnMemory && finalReplyText.isNotEmpty()) {
-                extractAndPersistMemories(
-                    sourceMessageId = sourceUserMsgId,
-                    sessionId = sessionId,
-                    didMutateModuleAction = didMutateModuleAction
-                )
-            }
-            if (finalReplyText.isNotEmpty()) {
-                compactSessionIfNeeded(sessionId = sessionId)
-            }
-    }
-
-    private fun formatElapsedGapId(fromMs: Long, nowMs: Long): String {
-        val diffMs = (nowMs - fromMs).coerceAtLeast(0L)
-        val totalMinutes = diffMs / 60_000L
-        return when {
-            totalMinutes < 1L -> "baru saja (< 1 menit)"
-            totalMinutes < 60L -> "$totalMinutes menit"
-            totalMinutes < 1_440L -> {
-                val h = totalMinutes / 60L
-                val m = totalMinutes % 60L
-                if (m > 0L) "$h jam $m menit" else "$h jam"
-            }
-            else -> {
-                val d = totalMinutes / 1_440L
-                val h = (totalMinutes % 1_440L) / 60L
-                if (h > 0L) "$d hari $h jam" else "$d hari"
-            }
-        }
-    }
-
-    private suspend fun buildPersonalizedPrompt(
-        sessionId: Long = _activeSessionId.value,
-        currentUserMsgId: Long? = null,
-        searchContextOverride: String? = null,
-        forbidMoreSearch: Boolean = false,
-        actionRetryCorrection: String? = null
-    ): String {
-        val topMemories = userMemoryDao.getTopMemories(20)
-        val latestSummaries = userMemoryDao.getLatestSummaries(3)
-        val activeSession = if (sessionId > 0L) chatDao.getSessionById(sessionId) else null
-        val sessionMessages = if (sessionId > 0L) chatDao.getBySessionAsc(sessionId) else emptyList()
-        val currentUserText = sessionMessages.lastOrNull {
-            it.role == "user" && (currentUserMsgId == null || it.id == currentUserMsgId)
-        }?.content.orEmpty()
-        val kgContext = kgRepository.queryContextForMessage(currentUserText, maxEdges = 14)
-        val candidateJournals = kronikDao.getVisibleEntries(60)
-        val totalKronikCount = _uiState.value.kronikEntries.size
-        val recentPublicLinks = linkkuDao.getPublicLinks(4)
-        val cuciState = _uiState.value.cuciMoneyState
-        val profileName = _uiState.value.profileName.trim()
-
-        val nowMs = System.currentTimeMillis()
-        val nowZdt = LocalDateTime.now(ZoneId.systemDefault())
-        val dayNameId = when (nowZdt.dayOfWeek.value) {
-            1 -> "Senin"; 2 -> "Selasa"; 3 -> "Rabu"; 4 -> "Kamis"
-            5 -> "Jumat"; 6 -> "Sabtu"; else -> "Minggu"
-        }
-        val monthNameId = when (nowZdt.monthValue) {
-            1 -> "Januari"; 2 -> "Februari"; 3 -> "Maret"; 4 -> "April"
-            5 -> "Mei"; 6 -> "Juni"; 7 -> "Juli"; 8 -> "Agustus"
-            9 -> "September"; 10 -> "Oktober"; 11 -> "November"; else -> "Desember"
-        }
-        val timeOfDayId = when (nowZdt.hour) {
-            in 4..10 -> "pagi"
-            in 11..14 -> "siang"
-            in 15..17 -> "sore"
-            else -> "malam"
-        }
-        val timeFormatted = String.format("%02d:%02d", nowZdt.hour, nowZdt.minute)
-        val prevSessionUserMsg = sessionMessages
-            .filter { it.role == "user" && it.id != currentUserMsgId }
-            .maxByOrNull { it.createdAt }
-        val prevGlobalUserMsg = if (prevSessionUserMsg == null) {
-            chatDao.getAll()
-                .filter { it.role == "user" && it.id != currentUserMsgId }
-                .maxByOrNull { it.createdAt }
-        } else null
-        val gapRef = prevSessionUserMsg ?: prevGlobalUserMsg
-        val gapLine = if (gapRef != null) {
-            val scope = if (prevSessionUserMsg != null) "di sesi ini" else "dari sesi sebelumnya"
-            "\nJeda sejak pesan terakhir Tuan ($scope): ${formatElapsedGapId(gapRef.createdAt, nowMs)}"
-        } else ""
-
-        return buildString {
-            append(remSystemPrompt)
-            append("\n\n## Konteks Waktu Saat Ini\n")
-            append("Waktu lokal perangkat: $dayNameId, ${nowZdt.dayOfMonth} $monthNameId ${nowZdt.year}, pukul $timeFormatted ($timeOfDayId)")
-            append(gapLine)
-            if (profileName.isNotBlank()) {
-                append("\n\nNama pengguna (Tuan): $profileName")
-            }
-            val memProfile = _uiState.value.memoryProfile
-            if (memProfile.sections.isNotEmpty()) {
-                append("\n\n## Ringkasan Memori Tentang Tuan\n")
-                memProfile.sections.forEach { sec ->
-                    append("[${sec.title}] ${sec.body}\n")
-                }
-            }
-            if (kgContext.isNotEmpty()) {
-                append("\n\n## Peta Pengetahuan Personal (Otak Digital)\n")
-                kgContext.forEach { t ->
-                    val hist = if (com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers.isHistoricalEdge(t.edge)) "[HISTORIS] " else ""
-                    val ev = if (t.edge.evidence.isNotBlank()) " — \"${t.edge.evidence.take(80)}\"" else ""
-                    append("- $hist${t.fromNode.label} [${t.fromNode.nodeType}] —(${t.edge.relation}, w=${"%.1f".format(Locale.US, t.edge.weight)})→ ${t.toNode.label} [${t.toNode.nodeType}]$ev\n")
-                }
-            }
-            val isKenaliAku = activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
-            val userTurnsInSession = sessionMessages.count { it.role == "user" }
-            if (isKenaliAku) {
-                val userWantsConclusion = userTurnsInSession >= 2 && Regex(
-                    """\b(kesimpulan|simpulkan|rangkum|rangkuman|cukup|sudah cukup|akhiri|selesai sesi|stop)\b""",
-                    RegexOption.IGNORE_CASE
-                ).containsMatchIn(currentUserText)
-                val shouldConclude = userTurnsInSession >= 6 || userWantsConclusion
-                if (shouldConclude) {
-                    append(
-                        "\n\n## Mode Aktif: Sesi Kenali Aku — TAHAP KESIMPULAN AKHIR\n" +
-                            "Sesi wawancara telah mencapai akhir (giliran ke-$userTurnsInSession). " +
-                            "SEKARANG berikan KESIMPULAN AKHIR yang jelas, hangat, dan konkret tentang apa saja yang Rem pelajari dan simpulkan dari jawaban Tuan sepanjang sesi ini (aturan keputusan/trade-off, pola pikir, nilai utama, dan kebiasaan atau perubahan pola). " +
-                            "ATURAN KERAS TAHAP PENUTUP: DILARANG mengajukan pertanyaan wawancara baru dan JANGAN menyertakan tag [CHOICES:...]. Tutup dengan ringkasan padat + beri tahu bahwa poin-poin tersebut sudah disimpan ke Memori & Otak Digital (Tuan bisa mengoreksi jika ada yang kurang pas)."
-                    )
-                } else {
-                    val maxQuestions = 5
-                    val wrapUpHint = if (userTurnsInSession >= 4) {
-                        " Ini sudah mendekati akhir sesi; sertakan opsi terakhir seperti 'Cukup, buat kesimpulan sekarang' bila relevan."
-                    } else ""
-                    append(
-                        "\n\n## Mode Aktif: Sesi Kenali Aku — TAHAP WAWANCARA (Giliran $userTurnsInSession dari $maxQuestions)\n" +
-                            "Tujuan sesi ini adalah mengenal Tuan lebih dalam (aturan pengambilan keputusan/trade-off, pola pikir, prinsip hidup, kebiasaan, pemicu emosi, dan tujuan jangka panjang) untuk memperkaya Otak Digital Tuan. " +
-                            "Ajukan HANYA SATU pertanyaan reflektif yang natural, hangat, dan spesifik untuk giliran ini. " +
-                            "ANTI-PENGULANGAN (KETAT): Baca riwayat obrolan sesi ini, Memori Personal, dan Peta Pengetahuan di atas — JANGAN mengulang, memutar-mutar, atau menanyakan ulang topik/pertanyaan yang sudah dijawab Tuan. Selalu maju ke sudut pandang baru yang belum terpetakan.$wrapUpHint " +
-                            "Jika menyertakan opsi cepat [CHOICES:single|...], WAJIB tulis setiap opsi dari sudut pandang orang pertama pengguna (pakai 'aku' atau kalimat langsung jawaban pengguna, DILARANG keras memakai kata 'Rem' atau 'Tuan'/'Nona' di dalam teks opsi)."
-                    )
-                }
-            } else if (_uiState.value.kgMicroQuestionsEnabled) {
-                if (userTurnsInSession in 1..2 && kgContext.size < 10) {
-                    append(
-                        "\n\nCatatan opsional: bila terasa natural dan relevan dengan topik, Rem boleh menyelipkan maksimal satu pertanyaan ringan singkat untuk lebih memahami alasan/preferensi/pola pikir Tuan (jangan memaksa jika Tuan sedang terburu-buru atau bertanya hal teknis)."
-                    )
-                }
-            }
-            if (_uiState.value.skillsEnabled) {
-                val activeSkill = skillRegistry.resolveSkill(
-                    userMessage = currentUserText,
-                    sessionTitle = activeSession?.title,
-                    isKenaliAku = isKenaliAku
-                )
-                if (activeSkill != null) {
-                    append("\n\n## Panduan Keahlian Aktif (${activeSkill.title})\n")
-                    append(activeSkill.body)
-                    append("\n")
-                }
-            }
-            if (topMemories.isNotEmpty()) {
-                append("\n\n## Memori Personal Tentang Tuan (dari SQLite lokal)\n")
-                topMemories.forEach { m ->
-                    append("- [${m.category}] ${m.factKey}: ${m.factValue}\n")
-                }
-            }
-            if (latestSummaries.isNotEmpty()) {
-                append("\n## Ringkasan Sesi Sebelumnya\n")
-                latestSummaries.forEach { s ->
-                    append("- ${s.summaryText}\n")
-                }
-            }
-            val rolling = activeSession?.rollingSummary?.trim().orEmpty()
-            if (rolling.isNotBlank()) {
-                append("\n## Ringkasan Konteks Sesi Ini (Pesan Sebelumnya)\n")
-                append(rolling).append("\n")
-            }
-            if (candidateJournals.isNotEmpty()) {
-                val kronikTokens = buildSet {
-                    currentUserText.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.forEach { add(it) }
-                    kgContext.forEach { t ->
-                        if (t.fromNode.nodeKey != "self") {
-                            t.fromNode.label.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.forEach { add(it) }
-                        }
-                        if (t.toNode.nodeKey != "self") {
-                            t.toNode.label.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.forEach { add(it) }
-                        }
-                    }
-                }
-                val relevantJournals = if (kronikTokens.isEmpty()) {
-                    emptyList()
-                } else {
-                    candidateJournals.mapNotNull { j ->
-                        val hay = "${j.title} ${j.content} ${j.moodStatus.orEmpty()}".lowercase()
-                        val score = kronikTokens.count { hay.contains(it) }
-                        if (score > 0) j to score else null
-                    }
-                        .sortedWith(compareByDescending<Pair<KronikEntryEntity, Int>> { it.second }.thenByDescending { it.first.date })
-                        .take(3)
-                        .map { it.first }
-                }
-                val relevantIds = relevantJournals.map { it.id }.toSet()
-                val latestCompact = candidateJournals.filter { it.id !in relevantIds }.take(2)
-                val shownCount = latestCompact.size + relevantJournals.size
-                val headerNote = if (totalKronikCount > shownCount) {
-                    "menampilkan $shownCount dari $totalKronikCount entri aktif; gunakan [SEARCH:kronik|kata_kunci] untuk entri lain"
-                } else {
-                    "$totalKronikCount entri aktif"
-                }
-                append("\n## Jurnal Kronik Tuan ($headerNote)\n")
-                latestCompact.forEachIndexed { idx, j ->
-                    val moodInfo = j.moodStatus?.let { " [Mood: $it]" }.orEmpty()
-                    val snippetPart = if (idx == 0 && relevantJournals.isEmpty()) {
-                        val s = j.content.replace('\n', ' ').trim().take(80)
-                        if (s.isNotBlank()) ": $s" else ""
-                    } else ""
-                    append("- [Terbaru] [id=${j.id}] ${j.date}$moodInfo ${j.title.ifBlank { "(tanpa judul)" }}$snippetPart\n")
-                }
-                relevantJournals.forEach { j ->
-                    val moodInfo = j.moodStatus?.let { " [Mood: $it]" }.orEmpty()
-                    val snippet = j.content.replace('\n', ' ').trim().take(140)
-                    append("- [Relevan] [id=${j.id}] ${j.date}$moodInfo ${j.title.ifBlank { "(tanpa judul)" }}: $snippet\n")
-                }
-            }
-            if (recentPublicLinks.isNotEmpty()) {
-                append("\n## Bookmark LinkKu Terbaru (Publik)\n")
-                recentPublicLinks.forEach { l ->
-                    val domain = LinkkuHelpers.extractDomain(l.url)
-                    append("- ${l.title.ifBlank { domain }} ($domain)\n")
-                }
-            }
-            appendCuciMoneyContext(this, cuciState)
-
-            val idekuList = _uiState.value.idekuState.ideas
-            val allIdeas = idekuList.filter { it.type == "Idea" }
-            if (allIdeas.isNotEmpty()) {
-                val prosesIdeas = allIdeas.filter { it.status == "Proses" }
-                val belumIdeas = allIdeas.filter { it.status == "Belum" }
-                val parkirIdeas = allIdeas.filter { it.status == "Parkir" }
-                val doneIdeasCount = allIdeas.count { it.status == "Selesai" }
-
-                append("\n## Daftar Ide (IdeKu — Tipe: Idea | Total ${allIdeas.size}: ${prosesIdeas.size} Proses, ${belumIdeas.size} Belum, ${parkirIdeas.size} Parkir, $doneIdeasCount Selesai)\n")
-                if (prosesIdeas.isNotEmpty()) {
-                    append("- Fokus Proses (${prosesIdeas.size}/${IdekuHelpers.FOCUS_LIMIT}): ")
-                    append(prosesIdeas.joinToString("; ") { item ->
-                        val nxt = if (item.nextStep.isNotBlank()) " → ${item.nextStep}" else ""
-                        "[id=${item.id}] [Tipe=Idea | Status=Proses | Prioritas=${item.priority}] ${item.title} (${item.category})$nxt"
-                    })
-                    append("\n")
-                }
-                if (belumIdeas.isNotEmpty()) {
-                    val shownBelum = belumIdeas.take(20)
-                    val moreBelum = belumIdeas.size - shownBelum.size
-                    append("- Idea Belum (${belumIdeas.size}): ")
-                    append(shownBelum.joinToString("; ") { item ->
-                        val notePart = if (item.notes.isNotBlank()) " - ${item.notes.replace('\n', ' ').trim().take(45)}" else ""
-                        "[id=${item.id}] [Tipe=Idea | Status=Belum | Prioritas=${item.priority}] ${item.title} (${item.category})$notePart"
-                    })
-                    if (moreBelum > 0) {
-                        append("; (+$moreBelum lainnya, panggil [SEARCH:ideku|type=Idea;status=Belum])")
-                    }
-                    append("\n")
-                }
-                if (parkirIdeas.isNotEmpty()) {
-                    val shownParkir = parkirIdeas.take(10)
-                    append("- Idea Parkir (${parkirIdeas.size}): ")
-                    append(shownParkir.joinToString("; ") { item ->
-                        "[id=${item.id}] [Tipe=Idea | Status=Parkir | Prioritas=${item.priority}] ${item.title} (${item.category})"
-                    })
-                    if (parkirIdeas.size > shownParkir.size) {
-                        append("; (+${parkirIdeas.size - shownParkir.size} lainnya, panggil [SEARCH:ideku|type=Idea;status=Parkir])")
-                    }
-                    append("\n")
-                }
-            }
-
-            val idekuWishlists = idekuList.filter { it.type == "Wishlist" }
-            val cuciWishlists = cuciState.wishlists
-            if (idekuWishlists.isNotEmpty() || cuciWishlists.isNotEmpty()) {
-                data class UnifiedWishlistRow(
-                    val refId: String,
-                    val title: String,
-                    val price: Long,
-                    val saved: Long,
-                    val status: String,
-                    val priority: String
-                )
-                val mergedWishlists = mutableListOf<UnifiedWishlistRow>()
-                val matchedCuciIds = mutableSetOf<String>()
-                idekuWishlists.forEach { iw ->
-                    val idStr = iw.id.toString()
-                    val pot = cuciWishlists.firstOrNull { cw ->
-                        cw.id == idStr || cw.id == "wish_$idStr" || cw.title.equals(iw.title, ignoreCase = true)
-                    }
-                    if (pot != null) matchedCuciIds.add(pot.id)
-                    mergedWishlists.add(
-                        UnifiedWishlistRow(
-                            refId = idStr,
-                            title = iw.title,
-                            price = if (iw.price > 0L) iw.price else (pot?.price ?: 0L),
-                            saved = pot?.saved ?: 0L,
-                            status = iw.status,
-                            priority = iw.priority
-                        )
-                    )
-                }
-                cuciWishlists.filter { it.id !in matchedCuciIds }.forEach { cw ->
-                    mergedWishlists.add(
-                        UnifiedWishlistRow(
-                            refId = cw.id,
-                            title = cw.title,
-                            price = cw.price,
-                            saved = cw.saved,
-                            status = cw.status,
-                            priority = cw.priority
-                        )
-                    )
-                }
-                val activeWishes = mergedWishlists.filter { it.status != "Selesai" }
-                val doneWishCount = mergedWishlists.count { it.status == "Selesai" }
-                append("\n## Daftar Wishlist (Barang Impian — Tipe: Wishlist, BUKAN Idea | ${activeWishes.size} aktif, $doneWishCount selesai)\n")
-                if (activeWishes.isNotEmpty()) {
-                    val shownWish = activeWishes.take(15)
-                    shownWish.forEach { w ->
-                        val priceTag = if (w.price > 0L) " | Harga=${CuciMoneyHelpers.formatRp(w.price)}" else ""
-                        val savedTag = if (w.saved > 0L) " | Tabungan=${CuciMoneyHelpers.formatRp(w.saved)}" else ""
-                        append("- [id=${w.refId}] [Tipe=Wishlist | Status=${w.status} | Prioritas=${w.priority}] \"${w.title}\"$priceTag$savedTag\n")
-                    }
-                    if (activeWishes.size > shownWish.size) {
-                        append("- (+${activeWishes.size - shownWish.size} wishlist lainnya, panggil [SEARCH:ideku|type=Wishlist])\n")
-                    }
-                }
-            }
-
-            val dailyState = _uiState.value.dailyOsState
-            val dailyHabits = dailyState.habits.filter { !it.archived }
-            val dailyTodos = dailyState.todos
-            if (dailyHabits.isNotEmpty() || dailyTodos.isNotEmpty()) {
-                val today = DailyOsHelpers.todayStr()
-                val prog = DailyOsHelpers.calculateTodayProgress(dailyState.habits, today)
-                val streak = DailyOsHelpers.calculateOverallStreak(dailyState.habits, today)
-                val pendingTodos = dailyTodos.filter { !it.done }
-                val recentDoneTodos = dailyTodos.filter { it.done }.takeLast(3)
-                append("\n## Daily OS Hari Ini (${prog[3]}/${prog[4]} habit selesai [${prog[2]}%], Overall Streak ${streak}h)\n")
-                if (dailyHabits.isNotEmpty()) {
-                    append("- Habit aktif (${dailyHabits.size}):\n")
-                    dailyHabits.take(15).forEach { h ->
-                        val hStreak = DailyOsHelpers.calculateHabitStreak(h, today)
-                        val hist = DailyOsHelpers.parseHistory(h.historyJson)
-                        val totalDays = hist.count { it.value.isNotEmpty() }
-                        val scheduledToday = DailyOsHelpers.isHabitScheduled(h, today)
-                        val doneToday = hist[today].orEmpty().isNotEmpty()
-                        val todayStatus = when {
-                            doneToday -> "selesai hari ini"
-                            !scheduledToday -> "tidak terjadwal hari ini"
-                            else -> "belum hari ini"
-                        }
-                        append("  • [id=${h.id}] ${h.name} (${h.category}): streak $hStreak hari berturut-turut, $todayStatus, total $totalDays hari\n")
-                    }
-                }
-                if (pendingTodos.isNotEmpty()) {
-                    val urgentOrOv = pendingTodos.filter { it.priority == "urgent" || DailyOsHelpers.isOverdue(it.deadline, today) }.take(6)
-                    val shownTodos = urgentOrOv.ifEmpty { pendingTodos.take(6) }
-                    append("- To-Do Pending (${pendingTodos.size} task): ")
-                    append(shownTodos.joinToString("; ") { t ->
-                        val dl = if (t.deadline.isNotBlank()) ", dl ${t.deadline}" else ""
-                        "[id=${t.id}] ${t.title} [${t.priority}$dl]"
-                    })
-                    append("\n")
-                }
-                if (recentDoneTodos.isNotEmpty()) {
-                    append("- To-Do Selesai Terbaru: ")
-                    append(recentDoneTodos.joinToString("; ") { "[id=${it.id}] ${it.title}" })
-                    append("\n")
-                }
-            }
-
-            val activeReminders = remReminderDao.getActive(nowMs)
-            if (activeReminders.isNotEmpty()) {
-                val rFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
-                val rZone = ZoneId.systemDefault()
-                append("\n## Pengingat Terjadwal Rem (${activeReminders.size} aktif)\n")
-                activeReminders.take(8).forEach { rem ->
-                    val whenStr = Instant.ofEpochMilli(rem.triggerAtMs).atZone(rZone).format(rFmt)
-                    append("- [id=${rem.id}] $whenStr: ${rem.title}\n")
-                }
-            }
-
-            if (!searchContextOverride.isNullOrBlank()) {
-                append("\n## Hasil Pencarian Arsip Lokal\n")
-                append(searchContextOverride)
-                if (forbidMoreSearch) {
-                    append("Batas pencarian tercapai. Jangan memanggil [SEARCH:...] lagi; langsung jawab Tuan berdasarkan data di atas.\n")
-                } else {
-                    append("Gunakan data akurat di atas untuk menjawab pesan Tuan. Jangan memanggil [SEARCH:...] lagi untuk pencarian yang sama.\n")
-                }
-            }
-
-            append(
-                "\nGunakan memori, Kronik, LinkKu, CuciMoney+, IdeKu, & Daily OS di atas secara natural agar terasa mengenal Tuan, tanpa menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT — jangan menghitung ulang atau menambah dari ingatan." +
-                    "\n\nATURAN PENTING KEUANGAN: " +
-                    "1) Jika Tuan meminta ringkasan, total, analisis, atau informasi keuangan tetapi belum menyebut nama buku, tanyakan dulu buku mana yang dimaksud sambil menyertakan tag [CHOICES:single|...] berisi nama-nama buku CuciMoney+ yang tersedia, dan jangan berikan angka keuangan apa pun sebelum Tuan memilih. " +
-                    "2) Jika nama buku sudah disebut, gunakan hanya bagian KEUANGAN BUKU dengan nama yang cocok persis; jangan pernah menggabungkan angka antar-buku. Jika nama buku tidak cocok atau ambigu, tanyakan klarifikasi disertai [CHOICES:single|...]. Jika Tuan sudah menyebut buku dan tujuan dengan jelas, jangan mengulang pertanyaan yang sudah terjawab. " +
-                    "3) Jika Tuan menanyakan daftar kategori keuangan, sebutkan kategori sesuai daftar Kategori Pengeluaran/Pemasukan tersedia di atas dan sertakan [CHOICES:single|...] berisi kategori relevan (maksimal 8). Jika Tuan ingin mencatat transaksi baru tetapi jenis/kategorinya masih belum jelas atau ambigu, tawarkan pilihan chip [CHOICES:single|...] berisi kategori relevan; namun jika kategori sudah jelas dari konteks kalimat Tuan (mis. beli kopi -> Minuman/Makanan), langsung cocokkan kategori tersebut tanpa memunculkan chip. " +
-                    "4) Jika Tuan ingin menabung ke wishlist ([CUCI:SAVE|...]) atau melapor barang wishlist sudah kebeli ([CUCI:REALIZE|...]), tetapi nama wishlist atau akun sumber/tujuan belum jelas, tanyakan klarifikasi disertai [CHOICES:single|...] berisi daftar wishlist aktif atau akun yang tersedia."
-            )
-            if (!actionRetryCorrection.isNullOrBlank()) {
-                append("\n\n## Koreksi Eksekusi Aksi (WAJIB DIPATUHI)\n")
-                append(actionRetryCorrection)
-            }
-        }
-    }
-
-    private fun appendCuciMoneyContext(sb: StringBuilder, cuciState: CuciMoneyUiState) {
-        if (cuciState.books.isEmpty()) return
-        val activeBook = CuciMoneyHelpers.activeBook(cuciState)
-        val activeBookId = activeBook?.id ?: cuciState.currentBookId
-        val (curYear, curMonth) = CuciMoneyHelpers.currentYearMonth()
-        val monthPrefix = CuciMoneyHelpers.yearMonthPrefix(curYear, curMonth)
-        val today = CuciMoneyHelpers.todayDateStr()
-        val isDebt: (CuciAccountEntity) -> Boolean = { a ->
-            a.type == "credit" || a.type == "debt" || a.type == "hutang"
-        }
-
-        val sortedCats = cuciState.categories.sortedBy { it.sortOrder }
-        val expenseCats = sortedCats.filter { it.type == "expense" || it.type == "both" }.map { it.name }
-        val incomeCats = sortedCats.filter { it.type == "income" || it.type == "both" }.map { it.name }
-        val catById = sortedCats.associateBy { it.id }
-        val accById = cuciState.accounts.associateBy { it.id }
-
-        sb.append("\n## Ringkasan Keuangan CuciMoney+ (Buku aktif di app: ${activeBook?.name ?: "-"})\n")
-        if (expenseCats.isNotEmpty()) {
-            sb.append("- Kategori Pengeluaran tersedia: ${expenseCats.joinToString(", ")}\n")
-        }
-        if (incomeCats.isNotEmpty()) {
-            sb.append("- Kategori Pemasukan tersedia: ${incomeCats.joinToString(", ")}\n")
-        }
-
-        cuciState.books.forEach { book ->
-            val nonTransfer = cuciState.transactions.filter { it.bookId == book.id && it.transferPair == null }
-            val monthTrx = nonTransfer.filter { it.date.startsWith(monthPrefix) }
-            val moIn = monthTrx.filter { it.direction == "in" }.sumOf { it.amount }
-            val moOut = monthTrx.filter { it.direction == "out" }.sumOf { it.amount }
-            val todayOut = nonTransfer.filter { it.date == today && it.direction == "out" }.sumOf { it.amount }
-            val allIn = nonTransfer.filter { it.direction == "in" }.sumOf { it.amount }
-            val allOut = nonTransfer.filter { it.direction == "out" }.sumOf { it.amount }
-            val transferCount = cuciState.transactions.count {
-                it.bookId == book.id && it.transferPair != null && it.date.startsWith(monthPrefix)
-            } / 2
-
-            sb.append(
-                "- KEUANGAN BUKU \"${book.name}\" (bookId=${book.id}): " +
-                    "hari ini keluar ${CuciMoneyHelpers.formatRp(todayOut)}; " +
-                    "bulan ini pemasukan ${CuciMoneyHelpers.formatRp(moIn)}, pengeluaran ${CuciMoneyHelpers.formatRp(moOut)} (${monthTrx.size} transaksi); " +
-                    "sepanjang waktu pemasukan ${CuciMoneyHelpers.formatRp(allIn)}, pengeluaran ${CuciMoneyHelpers.formatRp(allOut)}.\n"
-            )
-            if (transferCount > 0) {
-                sb.append("  Catatan buku \"${book.name}\": $transferCount transfer antar akun bulan ini tidak dihitung sebagai pemasukan/pengeluaran.\n")
-            }
-
-            val allExpenseCats = monthTrx.filter { it.direction == "out" }
-                .groupBy { catById[it.categoryId]?.name ?: "Lainnya" }
-                .mapValues { (_, list) -> list.sumOf { it.amount } }
-                .entries
-                .sortedByDescending { it.value }
-            if (allExpenseCats.isNotEmpty()) {
-                sb.append("  Breakdown Pengeluaran bulan ini (${book.name}): ")
-                sb.append(allExpenseCats.joinToString(", ") { "${it.key} ${CuciMoneyHelpers.formatRp(it.value)}" })
-                sb.append("\n")
-            }
-
-            val allIncomeCats = monthTrx.filter { it.direction == "in" }
-                .groupBy { catById[it.categoryId]?.name ?: "Lainnya" }
-                .mapValues { (_, list) -> list.sumOf { it.amount } }
-                .entries
-                .sortedByDescending { it.value }
-            if (allIncomeCats.isNotEmpty()) {
-                sb.append("  Breakdown Pemasukan bulan ini (${book.name}): ")
-                sb.append(allIncomeCats.joinToString(", ") { "${it.key} ${CuciMoneyHelpers.formatRp(it.value)}" })
-                sb.append("\n")
-            }
-
-            val mb = cuciState.masterBudgets.firstOrNull {
-                it.bookId == book.id && it.month == curMonth && it.year == curYear
-            }
-            if (mb != null && mb.limitAmount > 0L) {
-                val spentInBudget = if (mb.startDate.isNotBlank() && mb.endDate.isNotBlank()) {
-                    nonTransfer.filter { it.direction == "out" && it.date >= mb.startDate && it.date <= mb.endDate }
-                        .sumOf { it.amount }
-                } else moOut
-                val pct = ((spentInBudget * 100L) / mb.limitAmount).toInt()
-                val diff = mb.limitAmount - spentInBudget
-                val remLabel = if (diff >= 0L) {
-                    "sisa ${CuciMoneyHelpers.formatRp(diff)}"
-                } else {
-                    "melebihi batas ${CuciMoneyHelpers.formatRp(-diff)}"
-                }
-                sb.append(
-                    "  Budget bulan ini (${book.name}): batas ${CuciMoneyHelpers.formatRp(mb.limitAmount)}, " +
-                        "terpakai ${CuciMoneyHelpers.formatRp(spentInBudget)} ($pct%), $remLabel.\n"
-                )
-            }
-
-            val accIds = CuciMoneyHelpers.parseAccountIds(book.accountIdsJson).toSet()
-            val bookAccs = cuciState.accounts.filter { it.id in accIds && !it.isSavings }
-            if (bookAccs.isNotEmpty()) {
-                val assets = bookAccs.filter { !isDebt(it) }
-                val debts = bookAccs.filter { isDebt(it) }
-                val totalAset = assets.sumOf { it.balance }
-                val totalHutang = debts.sumOf { kotlin.math.abs(it.balance) }
-                val names = assets.joinToString(", ") { "${it.name} ${CuciMoneyHelpers.formatRp(it.balance)}" }
-                val debtInfo = if (totalHutang > 0L) {
-                    " (aset ${CuciMoneyHelpers.formatRp(totalAset)}, hutang ${CuciMoneyHelpers.formatRp(totalHutang)})"
-                } else ""
-                sb.append(
-                    "  Akun buku \"${book.name}\": ${names.ifBlank { "tidak ada aset" }}; " +
-                        "aset bersih ${CuciMoneyHelpers.formatRp(totalAset - totalHutang)}$debtInfo.\n"
-                )
-            }
-
-            if (book.id == activeBookId) {
-                val recentCuci = cuciState.transactions
-                    .filter { it.bookId == book.id }
-                    .sortedWith(compareByDescending<CuciTransactionEntity> { it.date }.thenByDescending { it.id })
-                    .take(5)
-                if (recentCuci.isNotEmpty()) {
-                    sb.append("  Transaksi terakhir (${book.name}): ")
-                    sb.append(recentCuci.joinToString("; ") { t ->
-                        val sign = if (t.direction == "in") "+" else "-"
-                        val cName = catById[t.categoryId]?.name ?: "-"
-                        val aName = accById[t.accountId]?.name ?: "-"
-                        "[id=${t.id}] ${t.title} ($sign${CuciMoneyHelpers.formatRp(t.amount)}, $cName, $aName, ${t.date})"
-                    })
-                    sb.append("\n")
-                }
-            }
-        }
-
-        val savingsTotal = cuciState.accounts.filter { it.isSavings }.sumOf { it.balance }
-        val activeWishes = cuciState.wishlists.filter { it.status != "Selesai" }
-        if (savingsTotal > 0L || activeWishes.isNotEmpty()) {
-            sb.append("- Pot Tabungan Wishlist CuciMoney+: total saldo ${CuciMoneyHelpers.formatRp(savingsTotal)} untuk ${activeWishes.size} wishlist aktif (rincian item ada di bagian Daftar Wishlist).\n")
-        }
-    }
-
-    private fun extractAndPersistMemories(
-        sourceMessageId: Long,
-        sessionId: Long,
-        didMutateModuleAction: Boolean = false
-    ) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLearningMemory = true) }
-            try {
-                val recentTurns = (if (sessionId > 0L) chatDao.getRecentBySessionDesc(sessionId, 6) else chatDao.getRecentDesc(6))
-                    .reversed()
-                    .map { ChatTurnDto(role = it.role, content = it.content) }
-                val existing = userMemoryDao.getTopMemories(35)
-                    .map { ExistingFactDto(factKey = it.factKey, factValue = it.factValue) }
-                val existingKgNodes = kgRepository.getActiveNodeHints(35)
-                    .map { ExistingKgNodeDto(nodeKey = it.nodeKey, nodeType = it.nodeType, label = it.label) }
-
-                val result = memoryClient.extractMemories(recentTurns, existing, existingKgNodes) ?: return@launch
-                var memoryChanged = false
-                result.deleteKeys.forEach { delKey ->
-                    if (deprecateMemoryByKeyOrQuery(delKey) > 0) memoryChanged = true
-                }
-                result.facts.forEach { fact ->
-                    if (fact.factKey.isNotBlank() && fact.factValue.isNotBlank()) {
-                        userMemoryDao.upsertByFactKey(
-                            category = fact.category,
-                            factKey = fact.factKey,
-                            factValue = fact.factValue,
-                            confidence = fact.confidence,
-                            sourceMessageId = sourceMessageId
-                        )
-                        memoryChanged = true
-                    }
-                }
-                val summary = result.summary?.trim().orEmpty()
-                if (summary.length > 8 && !didMutateModuleAction && recentTurns.size >= 4) {
-                    val activeSessTitle = if (sessionId > 0L) chatDao.getSessionById(sessionId)?.title.orEmpty() else ""
-                    val isKenaliSession = activeSessTitle.contains("Kenali Aku", ignoreCase = true)
-                    val lastSummaryEntity = userMemoryDao.getLatestSummaries(1).firstOrNull()
-                    val tooSoon = lastSummaryEntity != null &&
-                        !isKenaliSession &&
-                        (System.currentTimeMillis() - lastSummaryEntity.createdAt) < 300_000L
-                    if (!tooSoon && !summary.equals(lastSummaryEntity?.summaryText, ignoreCase = true)) {
-                        userMemoryDao.insertSummary(
-                            ConversationSummaryEntity(
-                                summaryText = summary,
-                                turnCount = recentTurns.size
-                            )
-                        )
-                    }
-                }
-                if (result.triples.isNotEmpty()) {
-                    kgRepository.recordTriples(
-                        profileName = _uiState.value.profileName,
-                        triples = result.triples,
-                        sourceType = "chat",
-                        weightBoost = 0.7f,
-                        sourceRef = "chat:session=$sessionId:msg=$sourceMessageId"
-                    )
-                }
-                val nowSync = System.currentTimeMillis()
-                if (nowSync - lastBehavioralKgSyncAt >= 6 * 60 * 60_000L) {
-                    runCatching {
-                        behavioralSignalSync.syncAll(_uiState.value.profileName)
-                        lastBehavioralKgSyncAt = nowSync
-                        val lastCompactAt = asistenPrefs.getLong("asisten_kg_last_compact_at", 0L)
-                        if (nowSync - lastCompactAt >= 7L * 24L * 60L * 60L * 1000L) {
-                            kgRepository.compactOldDeprecatedNodes(olderThanDays = 90)
-                            asistenPrefs.edit().putLong("asisten_kg_last_compact_at", nowSync).apply()
-                        }
-                    }
-                }
-                if (memoryChanged) {
-                    refreshMemoryProfile(force = false)
-                }
-            } finally {
-                _uiState.update { it.copy(isLearningMemory = false) }
-            }
-        }
-    }
-
-    private fun compactSessionIfNeeded(sessionId: Long) {
-        if (sessionId <= 0L || !ApiKeyStore.isLlmConfigured(getApplication())) return
-        viewModelScope.launch {
-            runCatching {
-                val allMsgs = chatDao.getBySessionAsc(sessionId)
-                if (allMsgs.size <= 10) return@launch
-                val overflowMsgs = allMsgs.dropLast(10)
-                val overflowCount = overflowMsgs.size
-                val session = chatDao.getSessionById(sessionId) ?: return@launch
-                val alreadySummarized = session.summarizedCount.coerceIn(0, overflowCount)
-                val hasSummary = !session.rollingSummary.isNullOrBlank()
-                if (hasSummary && (overflowCount - alreadySummarized) < 4) return@launch
-
-                val slice = if (hasSummary) {
-                    overflowMsgs.drop(alreadySummarized).takeLast(20)
-                } else {
-                    overflowMsgs.takeLast(16)
-                }
-                if (slice.isEmpty()) return@launch
-
-                val turns = slice.map { ChatTurnDto(role = it.role, content = it.content) }
-                val compacted = memoryClient.compactSessionMessages(session.rollingSummary, turns)
-                if (!compacted.isNullOrBlank()) {
-                    chatDao.updateRollingSummary(sessionId, compacted, overflowCount)
-                }
-            }
-        }
-    }
-
-    private suspend fun executeLocalArchiveSearch(scope: String, rawQuery: String): String {
-        val q = rawQuery.trim().lowercase()
-        val tokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
-        fun matchesTokens(haystack: String): Boolean {
-            if (tokens.isEmpty()) return true
-            val h = haystack.lowercase()
-            return tokens.all { h.contains(it) } || (tokens.size > 1 && tokens.count { h.contains(it) } >= ((tokens.size + 1) / 2))
-        }
-
-        val limitPerMod = if (scope == "all") 4 else 10
-        val out = StringBuilder()
-
-        if (scope == "kronik" || scope == "all") {
-            val entries = kronikDao.getVisibleEntries(150)
-            val kronikLimit = if (scope == "kronik") 15 else limitPerMod
-            val hits = entries.filter {
-                matchesTokens("${it.id} ${it.date} ${it.moodStatus.orEmpty()} ${it.title} ${it.content}")
-            }
-            if (hits.isNotEmpty()) {
-                val shown = hits.take(kronikLimit)
-                out.append("Kronik (${hits.size} ditemukan, menampilkan ${shown.size}):\n")
-                shown.forEach { j ->
-                    val mood = j.moodStatus?.let { " [$it]" }.orEmpty()
-                    val snippet = j.content.replace('\n', ' ').trim().take(200)
-                    out.append("- [id=${j.id}] ${j.date}$mood ${j.title.ifBlank { "(tanpa judul)" }}: $snippet\n")
-                }
-            }
-        }
-
-        if (scope == "linkku" || scope == "all") {
-            val linkState = _uiState.value.linkkuState
-            val catMap = linkState.categories.associate { it.id to it.name }
-            val pubLinks = linkState.links.filter { !it.isPrivate }
-            val hits = pubLinks.filter { l ->
-                val catName = catMap[l.cat].orEmpty()
-                matchesTokens("${l.title} ${l.url} ${l.note} $catName ${l.tagsJson}")
-            }.take(limitPerMod)
-            if (hits.isNotEmpty()) {
-                out.append("LinkKu Publik (${hits.size} ditemukan):\n")
-                hits.forEach { l ->
-                    val catName = catMap[l.cat].orEmpty().ifBlank { "-" }
-                    val notePart = if (l.note.isNotBlank()) " — ${l.note.take(80)}" else ""
-                    out.append("- ${l.title.ifBlank { LinkkuHelpers.extractDomain(l.url) }} [$catName] (${l.url})$notePart\n")
-                }
-            }
-        }
-
-        if (scope == "cuci" || scope == "all") {
-            val cuci = _uiState.value.cuciMoneyState
-            val bookMap = cuci.books.associate { it.id to it.name }
-            val catMap = cuci.categories.associate { it.id to it.name }
-            val accMap = cuci.accounts.associate { it.id to it.name }
-            val allTrx = cuci.transactions.sortedWith(compareByDescending<CuciTransactionEntity> { it.date }.thenByDescending { it.id })
-            val filter = SseTagParser.parseCuciSearchQuery(rawQuery)
-            val hits = if (filter.isStructured) {
-                val qTokens = filter.query.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
-                allTrx.filter { t ->
-                    val bName = bookMap[t.bookId].orEmpty()
-                    val cName = catMap[t.categoryId].orEmpty()
-                    val aName = accMap[t.accountId].orEmpty()
-                    val bookOk = filter.book.isBlank() || bName.contains(filter.book, ignoreCase = true)
-                    val monthOk = filter.month.isBlank() || t.date.startsWith(filter.month)
-                    val fromOk = filter.fromDate.isBlank() || t.date >= filter.fromDate
-                    val toOk = filter.toDate.isBlank() || t.date <= filter.toDate
-                    val catOk = filter.category.isBlank() || cName.contains(filter.category, ignoreCase = true)
-                    val accOk = filter.account.isBlank() || aName.contains(filter.account, ignoreCase = true)
-                    val dirOk = filter.direction.isBlank() || t.direction == filter.direction
-                    val hay = "${t.title} $bName $cName $aName ${t.date} ${t.amount}".lowercase()
-                    val qOk = qTokens.isEmpty() || qTokens.all { hay.contains(it) }
-                    bookOk && monthOk && fromOk && toOk && catOk && accOk && dirOk && qOk
-                }
-            } else {
-                val dateRegex = Regex("""^\d{4}-\d{2}(-\d{2})?$""")
-                val dateTokens = tokens.filter { dateRegex.matches(it) }
-                val textTokens = tokens.filterNot { dateRegex.matches(it) }
-                allTrx.filter { t ->
-                    val bName = bookMap[t.bookId].orEmpty()
-                    val cName = catMap[t.categoryId].orEmpty()
-                    val aName = accMap[t.accountId].orEmpty()
-                    val dirLabel = if (t.direction == "in") "masuk pemasukan" else "keluar pengeluaran"
-                    val hay = "${t.date} ${t.title} $bName $cName $aName $dirLabel ${t.amount}".lowercase()
-                    val datesOk = dateTokens.all { t.date.startsWith(it) }
-                    val textsOk = if (dateTokens.isNotEmpty()) {
-                        textTokens.all { hay.contains(it) }
-                    } else {
-                        matchesTokens(hay)
-                    }
-                    datesOk && textsOk
-                }
-            }
-            if (hits.isNotEmpty()) {
-                val nonTrfHits = hits.filter { it.transferPair == null }
-                val sumIn = nonTrfHits.filter { it.direction == "in" }.sumOf { it.amount }
-                val sumOut = nonTrfHits.filter { it.direction == "out" }.sumOf { it.amount }
-                out.append("CuciMoney+ (${hits.size} transaksi cocok; total non-transfer masuk ${CuciMoneyHelpers.formatRp(sumIn)}, keluar ${CuciMoneyHelpers.formatRp(sumOut)}):\n")
-
-                val byMonth = nonTrfHits
-                    .filter { it.date.length >= 7 }
-                    .groupBy { it.date.take(7) }
-                    .toSortedMap()
-                if (byMonth.size > 1 || filter.fromDate.isNotBlank() || filter.toDate.isNotBlank()) {
-                    val monthSummary = byMonth.entries.joinToString("; ") { (ym, list) ->
-                        val mIn = list.filter { it.direction == "in" }.sumOf { it.amount }
-                        val mOut = list.filter { it.direction == "out" }.sumOf { it.amount }
-                        "$ym: masuk ${CuciMoneyHelpers.formatRp(mIn)}, keluar ${CuciMoneyHelpers.formatRp(mOut)} (${list.size} trx)"
-                    }
-                    out.append("  Ringkasan per bulan: $monthSummary\n")
-                }
-
-                fun formatDirBreakdown(dir: String): String = nonTrfHits
-                    .filter { it.direction == dir }
-                    .groupBy { catMap[it.categoryId] ?: "Lainnya" }
-                    .mapValues { (_, list) -> list.sumOf { it.amount } }
-                    .entries
-                    .sortedByDescending { it.value }
-                    .joinToString(", ") { "${it.key} ${CuciMoneyHelpers.formatRp(it.value)}" }
-
-                val inBreakdown = formatDirBreakdown("in")
-                if (inBreakdown.isNotEmpty()) {
-                    out.append("  Breakdown masuk: $inBreakdown\n")
-                }
-                val outBreakdown = formatDirBreakdown("out")
-                if (outBreakdown.isNotEmpty()) {
-                    out.append("  Breakdown keluar: $outBreakdown\n")
-                }
-                hits.take(if (scope == "cuci") 15 else limitPerMod).forEach { t ->
-                    val sign = if (t.direction == "in") "+" else "-"
-                    val bName = bookMap[t.bookId].orEmpty()
-                    val cName = catMap[t.categoryId].orEmpty()
-                    val aName = accMap[t.accountId].orEmpty()
-                    out.append("- [id=${t.id}] ${t.date} [$bName] ${t.title} ($sign${CuciMoneyHelpers.formatRp(t.amount)}, $cName, $aName)\n")
-                }
-            }
-        }
-
-        if (scope == "ideku" || scope == "all") {
-            val idekuFilter = SseTagParser.parseIdekuSearchQuery(rawQuery)
-            val qTokens = idekuFilter.query.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
-            val idekuLimit = if (scope == "ideku") 30 else limitPerMod
-            val hits = _uiState.value.idekuState.ideas.filter { item ->
-                val typeOk = idekuFilter.type.isBlank() || item.type.equals(idekuFilter.type, ignoreCase = true)
-                val statusOk = idekuFilter.status.isBlank() || item.status.equals(idekuFilter.status, ignoreCase = true)
-                val priOk = idekuFilter.priority.isBlank() || item.priority.equals(idekuFilter.priority, ignoreCase = true)
-                val catOk = idekuFilter.category.isBlank() || item.category.contains(idekuFilter.category, ignoreCase = true)
-                val hay = "${item.id} ${item.type} ${item.title} ${item.notes} ${item.category} ${item.status} ${item.priority} ${item.jalur}".lowercase()
-                val qOk = qTokens.isEmpty() || qTokens.all { hay.contains(it) } ||
-                    (qTokens.size > 1 && qTokens.count { hay.contains(it) } >= ((qTokens.size + 1) / 2))
-                typeOk && statusOk && priOk && catOk && qOk
-            }
-            if (hits.isNotEmpty()) {
-                val shown = hits.take(idekuLimit)
-                out.append("IdeKu & Wishlist (${hits.size} ditemukan, menampilkan ${shown.size}):\n")
-                shown.forEach { item ->
-                    val price = if (item.type == "Wishlist" && item.price > 0L) ", ${CuciMoneyHelpers.formatRp(item.price)}" else ""
-                    val note = if (item.notes.isNotBlank()) " — ${item.notes.replace('\n', ' ').trim().take(80)}" else ""
-                    out.append("- [id=${item.id}] [${item.type}] ${item.title} (${item.category}, ${item.status}, ${item.priority}$price)$note\n")
-                }
-            }
-        }
-
-        if (scope == "dailyos" || scope == "all") {
-            val daily = _uiState.value.dailyOsState
-            val today = DailyOsHelpers.todayStr()
-            val habitHits = daily.habits.filter {
-                matchesTokens("${it.id} ${it.name} ${it.category} ${if (it.archived) "arsip" else "aktif"}")
-            }.take(limitPerMod)
-            val todoHits = daily.todos.filter {
-                matchesTokens("${it.id} ${it.title} ${it.priority} ${it.deadline.orEmpty()} ${if (it.done) "selesai done" else "pending"}")
-            }.take(limitPerMod)
-            if (habitHits.isNotEmpty() || todoHits.isNotEmpty()) {
-                out.append("Daily OS:\n")
-                habitHits.forEach { h ->
-                    val hist = DailyOsHelpers.parseHistory(h.historyJson)
-                    val nonEmptyDates = hist.filterValues { it.isNotEmpty() }.keys.sortedDescending()
-                    val totalDays = nonEmptyDates.size
-                    val hStreak = DailyOsHelpers.calculateHabitStreak(h, today)
-                    val scheduledToday = DailyOsHelpers.isHabitScheduled(h, today)
-                    val doneToday = hist[today].orEmpty().isNotEmpty()
-                    val todayInfo = when {
-                        doneToday -> "hari ini selesai"
-                        !scheduledToday -> "hari ini tidak terjadwal"
-                        else -> "hari ini belum"
-                    }
-                    val recentInfo = if (nonEmptyDates.isNotEmpty()) {
-                        ", terakhir: ${nonEmptyDates.take(5).joinToString(", ")}"
-                    } else ""
-                    out.append("- [id=${h.id}] Habit \"${h.name}\" (${h.category}, streak $hStreak hari berturut-turut, $todayInfo, total $totalDays hari$recentInfo${if (h.archived) ", diarsipkan" else ""})\n")
-                }
-                todoHits.forEach { t ->
-                    val st = if (t.done) "Selesai" else "Belum"
-                    val dl = t.deadline?.takeIf { it.isNotBlank() }?.let { ", deadline $it" }.orEmpty()
-                    out.append("- [id=${t.id}] To-Do \"${t.title}\" [$st, ${t.priority}$dl]\n")
-                }
-            }
-        }
-
-        if (scope == "chat" || scope == "all") {
-            val sessMap = chatDao.getAllSessions().associateBy { it.id }
-            val sdf = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
-            val allMsgs = chatDao.getAll()
-            val hits = allMsgs
-                .asReversed()
-                .filter { m ->
-                    val sTitle = sessMap[m.sessionId]?.title.orEmpty()
-                    matchesTokens("$sTitle ${m.content}")
-                }
-                .take(limitPerMod)
-            if (hits.isNotEmpty()) {
-                out.append("Arsip Obrolan (${hits.size} pesan cocok):\n")
-                hits.forEach { m ->
-                    val sTitle = sessMap[m.sessionId]?.title ?: "Sesi"
-                    val who = if (m.role == "user") "Tuan" else "Rem"
-                    val dt = sdf.format(Date(m.createdAt))
-                    out.append("- [$sTitle · $dt] $who: ${m.content.replace('\n', ' ').take(150)}\n")
-                }
-            }
-        }
-
-        if (scope == "device") {
-            val app = getApplication<Application>()
-            val wantBattery = q.contains("baterai") || q.contains("battery")
-            val wantCalendar = q.contains("kalender") || q.contains("calendar") || q.contains("jadwal") || q.contains("agenda")
-            val wantLocation = q.contains("lokasi") || q.contains("location") || q.contains("dimana") || q.contains("di mana")
-            val wantReminders = q.contains("reminder") || q.contains("pengingat")
-            val generic = !wantBattery && !wantCalendar && !wantLocation && !wantReminders
-
-            if (wantBattery || generic) {
-                out.append(AndroidDeviceBridge.readBatteryStatus(app)).append("\n")
-            }
-            if (wantReminders || generic) {
-                val active = remReminderDao.getActive(System.currentTimeMillis())
-                if (active.isNotEmpty()) {
-                    val rFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
-                    val rZone = ZoneId.systemDefault()
-                    out.append("Pengingat Terjadwal Rem (${active.size}):\n")
-                    active.take(10).forEach { rem ->
-                        val whenStr = Instant.ofEpochMilli(rem.triggerAtMs).atZone(rZone).format(rFmt)
-                        out.append("- [id=${rem.id}] $whenStr: ${rem.title}\n")
-                    }
-                } else if (wantReminders) {
-                    out.append("Tidak ada pengingat terjadwal aktif saat ini.\n")
-                }
-            }
-            if (wantCalendar || (generic && AndroidDeviceBridge.hasCalendarPermission(app))) {
-                val dateArg = Regex("""\d{4}-\d{2}-\d{2}""").find(rawQuery)?.value
-                if (!AndroidDeviceBridge.hasCalendarPermission(app)) {
-                    _deviceEvents.tryEmit(
-                        DeviceActionEvent.RequestPermission(android.Manifest.permission.READ_CALENDAR, "Kalender")
-                    )
-                }
-                out.append(AndroidDeviceBridge.readCalendarEvents(app, dateArg)).append("\n")
-            }
-            if (wantLocation) {
-                val optIn = _uiState.value.deviceLocationOptIn
-                if (optIn && !AndroidDeviceBridge.hasLocationPermission(app)) {
-                    _deviceEvents.tryEmit(
-                        DeviceActionEvent.RequestPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION, "Lokasi")
-                    )
-                }
-                out.append(AndroidDeviceBridge.readCoarseLocation(app, optIn)).append("\n")
-            }
-        }
-
-        if (scope == "kg" || scope == "all") {
-            val kgResult = kgRepository.searchGraph(rawQuery)
-            if (scope == "kg" || !kgResult.startsWith("Tidak ditemukan")) {
-                out.append(kgResult).append("\n")
-            }
-        }
-
-        val resultStr = out.toString().trim()
-        return resultStr.ifBlank {
-            "Tidak ditemukan data yang cocok di arsip $scope untuk kata kunci \"$rawQuery\"."
-        }
-    }
-
-    private fun resolveCuciTransactionTarget(
-        target: String,
-        allTrx: List<CuciTransactionEntity>,
-        activeBookId: Long,
-        today: String
-    ): CuciTransactionEntity? {
-        val clean = target.trim()
-        if (clean.isEmpty()) return null
-        clean.toLongOrNull()?.let { exactId ->
-            return allTrx.firstOrNull { it.id == exactId }
-        }
-        val editable = allTrx.filter { it.savingsPot == null }
-        val q = clean.lowercase()
-        val tiers = listOf(
-            editable.filter { it.bookId == activeBookId && it.date == today && it.title.equals(q, ignoreCase = true) },
-            editable.filter { it.bookId == activeBookId && it.date == today && it.title.lowercase().contains(q) },
-            editable.filter { it.bookId == activeBookId && it.title.equals(q, ignoreCase = true) },
-            editable.filter { it.bookId == activeBookId && it.title.lowercase().contains(q) },
-            editable.filter { it.title.equals(q, ignoreCase = true) },
-            editable.filter { it.title.lowercase().contains(q) }
+        chatOrchestrator.streamReply(
+            sessionId = sessionId,
+            sourceUserMsgId = sourceUserMsgId,
+            historyOverride = historyOverride
         )
-        for (tier in tiers) {
-            if (tier.size == 1) return tier.first()
-            if (tier.size > 1) return null
-        }
-        return null
-    }
-
-    private fun resolveKronikTarget(target: String, entries: List<KronikEntryEntity>): KronikEntryEntity? {
-        val clean = target.trim()
-        if (clean.isEmpty()) return null
-        entries.firstOrNull { it.id.equals(clean, ignoreCase = true) }?.let { return it }
-        val q = clean.lowercase()
-        val pools = listOf(entries.filter { !it.isArchived }, entries)
-        for (pool in pools) {
-            if (pool.isEmpty()) continue
-            val tiers = listOf(
-                pool.filter { it.title.equals(clean, ignoreCase = true) },
-                pool.filter { it.date == clean },
-                pool.filter { it.title.lowercase().contains(q) },
-                pool.filter { it.content.lowercase().contains(q) }
-            )
-            for (tier in tiers) {
-                if (tier.size == 1) return tier.first()
-                if (tier.size > 1) return null
-            }
-        }
-        return null
-    }
-
-    private fun resolveIdekuTarget(target: String, items: List<IdekuIdeaEntity>): IdekuIdeaEntity? {
-        val clean = target.trim()
-        if (clean.isEmpty()) return null
-        clean.toLongOrNull()?.let { exactId ->
-            return items.firstOrNull { it.id == exactId }
-        }
-        val q = clean.lowercase()
-        val exact = items.filter { it.title.equals(q, ignoreCase = true) }
-        if (exact.size == 1) return exact.first()
-        if (exact.size > 1) return null
-        val partial = items.filter { it.title.lowercase().contains(q) }
-        return if (partial.size == 1) partial.first() else null
-    }
-
-    private fun resolveDailyOsTodoTarget(target: String, todos: List<DailyOsTodoEntity>): DailyOsTodoEntity? {
-        val clean = target.trim()
-        if (clean.isEmpty()) return null
-        todos.firstOrNull { it.id.equals(clean, ignoreCase = true) }?.let { return it }
-        val q = clean.lowercase()
-        val exact = todos.filter { it.title.equals(q, ignoreCase = true) }
-        if (exact.size == 1) return exact.first()
-        if (exact.size > 1) return null
-        val partial = todos.filter { it.title.lowercase().contains(q) }
-        return if (partial.size == 1) partial.first() else null
     }
 
     private fun applyExpression(name: String, autoRevert: Boolean) {
@@ -5526,58 +3552,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun selectChatVoiceClip(
-        userMessage: String,
-        expression: String?,
-        didRealizeWishlist: Boolean,
-        didMutateAction: Boolean,
-        didOpenApp: Boolean,
-        isFirstTurn: Boolean
-    ): String {
-        if (didRealizeWishlist) return "action_wishlist_1.mp3"
-        if (didMutateAction) {
-            return if ((System.currentTimeMillis() and 1L) == 0L) "action_done_1.mp3" else "action_done_2.mp3"
-        }
-
-        val lower = userMessage.trim().lowercase(Locale.ROOT)
-        if (Regex("""\b(selamat tidur|tidur dulu|mau tidur|good\s?night|oyasumi|oyasuminasai)\b""").containsMatchIn(lower)) {
-            return "goodnight_1.mp3"
-        }
-        if (Regex("""\b(terima\s?kasih|makasih|thanks|thank\s?you|thx|arigatou|nuhun|suwun)\b""").containsMatchIn(lower)) {
-            return "thanks_1.mp3"
-        }
-        if (Regex("""\b(selamat pagi|ohayou?|good morning)\b|^pagi[!?. ]*$""").containsMatchIn(lower)) {
-            return "greet_morning.mp3"
-        }
-        if (Regex("""\b(selamat siang|selamat sore|konnichiwa|good afternoon)\b|^(siang|sore)[!?. ]*$""").containsMatchIn(lower)) {
-            return "greet_afternoon.mp3"
-        }
-        if (Regex("""\b(selamat malam|konbanwa|good evening)\b|^malam[!?. ]*$""").containsMatchIn(lower)) {
-            return "greet_night.mp3"
-        }
-        if (isFirstTurn && Regex("""^(hai|halo|hello|hi|rem|p|permisi)[!?. ]*$""").containsMatchIn(lower)) {
-            val hour = LocalDateTime.now().hour
-            return when {
-                hour in 4..10 -> "greet_morning.mp3"
-                hour in 11..17 -> "greet_afternoon.mp3"
-                else -> "greet_night.mp3"
-            }
-        }
-        if (didOpenApp || Regex("""^(oke|ok|siap|baik|lanjut|ya|iya|gas|sip)[!?. ]*$""").containsMatchIn(lower)) {
-            return "ack_1.mp3"
-        }
-
-        return when (expression?.lowercase(Locale.ROOT)) {
-            "happy" -> "chat_happy_1.mp3"
-            "proud" -> "chat_proud_1.mp3"
-            "serious", "angry" -> "chat_serious_1.mp3"
-            "sad", "cry", "upset" -> "chat_sad_1.mp3"
-            "surprise" -> "chat_surprise_1.mp3"
-            "puzzle", "doubt" -> "chat_puzzle_1.mp3"
-            "shame" -> "chat_shame_1.mp3"
-            else -> if ((System.currentTimeMillis() and 1L) == 0L) "chat_smile_1.mp3" else "chat_smile_2.mp3"
-        }
-    }
 
     private fun showIdleBubble(line: BubbleLine, durationMs: Long = 3_500L) {
         if (!isForeground || !isAsistenTabActive) return
