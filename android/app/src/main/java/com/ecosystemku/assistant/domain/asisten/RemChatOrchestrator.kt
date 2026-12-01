@@ -147,7 +147,8 @@ class RemChatOrchestrator(
     suspend fun streamReply(
         sessionId: Long,
         sourceUserMsgId: Long,
-        historyOverride: List<ChatTurnDto>? = null
+        historyOverride: List<ChatTurnDto>? = null,
+        isCallMode: Boolean = false
     ) {
         if (!ApiKeyStore.isLlmConfigured(appContext)) {
             callbacks.setErrorMessage("LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
@@ -178,7 +179,17 @@ class RemChatOrchestrator(
         val hasFishKey = ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
         val usesFishAudio = snap0.ttsEngineMode == TtsEngineMode.FISH_AUDIO ||
             (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasFishKey)
-        val includeJapaneseTts = !snap0.isMuted && usesFishAudio
+        val includeJapaneseTts = !isCallMode && !snap0.isMuted && usesFishAudio
+        val callSplitter = if (isCallMode) CallSentenceSplitter() else null
+        var callSpeechStarted = false
+
+        fun resetCallStreamForRetry() {
+            if (callSpeechStarted) {
+                audioManager.stopTts()
+                callSpeechStarted = false
+            }
+            callSplitter?.reset()
+        }
 
         var executedWriteRoundResult: ActionDispatchResult? = null
 
@@ -199,7 +210,8 @@ class RemChatOrchestrator(
                     useNativeTools = useNativeTools && executedWriteRoundResult == null,
                     searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
                     forbidMoreSearch = round >= 3,
-                    actionRetryCorrection = actionRetryCorrection
+                    actionRetryCorrection = actionRetryCorrection,
+                    isCallMode = isCallMode
                 )
             )
 
@@ -229,6 +241,16 @@ class RemChatOrchestrator(
                         val visible = SseTagParser.visibleTextDuringStream(rawAcc.toString())
                         if (visible.isNotEmpty()) {
                             callbacks.setStreamingText(visible)
+                            if (callSplitter != null) {
+                                val sentences = callSplitter.appendVisible(visible)
+                                if (sentences.isNotEmpty()) {
+                                    if (!callSpeechStarted) {
+                                        audioManager.startCallSpeechStream()
+                                        callSpeechStarted = true
+                                    }
+                                    sentences.forEach { audioManager.enqueueCallSentence(it) }
+                                }
+                            }
                         }
                     }
                     is ChatStreamEvent.Done -> {
@@ -247,9 +269,11 @@ class RemChatOrchestrator(
                 if (toolsRejected && snap.toolCallMode == ToolCallMode.AUTO && useNativeTools) {
                     markToolsUnsupported(forVision = hasVisionInputs)
                     useNativeTools = false
+                    resetCallStreamForRetry()
                     callbacks.setStreamingText("")
                     continue
                 }
+                resetCallStreamForRetry()
                 if (callbacks.getSnapshot().currentExpression == "puzzle") {
                     callbacks.applyExpression("none", autoRevert = false)
                 }
@@ -266,6 +290,7 @@ class RemChatOrchestrator(
 
             val searchActs = candidateParsed.searchActions
             if (searchActs.isNotEmpty() && round < 3) {
+                resetCallStreamForRetry()
                 val firstAct = searchActs.first()
                 val queryLabel = if (firstAct.query.isNotBlank()) ": ${firstAct.query}" else ""
                 val statusLabel = if (firstAct.scope == "url") {
@@ -274,7 +299,9 @@ class RemChatOrchestrator(
                     "Mencari arsip ${firstAct.scope}$queryLabel..."
                 }
                 callbacks.setStreamingText(statusLabel)
-                audioManager.playBundledAssetClip("ack_2.mp3")
+                if (!isCallMode) {
+                    audioManager.playBundledAssetClip("ack_2.mp3")
+                }
 
                 val searchResultsForCalls = mutableListOf<String>()
                 searchActs.forEach { searchAct ->
@@ -382,6 +409,7 @@ class RemChatOrchestrator(
                 SseTagParser.claimsPendingSearch(candidateParsed.cleanText) &&
                 round < 3
             ) {
+                resetCallStreamForRetry()
                 actionRetryCorrection =
                     "KOREKSI WAJIB: Jawabanmu hanya bilang 'bentar/cari dulu' tanpa memanggil pencarian arsip. JANGAN menulis basa-basi menunggu. Jika butuh mencari data, langsung panggil tool `search_archive` atau keluarkan tag [SEARCH:...]; jika data sudah ada di Hasil Pencarian Arsip Lokal di atas, langsung jawab lengkap."
                 callbacks.setStreamingText("")
@@ -394,6 +422,7 @@ class RemChatOrchestrator(
                 SseTagParser.claimsActionPerformed(candidateParsed.cleanText) &&
                 round < 3
             ) {
+                resetCallStreamForRetry()
                 actionRetryCorrection =
                     "KOREKSI WAJIB: Jawabanmu sebelumnya mengklaim sudah mencatat/menyimpan/mengubah data, tetapi TIDAK memanggil tool maupun menyertakan tag aksi tersembunyi yang valid. Tanpa tool/tag tersebut, database TIDAK berubah. Jika data sudah cukup, ulangi jawabanmu sekarang DENGAN memanggil tool atau tag aksi yang benar; jika masih kurang detail, tanyakan klarifikasi tanpa mengaku sudah mencatat."
                 callbacks.setStreamingText("")
@@ -405,7 +434,12 @@ class RemChatOrchestrator(
             break
         }
 
-        val parsed = parsedResult ?: return
+        val parsed = parsedResult ?: run {
+            resetCallStreamForRetry()
+            callbacks.setStreamingText("")
+            callbacks.setThinking(false)
+            return
+        }
         val snapEnd = callbacks.getSnapshot()
         val replyText = parsed.cleanText
         val expr = parsed.expression
@@ -469,7 +503,7 @@ class RemChatOrchestrator(
         val lastUserMsg = baseRecent.lastOrNull { it.role == "user" }?.content.orEmpty()
         val didOpenApp = parsed.openApp in setOf("kronik", "linkku", "cucimoney", "ideku", "dailyos") &&
             SseTagParser.shouldAllowOpenApp(lastUserMsg, parsed.openApp.orEmpty())
-        if (didOpenApp) {
+        if (didOpenApp && !isCallMode) {
             callbacks.setPendingOpenApp(parsed.openApp)
         }
 
@@ -482,22 +516,35 @@ class RemChatOrchestrator(
         callbacks.setStreamingText("")
         callbacks.setThinking(false)
 
-        val isFirstTurnInSession = baseRecent.count { it.role == "user" } <= 1
-        val fallbackClip = selectChatVoiceClip(
-            userMessage = lastUserMsg,
-            expression = expr,
-            didRealizeWishlist = didRealizeWishlist,
-            didMutateAction = didMutateModuleAction,
-            didOpenApp = didOpenApp,
-            isFirstTurn = isFirstTurnInSession
-        )
-        val ttsTarget = finalDoneTts.ifBlank { finalReplyText }
-        if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
-            audioManager.playTts(
-                text = ttsTarget,
-                isJapanese = finalDoneTts.isNotBlank(),
-                fallbackClip = fallbackClip
+        if (isCallMode) {
+            if (finalReplyText.isNotBlank()) {
+                val tail = callSplitter?.flushTail(finalReplyText) ?: finalReplyText
+                if (!callSpeechStarted) {
+                    audioManager.startCallSpeechStream()
+                    callSpeechStarted = true
+                }
+                audioManager.finishCallSpeechStream(tail)
+            } else {
+                resetCallStreamForRetry()
+            }
+        } else {
+            val isFirstTurnInSession = baseRecent.count { it.role == "user" } <= 1
+            val fallbackClip = selectChatVoiceClip(
+                userMessage = lastUserMsg,
+                expression = expr,
+                didRealizeWishlist = didRealizeWishlist,
+                didMutateAction = didMutateModuleAction,
+                didOpenApp = didOpenApp,
+                isFirstTurn = isFirstTurnInSession
             )
+            val ttsTarget = finalDoneTts.ifBlank { finalReplyText }
+            if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
+                audioManager.playTts(
+                    text = ttsTarget,
+                    isJapanese = finalDoneTts.isNotBlank(),
+                    fallbackClip = fallbackClip
+                )
+            }
         }
 
         if (snapEnd.autoLearnMemory && finalReplyText.isNotEmpty()) {

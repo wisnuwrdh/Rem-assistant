@@ -57,6 +57,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
@@ -175,6 +176,7 @@ fun AsistenScreen(
     onDeleteChatSession: (Long) -> Unit = {},
     onDeleteMessage: (Long) -> Unit = {},
     onRegenerateMessage: (Long) -> Unit = {},
+    onStartCall: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
@@ -227,16 +229,18 @@ fun AsistenScreen(
                     }
                 }
 
-                // Kanvas Live2D Offline (WebViewAssetLoader)
-                key(uiState.stageGeneration) {
-                    AndroidView(
-                        factory = { ctx -> stageController.createWebView(ctx) },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                // Kanvas Live2D Offline (dilepas sementara saat Call Mode aktif untuk hemat RAM)
+                if (!uiState.isCallModeActive) {
+                    key(uiState.stageGeneration) {
+                        AndroidView(
+                            factory = { ctx -> stageController.createWebView(ctx) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 // Loading indikator sebelum model siap
-                if (!uiState.isModelReady && uiState.modelError == null) {
+                if (!uiState.isCallModeActive && !uiState.isModelReady && uiState.modelError == null) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -250,7 +254,7 @@ fun AsistenScreen(
                 }
 
                 // Model gagal dimuat / konteks WebGL hilang → tampilkan alasan + tombol muat ulang
-                if (uiState.modelError != null) {
+                if (!uiState.isCallModeActive && uiState.modelError != null) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -665,7 +669,8 @@ fun AsistenScreen(
                     onAddImageUris = onAddImageUris,
                     onRemovePendingAttachment = onRemovePendingAttachment,
                     onSend = onSend,
-                    onCancelGeneration = onCancelGeneration
+                    onCancelGeneration = onCancelGeneration,
+                    onStartCall = onStartCall
                 )
 
                 previewImageFilename?.let { filename ->
@@ -1295,12 +1300,14 @@ private fun ChatInputCapsule(
     onAddImageUris: (List<Uri>) -> Unit,
     onRemovePendingAttachment: (String) -> Unit,
     onSend: () -> Unit,
-    onCancelGeneration: () -> Unit = {}
+    onCancelGeneration: () -> Unit = {},
+    onStartCall: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val remToast = LocalRemToast.current
     val inputText by inputTextFlow.collectAsStateWithLifecycle()
     var showVoiceDialog by remember { mutableStateOf(false) }
+    var pendingMicAction by remember { mutableStateOf("voice") }
     var showAttachMenu by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
@@ -1359,7 +1366,9 @@ private fun ChatInputCapsule(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (pendingMicAction == "call") {
+                onStartCall()
+            } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
                 showVoiceDialog = true
             } else {
                 launchSystemSpeechFallback()
@@ -1606,6 +1615,7 @@ private fun ChatInputCapsule(
                                     launchSystemSpeechFallback()
                                 }
                             } else {
+                                pendingMicAction = "voice"
                                 audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         }
@@ -1622,7 +1632,8 @@ private fun ChatInputCapsule(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // Tombol Stop (saat AI berpikir/streaming) atau Kirim (/api/chat SSE)
+            // Tombol Dinamis: Stop (isThinking) -> Kirim (ada teks/lampiran) -> Call (kosong)
+            val hasInput = inputText.isNotBlank() || pendingAttachments.isNotEmpty()
             if (isThinking) {
                 Box(
                     modifier = Modifier
@@ -1639,14 +1650,13 @@ private fun ChatInputCapsule(
                             .background(DominantBg)
                     )
                 }
-            } else {
-                val canSend = inputText.isNotBlank() || pendingAttachments.isNotEmpty()
+            } else if (hasInput) {
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(if (canSend) AccentBlue else AccentBlue.copy(alpha = 0.45f))
-                        .clickable(enabled = canSend, role = Role.Button, onClick = onSend),
+                        .background(AccentBlue)
+                        .clickable(role = Role.Button, onClickLabel = "Kirim Pesan", onClick = onSend),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1654,6 +1664,38 @@ private fun ChatInputCapsule(
                         contentDescription = "Kirim Pesan",
                         tint = DominantBg,
                         modifier = Modifier.size(15.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(StatusOnline.copy(alpha = 0.18f))
+                        .border(1.dp, StatusOnline.copy(alpha = 0.50f), CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Mode Telepon Rem",
+                            onClick = {
+                                val hasMicPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMicPerm) {
+                                    onStartCall()
+                                } else {
+                                    pendingMicAction = "call"
+                                    audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Call,
+                        contentDescription = "Mode Telepon Rem",
+                        tint = StatusOnline,
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }

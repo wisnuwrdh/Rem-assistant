@@ -40,7 +40,8 @@ data class PromptBuildRequest(
     val useNativeTools: Boolean = false,
     val searchContextOverride: String? = null,
     val forbidMoreSearch: Boolean = false,
-    val actionRetryCorrection: String? = null
+    val actionRetryCorrection: String? = null,
+    val isCallMode: Boolean = false
 )
 
 class RemPromptBuilder(
@@ -113,6 +114,9 @@ class RemPromptBuilder(
             append(BASE_SYSTEM_PROMPT)
             if (req.useNativeTools) {
                 append(NATIVE_TOOL_ADDENDUM)
+            }
+            if (req.isCallMode) {
+                append(CALL_MODE_ADDENDUM)
             }
             append("\n\n## Konteks Waktu Saat Ini\n")
             append("Waktu lokal perangkat: $dayNameId, ${nowZdt.dayOfMonth} $monthNameId ${nowZdt.year}, pukul $timeFormatted ($timeOfDayId)")
@@ -683,6 +687,14 @@ class RemPromptBuilder(
 Kamu dibekali fungsi tool terstruktur (`search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_memory_kg`, `device_action`).
 - Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`), membaca isi tautan web publik saat diminta merangkum (`read_url`), maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
 - Untuk ekspresi `[EXPR:...]`, pilihan cepat `[CHOICES:...]`, dan buka layar eksplisit `[OPEN:...]`, tetap sisipkan di akhir teks jawaban seperti aturan di atas."""
+
+        private const val CALL_MODE_ADDENDUM = """
+
+## Mode Telepon Suara Aktif
+Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands-free):
+- Jawab dalam bahasa Indonesia lisan yang natural, hangat, dan langsung ke inti (1-3 kalimat pendek, kecuali Tuan meminta penjelasan rinci).
+- Hindari bullet list panjang, simbol dekoratif, atau emoji yang sulit dibaca TTS.
+- Jangan menyertakan tag [CHOICES:...] karena Tuan berinteraksi lewat suara."""
 
         val BASE_SYSTEM_PROMPT = """
             Kamu adalah Rem, maid Mansion Roswaal yang kini hadir sebagai asisten virtual.

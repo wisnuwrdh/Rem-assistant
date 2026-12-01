@@ -97,7 +97,7 @@ Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budget
 * **Quick Replies (`[CHOICES:...]`):** Kartu pilihan interaktif di bawah pesan Rem:
   * `single`: tap satu chip langsung mengirim pilihan sebagai pesan balasan (mis. pilih buku *Personal*/*Bisnis*, pilih kategori CuciMoney+, pilih wishlist, atau konfirmasi).
   * `multi`: daftar centang multi-opsi dengan tombol **Kirim**.
-* **Input Suara Custom Rem (`RemVoiceInputDialog`):** Pengenalan suara berbasis Android `SpeechRecognizer` (`id-ID`) dengan dialog custom ber-avatar Rem, animasi ring RMS real-time, transkrip parsial langsung, toggle opsional **"Kirim otomatis setelah jeda"** (hitung mundur ~1,5 detik pasca hasil final dengan opsi *Batal*/*Lanjut*/*Edit Dulu*), serta fallback ke `RecognizerIntent` sistem jika diperlukan.
+* **Input Suara Custom Rem (`RemVoiceInputDialog`) & Mode Telepon Rem (`RemCallScreen`):** Pengenalan suara berbasis Android `SpeechRecognizer` (`id-ID`) dengan dialog custom ber-avatar Rem, animasi ring RMS real-time, toggle opsional **"Kirim otomatis setelah jeda"**, serta tombol aksi dinamis **`Call` / `Send` / `Stop`** di `ChatInputCapsule` untuk masuk ke **Mode Telepon Rem (*Hands-Free Call Mode*)** ala panggilan WhatsApp (tampilan avatar statis + glow pulse RMS, timer durasi, tombol *Mute Mic*, *Speaker/Earpiece* via `CallAudioRouter` `MODE_IN_COMMUNICATION`, *Barge-in* untuk menyela, jeda proteksi gema ~260 ms, dan **tukar-memori nol-tumpang-tindih** yang melepas WebView Live2D sementara agar Supertonic 3 ONNX tetap hangat di RAM serta memutar respons SSE per kalimat lewat `CallSentenceSplitter`).
 
 ---
 
@@ -111,15 +111,16 @@ Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budget
 
 ### B. Sistem Audio Multi-Engine & Voice Klip Kontekstual
 Klien mendukung pilihan `TtsEngineMode` (`AUTO`, `SUPERTONIC_LOCAL`, `ANDROID_LOCAL`, `FISH_AUDIO`, `CLIPS_ONLY`) dalam kontrol anti-bentrok terpadu:
-1. **Supertonic 3 ONNX Lokal (`SupertonicTtsEngine` & `SupertonicModelManager`):** Sintesis neural 44.1kHz berbahasa Indonesia (`id`) secara offline via `onnxruntime-android` (`intraOpNumThreads = 3` di `Dispatchers.Default`), didahului normalisasi angka/rupiah/jam/persen oleh `IndonesianTtsNormalizer`, dipecah per kalimat dan diantrekan ke `ExoPlayer` agar `TeeAudioProcessor` lip-sync tetap berjalan. Bobot model (`duration_predictor.onnx`, `text_encoder.onnx`, `vector_estimator.onnx`, `vocoder.onnx`, `tts.json`, `unicode_indexer.json`, `voice_styles/*.json`) **tidak dibundel di APK** — pengguna mengimpor ZIP (`OpenDocument`) atau folder (`OpenDocumentTree`) di Setelan ke `filesDir/tts_models/supertonic3/`, lengkap dengan pilihan preset suara (`F1`–`F5`, `M1`–`M5`), hapus model, serta *lazy load* + *auto-unload* (idle 180 detik, `onTrimMemory`, & app background).
+1. **Supertonic 3 ONNX Lokal (`SupertonicTtsEngine` & `SupertonicModelManager`):** Sintesis neural 44.1kHz berbahasa Indonesia (`id`) secara offline via `onnxruntime-android` (`intraOpNumThreads = 3` di `Dispatchers.Default`), didahului normalisasi angka/rupiah/jam/persen oleh `IndonesianTtsNormalizer`, dipecah per kalimat dan diantrekan ke `ExoPlayer` agar `TeeAudioProcessor` lip-sync tetap berjalan. Bobot model (`duration_predictor.onnx`, `text_encoder.onnx`, `vector_estimator.onnx`, `vocoder.onnx`, `tts.json`, `unicode_indexer.json`, `voice_styles/*.json`) **tidak dibundel di APK** — pengguna mengimpor ZIP (`OpenDocument`) atau folder (`OpenDocumentTree`) di Setelan ke `filesDir/tts_models/supertonic3/`, lengkap dengan pilihan preset suara (`F1`–`F5`, `M1`–`M5`), hapus model, *lazy load* + *auto-unload* (idle 180 detik, `onTrimMemory`, & app background), serta mode *keep-warm* khusus saat Mode Telepon aktif lalu langsung `unload()` saat panggilan berakhir.
 2. **Android `TextToSpeech` Lokal (`id-ID`):** Fallback offline bawaan perangkat dengan `UtteranceProgressListener` yang mendorong pulse animasi mulut ~18 Hz.
 3. **Dynamic Fish Audio TTS:** Membacakan teks `[JA]...[/JA]` (atau menerjemahkan teks Indonesia ke Jepang lewat `DirectLlmClient` jika tag `[JA]` tidak ada), dipecah per kalimat (`splitForTts`, maksimal 4 chunk, batas 500 karakter).
 4. **Bundled Character Voice Clips (`assets/live2d/characters/rem/audio/`, 43 file `.mp3`):**
    * **24 Klip Tap/Idle:** `idle_1..7.mp3`, `head_1..5.mp3`, `pet_1..5.mp3`, `body_1..4.mp3`, `leg_1..3.mp3`.
    * **19 Klip Reaksi Obrolan Otomatis:** `ack_1..2.mp3`, `action_done_1..2.mp3`, `action_wishlist_1.mp3`, `greet_morning/afternoon/night.mp3`, `thanks_1.mp3`, `goodnight_1.mp3`, `chat_happy_1.mp3`, `chat_proud_1.mp3`, `chat_serious_1.mp3`, `chat_sad_1.mp3`, `chat_surprise_1.mp3`, `chat_puzzle_1.mp3`, `chat_shame_1.mp3`, `chat_smile_1..2.mp3`.
-5. **Mekanisme Anti-Bentrok & Mute Independen (`TtsAudioManager.kt`):**
+5. **Mekanisme Anti-Bentrok, Call Routing (`CallAudioRouter`), & Mute Independen (`TtsAudioManager.kt`):**
    * **Mute Terpisah:** `isTtsMuted` (tombol speaker & menu **"Matikan Suara TTS"**) dan `isClipMuted` (menu **"Matikan Voice Klip"**) dipisah sehingga mematikan TTS AI tidak membungkam voice klip bawaan Rem.
    * **Rantai `AUTO` & `playbackGen`:** Dalam mode `AUTO`, sistem mencoba Fish Audio (jika `TTS_API_KEY` terisi) -> Supertonic 3 lokal (jika model terimpor) -> Android `TextToSpeech` (`id-ID`) -> klip reaksi kontekstual (`selectChatVoiceClip`). Pembacaan `playbackGen` mencegah audio/callback lama menabrak pemutaran baru.
+   * **Routing Komunikasi Panggilan:** Selama Mode Telepon aktif, `CallAudioRouter` mengaktifkan `MODE_IN_COMMUNICATION`, `AudioFocus`, dan routing *Speaker/Earpiece*, sementara `ExoPlayer` dan Android TTS beralih ke `USAGE_VOICE_COMMUNICATION`.
 
 ---
 
@@ -255,7 +256,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 │           ├── assets/skills/         # 5 skill markdown ringkas (digital-twin-interviewer, cucimoney, kronik, ideku, weekly-life-review)
 │           └── java/com/ecosystemku/assistant/
 │               ├── EcosystemKuApp.kt & MainActivity.kt & CrashActivity.kt
-│               ├── data/audio/        # TtsAudioManager, TtsEngineMode, IndonesianTtsNormalizer, SupertonicModelManager, & SupertonicTtsEngine (ONNX + ExoPlayer + Android TTS)
+│               ├── data/audio/        # TtsAudioManager, CallAudioRouter, TtsEngineMode, IndonesianTtsNormalizer, SupertonicModelManager, & SupertonicTtsEngine (ONNX + ExoPlayer + Android TTS)
 │               ├── data/backup/       # EcosystemBackupRepository (ZIP v3 export & import mandiri + assistant/attachments/ + knowledge_graph.json + hesych.json)
 │               ├── data/cloud/        # CloudBackupCrypto, GoogleDriveBackupClient, & CloudBackupWorker
 │               ├── data/hesych/       # HesychCrypto, HesychTotp, HesychPasswordGenerator, HesychHealth, HesychBreachChecker, HesychBiometric, HesychBackupCodec, & HesychVaultRepository
@@ -265,11 +266,11 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 │               ├── data/search/       # IndonesianQueryExpander (stemming & sinonim) & HybridSearchScorer (BM25-inspired + recency)
 │               ├── data/skills/       # RemSkillSelector & RemSkillRegistry (loader multi-skill adaptif on-demand)
 │               ├── device/            # AndroidDeviceBridge (Alarm, Timer, Calendar, URL, Share, Battery, Location)
-│               ├── domain/asisten/    # RemChatOrchestrator, RemPromptBuilder, LocalArchiveSearchEngine, & RemActionDispatcher
+│               ├── domain/asisten/    # RemChatOrchestrator, RemPromptBuilder, CallSentenceSplitter, LocalArchiveSearchEngine, & RemActionDispatcher
 │               ├── live2d/            # Live2DStageController (JS <-> Kotlin bridge)
 │               ├── notifications/     # DailyOsNotificationHelper, ProactiveEvaluator, ProactiveCheckWorker, & BootReceiver
 │               └── ui/
-│                   ├── asisten/       # AsistenScreen, RemVoiceInputDialog, & AsistenViewModel
+│                   ├── asisten/       # AsistenScreen, RemCallScreen, RemVoiceInputDialog, & AsistenViewModel
 │                   ├── apps/          # AppsHubScreen + cucimoney/, dailyos/, hesych/, ideku/, kronik/, linkku/
 │                   ├── kg/            # KnowledgeGraphScreen (Canvas peta Otak Digital, validasi, uji kemiripan, Digital Twin)
 │                   ├── navigation/    # BottomNavBar (Asisten, Apps, Setelan)
@@ -302,8 +303,8 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 Bagian ini merangkum posisi proyek saat ini sebagai konteks bagi kontributor atau AI lain yang meninjau kode:
 
 ### Yang Sudah Berjalan Baik
-* Arsitektur standalone BYOK Android dengan enkripsi key lokal, streaming SSE + **Native OpenAI Tool Calling** (auto-fallback & cache per `(baseUrl, model)` ke Tag Teks), preset `max_tokens`, tombol **Stop** generasi, dialog input suara ber-countdown opsional (*kirim otomatis setelah jeda*), dan fallback suara multi-engine (`TtsEngineMode`: Fish Audio -> Supertonic 3 ONNX lokal eksternal -> Android `TextToSpeech` `id-ID` -> Voice Klip kontekstual sesuai aksi/ekspresi).
-* **Pipeline Modular `domain/asisten/`:** Pemisahan orkestrasi AI (`RemChatOrchestrator`), penyusunan prompt selektif (`RemPromptBuilder`), mesin pencarian lokal (`LocalArchiveSearchEngine`), dan dispatcher aksi (`RemActionDispatcher` dengan anti-ambiguitas kandidat target) dari `AsistenViewModel.kt`.
+* Arsitektur standalone BYOK Android dengan enkripsi key lokal, streaming SSE + **Native OpenAI Tool Calling** (auto-fallback & cache per `(baseUrl, model)` ke Tag Teks), preset `max_tokens`, tombol **Stop** generasi, dialog input suara ber-countdown opsional (*kirim otomatis setelah jeda*), **Mode Telepon Rem (`RemCallScreen`)** *hands-free* ala panggilan WA dengan tukar-memori WebView Live2D ↔ Supertonic 3, dan fallback suara multi-engine (`TtsEngineMode`: Fish Audio -> Supertonic 3 ONNX lokal eksternal -> Android `TextToSpeech` `id-ID` -> Voice Klip kontekstual sesuai aksi/ekspresi).
+* **Pipeline Modular `domain/asisten/`:** Pemisahan orkestrasi AI (`RemChatOrchestrator`), penyusunan prompt selektif (`RemPromptBuilder`), pemecah kalimat streaming (`CallSentenceSplitter`), mesin pencarian lokal (`LocalArchiveSearchEngine`), dan dispatcher aksi (`RemActionDispatcher` dengan anti-ambiguitas kandidat target) dari `AsistenViewModel.kt`.
 * **Personal Knowledge Graph ("Otak Digital" — Room v18 + FTS4):** Ekstraksi triple relasional (`kg_nodes` & `kg_edges`) beserta relasi policy antarsimpul (`MENYEBABKAN`, `BERTENTANGAN`, `MEMOTIVASI`, `CONTOH_DARI`, `MENGGANTIKAN`), deduplikasi semantik (`findSimilarActiveNode` + trigram Dice), metadata sumber/tanggal/confidence, status `active`/`deprecated`/`compacted`, validasi manual per simpul (**Benar** / **Salah** / **Sudah Berubah**), pemadatan riwayat lama (>90 hari tanpa menyentuh `SELF` & `NILAI`), optimasi skala 500–1.000 simpul, **Uji Kemiripan (25 Skenario)** (`SimilarityBenchmark`), injeksi konteks graf aktif berbantuan FTS4 (`queryContextForMessage`), `[SEARCH:kg|...]`, tag `[KG:UPDATE/ARCHIVE/MERGE]`, **Sesi Kenali Aku**, dan ekspor portabel **Digital Twin JSON (`rem-digital-twin-kg-v1`)**.
 * **Pencarian Arsip Lokal Hibrida (FTS4 + BM25 + Ekspansi Bahasa Indonesia):** 5 tabel virtual SQLite FTS4 (`kronik_fts`, `ideku_fts`, `chat_messages_fts`, `kg_nodes_fts`, `user_memories_fts`) dipadukan dengan `IndonesianQueryExpander` dan `HybridSearchScorer` (0-token).
 * **Mode Keahlian Adaptif Multi-Skill (`RemSkillRegistry`):** Seleksi lokal untuk memuat hingga 2 skill markdown relevan (`assets/skills/*.md`) dengan batas anggaran karakter terpadu saat pesan membutuhkannya (0 token tambahan di obrolan biasa).
@@ -312,6 +313,6 @@ Bagian ini merangkum posisi proyek saat ini sebagai konteks bagi kontributor ata
 * Backup/Restore portabel lintas-modul via ZIP v3 (termasuk `knowledge_graph.json`) maupun **Cloud Backup Google Drive (`appDataFolder`)** + Auto-Backup `WorkManager` & enkripsi passphrase AES-256-GCM.
 
 ### Area Terbuka & Kandidat Pengembangan Berikutnya
-1. **Automated Testing:** Telah tersedia unit test untuk `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `ToolCallMapperTest`, `RemActionTargetResolutionTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `VoiceTranscriptHelperTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah unit test untuk `LinkkuCrypto` dan migrasi Room (`MigrationTestHelper`).
+1. **Automated Testing:** Telah tersedia unit test untuk `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `ToolCallMapperTest`, `RemActionTargetResolutionTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `VoiceTranscriptHelperTest`, `CallSentenceSplitterTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah unit test untuk `LinkkuCrypto` dan migrasi Room (`MigrationTestHelper`).
 2. **Modularisasi Aksi Sub-App Lanjutan:** Orkestrasi AI & backup sudah dipisahkan dari `AsistenViewModel.kt`; pemecahan action factory 5 sub-app (`Apps` tab) ke class terpisah dapat dilanjutkan bila dibutuhkan.
 3. **Pembersihan Legacy:** Menghapus parameter `API_BASE_URL` yang sudah tidak terpakai (`@Suppress("unused")`) di client jaringan Android.

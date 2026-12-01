@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.media.AudioAttributes as PlatformAudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -82,9 +84,19 @@ class TtsAudioManager(
 
     val supertonicModelManager = SupertonicModelManager(appContext)
     private val supertonicEngine = SupertonicTtsEngine(supertonicModelManager)
+    private val callAudioRouter = CallAudioRouter(appContext)
 
     @Volatile
     private var engineMode: TtsEngineMode = TtsEngineMode.AUTO
+
+    @Volatile
+    private var isCallModeActive: Boolean = false
+    @Volatile
+    private var isCallStreamFeeding: Boolean = false
+    private var callStreamJob: Job? = null
+    private var callSentenceChannel: Channel<String>? = null
+    private val _isCallAudioBusy = MutableStateFlow(false)
+    val isCallAudioBusy: StateFlow<Boolean> = _isCallAudioBusy.asStateFlow()
 
     private var androidTts: TextToSpeech? = null
     private var androidTtsInit: CompletableDeferred<Boolean>? = null
@@ -101,6 +113,9 @@ class TtsAudioManager(
 
     private val trimCallback = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
+            if (isCallModeActive && level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+                return
+            }
             if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
                 level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
             ) {
@@ -112,7 +127,9 @@ class TtsAudioManager(
 
         @Deprecated("Deprecated in Java")
         override fun onLowMemory() {
-            supertonicEngine.scheduleUnloadAsync()
+            if (!isCallModeActive) {
+                supertonicEngine.scheduleUnloadAsync()
+            }
         }
     }
 
@@ -201,12 +218,14 @@ class TtsAudioManager(
                                 _mouthLevel.value = 0f
                             }
                         }
+                        refreshCallAudioBusy()
                     }
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         if (isPlaying) {
                             _isSpeaking.value = true
                         }
+                        refreshCallAudioBusy()
                     }
 
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -215,6 +234,7 @@ class TtsAudioManager(
                         activeBundledClip = null
                         _isSpeaking.value = false
                         _mouthLevel.value = 0f
+                        refreshCallAudioBusy()
                         if (failedClip != null) {
                             playAssetViaMediaPlayer(failedClip)
                         }
@@ -229,9 +249,191 @@ class TtsAudioManager(
     @Volatile
     private var isClipMuted: Boolean = false
 
+    private fun refreshCallAudioBusy() {
+        val exoActive = (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.playWhenReady) ||
+            exoPlayer.playbackState == Player.STATE_BUFFERING
+        _isCallAudioBusy.value = isCallStreamFeeding || exoActive || androidLastUtteranceId != null
+    }
+
+    fun getCallEngineLabel(): String = when {
+        isTtsMuted -> "Suara Dibisukan"
+        engineMode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable() ->
+            "Supertonic 3 · Lokal"
+        else -> "Android TTS · Lokal"
+    }
+
+    fun enterCallMode(speakerOn: Boolean) {
+        scope.launch {
+            isCallModeActive = true
+            stopImmediateInternal()
+            callAudioRouter.enterCallMode(speakerOn)
+            applyPlayerAudioUsage(inCall = true)
+            supertonicEngine.setKeepWarm(true)
+            if (engineMode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable()) {
+                supertonicEngine.prewarm()
+            }
+        }
+    }
+
+    fun setCallSpeaker(speakerOn: Boolean) {
+        if (isCallModeActive) {
+            callAudioRouter.setSpeakerEnabled(speakerOn)
+        }
+    }
+
+    fun exitCallMode() {
+        isCallModeActive = false
+        scope.launch {
+            stopImmediateInternal()
+            supertonicEngine.setKeepWarm(false)
+            applyPlayerAudioUsage(inCall = false)
+            callAudioRouter.exitCallMode()
+        }
+    }
+
+    private fun applyPlayerAudioUsage(inCall: Boolean) {
+        val exoUsage = if (inCall) C.USAGE_VOICE_COMMUNICATION else C.USAGE_MEDIA
+        exoPlayer.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                .setUsage(exoUsage)
+                .build(),
+            !inCall
+        )
+        val platformUsage = if (inCall) {
+            PlatformAudioAttributes.USAGE_VOICE_COMMUNICATION
+        } else {
+            PlatformAudioAttributes.USAGE_MEDIA
+        }
+        runCatching {
+            androidTts?.setAudioAttributes(
+                PlatformAudioAttributes.Builder()
+                    .setContentType(PlatformAudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(platformUsage)
+                    .build()
+            )
+        }
+    }
+
+    fun startCallSpeechStream() {
+        if (!isCallModeActive || isTtsMuted) return
+        scope.launch {
+            stopTtsImmediateInternal()
+            cleanupStaleTtsCacheAsync()
+            val myGen = playbackGen.incrementAndGet()
+            val channel = Channel<String>(Channel.UNLIMITED)
+            callSentenceChannel = channel
+            isCallStreamFeeding = true
+            _isCallAudioBusy.value = true
+
+            callStreamJob = scope.launch {
+                var supChunkIdx = 0
+                var androidChunkIdx = 0
+                var androidStarted = false
+                try {
+                    for (rawSentence in channel) {
+                        if (isTtsMuted || myGen != playbackGen.get() || !isCallModeActive) break
+                        val normalized = IndonesianTtsNormalizer.normalize(rawSentence)
+                        val subChunks = SseTagParser.splitForTts(normalized, minLen = 12, maxChunks = 8)
+                        for (sub in subChunks) {
+                            if (isTtsMuted || myGen != playbackGen.get() || !isCallModeActive) break
+                            val useSupertonic = engineMode != TtsEngineMode.ANDROID_LOCAL &&
+                                supertonicEngine.isModelAvailable()
+                            var playedWithSupertonic = false
+                            if (useSupertonic) {
+                                val outFile = File(appContext.cacheDir, "sup_${myGen}_${supChunkIdx++}.wav")
+                                val ok = supertonicEngine.synthesizeChunkToWavFile(
+                                    text = sub,
+                                    outFile = outFile,
+                                    voiceName = supertonicModelManager.getSelectedVoice(),
+                                    lang = "id"
+                                )
+                                if (ok && !isTtsMuted && myGen == playbackGen.get() && isCallModeActive) {
+                                    stopAndroidTtsImmediate()
+                                    activeBundledClip = null
+                                    releaseFallbackPlayer()
+                                    val item = MediaItem.fromUri(Uri.fromFile(outFile))
+                                    if (exoPlayer.playbackState == Player.STATE_IDLE ||
+                                        exoPlayer.playbackState == Player.STATE_ENDED
+                                    ) {
+                                        exoPlayer.setMediaItem(item)
+                                        exoPlayer.prepare()
+                                        exoPlayer.play()
+                                    } else {
+                                        exoPlayer.addMediaItem(item)
+                                    }
+                                    playedWithSupertonic = true
+                                }
+                            }
+                            if (!playedWithSupertonic && !isTtsMuted && myGen == playbackGen.get() && isCallModeActive) {
+                                val ready = ensureAndroidTtsReady()
+                                val tts = androidTts
+                                if (ready && tts != null && !isTtsMuted && myGen == playbackGen.get()) {
+                                    if (!androidStarted) {
+                                        activeBundledClip = null
+                                        releaseFallbackPlayer()
+                                        exoPlayer.stop()
+                                        exoPlayer.clearMediaItems()
+                                        installAndroidUtteranceListener(myGen, fallbackClip = null)
+                                        androidStarted = true
+                                    }
+                                    val uid = "rem_${myGen}_${androidChunkIdx}"
+                                    val qMode = if (androidChunkIdx == 0) {
+                                        TextToSpeech.QUEUE_FLUSH
+                                    } else {
+                                        TextToSpeech.QUEUE_ADD
+                                    }
+                                    androidChunkIdx++
+                                    androidLastUtteranceId = uid
+                                    val params = Bundle().apply {
+                                        putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
+                                        putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_VOICE_CALL)
+                                    }
+                                    val rc = tts.speak(sub, qMode, params, uid)
+                                    if (rc != TextToSpeech.SUCCESS) {
+                                        androidLastUtteranceId = null
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    if (myGen == playbackGen.get()) {
+                        isCallStreamFeeding = false
+                        callSentenceChannel = null
+                        callStreamJob = null
+                        refreshCallAudioBusy()
+                    }
+                }
+            }
+        }
+    }
+
+    fun enqueueCallSentence(sentence: String) {
+        if (!isCallModeActive || isTtsMuted || sentence.isBlank()) return
+        scope.launch {
+            callSentenceChannel?.trySend(sentence)
+        }
+    }
+
+    fun finishCallSpeechStream(tailText: String?) {
+        scope.launch {
+            val ch = callSentenceChannel
+            if (ch != null) {
+                if (!tailText.isNullOrBlank() && !isTtsMuted && isCallModeActive) {
+                    ch.trySend(tailText)
+                }
+                ch.close()
+            } else {
+                isCallStreamFeeding = false
+                refreshCallAudioBusy()
+            }
+        }
+    }
+
     fun setEngineMode(mode: TtsEngineMode) {
         engineMode = mode
-        if (mode != TtsEngineMode.AUTO && mode != TtsEngineMode.SUPERTONIC_LOCAL) {
+        if (mode != TtsEngineMode.AUTO && mode != TtsEngineMode.SUPERTONIC_LOCAL && !isCallModeActive) {
             supertonicEngine.scheduleUnloadAsync()
         }
     }
@@ -258,7 +460,9 @@ class TtsAudioManager(
     }
 
     fun onAppBackground() {
-        supertonicEngine.scheduleUnloadAsync()
+        if (!isCallModeActive) {
+            supertonicEngine.scheduleUnloadAsync()
+        }
     }
 
     fun setTtsMuted(muted: Boolean) {
@@ -453,13 +657,39 @@ class TtsAudioManager(
         val lastIdx = chunks.lastIndex
         val lastUtterance = "rem_${myGen}_$lastIdx"
         androidLastUtteranceId = lastUtterance
+        installAndroidUtteranceListener(myGen, fallbackClip)
 
+        var anyQueued = false
+        for ((idx, chunk) in chunks.withIndex()) {
+            val uid = "rem_${myGen}_$idx"
+            val qMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val params = Bundle().apply {
+                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
+                if (isCallModeActive) {
+                    putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_VOICE_CALL)
+                }
+            }
+            val rc = tts.speak(chunk, qMode, params, uid)
+            if (rc == TextToSpeech.SUCCESS) {
+                anyQueued = true
+            }
+        }
+        if (!anyQueued) {
+            androidLastUtteranceId = null
+            refreshCallAudioBusy()
+        }
+        return anyQueued
+    }
+
+    private fun installAndroidUtteranceListener(myGen: Int, fallbackClip: String?) {
+        val tts = androidTts ?: return
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 if (utteranceId == null || !utteranceId.startsWith("rem_${myGen}_")) return
                 scope.launch {
                     if (isTtsMuted || myGen != playbackGen.get()) return@launch
                     _isSpeaking.value = true
+                    refreshCallAudioBusy()
                     startAndroidPulseLoop(myGen)
                 }
             }
@@ -470,9 +700,9 @@ class TtsAudioManager(
             }
 
             override fun onDone(utteranceId: String?) {
-                if (utteranceId != lastUtterance) return
+                if (utteranceId == null || utteranceId != androidLastUtteranceId) return
                 scope.launch {
-                    if (myGen == playbackGen.get()) {
+                    if (myGen == playbackGen.get() && utteranceId == androidLastUtteranceId) {
                         stopAndroidTtsImmediate()
                     }
                 }
@@ -495,23 +725,6 @@ class TtsAudioManager(
                 }
             }
         })
-
-        var anyQueued = false
-        for ((idx, chunk) in chunks.withIndex()) {
-            val uid = "rem_${myGen}_$idx"
-            val qMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val params = Bundle().apply {
-                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
-            }
-            val rc = tts.speak(chunk, qMode, params, uid)
-            if (rc == TextToSpeech.SUCCESS) {
-                anyQueued = true
-            }
-        }
-        if (!anyQueued) {
-            androidLastUtteranceId = null
-        }
-        return anyQueued
     }
 
     private fun handleAndroidTtsError(utteranceId: String?, myGen: Int, fallbackClip: String?) {
@@ -519,7 +732,7 @@ class TtsAudioManager(
         scope.launch {
             if (myGen == playbackGen.get()) {
                 stopAndroidTtsImmediate()
-                if (!fallbackClip.isNullOrBlank()) {
+                if (!fallbackClip.isNullOrBlank() && !isCallModeActive) {
                     playBundledAssetClip(fallbackClip)
                 }
             }
@@ -529,7 +742,11 @@ class TtsAudioManager(
     private suspend fun ensureAndroidTtsReady(): Boolean {
         val existingInit = androidTtsInit
         if (androidTts != null && existingInit != null) {
-            return withTimeoutOrNull(3_000L) { existingInit.await() } ?: false
+            val ok = withTimeoutOrNull(3_000L) { existingInit.await() } ?: false
+            if (ok) {
+                applyAndroidTtsUsage(isCallModeActive)
+            }
+            return ok
         }
 
         val deferred = CompletableDeferred<Boolean>()
@@ -564,8 +781,26 @@ class TtsAudioManager(
             runCatching { tts.shutdown() }
             androidTts = null
             androidTtsInit = null
+        } else {
+            applyAndroidTtsUsage(isCallModeActive)
         }
         return ok
+    }
+
+    private fun applyAndroidTtsUsage(inCall: Boolean) {
+        val usage = if (inCall) {
+            PlatformAudioAttributes.USAGE_VOICE_COMMUNICATION
+        } else {
+            PlatformAudioAttributes.USAGE_MEDIA
+        }
+        runCatching {
+            androidTts?.setAudioAttributes(
+                PlatformAudioAttributes.Builder()
+                    .setContentType(PlatformAudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(usage)
+                    .build()
+            )
+        }
     }
 
     private fun startAndroidPulseLoop(myGen: Int) {
@@ -594,14 +829,15 @@ class TtsAudioManager(
             _isSpeaking.value = false
             _mouthLevel.value = 0f
         }
+        refreshCallAudioBusy()
     }
 
     fun playBundledAssetClip(filename: String) {
-        if (isClipMuted || filename.isBlank()) return
+        if (isClipMuted || isCallModeActive || filename.isBlank()) return
         scope.launch {
             val isTtsActive = (_isSpeaking.value && activeBundledClip == null) ||
                 (!isTtsMuted && activeFetchJob?.isActive == true)
-            if (isClipMuted || isTtsActive) return@launch
+            if (isClipMuted || isCallModeActive || isTtsActive) return@launch
             releaseFallbackPlayer()
             activeBundledClip = filename
             runCatching {
@@ -617,18 +853,28 @@ class TtsAudioManager(
         }
     }
 
+    private fun stopTtsImmediateInternal() {
+        playbackGen.incrementAndGet()
+        activeFetchJob?.cancel()
+        activeFetchJob = null
+        isCallStreamFeeding = false
+        callSentenceChannel?.close()
+        callSentenceChannel = null
+        callStreamJob?.cancel()
+        callStreamJob = null
+        stopAndroidTtsImmediate()
+        if (activeBundledClip == null) {
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+            _isSpeaking.value = false
+            _mouthLevel.value = 0f
+        }
+        refreshCallAudioBusy()
+    }
+
     fun stopTts() {
         scope.launch {
-            playbackGen.incrementAndGet()
-            activeFetchJob?.cancel()
-            activeFetchJob = null
-            stopAndroidTtsImmediate()
-            if (activeBundledClip == null) {
-                exoPlayer.stop()
-                exoPlayer.clearMediaItems()
-                _isSpeaking.value = false
-                _mouthLevel.value = 0f
-            }
+            stopTtsImmediateInternal()
         }
     }
 
@@ -641,12 +887,13 @@ class TtsAudioManager(
                 exoPlayer.clearMediaItems()
                 _isSpeaking.value = false
                 _mouthLevel.value = 0f
+                refreshCallAudioBusy()
             }
         }
     }
 
     private fun playAssetViaMediaPlayer(filename: String) {
-        if (isClipMuted) return
+        if (isClipMuted || isCallModeActive) return
         runCatching {
             releaseFallbackPlayer()
             val afd = appContext.assets.openFd("live2d/characters/rem/audio/$filename")
@@ -694,34 +941,33 @@ class TtsAudioManager(
         fallbackPlayer = null
     }
 
+    private fun stopImmediateInternal() {
+        activeBundledClip = null
+        releaseFallbackPlayer()
+        stopTtsImmediateInternal()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        _isSpeaking.value = false
+        _mouthLevel.value = 0f
+        _isCallAudioBusy.value = false
+    }
+
     fun stop() {
         scope.launch {
-            playbackGen.incrementAndGet()
-            activeFetchJob?.cancel()
-            activeFetchJob = null
-            activeBundledClip = null
-            stopAndroidTtsImmediate()
-            releaseFallbackPlayer()
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
-            _isSpeaking.value = false
-            _mouthLevel.value = 0f
+            stopImmediateInternal()
         }
     }
 
     fun release() {
+        isCallModeActive = false
         runCatching { appContext.unregisterComponentCallbacks(trimCallback) }
-        supertonicEngine.scheduleUnloadAsync()
+        supertonicEngine.setKeepWarm(false)
+        callAudioRouter.exitCallMode()
         scope.launch {
-            playbackGen.incrementAndGet()
-            activeFetchJob?.cancel()
-            activeFetchJob = null
-            activeBundledClip = null
-            stopAndroidTtsImmediate()
+            stopImmediateInternal()
             runCatching { androidTts?.shutdown() }
             androidTts = null
             androidTtsInit = null
-            releaseFallbackPlayer()
             exoPlayer.release()
         }
     }

@@ -82,10 +82,34 @@ class SupertonicTtsEngine(
     private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var idleUnloadJob: Job? = null
     private var runtime: LoadedRuntime? = null
+    @Volatile
+    private var keepWarm: Boolean = false
 
     fun isModelAvailable(): Boolean = modelManager.getStatus().isInstalled
 
     fun isLoaded(): Boolean = runtime != null
+
+    fun setKeepWarm(warm: Boolean) {
+        keepWarm = warm
+        if (warm) {
+            idleUnloadJob?.cancel()
+            idleUnloadJob = null
+        } else {
+            scheduleUnloadAsync()
+        }
+    }
+
+    suspend fun prewarm(voiceName: String = modelManager.getSelectedVoice()): Boolean =
+        withContext(Dispatchers.Default) {
+            if (!isModelAvailable()) return@withContext false
+            mutex.withLock {
+                idleUnloadJob?.cancel()
+                idleUnloadJob = null
+                runCatching { ensureLoadedLocked(voiceName) }
+                    .onFailure { err -> Log.e(TAG, "Failed to prewarm Supertonic ONNX", err) }
+                    .isSuccess
+            }
+        }
 
     suspend fun synthesizeChunkToWavFile(
         text: String,
@@ -148,9 +172,15 @@ class SupertonicTtsEngine(
 
     private fun scheduleIdleUnloadLocked() {
         idleUnloadJob?.cancel()
+        if (keepWarm) {
+            idleUnloadJob = null
+            return
+        }
         idleUnloadJob = idleScope.launch {
             delay(IDLE_UNLOAD_DELAY_MS)
-            unload()
+            if (!keepWarm) {
+                unload()
+            }
         }
     }
 

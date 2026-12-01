@@ -55,6 +55,7 @@ import com.ecosystemku.assistant.ui.apps.kronik.KronikScreen
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuScreen
 import com.ecosystemku.assistant.ui.asisten.AsistenScreen
 import com.ecosystemku.assistant.ui.asisten.AsistenViewModel
+import com.ecosystemku.assistant.ui.asisten.RemCallScreen
 import com.ecosystemku.assistant.ui.components.LocalRemToast
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
@@ -140,7 +141,9 @@ fun EcosystemKuShell(
         val lifecycleOwner = LocalLifecycleOwner.current
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
-        val isAsistenActive = selectedTab == AppTab.ASISTEN && !showKronik && !showLinkku && !showCuciMoney && !showIdeku && !showDailyOs && !showHesych && !showKnowledgeGraph
+        val isAsistenActive = selectedTab == AppTab.ASISTEN &&
+            !asistenState.isCallModeActive &&
+            !showKronik && !showLinkku && !showCuciMoney && !showIdeku && !showDailyOs && !showHesych && !showKnowledgeGraph
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         var wasImeVisible by remember { mutableStateOf(false) }
         val toastController = remember { RemToastController() }
@@ -155,6 +158,18 @@ fun EcosystemKuShell(
             }
             onDispose {
                 win?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+
+        DisposableEffect(asistenState.isCallModeActive) {
+            val win = (context as? Activity)?.window
+            if (asistenState.isCallModeActive) {
+                win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
 
@@ -391,6 +406,7 @@ fun EcosystemKuShell(
                         onDeleteChatSession = asistenViewModel::deleteChatSession,
                         onDeleteMessage = asistenViewModel::deleteSingleMessage,
                         onRegenerateMessage = asistenViewModel::regenerateAssistantMessage,
+                        onStartCall = asistenViewModel::startCallMode,
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(if (selectedTab == AppTab.ASISTEN) 1f else 0f)
@@ -539,7 +555,7 @@ fun EcosystemKuShell(
                 // Saat keyboard tampil, bottom nav disembunyikan: imePadding di AsistenScreen sudah
                 // menghitung tinggi keyboard penuh dari dasar layar, jadi jika bottom nav tetap
                 // ada, tingginya terhitung dua kali dan bar chat melayang jauh di atas keyboard.
-                if (!imeVisible) {
+                if (!imeVisible && !asistenState.isCallModeActive) {
                     EcosystemBottomNavBar(
                         selectedTab = selectedTab,
                         onSelectTab = { selectedTab = it },
@@ -547,6 +563,28 @@ fun EcosystemKuShell(
                     )
                 }
             }
+
+        if (asistenState.isCallModeActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(30f)
+                    .background(DominantBg)
+                    .clickable(interactionSource = blockerInteraction, indication = null) {}
+            ) {
+                RemCallScreen(
+                    uiState = asistenState,
+                    mouthLevelFlow = asistenViewModel.mouthLevel,
+                    streamingTextFlow = asistenViewModel.streamingText,
+                    onSendCallMessage = asistenViewModel::sendCallMessage,
+                    onToggleMicMute = asistenViewModel::toggleCallMicMute,
+                    onToggleSpeaker = asistenViewModel::toggleCallSpeaker,
+                    onBargeIn = asistenViewModel::bargeInCall,
+                    onEndCall = asistenViewModel::endCallMode,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
 
         if (showKronik) {
             Box(

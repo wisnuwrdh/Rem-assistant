@@ -13,7 +13,7 @@
 | **3B. Tutup Celah Aksi Sub-App** | Aksi transfer CuciMoney+, edit/hapus LinkKu publik, & edit detail/jadwal Habit Daily OS | Tidak perlu pindah tab manual untuk transfer antar-dompet, merapikan bookmark LinkKu, atau mengubah jadwal hari habit | ✅ Selesai (Tahap 1) |
 | **3C. Audio Lokal & Mode Suara Lancar** | **Supertonic 3 ONNX** (impor ZIP/folder eksternal, tanpa bundle APK) + fallback **Android `TextToSpeech` (`id-ID`)** + opsi *voice auto-send* | Rem bisa berbicara **full Bahasa Indonesia** secara gratis & offline (tetap mempertahankan Fish Audio & klip bawaan) + lip-sync asli via ExoPlayer | ✅ Selesai (Tahap 2) |
 | **3D. URL Reader Aman & Hardening** | Baca ringkasan halaman URL eksplisit (anti-SSRF), bersih-bersih `API_BASE_URL` legacy, & perluasan unit test | Rem bisa merangkum link/artikel sebelum disimpan ke LinkKu/IdeKu, kode lebih bersih, dan test coverage modul inti lengkap | ✅ Selesai (Tahap 3) |
-| **3E. Mode Telepon Rem (Call Mode)** | UI panggilan ala WA (foto Rem + pulse RMS), lepas WebView Live2D sementara, & loop suara hands-free via Supertonic 3 | Ngobrol langsung tanpa batas biaya TTS online, hemat ratusan MB RAM karena Live2D & Supertonic bergantian aktif, dan tombol `Call`/`Send` dinamis | ⏳ Belum (Tahap 5) |
+| **3E. Mode Telepon Rem (Call Mode)** | UI panggilan ala WA (foto Rem + pulse RMS), lepas WebView Live2D sementara, & loop suara hands-free via Supertonic 3 | Ngobrol langsung tanpa batas biaya TTS online, hemat ratusan MB RAM karena Live2D & Supertonic bergantian aktif, dan tombol `Call`/`Send` dinamis | ✅ Selesai (Tahap 5) |
 
 ---
 
@@ -143,7 +143,7 @@ Menghadirkan pengalaman ngobrol suara langsung yang hemat biaya & sangat ringan 
 ## Urutan Eksekusi yang Disarankan
 
 > [!IMPORTANT]
-> **Tahap 1 (Paket 3B)**, **Tahap 2 (Paket 3C)**, **Tahap 3 (Paket 3D)**, dan **Tahap 4 (Paket 3A)** sudah selesai diimplementasikan di kode & unit test, namun **belum dikompilasi/dijalankan** secara lokal karena perangkat tidak memiliki JDK/Gradle (verifikasi build & test dilakukan via GitHub Actions / Android Studio).
+> **Tahap 1 (Paket 3B)**, **Tahap 2 (Paket 3C)**, **Tahap 3 (Paket 3D)**, **Tahap 4 (Paket 3A)**, dan **Tahap 5 (Paket 3E)** sudah selesai diimplementasikan di kode & unit test, namun **belum dikompilasi/dijalankan** secara lokal karena perangkat tidak memiliki JDK/Gradle (verifikasi build & test dilakukan via GitHub Actions / Android Studio).
 
 - [x] **1. Tahap 1 (Paket 3B + Test):** Tambah aksi `CUCI:TRANSFER`, `LINKKU:EDIT/DEL`, `DAILYOS:EDIT_HABIT` beserta unit test-nya (0 perubahan skema DB).
 - [x] **2. Tahap 2 (Paket 3C — 2A + 2B):**
@@ -151,7 +151,7 @@ Menghadirkan pengalaman ngobrol suara langsung yang hemat biaya & sangat ringan 
   - [x] **2B (Supertonic 3 ONNX):** Tambah `onnxruntime-android`, impor model eksternal (ZIP/folder ke `filesDir/tts_models/supertonic3/`), pemilih preset suara, lazy load/auto-unload, dan sintesis antrean per kalimat ke `ExoPlayer`.
 - [x] **3. Tahap 3 (Paket 3D):** Tambah `read_url` anti-SSRF di `LinkkuMetaClient` + tool `read_url`, proactive calendar alert opsional, dan cleanup `API_BASE_URL`.
 - [x] **4. Tahap 4 (Paket 3A):** Naikkan Room `v19` (`attachmentsJson`), kompresi lampiran lokal, OpenAI Vision encoder di `ChatSseClient`, slot opsional Model Vision di Setelan, dan tombol `+` (Galeri/Kamera) di `AsistenScreen`.
-- [ ] **5. Tahap 5 (Paket 3E):** Implementasikan tombol dinamis `Call`/`Send`, UI panggilan ala WA (`RemCallScreen`), tukar-memori WebView Live2D ↔ Supertonic 3, dan loop suara *hands-free* berbasis SSE per kalimat.
+- [x] **5. Tahap 5 (Paket 3E):** Implementasikan tombol dinamis `Call`/`Send`, UI panggilan ala WA (`RemCallScreen`), tukar-memori WebView Live2D ↔ Supertonic 3, dan loop suara *hands-free* berbasis SSE per kalimat.
 
 ---
 
@@ -159,4 +159,4 @@ Menghadirkan pengalaman ngobrol suara langsung yang hemat biaya & sangat ringan 
 
 1. **Strategi Paket 3C (`TtsEngineMode`):** Mode default **`AUTO`** (`Fish Audio -> Supertonic 3 -> Android TTS -> Klip`), dan dieksekusi langsung **2A + 2B sekaligus** *(Selesai)*.
 2. **Cleanup `API_BASE_URL`:** `BuildConfig.API_BASE_URL` dan parameter `baseUrl` legacy pada 7 network client dihapus di Paket 3D *(Selesai)*.
-3. **Ruang Lingkup Implementasi:** Tahap 1–4 selesai; tersisa **Tahap 5 (Paket 3E — Mode Telepon Rem)**.
+3. **Ruang Lingkup Implementasi:** Seluruh Tahap 1–5 (Paket 3A–3E) selesai diimplementasikan.

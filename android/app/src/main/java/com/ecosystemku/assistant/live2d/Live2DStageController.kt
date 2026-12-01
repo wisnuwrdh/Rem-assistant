@@ -43,6 +43,32 @@ class WebViewLive2DStageController(
     private var isActive = true
     private var pendingBgUrl: String? = null
     private var pendingBgDim: Float = 0.35f
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * Lepas dan hancurkan WebView Live2D sementara (mis. saat masuk Call Mode)
+     * agar memori WebGL (~150-300 MB) bebas untuk session ONNX Supertonic 3.
+     */
+    fun destroyWebView() {
+        val old = webView ?: return
+        webView = null
+        isActive = false
+        val destroyBlock = {
+            runCatching {
+                old.stopLoading()
+                old.loadUrl("about:blank")
+                old.clearHistory()
+                old.removeJavascriptInterface("AndroidStageBridge")
+                old.destroy()
+            }
+            Unit
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            destroyBlock()
+        } else {
+            mainHandler.post(destroyBlock)
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun createWebView(context: Context): WebView {
@@ -55,6 +81,7 @@ class WebViewLive2DStageController(
             }
         }
         webView = null
+        isActive = true
 
         val wallpaperDir = File(context.filesDir, "stage_wallpaper").apply { mkdirs() }
         val assetLoader = WebViewAssetLoader.Builder()

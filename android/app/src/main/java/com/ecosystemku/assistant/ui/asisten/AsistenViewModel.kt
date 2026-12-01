@@ -211,6 +211,11 @@ data class AsistenUiState(
     val isImportingSupertonic: Boolean = false,
     val voiceAutoSendEnabled: Boolean = false,
     val pendingAttachments: List<String> = emptyList(),
+    val isCallModeActive: Boolean = false,
+    val isCallMicMuted: Boolean = false,
+    val isCallSpeakerOn: Boolean = true,
+    val isCallAudioBusy: Boolean = false,
+    val callEngineLabel: String = "Android TTS · Lokal",
     val pendingOpenApp: String? = null,
     val errorMessage: String? = null
 )
@@ -250,6 +255,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     private val _uiState = MutableStateFlow(AsistenUiState())
     val uiState: StateFlow<AsistenUiState> = _uiState.asStateFlow()
+
+    val mouthLevel: StateFlow<Float> = audioManager.mouthLevel
 
     private val _deviceEvents = MutableSharedFlow<DeviceActionEvent>(extraBufferCapacity = 8)
     val deviceEvents: SharedFlow<DeviceActionEvent> = _deviceEvents.asSharedFlow()
@@ -671,6 +678,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        viewModelScope.launch {
+            audioManager.isCallAudioBusy.collect { busy ->
+                _uiState.update { it.copy(isCallAudioBusy = busy) }
+            }
+        }
+
         // Throttle RMS lip-sync ke WebView (~30Hz) dan hindari panggilan redundant saat diam
         viewModelScope.launch {
             var lastSentAt = 0L
@@ -679,6 +692,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             combine(audioManager.mouthLevel, audioManager.isSpeaking) { level, speaking ->
                 level to speaking
             }.collect { (level, speaking) ->
+                if (_uiState.value.isCallModeActive) return@collect
                 val now = android.os.SystemClock.uptimeMillis()
                 val stateChanged = speaking != lastSentSpeaking
                 val stopSpeakingZero = !speaking && lastSentLevel != 0f
@@ -3495,32 +3509,112 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun setForegroundActive(active: Boolean) {
         isForeground = active
-        stageController.setActive(isForeground && isAsistenTabActive)
+        val inCall = _uiState.value.isCallModeActive
+        stageController.setActive(isForeground && isAsistenTabActive && !inCall)
         if (!active) {
             idleTimerJob?.cancel()
             idleTimerJob = null
             hideIdleBubble()
-            audioManager.stop()
-            audioManager.onAppBackground()
-        } else if (isAsistenTabActive) {
+            if (!inCall) {
+                audioManager.stop()
+                audioManager.onAppBackground()
+            }
+        } else if (isAsistenTabActive && !inCall) {
             resetIdleTimer()
         }
     }
 
     fun setAsistenTabActive(active: Boolean) {
         isAsistenTabActive = active
-        stageController.setActive(isForeground && isAsistenTabActive)
-        if (active && _uiState.value.modelError == "renderer_gone") {
+        val inCall = _uiState.value.isCallModeActive
+        stageController.setActive(isForeground && isAsistenTabActive && !inCall)
+        if (active && !inCall && _uiState.value.modelError == "renderer_gone") {
             retryModel()
         }
         if (!active) {
             idleTimerJob?.cancel()
             idleTimerJob = null
             hideIdleBubble()
-            audioManager.stop()
-        } else if (isForeground) {
+            if (!inCall) {
+                audioManager.stop()
+            }
+        } else if (isForeground && !inCall) {
             resetIdleTimer()
         }
+    }
+
+    fun startCallMode() {
+        if (_uiState.value.isCallModeActive) return
+        if (!ApiKeyStore.isLlmConfigured(getApplication())) {
+            _uiState.update {
+                it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
+            }
+            return
+        }
+        cancelGeneration()
+        idleTimerJob?.cancel()
+        idleTimerJob = null
+        hideIdleBubble()
+
+        // Tukar-memori: lepas & hancurkan WebView Live2D (~150-300 MB) sebelum prewarm Supertonic 3
+        stageController.destroyWebView()
+        audioManager.enterCallMode(speakerOn = true)
+        _uiState.update {
+            it.copy(
+                isCallModeActive = true,
+                isCallMicMuted = false,
+                isCallSpeakerOn = true,
+                isCallAudioBusy = false,
+                isModelReady = false,
+                modelError = null,
+                callEngineLabel = audioManager.getCallEngineLabel()
+            )
+        }
+    }
+
+    fun endCallMode() {
+        if (!_uiState.value.isCallModeActive) return
+        cancelGeneration()
+        audioManager.exitCallMode()
+        _uiState.update {
+            it.copy(
+                isCallModeActive = false,
+                isCallMicMuted = false,
+                isCallAudioBusy = false,
+                isModelReady = false,
+                modelError = null,
+                stageGeneration = it.stageGeneration + 1
+            )
+        }
+        resetIdleTimer()
+    }
+
+    fun toggleCallMicMute() {
+        if (!_uiState.value.isCallModeActive) return
+        _uiState.update { it.copy(isCallMicMuted = !it.isCallMicMuted) }
+    }
+
+    fun toggleCallSpeaker() {
+        if (!_uiState.value.isCallModeActive) return
+        val next = !_uiState.value.isCallSpeakerOn
+        audioManager.setCallSpeaker(next)
+        _uiState.update { it.copy(isCallSpeakerOn = next) }
+    }
+
+    fun bargeInCall() {
+        if (!_uiState.value.isCallModeActive) return
+        cancelGeneration()
+        _uiState.update {
+            it.copy(
+                isCallMicMuted = false,
+                isCallAudioBusy = false
+            )
+        }
+    }
+
+    fun sendCallMessage(spokenText: String) {
+        if (!_uiState.value.isCallModeActive) return
+        sendMessageInternal(overrideText = spokenText, isCallMode = true)
     }
 
     /** Buat ulang WebView Live2D (dipakai tombol "Muat Ulang" saat model gagal tampil). */
@@ -3615,7 +3709,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun sendMessageInternal(overrideText: String?) {
+    private fun sendMessageInternal(overrideText: String?, isCallMode: Boolean = false) {
         val isFromInput = overrideText == null
         val text = (overrideText ?: _inputText.value).trim()
         val attachments = if (isFromInput) _uiState.value.pendingAttachments else emptyList()
@@ -3666,26 +3760,34 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 chatDao.touchSession(sid, nowTs)
             }
-            streamAssistantReply(sessionId = sid, sourceUserMsgId = userMsgId)
+            streamAssistantReply(
+                sessionId = sid,
+                sourceUserMsgId = userMsgId,
+                isCallMode = isCallMode
+            )
         }
     }
 
     private suspend fun streamAssistantReply(
         sessionId: Long,
         sourceUserMsgId: Long,
-        historyOverride: List<ChatTurnDto>? = null
+        historyOverride: List<ChatTurnDto>? = null,
+        isCallMode: Boolean = false
     ) {
         chatOrchestrator.streamReply(
             sessionId = sessionId,
             sourceUserMsgId = sourceUserMsgId,
-            historyOverride = historyOverride
+            historyOverride = historyOverride,
+            isCallMode = isCallMode
         )
     }
 
     private fun applyExpression(name: String, autoRevert: Boolean) {
         exprRevertJob?.cancel()
         _uiState.update { it.copy(currentExpression = name) }
-        stageController.setExpression(name)
+        if (!_uiState.value.isCallModeActive) {
+            stageController.setExpression(name)
+        }
         if (autoRevert && name != "none") {
             exprRevertJob = viewModelScope.launch {
                 delay(6_000)
@@ -3698,7 +3800,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
 
     private fun showIdleBubble(line: BubbleLine, durationMs: Long = 3_500L) {
-        if (!isForeground || !isAsistenTabActive) return
+        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) return
         if (_uiState.value.isThinking || _uiState.value.isSpeaking) return
         audioManager.playBundledAssetClip(line.audio)
         idleBubbleJob?.cancel()
@@ -3717,15 +3819,15 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private fun resetIdleTimer() {
         idleTimerJob?.cancel()
         idleTimerJob = null
-        if (!isForeground || !isAsistenTabActive) return
+        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) return
         idleTimerJob = viewModelScope.launch {
             delay(30_000)
-            if (!isForeground || !isAsistenTabActive) return@launch
+            if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) return@launch
             showIdleBubble(idleLines.random(), 5_000L)
             stageController.playMotion("idle")
-            while (isForeground && isAsistenTabActive) {
+            while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive) {
                 delay((25_000L..40_000L).random())
-                if (!isForeground || !isAsistenTabActive) break
+                if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) break
                 showIdleBubble(idleLines.random(), 5_000L)
             }
         }
