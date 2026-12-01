@@ -3,6 +3,7 @@ package com.ecosystemku.assistant.domain.asisten
 import android.content.Context
 import android.content.SharedPreferences
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
+import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.kg.BehavioralSignalSync
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.AiConfigField
@@ -39,6 +40,7 @@ data class OrchestratorSnapshot(
     val profileName: String,
     val memoryProfile: MemoryProfileData,
     val isMuted: Boolean,
+    val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
     val autoLearnMemory: Boolean,
     val kgMicroQuestionsEnabled: Boolean,
     val skillsEnabled: Boolean,
@@ -87,25 +89,59 @@ class RemChatOrchestrator(
     @Volatile
     var lastBehavioralKgSyncAt: Long = 0L
 
-    private fun toolCapabilityPrefKey(): String? {
-        val cfg = DirectLlmClient.resolveConfig() ?: return null
+    private fun toolCapabilityPrefKey(forVision: Boolean = false): String? {
+        val cfg = DirectLlmClient.resolveActiveConfig(forVision) ?: return null
         return "tool_unsupported_${cfg.url}_${cfg.model}"
     }
 
-    private fun shouldUseNativeTools(mode: ToolCallMode): Boolean {
+    private fun shouldUseNativeTools(mode: ToolCallMode, forVision: Boolean = false): Boolean {
         return when (mode) {
             ToolCallMode.TEXT_TAGS_ONLY -> false
             ToolCallMode.NATIVE_TOOLS -> true
             ToolCallMode.AUTO -> {
-                val key = toolCapabilityPrefKey() ?: return true
+                val key = toolCapabilityPrefKey(forVision) ?: return true
                 !asistenPrefs.getBoolean(key, false)
             }
         }
     }
 
-    private fun markToolsUnsupported() {
-        val key = toolCapabilityPrefKey() ?: return
+    private fun markToolsUnsupported(forVision: Boolean = false) {
+        val key = toolCapabilityPrefKey(forVision) ?: return
         asistenPrefs.edit().putBoolean(key, true).apply()
+    }
+
+    suspend fun buildHistoryTurns(messages: List<ChatMessageEntity>): List<ChatTurnDto> {
+        val decodedAttachments = messages.map {
+            com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(it.attachmentsJson)
+        }
+        val imageTurnIndices = decodedAttachments.indices
+            .filter { decodedAttachments[it].isNotEmpty() }
+            .takeLast(2)
+            .toSet()
+
+        return messages.mapIndexed { idx, msg ->
+            val files = decodedAttachments[idx]
+            val dataUrls = if (idx in imageTurnIndices && files.isNotEmpty()) {
+                files.mapNotNull { filename ->
+                    com.ecosystemku.assistant.data.local.ChatAttachmentStorage.encodeBase64DataUrl(
+                        appContext,
+                        filename
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            val effectiveContent = if (msg.content.isBlank() && files.isNotEmpty() && dataUrls.isEmpty()) {
+                "[Lampiran gambar sebelumnya]"
+            } else {
+                msg.content
+            }
+            ChatTurnDto(
+                role = msg.role,
+                content = effectiveContent,
+                imageDataUrls = dataUrls
+            )
+        }
     }
 
     suspend fun streamReply(
@@ -128,18 +164,21 @@ class RemChatOrchestrator(
         callbacks.applyExpression("puzzle", autoRevert = false)
 
         val snap0 = callbacks.getSnapshot()
-        val baseRecent = historyOverride ?: chatDao.getRecentBySessionDesc(sessionId, 10)
-            .reversed()
-            .map { ChatTurnDto(role = it.role, content = it.content) }
+        val baseRecent = historyOverride ?: buildHistoryTurns(
+            chatDao.getRecentBySessionDesc(sessionId, 10).reversed()
+        )
+        val hasVisionInputs = baseRecent.any { it.imageDataUrls.isNotEmpty() }
 
         val conversationTurns = baseRecent.toMutableList()
         val accumulatedSearch = StringBuilder()
         var actionRetryCorrection: String? = null
         var parsedResult: SseTagParser.ParsedFinal? = null
         var finalDoneTts = ""
-        var useNativeTools = shouldUseNativeTools(snap0.toolCallMode)
-        val includeJapaneseTts = !snap0.isMuted &&
-            ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
+        var useNativeTools = shouldUseNativeTools(snap0.toolCallMode, forVision = hasVisionInputs)
+        val hasFishKey = ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
+        val usesFishAudio = snap0.ttsEngineMode == TtsEngineMode.FISH_AUDIO ||
+            (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasFishKey)
+        val includeJapaneseTts = !snap0.isMuted && usesFishAudio
 
         var executedWriteRoundResult: ActionDispatchResult? = null
 
@@ -206,7 +245,7 @@ class RemChatOrchestrator(
 
             if (streamErr != null) {
                 if (toolsRejected && snap.toolCallMode == ToolCallMode.AUTO && useNativeTools) {
-                    markToolsUnsupported()
+                    markToolsUnsupported(forVision = hasVisionInputs)
                     useNativeTools = false
                     callbacks.setStreamingText("")
                     continue
@@ -229,7 +268,12 @@ class RemChatOrchestrator(
             if (searchActs.isNotEmpty() && round < 3) {
                 val firstAct = searchActs.first()
                 val queryLabel = if (firstAct.query.isNotBlank()) ": ${firstAct.query}" else ""
-                callbacks.setStreamingText("Mencari arsip ${firstAct.scope}$queryLabel...")
+                val statusLabel = if (firstAct.scope == "url") {
+                    "Membaca halaman URL..."
+                } else {
+                    "Mencari arsip ${firstAct.scope}$queryLabel..."
+                }
+                callbacks.setStreamingText(statusLabel)
                 audioManager.playBundledAssetClip("ack_2.mp3")
 
                 val searchResultsForCalls = mutableListOf<String>()
@@ -249,7 +293,9 @@ class RemChatOrchestrator(
                     searchResultsForCalls.add(searchOutput)
                 }
 
-                val searchToolCalls = doneToolCalls.filter { it.function.name == "search_archive" }
+                val searchToolCalls = doneToolCalls.filter {
+                    it.function.name == "search_archive" || it.function.name == "read_url"
+                }
                 if (searchToolCalls.isNotEmpty()) {
                     conversationTurns.add(
                         ChatTurnDto(
@@ -278,7 +324,9 @@ class RemChatOrchestrator(
             }
 
             // Jika LLM hanya memanggil tool mutasi tanpa teks jawaban akhir, eksekusi sekarang lalu minta balasan teks natural.
-            val nonSearchToolCalls = doneToolCalls.filter { it.function.name != "search_archive" }
+            val nonSearchToolCalls = doneToolCalls.filter {
+                it.function.name != "search_archive" && it.function.name != "read_url"
+            }
             if (nonSearchToolCalls.isNotEmpty() &&
                 candidateParsed.cleanText.isBlank() &&
                 executedWriteRoundResult == null &&

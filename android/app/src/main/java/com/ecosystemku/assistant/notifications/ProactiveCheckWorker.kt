@@ -8,6 +8,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.ecosystemku.assistant.data.local.AssistantDatabase
+import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -18,6 +19,7 @@ object ProactivePrefsKeys {
     const val PREF_HABITS = "asisten_proactive_habits"
     const val PREF_REFLECTION = "asisten_proactive_reflection"
     const val PREF_IDEAS = "asisten_proactive_ideas"
+    const val PREF_CALENDAR = "asisten_proactive_calendar"
     const val PREF_QUIET_START = "asisten_proactive_quiet_start"
     const val PREF_QUIET_END = "asisten_proactive_quiet_end"
 
@@ -34,6 +36,7 @@ object ProactivePrefsKeys {
             habitsEnabled = prefs.getBoolean(PREF_HABITS, true),
             reflectionEnabled = prefs.getBoolean(PREF_REFLECTION, true),
             ideasEnabled = prefs.getBoolean(PREF_IDEAS, true),
+            calendarEnabled = prefs.getBoolean(PREF_CALENDAR, true),
             quietStart = prefs.getString(PREF_QUIET_START, "22:00")?.takeIf { it.contains(":") } ?: "22:00",
             quietEnd = prefs.getString(PREF_QUIET_END, "07:00")?.takeIf { it.contains(":") } ?: "07:00",
             dailyCap = 2
@@ -95,6 +98,15 @@ object ProactiveCheckRunner {
         val kronikDao = db.kronikDao()
         val idekuDao = db.idekuDao()
 
+        val effectivePrefs = if (manualTrigger) prefs.copy(enabled = true) else prefs
+        val calendarEventsToday = if (effectivePrefs.calendarEnabled &&
+            AndroidDeviceBridge.hasCalendarPermission(appContext)
+        ) {
+            AndroidDeviceBridge.readTodayCalendarEventsForProactive(appContext, nowMs, zoneId)
+        } else {
+            emptyList()
+        }
+
         val snapshot = ProactiveSnapshot(
             profileName = DailyOsNotificationHelper.getProfileName(appContext),
             books = cuciDao.getAllBooks(),
@@ -104,11 +116,11 @@ object ProactiveCheckRunner {
             habits = dailyDao.getAllHabits(),
             todos = dailyDao.getAllTodos(),
             kronikEntries = kronikDao.getVisibleEntries(limit = 10),
-            ideas = idekuDao.getAll()
+            ideas = idekuDao.getAll(),
+            calendarEventsToday = calendarEventsToday
         )
 
         val cooldownState = ProactivePrefsKeys.readCooldownState(appContext, nowMs, zoneId)
-        val effectivePrefs = if (manualTrigger) prefs.copy(enabled = true) else prefs
         val alert = ProactiveEvaluator.evaluate(
             snapshot = snapshot,
             prefs = effectivePrefs,

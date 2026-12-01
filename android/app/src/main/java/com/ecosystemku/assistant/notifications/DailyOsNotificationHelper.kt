@@ -45,6 +45,7 @@ object DailyOsNotificationHelper {
     const val CHANNEL_PROACTIVE_HABITS = "proactive_habits"
     const val CHANNEL_PROACTIVE_REFLECTION = "proactive_reflection"
     const val CHANNEL_PROACTIVE_IDEAS = "proactive_ideas"
+    const val CHANNEL_PROACTIVE_CALENDAR = "proactive_calendar"
 
     const val EXTRA_LAUNCH_ACTION = "launch_action"
     const val ACTION_KENALI_AKU = "kenali_aku"
@@ -110,6 +111,13 @@ object DailyOsNotificationHelper {
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
                     description = "Pengingat ringan untuk ide yang lama tertahan di tahap Proses"
+                },
+                NotificationChannel(
+                    CHANNEL_PROACTIVE_CALENDAR,
+                    "Proaktif · Kalender Perangkat",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Ringkasan jadwal kalender perangkat hari ini (jika izin kalender aktif)"
                 }
             )
             nm.createNotificationChannels(channels)

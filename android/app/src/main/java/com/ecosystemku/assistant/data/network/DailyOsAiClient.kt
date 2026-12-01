@@ -1,6 +1,5 @@
 package com.ecosystemku.assistant.data.network
 
-import com.ecosystemku.assistant.BuildConfig
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -47,8 +46,7 @@ sealed interface DailyOsAiResult<out T> {
 }
 
 class DailyOsAiClient(
-    private val httpClient: OkHttpClient,
-    @Suppress("unused") private val baseUrl: String = BuildConfig.API_BASE_URL
+    private val httpClient: OkHttpClient
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 

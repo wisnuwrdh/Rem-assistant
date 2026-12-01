@@ -95,6 +95,19 @@ object SseTagParser {
             val category: String = "",
             val tags: List<String> = emptyList()
         ) : LinkkuChatAction()
+
+        data class EditLink(
+            val target: String,
+            val title: String = "",
+            val note: String = "", // "" = keep, "__CLEAR__" = clear
+            val category: String = "", // "" = keep, "__CLEAR__" = clear
+            val tags: List<String>? = null, // null = keep, emptyList() = clear
+            val url: String = ""
+        ) : LinkkuChatAction()
+
+        data class DeleteLink(
+            val target: String
+        ) : LinkkuChatAction()
     }
 
     sealed class CuciChatAction {
@@ -105,6 +118,15 @@ object SseTagParser {
             val categoryName: String = "",
             val accountName: String = "",
             val bookName: String = "",
+            val date: String = ""
+        ) : CuciChatAction()
+
+        data class Transfer(
+            val amount: Long,
+            val fromAccountName: String,
+            val toAccountName: String,
+            val bookName: String = "",
+            val title: String = "",
             val date: String = ""
         ) : CuciChatAction()
 
@@ -208,6 +230,14 @@ object SseTagParser {
 
         data class DeleteTodo(
             val target: String
+        ) : DailyOsChatAction()
+
+        data class EditHabit(
+            val target: String,
+            val name: String = "",
+            val category: String = "",
+            val icon: String = "",
+            val activeDays: List<Int>? = null // null = keep, emptyList() = every day, non-empty = 0..6
         ) : DailyOsChatAction()
 
         data class ArchiveHabit(
@@ -391,12 +421,14 @@ object SseTagParser {
             "dailyos", "daily", "habit", "todo" -> "dailyos"
             "kg", "graph", "knowledge_graph", "otak", "kepribadian", "pola_pikir" -> "kg"
             "device", "perangkat", "hp", "android", "calendar", "kalender", "battery", "baterai", "location", "lokasi", "reminder", "reminders", "pengingat" -> "device"
+            "url", "web", "page", "baca_url", "read_url" -> "url"
             "chat", "obrolan", "sessions", "sesi", "log" -> "chat"
             "all", "semua" -> "all"
             else -> null
         }
         return if (normalizedScope != null) {
-            val tail = parts.drop(1).joinToString("|").trim().take(160)
+            val maxLen = if (normalizedScope == "url") 500 else 160
+            val tail = parts.drop(1).joinToString("|").trim().take(maxLen)
             val q = if (normalizedScope == "device" && rawScope in setOf("calendar", "kalender", "battery", "baterai", "location", "lokasi", "reminder", "reminders", "pengingat")) {
                 listOf(rawScope, tail).filter { it.isNotBlank() }.joinToString(" ").take(160)
             } else {
@@ -557,19 +589,78 @@ object SseTagParser {
         }
     }
 
+    private val CLEAR_TOKENS = setOf("-", "none", "hapus", "clear")
+
+    internal fun normalizeHttpUrl(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        val hasScheme = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:""").containsMatchIn(clean)
+        return when {
+            clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true) -> clean
+            hasScheme -> null
+            else -> "https://$clean"
+        }
+    }
+
+    internal fun normalizeClearableText(raw: String): String {
+        val clean = raw.trim()
+        return when {
+            clean.isBlank() -> ""
+            clean.lowercase() in CLEAR_TOKENS -> "__CLEAR__"
+            else -> clean
+        }
+    }
+
+    internal fun parseClearableTags(raw: String): List<String>? {
+        val clean = raw.trim()
+        return when {
+            clean.isBlank() -> null
+            clean.lowercase() in CLEAR_TOKENS -> emptyList()
+            else -> clean.split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        }
+    }
+
+    internal fun parseDailyOsActiveDays(raw: String): List<Int>? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        val lower = clean.lowercase()
+        if (lower in CLEAR_TOKENS || lower in setOf("all", "semua", "setiap hari", "tiap hari", "everyday", "daily", "reset")) {
+            return emptyList()
+        }
+        val tokens = clean
+            .removePrefix("[")
+            .removeSuffix("]")
+            .split(Regex("""[,;\s]+"""))
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return null
+        val mapped = mutableListOf<Int>()
+        for (tok in tokens) {
+            val day = when (tok) {
+                "1", "sen", "senin", "mon", "monday" -> 1
+                "2", "sel", "selasa", "tue", "tuesday" -> 2
+                "3", "rab", "rabu", "wed", "wednesday" -> 3
+                "4", "kam", "kamis", "thu", "thursday" -> 4
+                "5", "jum", "jumat", "jum'at", "fri", "friday" -> 5
+                "6", "sab", "sabtu", "sat", "saturday" -> 6
+                "7", "min", "minggu", "ahad", "sun", "sunday" -> 0
+                else -> return null
+            }
+            if (day !in mapped) mapped.add(day)
+        }
+        return mapped
+    }
+
     private fun parseLinkkuPayload(payload: String): LinkkuChatAction? {
         val parts = payload.split("|").map { it.trim() }
         if (parts.isEmpty()) return null
         val cmd = parts[0].uppercase()
         return when (cmd) {
             "ADD", "SAVE", "NEW" -> {
-                val rawUrl = parts.getOrNull(1).orEmpty()
-                if (rawUrl.isBlank()) return null
-                val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-                    rawUrl
-                } else {
-                    "https://$rawUrl"
-                }
+                val url = normalizeHttpUrl(parts.getOrNull(1).orEmpty()) ?: return null
                 val title = parts.getOrNull(2).orEmpty()
                 val note = parts.getOrNull(3).orEmpty()
                 val category = parts.getOrNull(4).orEmpty()
@@ -577,6 +668,7 @@ object SseTagParser {
                     ?.split(",")
                     ?.map { it.trim() }
                     ?.filter { it.isNotEmpty() }
+                    ?.distinct()
                     ?: emptyList()
                 LinkkuChatAction.AddLink(
                     url = url,
@@ -585,6 +677,32 @@ object SseTagParser {
                     category = category,
                     tags = tags
                 )
+            }
+            "EDIT", "UPDATE", "FIX" -> {
+                // [LINKKU:EDIT|id_atau_query|judul|catatan|kategori|tag|url_opsional]
+                val target = parts.getOrNull(1).orEmpty().trim()
+                if (target.isBlank()) return null
+                val title = parts.getOrNull(2).orEmpty().trim()
+                val note = normalizeClearableText(parts.getOrNull(3).orEmpty())
+                val category = normalizeClearableText(parts.getOrNull(4).orEmpty())
+                val tags = parseClearableTags(parts.getOrNull(5).orEmpty())
+                val rawUrl = parts.getOrNull(6).orEmpty().trim()
+                val url = if (rawUrl.isNotBlank()) (normalizeHttpUrl(rawUrl) ?: return null) else ""
+                if (title.isBlank() && note.isBlank() && category.isBlank() && tags == null && url.isBlank()) {
+                    return null
+                }
+                LinkkuChatAction.EditLink(
+                    target = target,
+                    title = title,
+                    note = note,
+                    category = category,
+                    tags = tags,
+                    url = url
+                )
+            }
+            "DEL", "DELETE", "REMOVE", "HAPUS" -> {
+                val target = parts.getOrNull(1).orEmpty().trim()
+                if (target.isBlank()) null else LinkkuChatAction.DeleteLink(target = target)
             }
             else -> null
         }
@@ -628,6 +746,32 @@ object SseTagParser {
                     categoryName = categoryName,
                     accountName = accountName,
                     bookName = bookName,
+                    date = date
+                )
+            }
+            "TRANSFER", "TRF", "PINDAH", "PINDAH_SALDO" -> {
+                // [CUCI:TRANSFER|nominal|akun_asal|akun_tujuan|buku_ops|catatan_ops|tanggal_ops]
+                val amount = parseAmountRupiah(parts.getOrNull(1).orEmpty()) ?: return null
+                if (amount <= 0L) return null
+                val fromAccount = parts.getOrNull(2).orEmpty().trim()
+                val toAccount = parts.getOrNull(3).orEmpty().trim()
+                if (fromAccount.isBlank() || toAccount.isBlank()) return null
+                if (fromAccount.equals(toAccount, ignoreCase = true)) return null
+                val rawSlot4 = parts.getOrNull(4).orEmpty().trim()
+                val rawSlot5 = parts.getOrNull(5).orEmpty().trim()
+                val rawSlot6 = parts.getOrNull(6).orEmpty().trim()
+                val slot4Date = normalizeCuciDate(rawSlot4)
+                val (bookName, title, date) = if (rawSlot5.isBlank() && rawSlot6.isBlank() && slot4Date.isNotEmpty()) {
+                    Triple("", "", slot4Date)
+                } else {
+                    Triple(rawSlot4, rawSlot5, normalizeCuciDate(rawSlot6))
+                }
+                CuciChatAction.Transfer(
+                    amount = amount,
+                    fromAccountName = fromAccount,
+                    toAccountName = toAccount,
+                    bookName = bookName,
+                    title = title,
                     date = date
                 )
             }
@@ -948,6 +1092,28 @@ object SseTagParser {
                 val target = parts.getOrNull(1).orEmpty().trim()
                 if (target.isBlank()) null else DailyOsChatAction.DeleteTodo(target = target)
             }
+            "EDIT_HABIT", "UPDATE_HABIT" -> {
+                // [DAILYOS:EDIT_HABIT|id_atau_query|nama_baru|kategori|ikon|hari_aktif_1_7]
+                val target = parts.getOrNull(1).orEmpty().trim()
+                if (target.isBlank()) return null
+                val name = parts.getOrNull(2).orEmpty().trim()
+                val category = parts.getOrNull(3).orEmpty().trim()
+                val icon = parts.getOrNull(4).orEmpty().trim()
+                val rawDays = parts.getOrNull(5).orEmpty().trim()
+                val activeDays = if (rawDays.isNotBlank()) {
+                    parseDailyOsActiveDays(rawDays) ?: return null
+                } else null
+                if (name.isBlank() && category.isBlank() && icon.isBlank() && activeDays == null) {
+                    return null
+                }
+                DailyOsChatAction.EditHabit(
+                    target = target,
+                    name = name,
+                    category = category,
+                    icon = icon,
+                    activeDays = activeDays
+                )
+            }
             "ARCHIVE_HABIT", "DEL_HABIT", "DELETE_HABIT" -> {
                 val target = parts.getOrNull(1).orEmpty().trim()
                 if (target.isBlank()) null
@@ -1244,14 +1410,7 @@ object SseTagParser {
         if (parts.isEmpty()) return null
         return when (val cmd = parts[0].uppercase()) {
             "OPEN_URL", "URL", "BROWSE" -> {
-                val raw = parts.getOrNull(1).orEmpty().trim()
-                if (raw.isBlank()) return null
-                val hasScheme = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:""").containsMatchIn(raw)
-                val url = when {
-                    raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> raw
-                    hasScheme -> return null // reject javascript:, file:, intent:, content:, etc.
-                    else -> "https://$raw"
-                }
+                val url = normalizeHttpUrl(parts.getOrNull(1).orEmpty()) ?: return null
                 DeviceChatAction.OpenUrl(url = url)
             }
             "SHARE", "SHARE_TEXT", "BAGIKAN" -> {
@@ -1393,11 +1552,11 @@ object SseTagParser {
     }
 
     private val NEGATED_OR_OFFER_ACTION_REGEX = Regex(
-        """\b(?:belum|gagal|tidak|tak|nggak|gak|gk|jangan|mau|ingin|perlu|boleh|akan)\s+(?:rem\s+|ku\s+)?(?:catat|mencatat|dicatat|tercatat|simpan|menyimpan|disimpan|tersimpan|masukkan|memasukkan|dimasukkan|tambahkan|menambahkan|ditambahkan|ubah|mengubah|diubah|perbarui|memperbarui|diperbarui|hapus|menghapus|dihapus|centang|mencentang|dicentang|arsipkan|mengarsipkan|diarsipkan|setor|menyetor|disetor|pasang|memasang|dipasang)\b"""
+        """\b(?:belum|gagal|tidak|tak|nggak|gak|gk|jangan|mau|ingin|perlu|boleh|akan)\s+(?:rem\s+|ku\s+)?(?:catat|mencatat|dicatat|tercatat|simpan|menyimpan|disimpan|tersimpan|masukkan|memasukkan|dimasukkan|tambahkan|menambahkan|ditambahkan|ubah|mengubah|diubah|perbarui|memperbarui|diperbarui|hapus|menghapus|dihapus|centang|mencentang|dicentang|arsipkan|mengarsipkan|diarsipkan|setor|menyetor|disetor|pasang|memasang|dipasang|transfer|mentransfer|ditransfer|pindahkan|memindahkan|dipindahkan)\b"""
     )
 
     private val CLAIMED_ACTION_REGEX = Regex(
-        """\b(?:sudah|udah|telah|berhasil)\s+(?:rem\s+)?(?:catat|catatkan|mencatat|dicatat|tercatat|simpan|simpankan|menyimpan|disimpan|tersimpan|masukkan|memasukkan|dimasukkan|tambahkan|menambahkan|ditambahkan|perbarui|memperbarui|diperbarui|update|diupdate|ubah|mengubah|diubah|edit|diedit|hapus|menghapus|dihapus|centang|mencentang|dicentang|tandai\s+selesai|ditandai\s+selesai|arsipkan|mengarsipkan|diarsipkan|setor|menyetor|disetor|tabung|menabung|ditabung|realisasikan|merealisasikan|direalisasikan|pasang|memasang|dipasang|jadwalkan|menjadwalkan|dijadwalkan)\b|\b(?:sudah|udah|telah)\s+masuk\s+ke\s+(?:buku|akun|jurnal|kronik|linkku|ideku|daily\s*os|cucimoney|wishlist|kalender)\b"""
+        """\b(?:sudah|udah|telah|berhasil)\s+(?:rem\s+)?(?:catat|catatkan|mencatat|dicatat|tercatat|simpan|simpankan|menyimpan|disimpan|tersimpan|masukkan|memasukkan|dimasukkan|tambahkan|menambahkan|ditambahkan|perbarui|memperbarui|diperbarui|update|diupdate|ubah|mengubah|diubah|edit|diedit|hapus|menghapus|dihapus|centang|mencentang|dicentang|tandai\s+selesai|ditandai\s+selesai|arsipkan|mengarsipkan|diarsipkan|setor|menyetor|disetor|tabung|menabung|ditabung|realisasikan|merealisasikan|direalisasikan|pasang|memasang|dipasang|jadwalkan|menjadwalkan|dijadwalkan|transfer|mentransfer|ditransfer|pindahkan|memindahkan|dipindahkan)\b|\b(?:sudah|udah|telah)\s+masuk\s+ke\s+(?:buku|akun|jurnal|kronik|linkku|ideku|daily\s*os|cucimoney|wishlist|kalender)\b"""
     )
 
     /**

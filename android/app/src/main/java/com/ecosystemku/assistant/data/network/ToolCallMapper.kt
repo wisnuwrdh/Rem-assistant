@@ -1,9 +1,11 @@
 package com.ecosystemku.assistant.data.network
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 data class MappedToolCalls(
     val searchActions: List<SseTagParser.SearchQueryAction> = emptyList(),
@@ -37,6 +39,7 @@ object ToolCallMapper {
             val args = parseArgsObject(call.function.arguments) ?: return@forEach
             when (call.function.name.trim()) {
                 "search_archive" -> mapSearch(args)?.let(searchActions::add)
+                "read_url" -> mapReadUrl(args)?.let(searchActions::add)
                 "manage_cucimoney" -> mapCuci(args)?.let(cuciActions::add)
                 "manage_dailyos" -> mapDailyOs(args)?.let(dailyOsActions::add)
                 "manage_kronik" -> mapKronik(args)?.let(kronikActions::add)
@@ -93,6 +96,16 @@ object ToolCallMapper {
         return prim.content.trim()
     }
 
+    private fun JsonObject.rawArrayOrString(key: String): String {
+        return when (val el = this[key]) {
+            is JsonPrimitive -> el.content.trim()
+            is JsonArray -> el.mapNotNull { (it as? JsonPrimitive)?.content?.trim() ?: runCatching { it.jsonPrimitive.content.trim() }.getOrNull() }
+                .filter { it.isNotEmpty() }
+                .joinToString(",")
+            else -> ""
+        }
+    }
+
     private fun JsonObject.longAmount(key: String): Long? {
         val raw = str(key)
         if (raw.isBlank()) return null
@@ -103,6 +116,12 @@ object ToolCallMapper {
         val scope = args.str("scope").ifBlank { "all" }
         val query = args.str("query")
         return SseTagParser.parseSearchPayload("$scope|$query")
+    }
+
+    private fun mapReadUrl(args: JsonObject): SseTagParser.SearchQueryAction? {
+        val rawUrl = args.str("url").ifBlank { args.str("target") }.ifBlank { args.str("query") }
+        if (rawUrl.isBlank()) return null
+        return SseTagParser.SearchQueryAction(scope = "url", query = rawUrl.take(500))
     }
 
     private fun mapCuci(args: JsonObject): SseTagParser.CuciChatAction? {
@@ -143,6 +162,21 @@ object ToolCallMapper {
             "del", "delete" -> {
                 val target = args.str("target")
                 if (target.isBlank()) null else SseTagParser.CuciChatAction.DeleteTransaction(target = target)
+            }
+            "transfer", "trf", "pindah" -> {
+                val amount = args.longAmount("amount") ?: return null
+                val fromAcc = args.str("account").ifBlank { args.str("from_account") }
+                val toAcc = args.str("to_account").ifBlank { args.str("destination") }
+                if (amount <= 0L || fromAcc.isBlank() || toAcc.isBlank()) return null
+                if (fromAcc.equals(toAcc, ignoreCase = true)) return null
+                SseTagParser.CuciChatAction.Transfer(
+                    amount = amount,
+                    fromAccountName = fromAcc,
+                    toAccountName = toAcc,
+                    bookName = args.str("book"),
+                    title = args.str("title"),
+                    date = SseTagParser.normalizeCuciDate(args.str("date"))
+                )
             }
             "save_wishlist", "save" -> {
                 val wish = args.str("wishlist_query").ifBlank { args.str("target") }.ifBlank { args.str("title") }
@@ -221,6 +255,25 @@ object ToolCallMapper {
             "del_todo" -> {
                 val target = args.str("target")
                 if (target.isBlank()) null else SseTagParser.DailyOsChatAction.DeleteTodo(target = target)
+            }
+            "edit_habit", "update_habit" -> {
+                val target = args.str("target")
+                if (target.isBlank()) return null
+                val name = args.str("title").ifBlank { args.str("name") }
+                val category = args.str("category")
+                val icon = args.str("icon")
+                val rawDays = args.rawArrayOrString("active_days")
+                val activeDays = if (rawDays.isNotBlank()) {
+                    SseTagParser.parseDailyOsActiveDays(rawDays) ?: return null
+                } else null
+                if (name.isBlank() && category.isBlank() && icon.isBlank() && activeDays == null) null
+                else SseTagParser.DailyOsChatAction.EditHabit(
+                    target = target,
+                    name = name,
+                    category = category,
+                    icon = icon,
+                    activeDays = activeDays
+                )
             }
             "archive_habit" -> {
                 val target = args.str("target")
@@ -354,24 +407,53 @@ object ToolCallMapper {
     }
 
     private fun mapLinkku(args: JsonObject): SseTagParser.LinkkuChatAction? {
-        val rawUrl = args.str("url")
-        if (rawUrl.isBlank()) return null
-        val url = if (rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true)) {
-            rawUrl
-        } else {
-            "https://$rawUrl"
+        val action = args.str("action").lowercase().ifBlank {
+            if (args.str("url").isNotBlank()) "add" else ""
         }
-        val tags = args.str("tags")
-            .split(",")
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        return SseTagParser.LinkkuChatAction.AddLink(
-            url = url,
-            title = args.str("title"),
-            note = args.str("note"),
-            category = args.str("category"),
-            tags = tags
-        )
+        return when (action) {
+            "add" -> {
+                val url = SseTagParser.normalizeHttpUrl(args.str("url")) ?: return null
+                val tags = args.rawArrayOrString("tags")
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                SseTagParser.LinkkuChatAction.AddLink(
+                    url = url,
+                    title = args.str("title"),
+                    note = args.str("note"),
+                    category = args.str("category"),
+                    tags = tags
+                )
+            }
+            "edit", "update" -> {
+                val target = args.str("target")
+                if (target.isBlank()) return null
+                val title = args.str("title")
+                val note = SseTagParser.normalizeClearableText(args.str("note"))
+                val category = SseTagParser.normalizeClearableText(args.str("category"))
+                val tags = SseTagParser.parseClearableTags(args.rawArrayOrString("tags"))
+                val rawUrl = args.str("url")
+                val url = if (rawUrl.isNotBlank()) (SseTagParser.normalizeHttpUrl(rawUrl) ?: return null) else ""
+                if (title.isBlank() && note.isBlank() && category.isBlank() && tags == null && url.isBlank()) {
+                    null
+                } else {
+                    SseTagParser.LinkkuChatAction.EditLink(
+                        target = target,
+                        title = title,
+                        note = note,
+                        category = category,
+                        tags = tags,
+                        url = url
+                    )
+                }
+            }
+            "del", "delete", "remove" -> {
+                val target = args.str("target").ifBlank { args.str("url") }
+                if (target.isBlank()) null else SseTagParser.LinkkuChatAction.DeleteLink(target = target)
+            }
+            else -> null
+        }
     }
 
     private fun mapMemory(args: JsonObject): SseTagParser.MemoryChatAction? {

@@ -240,4 +240,99 @@ class SseTagParserTest {
         assertEquals("todo_1", itemAction.query)
         assertEquals("ts_2", itemAction.item)
     }
+
+    @Test
+    fun cuciTransferTagParsesValidTransferAndRejectsSameAccountOrInvalidAmount() {
+        val parsed = SseTagParser.parseFinal(
+            "Siap, sudah Rem pindah saldo. [CUCI:TRANSFER|250rb|Dompet|BCA|Personal|Tarik tunai] [EXPR:smile]"
+        )
+        assertEquals("Siap, sudah Rem pindah saldo.", parsed.cleanText)
+        assertTrue(parsed.hasAnyWriteAction())
+        val trf = parsed.cuciActions.single() as SseTagParser.CuciChatAction.Transfer
+        assertEquals(250_000L, trf.amount)
+        assertEquals("Dompet", trf.fromAccountName)
+        assertEquals("BCA", trf.toAccountName)
+        assertEquals("Personal", trf.bookName)
+        assertEquals("Tarik tunai", trf.title)
+
+        val withDate = SseTagParser.parseFinal("[CUCI:TRF|100k|BCA|OVO|2026-11-22]")
+        val trfDate = withDate.cuciActions.single() as SseTagParser.CuciChatAction.Transfer
+        assertEquals(100_000L, trfDate.amount)
+        assertEquals("", trfDate.bookName)
+        assertEquals("2026-11-22", trfDate.date)
+
+        assertTrue(SseTagParser.parseFinal("[CUCI:TRANSFER|50000|BCA|bca]").cuciActions.isEmpty())
+        assertTrue(SseTagParser.parseFinal("[CUCI:TRANSFER|0|BCA|OVO]").cuciActions.isEmpty())
+        assertTrue(SseTagParser.parseFinal("[CUCI:TRANSFER|50000|BCA|]").cuciActions.isEmpty())
+
+        assertTrue(SseTagParser.claimsActionPerformed("Sudah Rem transfer Rp50.000 ke BCA."))
+        assertFalse(SseTagParser.claimsActionPerformed("Belum Rem transfer karena akun sama."))
+    }
+
+    @Test
+    fun linkkuEditAndDeleteTagsParseClearTokensAndRejectUnsafeSchemes() {
+        val editParsed = SseTagParser.parseFinal(
+            "Bookmark diperbarui. [LINKKU:EDIT|lnk_1|Kotlin Coroutines|Panduan resmi|Reading|kotlin,async] [EXPR:smile]"
+        )
+        assertEquals("Bookmark diperbarui.", editParsed.cleanText)
+        val edit = editParsed.linkkuActions.single() as SseTagParser.LinkkuChatAction.EditLink
+        assertEquals("lnk_1", edit.target)
+        assertEquals("Kotlin Coroutines", edit.title)
+        assertEquals("Panduan resmi", edit.note)
+        assertEquals("Reading", edit.category)
+        assertEquals(listOf("kotlin", "async"), edit.tags)
+
+        val clearParsed = SseTagParser.parseFinal("[LINKKU:EDIT|lnk_1||-|-|-]")
+        val cleared = clearParsed.linkkuActions.single() as SseTagParser.LinkkuChatAction.EditLink
+        assertEquals("__CLEAR__", cleared.note)
+        assertEquals("__CLEAR__", cleared.category)
+        assertEquals(emptyList<String>(), cleared.tags)
+
+        assertTrue(SseTagParser.parseFinal("[LINKKU:EDIT|lnk_1||||]").linkkuActions.isEmpty())
+        assertTrue(SseTagParser.parseFinal("[LINKKU:EDIT|lnk_1|Judul||||javascript:alert(1)]").linkkuActions.isEmpty())
+
+        val delParsed = SseTagParser.parseFinal("Dihapus ya. [LINKKU:DEL|lnk_1]")
+        val del = delParsed.linkkuActions.single() as SseTagParser.LinkkuChatAction.DeleteLink
+        assertEquals("lnk_1", del.target)
+    }
+
+    @Test
+    fun dailyOsEditHabitTagValidatesActiveDays1To7AndMapsSundayToZero() {
+        val parsed = SseTagParser.parseFinal(
+            "Jadwal habit diperbarui. [DAILYOS:EDIT_HABIT|hab_1|Lari Pagi|Olahraga|dumbbell|1,3,5,7] [EXPR:happy]"
+        )
+        assertEquals("Jadwal habit diperbarui.", parsed.cleanText)
+        val edit = parsed.dailyOsActions.single() as SseTagParser.DailyOsChatAction.EditHabit
+        assertEquals("hab_1", edit.target)
+        assertEquals("Lari Pagi", edit.name)
+        assertEquals("Olahraga", edit.category)
+        assertEquals("dumbbell", edit.icon)
+        assertEquals(listOf(1, 3, 5, 0), edit.activeDays)
+
+        val namedDays = SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|Baca Buku||||senin, rabu, minggu]")
+        val namedEdit = namedDays.dailyOsActions.single() as SseTagParser.DailyOsChatAction.EditHabit
+        assertEquals(listOf(1, 3, 0), namedEdit.activeDays)
+
+        val resetDays = SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|Baca Buku||||-]")
+        val resetEdit = resetDays.dailyOsActions.single() as SseTagParser.DailyOsChatAction.EditHabit
+        assertEquals(emptyList<Int>(), resetEdit.activeDays)
+
+        assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1|Lari||||0]").dailyOsActions.isEmpty())
+        assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1|Lari||||1,8]").dailyOsActions.isEmpty())
+        assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1||||]").dailyOsActions.isEmpty())
+    }
+
+    @Test
+    fun searchUrlScopePreservesLongUrlsAndSupportsAliases() {
+        val longPath = "a".repeat(200)
+        val rawUrl = "https://example.com/artikel/$longPath?utm_source=rem"
+        val parsed = SseTagParser.parseFinal("[SEARCH:url|$rawUrl]")
+        assertEquals(1, parsed.searchActions.size)
+        assertEquals("url", parsed.searchActions.single().scope)
+        assertEquals(rawUrl, parsed.searchActions.single().query)
+
+        val aliasParsed = SseTagParser.parseFinal("[SEARCH:read_url|https://kotlinlang.org/docs/home.html]")
+        assertEquals("url", aliasParsed.searchActions.single().scope)
+        assertEquals("https://kotlinlang.org/docs/home.html", aliasParsed.searchActions.single().query)
+    }
 }

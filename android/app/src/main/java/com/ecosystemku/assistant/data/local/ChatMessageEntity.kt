@@ -29,6 +29,24 @@ object ChatChoicesCodec {
     }
 }
 
+object ChatAttachmentsCodec {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun encode(filenames: List<String>?): String? {
+        val clean = filenames?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (clean.isEmpty()) return null
+        return runCatching { json.encodeToString(clean) }.getOrNull()
+    }
+
+    fun decode(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(raw) }
+            .getOrDefault(emptyList())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+    }
+}
+
 @Entity(tableName = "chat_sessions")
 data class ChatSessionEntity(
     @PrimaryKey(autoGenerate = true)
@@ -49,5 +67,6 @@ data class ChatMessageEntity(
     val expressionTag: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val choicesJson: String? = null,
-    val sessionId: Long = 1L
+    val sessionId: Long = 1L,
+    val attachmentsJson: String? = null
 )

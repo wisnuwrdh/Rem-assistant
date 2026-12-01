@@ -1,6 +1,5 @@
 package com.ecosystemku.assistant.data.network
 
-import com.ecosystemku.assistant.BuildConfig
 import com.ecosystemku.assistant.data.kg.ExtractedTripleDto
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
@@ -52,8 +51,7 @@ data class MemoryProfileData(
 )
 
 class MemoryClient(
-    private val httpClient: OkHttpClient,
-    @Suppress("unused") private val baseUrl: String = BuildConfig.API_BASE_URL
+    private val httpClient: OkHttpClient
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 

@@ -106,16 +106,24 @@ object RemToolDefinitions {
             put("query", stringProp("Kata kunci atau filter terstruktur (mis. book=Personal;from=2026-07;to=2026-11;dir=in, type=Idea;status=Belum, battery, calendar YYYY-MM-DD, location, reminders)"))
         },
         tool(
+            name = "read_url",
+            description = "Baca judul, deskripsi, dan cuplikan isi halaman web publik (http/https) saat pengguna meminta merangkum atau mengecek isi tautan yang dibagikan, agar bisa diringkas lalu ditawarkan simpan ke LinkKu atau IdeKu.",
+            required = listOf("url")
+        ) {
+            put("url", stringProp("URL lengkap http/https halaman web publik yang ingin dibaca"))
+        },
+        tool(
             name = "manage_cucimoney",
-            description = "Catat, ubah, atau hapus transaksi CuciMoney+, serta setor atau realisasikan tabungan wishlist.",
+            description = "Catat, ubah, hapus, atau transfer antar-akun transaksi CuciMoney+, serta setor atau realisasikan tabungan wishlist.",
             required = listOf("action")
         ) {
-            put("action", stringProp("Jenis aksi", listOf("add", "edit", "del", "save_wishlist", "realize_wishlist")))
+            put("action", stringProp("Jenis aksi", listOf("add", "edit", "del", "transfer", "save_wishlist", "realize_wishlist")))
             put("direction", stringProp("Arah transaksi (untuk add)", listOf("out", "in")))
             put("amount", intProp("Nominal rupiah bulat positif"))
-            put("title", stringProp("Judul transaksi"))
+            put("title", stringProp("Judul atau catatan transaksi"))
             put("category", stringProp("Nama kategori resmi CuciMoney+"))
-            put("account", stringProp("Nama akun/dompet"))
+            put("account", stringProp("Nama akun/dompet (atau akun asal untuk transfer)"))
+            put("to_account", stringProp("Nama akun/dompet tujuan (khusus transfer)"))
             put("book", stringProp("Nama buku kas (mis. Personal, Bisnis)"))
             put("date", stringProp("Tanggal YYYY-MM-DD (atau hari ini/kemarin)"))
             put("target", stringProp("ID atau judul transaksi untuk edit/del"))
@@ -123,10 +131,10 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_dailyos",
-            description = "Kelola habit dan to-do di Daily OS: tambah habit/todo, centang/batal centang (termasuk sub-task checklist), ubah atau hapus todo, arsip/hapus habit.",
+            description = "Kelola habit dan to-do di Daily OS: tambah habit/todo, ubah detail & jadwal hari aktif habit, centang/batal centang (termasuk sub-task checklist), ubah atau hapus todo, arsip/hapus habit.",
             required = listOf("action")
         ) {
-            put("action", stringProp("Jenis aksi", listOf("add_habit", "add_todo", "check", "uncheck", "edit_todo", "del_todo", "archive_habit", "del_habit")))
+            put("action", stringProp("Jenis aksi", listOf("add_habit", "add_todo", "check", "uncheck", "edit_todo", "del_todo", "edit_habit", "archive_habit", "del_habit")))
             put("target", stringProp("ID atau nama habit/todo target"))
             put("title", stringProp("Nama habit atau judul todo"))
             put("priority", stringProp("Prioritas todo", listOf("urgent", "soon", "normal")))
@@ -134,6 +142,7 @@ object RemToolDefinitions {
             put("item", stringProp("ID atau teks sub-task checklist bila hanya mencentang/membatalkan satu item"))
             put("category", stringProp("Kategori habit"))
             put("icon", stringProp("Nama ikon habit"))
+            put("active_days", stringProp("Jadwal hari aktif habit dipisah koma 1..7 (1=Senin..7=Minggu, atau '-' untuk setiap hari)"))
         },
         tool(
             name = "manage_kronik",
@@ -167,14 +176,16 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_linkku",
-            description = "Simpan bookmark URL publik baru ke LinkKu.",
-            required = listOf("url")
+            description = "Simpan, ubah, atau hapus bookmark URL publik di LinkKu (bookmark privat tidak dapat diakses).",
+            required = listOf("action")
         ) {
-            put("url", stringProp("URL lengkap http/https"))
+            put("action", stringProp("Jenis aksi", listOf("add", "edit", "del")))
+            put("target", stringProp("ID, URL, atau judul bookmark publik target (untuk edit/del)"))
+            put("url", stringProp("URL lengkap http/https (wajib untuk add, opsional untuk edit)"))
             put("title", stringProp("Judul singkat bookmark"))
-            put("note", stringProp("Catatan opsional"))
-            put("category", stringProp("Nama kategori LinkKu publik"))
-            put("tags", stringProp("Tag dipisahkan koma, mis. ai,belajar"))
+            put("note", stringProp("Catatan opsional (isi '-' untuk hapus catatan saat edit)"))
+            put("category", stringProp("Nama kategori LinkKu publik (isi '-' untuk kosongkan kategori saat edit)"))
+            put("tags", stringProp("Tag dipisahkan koma, mis. ai,belajar (isi '-' untuk hapus semua tag saat edit)"))
         },
         tool(
             name = "manage_memory_kg",

@@ -1,6 +1,5 @@
 package com.ecosystemku.assistant.data.network
 
-import com.ecosystemku.assistant.BuildConfig
 import okhttp3.OkHttpClient
 
 sealed interface KronikMoodDetectResult {
@@ -9,8 +8,7 @@ sealed interface KronikMoodDetectResult {
 }
 
 class KronikMoodClient(
-    private val httpClient: OkHttpClient,
-    @Suppress("unused") private val baseUrl: String = BuildConfig.API_BASE_URL
+    private val httpClient: OkHttpClient
 ) {
     suspend fun detectMood(text: String): KronikMoodDetectResult {
         val clean = text.trim()

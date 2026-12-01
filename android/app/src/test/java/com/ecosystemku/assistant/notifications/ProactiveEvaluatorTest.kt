@@ -192,4 +192,64 @@ class ProactiveEvaluatorTest {
         assertEquals("IDEA_STAGNANT", ideaAlert?.ruleKey)
         assertEquals(DailyOsNotificationHelper.ACTION_OPEN_IDEKU, ideaAlert?.launchAction)
     }
+
+    @Test
+    fun calendarTodayEventsTriggerSoonAndBriefRespectingOptOutAndDailyCap() {
+        val now = millisAt(2026, 11, 20, 9, 0)
+        val pastEvent = ProactiveCalendarEvent(
+            title = "Standup Pagi",
+            beginMs = millisAt(2026, 11, 20, 8, 0),
+            endMs = millisAt(2026, 11, 20, 8, 30)
+        )
+        val laterEvent = ProactiveCalendarEvent(
+            title = "Review Desain",
+            beginMs = millisAt(2026, 11, 20, 14, 30),
+            endMs = millisAt(2026, 11, 20, 15, 30)
+        )
+        val snapLater = ProactiveSnapshot(
+            profileName = "Mahfud",
+            calendarEventsToday = listOf(pastEvent, laterEvent)
+        )
+
+        val briefAlert = ProactiveEvaluator.evaluate(snapLater, ProactivePreferences(), ProactiveCooldownState(), now, zone)
+        assertNotNull(briefAlert)
+        assertEquals("CALENDAR_TODAY_BRIEF", briefAlert?.ruleKey)
+        assertEquals(ProactiveCategory.CALENDAR, briefAlert?.category)
+        assertTrue(briefAlert!!.body.contains("Review Desain"))
+        assertFalse(briefAlert.body.contains("Standup Pagi"))
+
+        // Event within 2 hours upgrades to CALENDAR_TODAY_SOON
+        val soonEvent = ProactiveCalendarEvent(
+            title = "Sync Produk",
+            beginMs = millisAt(2026, 11, 20, 10, 15),
+            endMs = millisAt(2026, 11, 20, 11, 0),
+            location = "Ruang Rapat"
+        )
+        val snapSoon = snapLater.copy(calendarEventsToday = listOf(soonEvent, laterEvent))
+        val soonAlert = ProactiveEvaluator.evaluate(snapSoon, ProactivePreferences(), ProactiveCooldownState(), now, zone)
+        assertNotNull(soonAlert)
+        assertEquals("CALENDAR_TODAY_SOON", soonAlert?.ruleKey)
+        assertTrue(soonAlert!!.body.contains("10:15"))
+        assertTrue(soonAlert.body.contains("Sync Produk"))
+
+        // Respects calendarEnabled = false and dailyCap
+        assertNull(
+            ProactiveEvaluator.evaluate(
+                snapSoon,
+                ProactivePreferences(calendarEnabled = false),
+                ProactiveCooldownState(),
+                now,
+                zone
+            )
+        )
+        assertNull(
+            ProactiveEvaluator.evaluate(
+                snapSoon,
+                ProactivePreferences(),
+                ProactiveCooldownState(firedTodayCount = 2),
+                now,
+                zone
+            )
+        )
+    }
 }

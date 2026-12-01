@@ -35,6 +35,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +76,7 @@ import com.ecosystemku.assistant.ui.theme.TextMuted
 import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -132,13 +136,18 @@ internal object VoiceTranscriptHelper {
 @Composable
 fun RemVoiceInputDialog(
     profileName: String = "Tuan",
+    autoSendEnabled: Boolean = false,
+    onToggleAutoSend: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onResult: (String) -> Unit,
+    onAutoSendResult: (String) -> Unit = onResult,
     onFallbackSystemVoice: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val callerName = profileName.trim().ifBlank { "Tuan" }
+    val currentAutoSend by rememberUpdatedState(autoSendEnabled)
+    val currentOnAutoSendResult by rememberUpdatedState(onAutoSendResult)
     var retrySeed by remember { mutableIntStateOf(0) }
     var isListening by remember { mutableStateOf(false) }
     var isPausedBySilence by remember { mutableStateOf(false) }
@@ -149,6 +158,48 @@ fun RemVoiceInputDialog(
     var rawRms by remember { mutableFloatStateOf(0f) }
     var activeRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var finishRequested by remember { mutableStateOf(false) }
+    var autoSendCountdownMs by remember { mutableStateOf<Int?>(null) }
+    var autoSendJob by remember { mutableStateOf<Job?>(null) }
+
+    fun cancelAutoSendCountdown() {
+        autoSendJob?.cancel()
+        autoSendJob = null
+        autoSendCountdownMs = null
+    }
+
+    fun dismissDialog() {
+        cancelAutoSendCountdown()
+        onDismiss()
+    }
+
+    fun triggerAutoSendCountdown() {
+        cancelAutoSendCountdown()
+        autoSendCountdownMs = 1500
+        isPausedBySilence = true
+        statusText = "Mengirim otomatis dalam 1.5 dtk..."
+        autoSendJob = scope.launch {
+            var remaining = 1500
+            while (remaining > 0) {
+                val step = minOf(150, remaining)
+                delay(step.toLong())
+                remaining -= step
+                if (!currentAutoSend) {
+                    autoSendCountdownMs = null
+                    return@launch
+                }
+                autoSendCountdownMs = remaining
+                if (remaining > 0) {
+                    val secLabel = String.format(Locale.US, "%.1f", remaining / 1000f)
+                    statusText = "Mengirim otomatis dalam $secLabel dtk..."
+                }
+            }
+            autoSendCountdownMs = null
+            val textToSend = VoiceTranscriptHelper.joinSegments(confirmedTranscript, liveTranscript).trim()
+            if (textToSend.isNotBlank() && currentAutoSend) {
+                currentOnAutoSendResult(textToSend)
+            }
+        }
+    }
 
     val smoothLevel by animateFloatAsState(
         targetValue = if (isListening) rawRms else 0f,
@@ -179,6 +230,7 @@ fun RemVoiceInputDialog(
     }
 
     DisposableEffect(retrySeed) {
+        cancelAutoSendCountdown()
         errorText = null
         isPausedBySilence = false
         finishRequested = false
@@ -234,6 +286,7 @@ fun RemVoiceInputDialog(
 
                 override fun onBeginningOfSpeech() {
                     if (disposed) return
+                    cancelAutoSendCountdown()
                     isListening = true
                     consecutiveSilentErrors = 0
                     statusText = "Rem sedang mendengarkan..."
@@ -263,6 +316,7 @@ fun RemVoiceInputDialog(
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
                     if (finishRequested) {
+                        cancelAutoSendCountdown()
                         val finalCombined = VoiceTranscriptHelper.joinSegments(confirmedTranscript, liveTranscript)
                         if (finalCombined.isNotBlank()) {
                             onResult(finalCombined)
@@ -280,12 +334,18 @@ fun RemVoiceInputDialog(
                             confirmedTranscript = VoiceTranscriptHelper.joinSegments(confirmedTranscript, partial)
                             liveTranscript = ""
                             consecutiveSilentErrors = 0
-                            scheduleNextSegment(180L)
+                            if (currentAutoSend) {
+                                triggerAutoSendCountdown()
+                            } else {
+                                scheduleNextSegment(180L)
+                            }
                             return
                         }
                         consecutiveSilentErrors++
                         if (confirmedTranscript.isNotBlank()) {
-                            if (consecutiveSilentErrors < 2) {
+                            if (currentAutoSend) {
+                                triggerAutoSendCountdown()
+                            } else if (consecutiveSilentErrors < 2) {
                                 scheduleNextSegment(200L)
                             } else {
                                 isPausedBySilence = true
@@ -332,6 +392,7 @@ fun RemVoiceInputDialog(
                     liveTranscript = ""
 
                     if (finishRequested) {
+                        cancelAutoSendCountdown()
                         if (confirmedTranscript.isNotBlank()) {
                             onResult(confirmedTranscript)
                         } else {
@@ -339,6 +400,11 @@ fun RemVoiceInputDialog(
                             errorText = "Rem belum menangkap ucapan $callerName."
                             statusText = "Ketuk Coba Lagi untuk berbicara"
                         }
+                        return
+                    }
+
+                    if (currentAutoSend && confirmedTranscript.isNotBlank()) {
+                        triggerAutoSendCountdown()
                         return
                     }
 
@@ -369,6 +435,7 @@ fun RemVoiceInputDialog(
         onDispose {
             disposed = true
             restartJob?.cancel()
+            cancelAutoSendCountdown()
             activeRecognizer = null
             runCatching {
                 recognizer?.cancel()
@@ -379,7 +446,7 @@ fun RemVoiceInputDialog(
 
     val combinedTranscript = VoiceTranscriptHelper.joinSegments(confirmedTranscript, liveTranscript)
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = ::dismissDialog) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -414,7 +481,7 @@ fun RemVoiceInputDialog(
                         .clip(CircleShape)
                         .background(SecondarySurface)
                         .border(1.dp, BorderSubtle, CircleShape)
-                        .clickable(role = Role.Button, onClick = onDismiss),
+                        .clickable(role = Role.Button, onClick = ::dismissDialog),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -525,7 +592,65 @@ fun RemVoiceInputDialog(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SecondarySurface)
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                    .clickable {
+                        val next = !autoSendEnabled
+                        onToggleAutoSend(next)
+                        if (!next && autoSendCountdownMs != null) {
+                            cancelAutoSendCountdown()
+                            isPausedBySilence = false
+                            retrySeed++
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Kirim otomatis setelah jeda",
+                        fontFamily = UiSans,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = if (autoSendEnabled) {
+                            "Otomatis terkirim ~1,5 dtk setelah selesai bicara"
+                        } else {
+                            "Ketuk Selesai untuk memindahkan teks ke kolom chat"
+                        },
+                        fontFamily = UiSans,
+                        fontSize = 10.5.sp,
+                        color = TextMuted
+                    )
+                }
+                Switch(
+                    checked = autoSendEnabled,
+                    onCheckedChange = { next ->
+                        onToggleAutoSend(next)
+                        if (!next && autoSendCountdownMs != null) {
+                            cancelAutoSendCountdown()
+                            isPausedBySilence = false
+                            retrySeed++
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = DominantBg,
+                        checkedTrackColor = AccentBlue
+                    ),
+                    modifier = Modifier.scale(0.82f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -535,6 +660,7 @@ fun RemVoiceInputDialog(
                 if (errorText != null) {
                     TextButton(
                         onClick = {
+                            cancelAutoSendCountdown()
                             onDismiss()
                             onFallbackSystemVoice()
                         }
@@ -545,7 +671,10 @@ fun RemVoiceInputDialog(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(AccentBlue)
-                            .clickable(role = Role.Button) { retrySeed++ }
+                            .clickable(role = Role.Button) {
+                                cancelAutoSendCountdown()
+                                retrySeed++
+                            }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -565,11 +694,16 @@ fun RemVoiceInputDialog(
                         )
                     }
                 } else {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = ::dismissDialog) {
                         Text("Batal", fontFamily = UiSans, fontSize = 12.5.sp, color = TextMuted)
                     }
-                    if (isPausedBySilence) {
-                        TextButton(onClick = { retrySeed++ }) {
+                    if (isPausedBySilence || autoSendCountdownMs != null) {
+                        TextButton(
+                            onClick = {
+                                cancelAutoSendCountdown()
+                                retrySeed++
+                            }
+                        ) {
                             Text("Lanjut", fontFamily = UiSans, fontSize = 12.5.sp, color = AccentBlue)
                         }
                     }
@@ -578,6 +712,7 @@ fun RemVoiceInputDialog(
                             .clip(RoundedCornerShape(50))
                             .background(AccentBlue)
                             .clickable(role = Role.Button) {
+                                cancelAutoSendCountdown()
                                 if (isListening) {
                                     if (liveTranscript.isBlank() && confirmedTranscript.isNotBlank()) {
                                         runCatching { activeRecognizer?.cancel() }
@@ -595,7 +730,7 @@ fun RemVoiceInputDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Selesai",
+                            text = if (autoSendCountdownMs != null) "Edit Dulu" else "Selesai",
                             fontFamily = UiSans,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,

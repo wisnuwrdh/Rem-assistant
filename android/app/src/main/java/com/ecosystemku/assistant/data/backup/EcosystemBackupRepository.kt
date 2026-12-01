@@ -62,7 +62,8 @@ private data class AsistenBackupChatDto(
     val expressionTag: String? = null,
     val createdAt: Long = 0L,
     val choicesJson: String? = null,
-    val sessionId: Long = 1L
+    val sessionId: Long = 1L,
+    val attachmentsJson: String? = null
 )
 
 @Serializable
@@ -188,14 +189,23 @@ class EcosystemBackupRepository(private val appContext: Context) {
             pinHash = linkkuPrefs.getString("lk_pin", null)
         )
 
+        val allChatMsgs = chatDao.getAll()
         val asistenWrapper = AsistenBackupWrapperDto(
             profileName = profileName,
             autoLearnMemory = autoLearnMemory,
             sessions = chatDao.getAllSessions().map {
                 AsistenBackupSessionDto(it.id, it.title, it.createdAt, it.updatedAt, it.rollingSummary, it.summarizedCount)
             },
-            messages = chatDao.getAll().map {
-                AsistenBackupChatDto(it.role, it.content, it.expressionTag, it.createdAt, it.choicesJson, it.sessionId)
+            messages = allChatMsgs.map {
+                AsistenBackupChatDto(
+                    role = it.role,
+                    content = it.content,
+                    expressionTag = it.expressionTag,
+                    createdAt = it.createdAt,
+                    choicesJson = it.choicesJson,
+                    sessionId = it.sessionId,
+                    attachmentsJson = it.attachmentsJson
+                )
             },
             memories = userMemoryDao.getAllMemories().map {
                 AsistenBackupMemoryDto(
@@ -236,12 +246,24 @@ class EcosystemBackupRepository(private val appContext: Context) {
             "hesych.json" to hesychJson
         )
 
+        val referencedAttachments = allChatMsgs
+            .flatMap { com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(it.attachmentsJson) }
+            .distinct()
+
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zos ->
             entries.forEach { (filename, content) ->
                 zos.putNextEntry(ZipEntry(filename))
                 zos.write(content.toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
+            }
+            referencedAttachments.forEach { filename ->
+                val file = com.ecosystemku.assistant.data.local.ChatAttachmentStorage.fileFor(appContext, filename)
+                if (file.exists() && file.length() > 0L) {
+                    zos.putNextEntry(ZipEntry("assistant/attachments/${file.name}"))
+                    zos.write(file.readBytes())
+                    zos.closeEntry()
+                }
             }
         }
 
@@ -259,12 +281,21 @@ class EcosystemBackupRepository(private val appContext: Context) {
     ): EcosystemZipImportResult = withContext(Dispatchers.IO) {
         runCatching {
             val files = mutableMapOf<String, String>()
+            val attachmentBytes = mutableMapOf<String, ByteArray>()
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory) {
-                        val name = entry.name.substringAfterLast('/')
-                        files[name] = zis.readBytes().toString(Charsets.UTF_8)
+                        val normalized = entry.name.replace('\\', '/').trimStart('/')
+                        if (normalized.startsWith("assistant/attachments/")) {
+                            val attName = java.io.File(normalized).name
+                            if (attName.isNotBlank()) {
+                                attachmentBytes[attName] = zis.readBytes()
+                            }
+                        } else {
+                            val name = normalized.substringAfterLast('/')
+                            files[name] = zis.readBytes().toString(Charsets.UTF_8)
+                        }
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
@@ -451,6 +482,15 @@ class EcosystemBackupRepository(private val appContext: Context) {
                         chatDao.clearAllSessions()
                         userMemoryDao.clearAll()
                         userMemoryDao.clearSummaries()
+                        com.ecosystemku.assistant.data.local.ChatAttachmentStorage.deleteAll(appContext)
+                    }
+                    attachmentBytes.forEach { (attName, bytes) ->
+                        runCatching {
+                            val outFile = com.ecosystemku.assistant.data.local.ChatAttachmentStorage.fileFor(appContext, attName)
+                            if (replaceAll || !outFile.exists()) {
+                                outFile.writeBytes(bytes)
+                            }
+                        }
                     }
                     wrapper.memories.forEach { m ->
                         if (m.factKey.isNotBlank() && m.factValue.isNotBlank()) {
@@ -541,7 +581,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
                                 content = it.content,
                                 expressionTag = it.expressionTag,
                                 createdAt = if (it.createdAt > 0L) it.createdAt else nowTs,
-                                choicesJson = it.choicesJson
+                                choicesJson = it.choicesJson,
+                                attachmentsJson = it.attachmentsJson
                             )
                         }
                     if (freshMsgs.isNotEmpty()) {

@@ -1,6 +1,5 @@
 package com.ecosystemku.assistant.data.network
 
-import com.ecosystemku.assistant.BuildConfig
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import kotlinx.coroutines.Dispatchers
@@ -9,13 +8,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,18 +36,9 @@ data class ChatTurnDto(
     val role: String,
     val content: String,
     val tool_calls: List<LlmToolCallDto>? = null,
-    val tool_call_id: String? = null
-)
-
-@Serializable
-private data class LlmChatRequestDto(
-    val model: String,
-    val messages: List<ChatTurnDto>,
-    val temperature: Double = 0.75,
-    val max_tokens: Int = 1800,
-    val stream: Boolean = true,
-    val tools: List<LlmToolDefinitionDto>? = null,
-    val tool_choice: String? = null
+    val tool_call_id: String? = null,
+    @Transient
+    val imageDataUrls: List<String> = emptyList()
 )
 
 @Serializable
@@ -67,9 +62,7 @@ sealed interface ChatStreamEvent {
     ) : ChatStreamEvent
 }
 
-class ChatSseClient(
-    @Suppress("unused") private val baseUrl: String = BuildConfig.API_BASE_URL
-) {
+class ChatSseClient {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -137,16 +130,12 @@ class ChatSseClient(
         tools: List<LlmToolDefinitionDto>? = null,
         toolChoice: String? = null
     ): Flow<ChatStreamEvent> = callbackFlow {
-        val config = DirectLlmClient.resolveConfig()
-        if (config == null) {
-            trySend(ChatStreamEvent.Error(DirectLlmClient.LLM_MISSING_MESSAGE))
-            close()
-            awaitClose {}
-            return@callbackFlow
-        }
-
         val sanitized = messages
-            .filter { it.content.isNotBlank() || !it.tool_calls.isNullOrEmpty() }
+            .filter {
+                it.content.isNotBlank() ||
+                    !it.tool_calls.isNullOrEmpty() ||
+                    it.imageDataUrls.isNotEmpty()
+            }
             .takeLast(16)
             .map {
                 val safeRole = when (it.role) {
@@ -158,12 +147,22 @@ class ChatSseClient(
                     role = safeRole,
                     content = it.content.take(4500),
                     tool_calls = it.tool_calls,
-                    tool_call_id = it.tool_call_id
+                    tool_call_id = it.tool_call_id,
+                    imageDataUrls = it.imageDataUrls
                 )
             }
 
         if (sanitized.isEmpty()) {
             trySend(ChatStreamEvent.Error("Tidak ada pesan valid"))
+            close()
+            awaitClose {}
+            return@callbackFlow
+        }
+
+        val hasVisionInputs = sanitized.any { it.imageDataUrls.isNotEmpty() }
+        val config = DirectLlmClient.resolveActiveConfig(forVision = hasVisionInputs)
+        if (config == null) {
+            trySend(ChatStreamEvent.Error(DirectLlmClient.LLM_MISSING_MESSAGE))
             close()
             awaitClose {}
             return@callbackFlow
@@ -176,16 +175,15 @@ class ChatSseClient(
         }
 
         val hasTools = !tools.isNullOrEmpty()
-        val bodyJson = json.encodeToString(
-            LlmChatRequestDto(
-                model = config.model,
-                messages = fullMessages,
-                temperature = 0.75,
-                max_tokens = maxTokens.coerceIn(500, 4096),
-                stream = true,
-                tools = if (hasTools) tools else null,
-                tool_choice = if (hasTools) (toolChoice ?: "auto") else null
-            )
+        val bodyJson = VisionPayloadHelper.buildChatRequestJson(
+            model = config.model,
+            messages = fullMessages,
+            temperature = 0.75,
+            maxTokens = maxTokens.coerceIn(500, 4096),
+            stream = true,
+            tools = if (hasTools) tools else null,
+            toolChoice = if (hasTools) (toolChoice ?: "auto") else null,
+            json = json
         )
 
         val request = Request.Builder()
@@ -295,7 +293,13 @@ class ChatSseClient(
                 val upstreamErr = DirectLlmClient.extractErrorMessage(rawBody)
                 val code = response?.code ?: -1
                 val toolsRejected = hasTools && (code == 400 || code == 422) && isToolsUnsupportedError(rawBody, upstreamErr)
+                val visionRejected = !toolsRejected &&
+                    hasVisionInputs &&
+                    (code == 400 || code == 422) &&
+                    VisionPayloadHelper.isVisionUnsupportedError(rawBody, upstreamErr)
                 val message = when {
+                    visionRejected ->
+                        "Model aktif (${config.model}) belum mendukung input gambar/vision. Pilih model vision atau isi Model Vision khusus di Setelan."
                     code == 429 -> "Rate limit LLM provider, coba lagi sebentar (429)"
                     code == 401 || code == 403 ->
                         upstreamErr ?: "API Key LLM ditolak ($code)"

@@ -42,6 +42,23 @@ object DirectLlmClient {
         val base = ApiKeyStore.getValue(AiConfigField.LLM_BASE_URL).trim()
         val model = ApiKeyStore.getValue(AiConfigField.LLM_MODEL).trim()
         val key = ApiKeyStore.getValue(AiConfigField.LLM_API_KEY).trim()
+        return buildConfig(base = base, model = model, key = key)
+    }
+
+    fun resolveVisionConfig(): LlmConfig? {
+        val base = ApiKeyStore.getValue(AiConfigField.LLM_VISION_BASE_URL).trim()
+            .ifEmpty { ApiKeyStore.getValue(AiConfigField.LLM_BASE_URL).trim() }
+        val model = ApiKeyStore.getValue(AiConfigField.LLM_VISION_MODEL).trim()
+            .ifEmpty { ApiKeyStore.getValue(AiConfigField.LLM_MODEL).trim() }
+        val key = ApiKeyStore.getValue(AiConfigField.LLM_VISION_API_KEY).trim()
+            .ifEmpty { ApiKeyStore.getValue(AiConfigField.LLM_API_KEY).trim() }
+        return buildConfig(base = base, model = model, key = key)
+    }
+
+    fun resolveActiveConfig(forVision: Boolean): LlmConfig? =
+        if (forVision) resolveVisionConfig() else resolveConfig()
+
+    private fun buildConfig(base: String, model: String, key: String): LlmConfig? {
         if (base.isEmpty() || model.isEmpty() || key.isEmpty()) return null
         if (!base.startsWith("http://", ignoreCase = true) &&
             !base.startsWith("https://", ignoreCase = true)

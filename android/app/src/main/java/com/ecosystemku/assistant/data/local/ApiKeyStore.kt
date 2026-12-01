@@ -42,6 +42,30 @@ enum class AiConfigField(
         helper = "Disimpan terenkripsi AES-256-GCM di Android Keystore perangkat ini.",
         emptyLabel = "Belum diisi (wajib)"
     ),
+    LLM_VISION_MODEL(
+        prefKey = "llm_vision_model",
+        title = "Model Vision (Opsional)",
+        isSecret = false,
+        placeholder = "google/gemini-2.0-flash-001",
+        helper = "Opsional: dipakai khusus saat mengirim gambar agar model utama tetap hemat. Kosongkan untuk memakai Model LLM utama.",
+        emptyLabel = "Pakai Model Utama"
+    ),
+    LLM_VISION_BASE_URL(
+        prefKey = "llm_vision_base_url",
+        title = "Base URL Vision (Opsional)",
+        isSecret = false,
+        placeholder = "https://openrouter.ai/api/v1",
+        helper = "Opsional: isi hanya jika penyedia Vision berbeda dari Base URL LLM utama.",
+        emptyLabel = "Pakai Base URL Utama"
+    ),
+    LLM_VISION_API_KEY(
+        prefKey = "llm_vision_api_key",
+        title = "API Key Vision (Opsional)",
+        isSecret = true,
+        placeholder = "sk-...",
+        helper = "Opsional: isi hanya jika penyedia Vision membutuhkan API Key terpisah.",
+        emptyLabel = "Pakai API Key Utama"
+    ),
     TTS_API_KEY(
         prefKey = "tts_api_key",
         title = "API Key TTS",
@@ -80,6 +104,9 @@ data class AiConfigSnapshot(
     val llmBaseUrl: String = AiConfigField.LLM_BASE_URL.emptyLabel,
     val llmModel: String = AiConfigField.LLM_MODEL.emptyLabel,
     val llmMaskedKey: String = AiConfigField.LLM_API_KEY.emptyLabel,
+    val llmVisionModel: String = AiConfigField.LLM_VISION_MODEL.emptyLabel,
+    val llmVisionBaseUrl: String = AiConfigField.LLM_VISION_BASE_URL.emptyLabel,
+    val llmVisionMaskedKey: String = AiConfigField.LLM_VISION_API_KEY.emptyLabel,
     val ttsMaskedKey: String = AiConfigField.TTS_API_KEY.emptyLabel,
     val ttsVoiceId: String = AiConfigField.TTS_VOICE_ID.emptyLabel,
     val ttsModel: String = AiConfigField.TTS_MODEL.emptyLabel,
@@ -90,6 +117,9 @@ data class AiConfigSnapshot(
         AiConfigField.LLM_BASE_URL -> llmBaseUrl
         AiConfigField.LLM_MODEL -> llmModel
         AiConfigField.LLM_API_KEY -> llmMaskedKey
+        AiConfigField.LLM_VISION_MODEL -> llmVisionModel
+        AiConfigField.LLM_VISION_BASE_URL -> llmVisionBaseUrl
+        AiConfigField.LLM_VISION_API_KEY -> llmVisionMaskedKey
         AiConfigField.TTS_API_KEY -> ttsMaskedKey
         AiConfigField.TTS_VOICE_ID -> ttsVoiceId
         AiConfigField.TTS_MODEL -> ttsModel
@@ -165,6 +195,9 @@ object ApiKeyStore {
         llmBaseUrl = displayValue(AiConfigField.LLM_BASE_URL, context),
         llmModel = displayValue(AiConfigField.LLM_MODEL, context),
         llmMaskedKey = displayValue(AiConfigField.LLM_API_KEY, context),
+        llmVisionModel = displayValue(AiConfigField.LLM_VISION_MODEL, context),
+        llmVisionBaseUrl = displayValue(AiConfigField.LLM_VISION_BASE_URL, context),
+        llmVisionMaskedKey = displayValue(AiConfigField.LLM_VISION_API_KEY, context),
         ttsMaskedKey = displayValue(AiConfigField.TTS_API_KEY, context),
         ttsVoiceId = displayValue(AiConfigField.TTS_VOICE_ID, context),
         ttsModel = displayValue(AiConfigField.TTS_MODEL, context),

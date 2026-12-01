@@ -3,7 +3,7 @@
 **EcosystemKu (Rem Assistant)** adalah aplikasi **Android Native** berbasis karakter **Live2D (Cubism 4 — Rem)** yang terintegrasi penuh dengan **5 modul produktivitas lokal**: **Daily OS**, **CuciMoney+**, **IdeKu**, **Kronik**, dan **LinkKu**.
 
 Repositori ini difokuskan **100% pada aplikasi Android (`android/`)**:
-* **Android Native App (`android/`):** Kotlin + Jetpack Compose + Material 3 + Room SQLite (v18 + FTS4) + WebView Live2D + ExoPlayer (Media3) — berjalan **100% standalone (BYOK / Bring Your Own Key)** langsung dari perangkat ke penyedia LLM & TTS.
+* **Android Native App (`android/`):** Kotlin + Jetpack Compose + Material 3 + Room SQLite (v19 + FTS4) + WebView Live2D + ExoPlayer (Media3) — berjalan **100% standalone (BYOK / Bring Your Own Key)** langsung dari perangkat ke penyedia LLM & TTS.
 
 ---
 
@@ -13,7 +13,7 @@ Repositori ini difokuskan **100% pada aplikasi Android (`android/`)**:
 - [2. Live2D Stage, Lip-Sync, & Sistem Audio Anti-Bentrok](#2-live2d-stage-lip-sync--sistem-audio-anti-bentrok)
 - [3. Protokol Tag Chat Rem](#3-protokol-tag-chat-rem)
 - [4. Ekosistem 5 Sub-App Terintegrasi & Setelan](#4-ekosistem-5-sub-app-terintegrasi--setelan)
-- [5. Skema Database Android (Room v18 + FTS4)](#5-skema-database-android-room-v18--fts4)
+- [5. Skema Database Android (Room v19 + FTS4)](#5-skema-database-android-room-v19--fts4)
 - [6. Struktur Proyek](#6-struktur-proyek)
 - [7. Tech Stack, Build APK, & CI/CD](#7-tech-stack-build-apk--cicd)
 - [8. Status Saat Ini & Arah Pengembangan Lanjutan](#8-status-saat-ini--arah-pengembangan-lanjutan)
@@ -30,7 +30,7 @@ flowchart LR
         UI["Jetpack Compose UI\n(Asisten · Apps · Setelan · Otak Digital)"]
         VM["AsistenViewModel\n(State, Sessions, Sub-Apps)"]
         ORCH["domain/asisten Pipeline\n(Orchestrator · PromptBuilder · SearchEngine · ActionDispatcher)"]
-        DB[("Room SQLite v18\n23 Entities + 5 FTS4 Virtual Tables")]
+        DB[("Room SQLite v19\n23 Entities + 5 FTS4 Virtual Tables")]
         KS["ApiKeyStore\n(Android Keystore AES-256-GCM)"]
         WV["WebView Live2D\n(stage.html + stage.js + Cubism 4)"]
         EXO["TtsAudioManager\n(ExoPlayer + TeeAudioProcessor RMS)"]
@@ -47,16 +47,16 @@ flowchart LR
 
     LLM["OpenAI-Compatible LLM API\n(/chat/completions SSE, Tools & Non-Stream)"]
     FISH["Fish Audio TTS API\n(https://api.fish.audio/v1/tts)"]
-    WEB["Target URLs\n(LinkKu Meta Scrape)"]
+    WEB["Target URLs\n(LinkKu Meta & Opt-In URL Reader)"]
 
     ORCH -->|ChatSseClient / DirectLlmClient| LLM
     EXO -->|Direct MP3 TTS| FISH
-    ORCH -->|LinkkuMetaClient| WEB
+    ORCH -->|LinkkuMetaClient + UrlSafetyFilter| WEB
 ```
 
 ### Prinsip Desain Kunci
 * **Bring Your Own Key (BYOK), Zero Hardcoded Secrets:** Tidak ada API key bawaan di repositori. Konfigurasi LLM & TTS disimpan terenkripsi **AES-256-GCM** di `AndroidKeyStore` (`ApiKeyStore.kt`).
-* **`API_BASE_URL` bersifat legacy:** Semua client jaringan Android (`ChatSseClient`, `DirectLlmClient`, `TtsAudioManager`, `MemoryClient`, `KronikMoodClient`, `IdekuAiClient`, `DailyOsAiClient`, `LinkkuMetaClient`) berkomunikasi langsung ke endpoint tujuan; parameter `baseUrl = BuildConfig.API_BASE_URL` diberi `@Suppress("unused")`.
+* **Koneksi Langsung Tanpa Proxy Server:** Semua client jaringan Android (`ChatSseClient`, `DirectLlmClient`, `TtsAudioManager`, `MemoryClient`, `KronikMoodClient`, `IdekuAiClient`, `DailyOsAiClient`, `LinkkuMetaClient`) berkomunikasi langsung ke endpoint tujuan (parameter legacy `API_BASE_URL` telah dibersihkan).
 * **WebView Khusus Stage Live2D:** Seluruh UI aplikasi memakai Jetpack Compose; WebView hanya dipakai transparan di layer stage untuk merender aset `android/app/src/main/assets/live2d/`.
 * **Local-First & Portable:** Seluruh data obrolan, memori, dan 5 modul produktivitas tersimpan lokal di SQLite dan dapat di-export/import sebagai **Ecosystem ZIP v3** (termasuk enkripsi privat LinkKu berbasis PIN).
 
@@ -68,12 +68,12 @@ Pipeline AI dipisahkan dari `AsistenViewModel` ke paket [`domain/asisten/`](andr
 
 ### A. Penyusunan Prompt Selektif (`RemPromptBuilder`)
 Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budgeting selektif:
-1. **Persona Dasar & Rule TTS Kondisional:** Aturan karakter Rem (`"Tuan"`, teks biasa tanpa Markdown/`—`), plus aturan `[JA]...[/JA]` yang **hanya disuntikkan saat TTS aktif dan kunci TTS tersedia** (menghemat token bila TTS dimatikan). Mode **Tag Teks** vs addendum singkat **Native Tool Calling** disuntikkan sesuai `ToolCallMode` aktif.
+1. **Persona Dasar & Rule TTS Kondisional:** Aturan karakter Rem (`"Tuan"`, teks biasa tanpa Markdown/`—`), plus aturan `[JA]...[/JA]` yang **hanya disuntikkan saat TTS tidak dibisukan dan mode `TtsEngineMode` aktif memakai Fish Audio** (`FISH_AUDIO`, atau `AUTO` saat `TTS_API_KEY` terisi), sehingga mode lokal/offline berbahasa Indonesia tetap hemat token. Mode **Tag Teks** vs addendum singkat **Native Tool Calling** disuntikkan sesuai `ToolCallMode` aktif.
 2. **Konteks Waktu Lokal & Jeda Pesan:** Hari, tanggal, jam perangkat, kategori waktu (`pagi`/`siang`/`sore`/`malam`), serta durasi jeda sejak pesan user terakhir (`formatElapsedGapId`), sehingga Rem sadar jeda antar chat.
 3. **Lapisan Memori 4-Tingkat + Knowledge Graph ("Otak Digital"):**
    * **Ringkasan Memori Naratif (`MemoryProfileData`):** Profil terstruktur per bagian yang disintesis di latar belakang oleh `MemoryClient`, serta dapat diedit/ditambah/dihapus manual (dilindungi flag `manuallyEdited` agar pembaruan otomatis tidak menimpa editan user).
    * **Personal Knowledge Graph ("Otak Digital" — `kg_nodes` & `kg_edges`):** Peta graf relasional berbobot (`SELF`, `NILAI`, `POLA_PIKIR`, `KEBIASAAN`, `TUJUAN`, `EMOSI_PEMICU`, `KEPUTUSAN`, `MINAT`, `ORANG`, `KONTEKS`) beserta relasi policy/kausal (`MENYEBABKAN`, `BERTENTANGAN`, `MEMOTIVASI`, `CONTOH_DARI`, `MENGGANTIKAN`). Sistem mengambil hingga 14 relasi **aktif** paling relevan ke prompt setiap giliran (`queryContextForMessage` yang memanfaatkan FTS4 `kg_nodes_fts` + ekspansi sinonim Indonesia), menyimpan metadata sumber (`sourceType`, `sourceRef`), tanggal dibuat/konfirmasi (`firstSeenAt`, `lastConfirmedAt`), `confidence`, `validationState`, dan status `active`/`deprecated`/`compacted`. Saat fakta serupa ditegaskan ulang, sistem memperkuat `confidence` dan `lastConfirmedAt` lewat pencocokan semantik (`findSimilarActiveNode` + fallback character-trigram Dice) tanpa membuat simpul duplikat; simpul `deprecated` berusia >90 hari dapat dipadatkan berkala menjadi ringkasan riwayat (`compactOldDeprecatedNodes`) dengan **tetap menjaga simpul `SELF` dan `NILAI` secara utuh**.
-   * **Memori Fakta Teratas (`user_memories`):** Hingga 20 fakta personal aktif (`identitas`, `preferensi`, `kebiasaan`, `tujuan`, `catatan`), dengan pelestarian riwayat saat fakta berubah atau ditandai usang.
+   * **Memori Fakta Teratas (`user_memories`):** Hingga 20 fakta personal aktif (`identitas`, `preferensi`, `kebiasaan`, `tujuan`, `catatan`), dengan pelacakan riwayat perubahan dan deprikasi.
    * **Ringkasan Sesi Lalu (`conversation_summaries`):** 3 ringkasan sesi terdahulu.
    * **Rolling Context Compaction (`rollingSummary` di `chat_sessions`):** Saat pesan dalam satu sesi melebihi 10 pesan, pesan lama dipadatkan secara inkremental agar percakapan panjang tetap nyambung tanpa membengkakkan token.
 4. **Mode Keahlian Multi-Skill (`RemSkillRegistry`):** Jika `skillsEnabled` aktif, `RemSkillSelector.selectSkills` memilih **maksimal 2 panduan keahlian relevan secara bersamaan** dari `assets/skills/` (total budget karakter adaptif `2600` chars; `digital-twin-interviewer` tetap eksklusif pada Sesi Kenali Aku), dengan 0 token tambahan pada obrolan biasa.
@@ -83,11 +83,11 @@ Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budget
    * **IdeKu & Wishlist (Terpisah):** Bagian **Daftar Ide** (`Fokus Proses`, `Idea Belum` hingga 20 item, `Idea Parkir` hingga 10 item) terpisah tegas dari bagian **Daftar Wishlist** (digabungkan dengan progres pot tabungan CuciMoney+), dengan label `[Tipe=... | Status=... | Prioritas=...]` di setiap item.
    * **Kronik:** 2 entri terbaru secara ringkas + hingga 3 entri aktif yang paling relevan lewat ekspansi imbuhan/sinonim `IndonesianQueryExpander`.
    * **LinkKu:** 4 bookmark publik terbaru (bookmark privat tidak disuntikkan ke prompt).
-6. **Batasan Keamanan & Privasi Chat:** Rem **tidak memiliki akses browsing internet bebas** di dalam chat dan **tidak dapat mengirim pesan (WhatsApp/SMS/email) atas nama pengguna**; aksi eksternal dibatasi pada `Intent` Android eksplisit (`OPEN_URL`, `SHARE`, alarm, kalender) yang membutuhkan konfirmasi/interaksi pengguna di layar sistem.
+6. **Batasan Keamanan & Privasi Chat:** Rem **tidak memiliki akses browsing internet bebas** di dalam chat (hanya mendukung pembacaan URL eksplisit opt-in lewat `read_url` / `[SEARCH:url|...]` yang dilindungi `UrlSafetyFilter` anti-SSRF terhadap IP lokal/privat) dan **tidak dapat mengirim pesan (WhatsApp/SMS/email) atas nama pengguna**; aksi eksternal dibatasi pada `Intent` Android eksplisit (`OPEN_URL`, `SHARE`, alarm, kalender) yang membutuhkan konfirmasi/interaksi pengguna di layar sistem.
 
 ### B. Eksekusi Multi-Putaran, Native Tool Calling, & Hybrid FTS4 Search
-1. **Round Loop (`RemChatOrchestrator` + `ToolCallMode` + `MaxTokensPreset`):** Klien mengirim maksimal 10 pesan terakhir + `personalizedPrompt` via SSE (`/chat/completions`) dengan `max_tokens` sesuai preset (`1000` / `1800` / `3000`). Dalam mode **`Otomatis`** (`ToolCallMode.AUTO`), klien mengirim 8 skema **OpenAI Function/Tool Calling** (`RemToolDefinitions.ALL_TOOLS`), mengurai `delta.tool_calls` streaming via `ToolCallMapper`, dan **otomatis fallback & cache per `(baseUrl, model)` ke mode Tag Teks** jika endpoint mengembalikan HTTP 400/422 unsupported tool error. Tombol **Stop** di input bar membatalkan `streamJob` dan audio secara instan via `AsistenViewModel.cancelGeneration()`.
-2. **Pencarian Arsip Lokal Hibrida FTS4 (`LocalArchiveSearchEngine`):** Saat Rem meminta `[SEARCH:scope|query]` atau memanggil tool `search_archive`, engine menggabungkan **SQLite FTS4 `MATCH`** (`kronik_fts`, `ideku_fts`, `chat_messages_fts`, `kg_nodes_fts`, `user_memories_fts`) dengan **`IndonesianQueryExpander`** (stemming imbuhan ringan + sinonim lintas domain) dan **`HybridSearchScorer`** (pembobotan judul/isi BM25-inspired + pencocokan frasa + peluruhan waktu), plus parser filter terstruktur `cuci`/`ideku`/`device`/`kg`, lalu mengembalikan hasil lewat pesan `tool` native (atau sistem teks saat fallback) hingga maksimal 2 putaran search.
+1. **Round Loop (`RemChatOrchestrator` + `ToolCallMode` + `MaxTokensPreset`):** Klien mengirim maksimal 10 pesan terakhir + `personalizedPrompt` via SSE (`/chat/completions`) dengan `max_tokens` sesuai preset (`1000` / `1800` / `3000`). Dalam mode **`Otomatis`** (`ToolCallMode.AUTO`), klien mengirim 9 skema **OpenAI Function/Tool Calling** (`RemToolDefinitions.ALL_TOOLS`), mengurai `delta.tool_calls` streaming via `ToolCallMapper`, dan **otomatis fallback & cache per `(baseUrl, model)` ke mode Tag Teks** jika endpoint mengembalikan HTTP 400/422 unsupported tool error. Tombol **Stop** di input bar membatalkan `streamJob` dan audio secara instan via `AsistenViewModel.cancelGeneration()`.
+2. **Pencarian Arsip Lokal Hibrida FTS4 (`LocalArchiveSearchEngine`):** Saat Rem meminta `[SEARCH:scope|query]` atau memanggil tool `search_archive` / `read_url`, engine menggabungkan **SQLite FTS4 `MATCH`** (`kronik_fts`, `ideku_fts`, `chat_messages_fts`, `kg_nodes_fts`, `user_memories_fts`) dengan **`IndonesianQueryExpander`** (stemming imbuhan ringan + sinonim lintas domain) dan **`HybridSearchScorer`** (pembobotan judul/isi BM25-inspired + pencocokan frasa + peluruhan waktu), plus parser filter terstruktur `cuci`/`ideku`/`device`/`kg`, serta pembacaan URL publik opt-in anti-SSRF (`scope = url`, batas 200 KB HTML, ekstrak judul/meta/teks 3.000 karakter), lalu mengembalikan hasil lewat pesan `tool` native (atau sistem teks saat fallback) hingga maksimal 2 putaran search.
 3. **Finalisasi Tag, Aksi Terstruktur (`RemActionDispatcher`), & Anti-Ambiguitas:** `ToolCallMapper.mergeIntoParsedFinal` menggabungkan tool call native dan tag teks UI (`[EXPR:...]`, `[CHOICES:...]`). Sebelum mengubah/menghapus data jika kata kunci cocok dengan **lebih dari satu kandidat** (`TargetResolution.Ambiguous`), dispatcher tidak menebak dan melaporkan daftar kandidat beserta banner agar Rem/pengguna bisa memastikan target.
 4. **Post-Reply Background Tasks:** Jika `autoLearnMemory` aktif, `extractAndPersistMemories` membaca petunjuk simpul aktif (`getActiveNodeHints`), mengekstrak fakta baru (`user_memories`) beserta triple Knowledge Graph antarsimpul (`kg_nodes`/`kg_edges`) ke SQLite, menjalankan sinkronisasi sinyal perilaku 0-token (`BehavioralSignalSync` lintas modul termasuk relasi non-`SELF` `MEMOTIVASI`/`MENDUKUNG`), pemadatan berkala mingguan (`compactOldDeprecatedNodes`), serta memperbarui `MemoryProfileData` (kecuali bila `manuallyEdited == true`); lalu `compactSessionIfNeeded` memadatkan riwayat lama bila pesan sesi > 10.
 
@@ -97,7 +97,7 @@ Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budget
 * **Quick Replies (`[CHOICES:...]`):** Kartu pilihan interaktif di bawah pesan Rem:
   * `single`: tap satu chip langsung mengirim pilihan sebagai pesan balasan (mis. pilih buku *Personal*/*Bisnis*, pilih kategori CuciMoney+, pilih wishlist, atau konfirmasi).
   * `multi`: daftar centang multi-opsi dengan tombol **Kirim**.
-* **Input Suara Custom Rem (`RemVoiceInputDialog`):** Pengenalan suara berbasis Android `SpeechRecognizer` (`id-ID`) dengan dialog custom ber-avatar Rem, animasi ring RMS real-time, transkrip parsial langsung, serta fallback ke `RecognizerIntent` sistem jika diperlukan.
+* **Input Suara Custom Rem (`RemVoiceInputDialog`):** Pengenalan suara berbasis Android `SpeechRecognizer` (`id-ID`) dengan dialog custom ber-avatar Rem, animasi ring RMS real-time, transkrip parsial langsung, toggle opsional **"Kirim otomatis setelah jeda"** (hitung mundur ~1,5 detik pasca hasil final dengan opsi *Batal*/*Lanjut*/*Edit Dulu*), serta fallback ke `RecognizerIntent` sistem jika diperlukan.
 
 ---
 
@@ -107,17 +107,19 @@ Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budget
 * Dirender di dalam WebView transparan memakai `PIXI.live2d` (`cubism4.min.js` + `live2dcubismcore.min.js`) dengan konfigurasi model `android/app/src/main/assets/live2d/characters/rem/Character.model3.json`.
 * Mendukung **14 ekspresi & motion** (`happy`, `smile`, `shame`, `sad`, `cry`, `angry`, `surprise`, `serious`, `proud`, `doubt`, `puzzle`, `upset`, `appeal`, `none`/`idle`) lengkap dengan mapping pose tangan (`REM_HAND_MAP`), urutan layer lengan (`REM_ARM_ORDER_MAP`), kedip mata alami, pernapasan idle, pelacakan arah sentuhan, *auto-revert* ekspresi ke `none` setelah 6 detik, serta custom **Wallpaper Stage** (diatur di tab **Setelan**) dengan tingkat gelap (*dim*).
 * **Interaksi Sentuh & Idle:** Tap area `head`, `body`, `leg`, gesture mengusap (`pet`), dan pengingat diam (*idle timer* 30 detik) memicu bubble teks lokal + klip suara bawaan + ekspresi.
-* **Lip-Sync Real-Time:** `TtsAudioManager` memasang `TeeAudioProcessor` pada `ExoPlayer` untuk menghitung RMS level PCM audio secara real-time, lalu mengirim `stageController.setMouthOpen(level, isSpeaking)` ke WebView pada ~30 fps.
+* **Lip-Sync Real-Time:** `TtsAudioManager` memasang `TeeAudioProcessor` pada `ExoPlayer` untuk menghitung RMS level PCM audio secara real-time, lalu mengirim `stageController.setMouthOpen(level, isSpeaking)` ke WebView pada ~30 fps (dan menggunakan pulse `UtteranceProgressListener` ~18 Hz saat fallback Android `TextToSpeech` aktif).
 
-### B. Sistem Audio Ganda & Voice Klip Kontekstual
-Klien memadukan dua jalur suara dalam satu kontrol yang tidak saling mematikan secara keliru:
-1. **Dynamic Fish Audio TTS:** Membacakan teks `[JA]...[/JA]` (atau menerjemahkan teks Indonesia ke Jepang lewat `DirectLlmClient` jika tag `[JA]` tidak ada), dipecah per kalimat (`splitForTts`, maksimal 4 chunk, batas 500 karakter).
-2. **Bundled Character Voice Clips (`assets/live2d/characters/rem/audio/`, 43 file `.mp3`):**
+### B. Sistem Audio Multi-Engine & Voice Klip Kontekstual
+Klien mendukung pilihan `TtsEngineMode` (`AUTO`, `SUPERTONIC_LOCAL`, `ANDROID_LOCAL`, `FISH_AUDIO`, `CLIPS_ONLY`) dalam kontrol anti-bentrok terpadu:
+1. **Supertonic 3 ONNX Lokal (`SupertonicTtsEngine` & `SupertonicModelManager`):** Sintesis neural 44.1kHz berbahasa Indonesia (`id`) secara offline via `onnxruntime-android` (`intraOpNumThreads = 3` di `Dispatchers.Default`), didahului normalisasi angka/rupiah/jam/persen oleh `IndonesianTtsNormalizer`, dipecah per kalimat dan diantrekan ke `ExoPlayer` agar `TeeAudioProcessor` lip-sync tetap berjalan. Bobot model (`duration_predictor.onnx`, `text_encoder.onnx`, `vector_estimator.onnx`, `vocoder.onnx`, `tts.json`, `unicode_indexer.json`, `voice_styles/*.json`) **tidak dibundel di APK** — pengguna mengimpor ZIP (`OpenDocument`) atau folder (`OpenDocumentTree`) di Setelan ke `filesDir/tts_models/supertonic3/`, lengkap dengan pilihan preset suara (`F1`–`F5`, `M1`–`M5`), hapus model, serta *lazy load* + *auto-unload* (idle 180 detik, `onTrimMemory`, & app background).
+2. **Android `TextToSpeech` Lokal (`id-ID`):** Fallback offline bawaan perangkat dengan `UtteranceProgressListener` yang mendorong pulse animasi mulut ~18 Hz.
+3. **Dynamic Fish Audio TTS:** Membacakan teks `[JA]...[/JA]` (atau menerjemahkan teks Indonesia ke Jepang lewat `DirectLlmClient` jika tag `[JA]` tidak ada), dipecah per kalimat (`splitForTts`, maksimal 4 chunk, batas 500 karakter).
+4. **Bundled Character Voice Clips (`assets/live2d/characters/rem/audio/`, 43 file `.mp3`):**
    * **24 Klip Tap/Idle:** `idle_1..7.mp3`, `head_1..5.mp3`, `pet_1..5.mp3`, `body_1..4.mp3`, `leg_1..3.mp3`.
    * **19 Klip Reaksi Obrolan Otomatis:** `ack_1..2.mp3`, `action_done_1..2.mp3`, `action_wishlist_1.mp3`, `greet_morning/afternoon/night.mp3`, `thanks_1.mp3`, `goodnight_1.mp3`, `chat_happy_1.mp3`, `chat_proud_1.mp3`, `chat_serious_1.mp3`, `chat_sad_1.mp3`, `chat_surprise_1.mp3`, `chat_puzzle_1.mp3`, `chat_shame_1.mp3`, `chat_smile_1..2.mp3`.
-3. **Mekanisme Anti-Bentrok & Mute Independen (`TtsAudioManager.kt`):**
+5. **Mekanisme Anti-Bentrok & Mute Independen (`TtsAudioManager.kt`):**
    * **Mute Terpisah:** `isTtsMuted` (tombol speaker & menu **"Matikan Suara TTS"**) dan `isClipMuted` (menu **"Matikan Voice Klip"**) dipisah sehingga mematikan TTS AI tidak membungkam voice klip bawaan Rem.
-   * **Auto-Fallback Cerdas:** `playTts(..., fallbackClip)` memilih klip kontekstual lewat `selectChatVoiceClip(...)` (prioritas: `[CUCI:REALIZE]` -> `action_wishlist_1`, aksi modul -> `action_done_1/2`, pamit/terima kasih/sapaan waktu -> `goodnight`/`thanks`/`greet_*`, konfirmasi singkat/`[OPEN]` -> `ack_1`, obrolan umum -> sesuai `[EXPR:...]`). Klip reaksi hanya diputar bila TTS dimatikan, `TTS_API_KEY` belum diisi, atau fetch TTS gagal, dan klip tap/idle tidak akan memutus fetch TTS yang sedang berjalan (`activeFetchJob`).
+   * **Rantai `AUTO` & `playbackGen`:** Dalam mode `AUTO`, sistem mencoba Fish Audio (jika `TTS_API_KEY` terisi) -> Supertonic 3 lokal (jika model terimpor) -> Android `TextToSpeech` (`id-ID`) -> klip reaksi kontekstual (`selectChatVoiceClip`). Pembacaan `playbackGen` mencegah audio/callback lama menabrak pemutaran baru.
 
 ---
 
@@ -149,7 +151,10 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 | `[KRONIK:DEL\|id_atau_query]` / `[KRONIK:ARCHIVE\|...]` | Menghapus atau mengarsipkan entri Kronik (alias: `DELETE`, `REMOVE`, `HAPUS`, `ARSIP`) |
 | `[KRONIK:MERGE\|sumber\|tujuan]` | Menggabungkan isi catatan sumber ke catatan tujuan lalu mengarsipkan catatan sumber (alias: `GABUNG`) |
 | `[LINKKU:ADD\|url\|judul\|catatan\|kategori\|tag1,tag2]` | Menyimpan bookmark publik ke LinkKu + auto-fetch metadata URL |
+| `[LINKKU:EDIT\|id_atau_query\|judul\|catatan\|kategori\|tag]` | Mengubah bookmark LinkKu publik (bookmark privat ber-PIN terisolasi; `-` untuk hapus catatan/kategori/tag; alias: `UPDATE`, `FIX`) |
+| `[LINKKU:DEL\|id_atau_query]` | Menghapus bookmark LinkKu publik dengan `TargetResolution` anti-ambiguitas (alias: `DELETE`, `REMOVE`, `HAPUS`) |
 | `[CUCI:ADD\|out/in\|nominal\|judul\|kategori\|akun]` | Mencatat transaksi pengeluaran/pemasukan ke CuciMoney+ (dukungan multi-buku & kategori resmi) |
+| `[CUCI:TRANSFER\|nominal\|akun_asal\|akun_tujuan\|buku_ops\|catatan_ops]` | Transfer saldo antar-akun non-tabungan secara atomik (`transferPair`; menolak akun asal == tujuan; alias: `TRF`, `PINDAH`) |
 | `[CUCI:EDIT\|id_atau_query\|nominal\|judul\|kategori\|akun\|tgl]` | Mengubah transaksi CuciMoney+ yang ada beserta koreksi saldo otomatis (alias: `UPDATE`, `FIX`; mengecualikan `savingsPot` & `transferPair`) |
 | `[CUCI:DEL\|id_atau_query]` | Menghapus transaksi CuciMoney+ & membalik saldo akun terkait (alias: `DELETE`, `REMOVE`, `HAPUS`; mengecualikan `savingsPot`) |
 | `[CUCI:SAVE\|nama_wishlist\|nominal\|akun_ops\|buku_ops]` | Menyetor tabungan ke pot tabungan wishlist (alias: `NABUNG`, `DEPOSIT`, `TABUNG`) |
@@ -162,6 +167,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 | `[IDEKU:MERGE\|sumber\|tujuan]` | Menggabungkan catatan item sumber ke item tujuan dan memarkir item sumber (alias: `GABUNG`) |
 | `[IDEKU:DEL\|id_atau_query]` | Menghapus ide/wishlist dari IdeKu (alias: `DELETE`, `REMOVE`, `HAPUS`) |
 | `[DAILYOS:HABIT\|nama\|kategori\|ikon]` | Menambah habit baru di Daily OS |
+| `[DAILYOS:EDIT_HABIT\|id_atau_query\|nama\|kategori\|ikon\|hari_aktif_1_7]` | Mengubah detail & jadwal hari aktif habit (`1..7` Senin–Minggu atau `-` setiap hari) sambil mempertahankan riwayat log & checklist (alias: `UPDATE_HABIT`) |
 | `[DAILYOS:TODO\|judul\|priority\|YYYY-MM-DD]` | Menambah tugas to-do di Daily OS (`urgent`, `soon`, `normal`) |
 | `[DAILYOS:CHECK\|id_atau_query]` / `[DAILYOS:CHECK\|id_atau_query\|item]` | Menandai habit atau to-do selesai hari ini. Dengan `item` (id atau teks sub-task), hanya item checklist itu yang dicentang |
 | `[DAILYOS:UNCHECK\|id_atau_query]` / `[DAILYOS:UNCHECK\|id_atau_query\|item]` | Membatalkan centang habit hari ini atau membuka kembali to-do selesai; dengan `item`, hanya item checklist itu yang dibatalkan (alias: `REOPEN`, `BATAL`) |
@@ -193,7 +199,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 * **Fitur:** Pengelola bookmark dengan kategori, tag bebas, auto-fetch judul & `og:image`/thumbnail YouTube (`LinkkuMetaClient`), serta **Mode Privat ber-PIN 4-digit** yang mengenkripsi payload privat menggunakan **PBKDF2 (100.000 iterasi, `linkku-salt-v1`) + AES-GCM** (`LinkkuCrypto`).
 
 ### 6. Setelan, Otak Digital, & Backup Ecosystem ZIP v3 (`SetelanScreen.kt`, `KnowledgeGraphScreen.kt`, `SimilarityBenchmark.kt`)
-* **Profil & Konfigurasi AI:** Nama panggilan pengguna, input & uji koneksi LLM + Fish Audio TTS (disimpan terenkripsi di `ApiKeyStore`).
+* **Profil & Konfigurasi AI:** Nama panggilan pengguna, input & uji koneksi LLM, pilihan **Engine Suara (`TtsEngineMode`)**, impor ZIP/folder eksternal model **Supertonic 3 ONNX** + pemilih preset suara + hapus model, serta Fish Audio TTS opsional (kunci API disimpan terenkripsi di `ApiKeyStore`).
 * **Manajemen Memori & Otak Digital:** Lihat, tambah/ubah/tandai usang `user_memories` (lengkap dengan badge `USANG`), aktifkan/matikan *auto-learn memory* serta toggle **Pertanyaan Refleksi Ringan** (`kgMicroQuestionsEnabled`), edit/tambah/hapus bagian pada **Ringkasan Memori** naratif (dilindungi `manuallyEdited`), serta buka peta jaringan interaktif **Otak Digital (`KnowledgeGraphScreen`)** untuk menjelajah simpul/relasi, memulai **Sesi Kenali Aku**, menambah/mengedit/menghapus simpul & koneksi, memvalidasi simpul secara manual (**Benar** / **Salah** / **Sudah Berubah** + `MENGGANTIKAN`), memadatkan riwayat usang (`>90 hari`, menjaga `SELF` & `NILAI`), menjalankan **Uji Kemiripan (25 Skenario)** (`SimilarityBenchmark`: cek cakupan offline 0-token maupun uji LLM + Graph lintas 5 domain), atau mengekspor skema portabel **Digital Twin JSON (`rem-digital-twin-kg-v1`)**. Tampilan graph dioptimasi untuk skala 500–1.000 simpul lewat batas render terfilter (maks 120 simpul), perhitungan layout di `Dispatchers.Default`, cache pengukuran label `TextLayoutResult`, dan lookup tetangga `O(1)`.
 * **Notifikasi & Akses Perangkat:** Pengaturan jadwal harian Daily OS, **Notifikasi Proaktif Lintas Modul** (`ProactiveCheckWorker` + `ProactiveEvaluator` 0-token setiap 4 jam dengan kontrol kategori Keuangan/Habit/Kronik/IdeKu, *Quiet Hours*, batas 2 notif/hari, tombol uji *"Cek Proaktif"*, dan `BootReceiver` pasca-restart) + izin runtime **Baca Kalender (`READ_CALENDAR`)** dan toggle opt-in **Lokasi Perkiraan (`ACCESS_COARSE_LOCATION`)**.
 * **Tampilan & Stage:** Mode tema (`system` / `light` / `dark`), pemilihan gambar **Wallpaper Rem** dari galeri + slider *dim* latar belakang, dan reset stage.
@@ -202,14 +208,14 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 
 ---
 
-## 5. Skema Database Android (Room v18 + FTS4)
+## 5. Skema Database Android (Room v19 + FTS4)
 
-`AssistantDatabase` (`version = 18`, `exportSchema = false`) mengelola **23 Entity standar** serta **5 Entitas Virtual FTS4 (`@Fts4`)** (`KronikFtsEntity`, `IdekuFtsEntity`, `ChatMessageFtsEntity`, `KgNodeFtsEntity`, `UserMemoryFtsEntity`) dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_17_18` beserta trigger sinkronisasi otomatis Room FTS4:
+`AssistantDatabase` (`version = 19`, `exportSchema = false`) mengelola **23 Entity standar** serta **5 Entitas Virtual FTS4 (`@Fts4`)** (`KronikFtsEntity`, `IdekuFtsEntity`, `ChatMessageFtsEntity`, `KgNodeFtsEntity`, `UserMemoryFtsEntity`) dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_18_19` beserta trigger sinkronisasi otomatis Room FTS4:
 
 | Domain | Entity | Peran Utama |
 | --- | --- | --- |
 | **Chat & Memori** | `ChatSessionEntity` | Sesi obrolan (`id`, `title`, `rollingSummary`, `createdAt`, `updatedAt`) |
-| | `ChatMessageEntity` | Pesan per sesi (`role`, `content`, `expressionTag`, `choicesJson`, `createdAt`) |
+| | `ChatMessageEntity` | Pesan per sesi (`role`, `content`, `expressionTag`, `choicesJson`, `attachmentsJson`, `createdAt`) |
 | | `UserMemoryEntity` | Fakta personal unik berdasarkan `factKey`, kategori, `confidence`, `status` (`active`/`deprecated`), `deprecatedAt`, `supersededBy` |
 | | `ConversationSummaryEntity` | Ringkasan sesi percakapan terdahulu |
 | **Knowledge Graph** | `KgNodeEntity` | Simpul konsep diri/pola pikir/kebiasaan/nilai/tujuan (`nodeKey` unik, `nodeType`, `salience`, `sourceType`, `sourceRef`, `confidence`, `status`, `lastConfirmedAt`, `validationState`) |
@@ -231,7 +237,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 | **Hesych (Password Vault)** | `HesychItemEntity` | Item vault terenkripsi AES-256-GCM (`title`, `username`, `password`, `totpSecret`, `customFieldsJson`, metadata v6) |
 | | `HesychHistoryEntity` | Riwayat password lama per item (maks 10 entri) |
 | | `HesychMetaEntity` | Envelope kunci Argon2id/PBKDF2 (`pw_envelope`) & verifier vault |
-| **Indeks Pencarian FTS4 (`v18`)** | `KronikFtsEntity` · `IdekuFtsEntity` · `ChatMessageFtsEntity` · `KgNodeFtsEntity` · `UserMemoryFtsEntity` | Tabel virtual `contentEntity` SQLite FTS4 yang disinkronkan otomatis oleh trigger untuk kueri `MATCH` cepat lintas-arsip |
+| **Indeks Pencarian FTS4 (`v19`)** | `KronikFtsEntity` · `IdekuFtsEntity` · `ChatMessageFtsEntity` · `KgNodeFtsEntity` · `UserMemoryFtsEntity` | Tabel virtual `contentEntity` SQLite FTS4 yang disinkronkan otomatis oleh trigger untuk kueri `MATCH` cepat lintas-arsip |
 
 ---
 
@@ -249,13 +255,13 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 │           ├── assets/skills/         # 5 skill markdown ringkas (digital-twin-interviewer, cucimoney, kronik, ideku, weekly-life-review)
 │           └── java/com/ecosystemku/assistant/
 │               ├── EcosystemKuApp.kt & MainActivity.kt & CrashActivity.kt
-│               ├── data/audio/        # TtsAudioManager (ExoPlayer + RMS lip-sync + mute terpisah)
-│               ├── data/backup/       # EcosystemBackupRepository (ZIP v3 export & import mandiri + knowledge_graph.json + hesych.json)
+│               ├── data/audio/        # TtsAudioManager, TtsEngineMode, IndonesianTtsNormalizer, SupertonicModelManager, & SupertonicTtsEngine (ONNX + ExoPlayer + Android TTS)
+│               ├── data/backup/       # EcosystemBackupRepository (ZIP v3 export & import mandiri + assistant/attachments/ + knowledge_graph.json + hesych.json)
 │               ├── data/cloud/        # CloudBackupCrypto, GoogleDriveBackupClient, & CloudBackupWorker
 │               ├── data/hesych/       # HesychCrypto, HesychTotp, HesychPasswordGenerator, HesychHealth, HesychBreachChecker, HesychBiometric, HesychBackupCodec, & HesychVaultRepository
 │               ├── data/kg/           # KnowledgeGraphModels, KnowledgeGraphRepository, BehavioralSignalSync, & SimilarityBenchmark
-│               ├── data/local/        # AssistantDatabase (v18 + FTS4), ApiKeyStore, Entities, FtsEntities, & DAOs
-│               ├── data/network/      # ChatSseClient, ToolCallingModels, ToolCallMapper, DirectLlmClient, MemoryClient, SseTagParser, & *Client modul
+│               ├── data/local/        # AssistantDatabase (v19 + FTS4), ChatAttachmentStorage, ApiKeyStore, Entities, FtsEntities, & DAOs
+│               ├── data/network/      # ChatSseClient, VisionPayloadHelper, ToolCallingModels, ToolCallMapper, DirectLlmClient, MemoryClient, SseTagParser, & *Client modul
 │               ├── data/search/       # IndonesianQueryExpander (stemming & sinonim) & HybridSearchScorer (BM25-inspired + recency)
 │               ├── data/skills/       # RemSkillSelector & RemSkillRegistry (loader multi-skill adaptif on-demand)
 │               ├── device/            # AndroidDeviceBridge (Alarm, Timer, Calendar, URL, Share, Battery, Location)
@@ -278,7 +284,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 ## 7. Tech Stack, Build APK, & CI/CD
 
 ### Tech Stack Utama
-* **Android:** Kotlin, Jetpack Compose BOM, Material 3, Room + KSP, Media3 ExoPlayer (`1.x`), WorkManager (`2.10.x`), Google Play Services Auth (`21.4.x`), OkHttp + OkHttp-SSE, Kotlinx Serialization, AndroidX WebKit, Android Keystore (`AES/GCM/NoPadding`), `PIXI.live2d` + Cubism 4 Core di aset Live2D.
+* **Android:** Kotlin, Jetpack Compose BOM, Material 3, Room + KSP, Media3 ExoPlayer (`1.x`), ONNX Runtime Android (`1.21.1`), WorkManager (`2.10.x`), Google Play Services Auth (`21.4.x`), OkHttp + OkHttp-SSE, Kotlinx Serialization, AndroidX WebKit, Android Keystore (`AES/GCM/NoPadding`), `PIXI.live2d` + Cubism 4 Core di aset Live2D.
 
 ### Build Android APK Lokal & CI
 * **Lokal:** Buka folder `android/` di Android Studio atau jalankan Gradle Wrapper/Gradle 8.9 dengan JDK 17:
@@ -296,7 +302,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 Bagian ini merangkum posisi proyek saat ini sebagai konteks bagi kontributor atau AI lain yang meninjau kode:
 
 ### Yang Sudah Berjalan Baik
-* Arsitektur standalone BYOK Android dengan enkripsi key lokal, streaming SSE + **Native OpenAI Tool Calling** (auto-fallback & cache per `(baseUrl, model)` ke Tag Teks), preset `max_tokens`, tombol **Stop** generasi, dan fallback suara berlapis (Fish Audio TTS -> Voice Klip kontekstual sesuai aksi/ekspresi).
+* Arsitektur standalone BYOK Android dengan enkripsi key lokal, streaming SSE + **Native OpenAI Tool Calling** (auto-fallback & cache per `(baseUrl, model)` ke Tag Teks), preset `max_tokens`, tombol **Stop** generasi, dialog input suara ber-countdown opsional (*kirim otomatis setelah jeda*), dan fallback suara multi-engine (`TtsEngineMode`: Fish Audio -> Supertonic 3 ONNX lokal eksternal -> Android `TextToSpeech` `id-ID` -> Voice Klip kontekstual sesuai aksi/ekspresi).
 * **Pipeline Modular `domain/asisten/`:** Pemisahan orkestrasi AI (`RemChatOrchestrator`), penyusunan prompt selektif (`RemPromptBuilder`), mesin pencarian lokal (`LocalArchiveSearchEngine`), dan dispatcher aksi (`RemActionDispatcher` dengan anti-ambiguitas kandidat target) dari `AsistenViewModel.kt`.
 * **Personal Knowledge Graph ("Otak Digital" — Room v18 + FTS4):** Ekstraksi triple relasional (`kg_nodes` & `kg_edges`) beserta relasi policy antarsimpul (`MENYEBABKAN`, `BERTENTANGAN`, `MEMOTIVASI`, `CONTOH_DARI`, `MENGGANTIKAN`), deduplikasi semantik (`findSimilarActiveNode` + trigram Dice), metadata sumber/tanggal/confidence, status `active`/`deprecated`/`compacted`, validasi manual per simpul (**Benar** / **Salah** / **Sudah Berubah**), pemadatan riwayat lama (>90 hari tanpa menyentuh `SELF` & `NILAI`), optimasi skala 500–1.000 simpul, **Uji Kemiripan (25 Skenario)** (`SimilarityBenchmark`), injeksi konteks graf aktif berbantuan FTS4 (`queryContextForMessage`), `[SEARCH:kg|...]`, tag `[KG:UPDATE/ARCHIVE/MERGE]`, **Sesi Kenali Aku**, dan ekspor portabel **Digital Twin JSON (`rem-digital-twin-kg-v1`)**.
 * **Pencarian Arsip Lokal Hibrida (FTS4 + BM25 + Ekspansi Bahasa Indonesia):** 5 tabel virtual SQLite FTS4 (`kronik_fts`, `ideku_fts`, `chat_messages_fts`, `kg_nodes_fts`, `user_memories_fts`) dipadukan dengan `IndonesianQueryExpander` dan `HybridSearchScorer` (0-token).
@@ -306,7 +312,6 @@ Bagian ini merangkum posisi proyek saat ini sebagai konteks bagi kontributor ata
 * Backup/Restore portabel lintas-modul via ZIP v3 (termasuk `knowledge_graph.json`) maupun **Cloud Backup Google Drive (`appDataFolder`)** + Auto-Backup `WorkManager` & enkripsi passphrase AES-256-GCM.
 
 ### Area Terbuka & Kandidat Pengembangan Berikutnya
-1. **Automated Testing:** Telah tersedia unit test untuk `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `ToolCallMapperTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah unit test untuk `CuciMoney` saldo/realisasi wishlist, `LinkkuCrypto`, dan migrasi Room (`MigrationTestHelper`).
+1. **Automated Testing:** Telah tersedia unit test untuk `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `ToolCallMapperTest`, `RemActionTargetResolutionTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `VoiceTranscriptHelperTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah unit test untuk `LinkkuCrypto` dan migrasi Room (`MigrationTestHelper`).
 2. **Modularisasi Aksi Sub-App Lanjutan:** Orkestrasi AI & backup sudah dipisahkan dari `AsistenViewModel.kt`; pemecahan action factory 5 sub-app (`Apps` tab) ke class terpisah dapat dilanjutkan bila dibutuhkan.
-3. **Voice Interaction Dua Arah & TTS Fallback Sistem:** Menambah mode percakapan hands-free (STT mic kontinu) serta opsi Android `TextToSpeech` lokal sebagai opsi tambahan di luar Fish Audio & voice klip bawaan.
-4. **Pembersihan Legacy:** Menghapus parameter `API_BASE_URL` yang sudah tidak terpakai (`@Suppress("unused")`) di client jaringan Android.
+3. **Pembersihan Legacy:** Menghapus parameter `API_BASE_URL` yang sudah tidak terpakai (`@Suppress("unused")`) di client jaringan Android.

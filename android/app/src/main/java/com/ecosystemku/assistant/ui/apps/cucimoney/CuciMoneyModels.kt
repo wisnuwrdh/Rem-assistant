@@ -482,6 +482,75 @@ object CuciMoneyHelpers {
             .sumOf { it.amount }
     }
 
+    data class CuciTransferPair(
+        val pairId: Long,
+        val outTrx: CuciTransactionEntity,
+        val inTrx: CuciTransactionEntity
+    )
+
+    fun buildTransferPair(
+        pairId: Long = generateId(),
+        bookId: Long,
+        amount: Long,
+        title: String,
+        fromAccountId: Long,
+        toAccountId: Long,
+        date: String,
+        memberId: String = "m1",
+        createdAt: Long = System.currentTimeMillis()
+    ): CuciTransferPair {
+        require(amount > 0L) { "Nominal harus lebih dari 0" }
+        require(fromAccountId != toAccountId) { "Akun asal dan tujuan tidak boleh sama" }
+        val outTrx = CuciTransactionEntity(
+            id = pairId,
+            bookId = bookId,
+            title = title,
+            amount = amount,
+            direction = "out",
+            categoryId = 12L,
+            accountId = fromAccountId,
+            date = date,
+            memberId = memberId,
+            transferPair = pairId,
+            createdAt = createdAt
+        )
+        val inTrx = CuciTransactionEntity(
+            id = pairId + 1L,
+            bookId = bookId,
+            title = title,
+            amount = amount,
+            direction = "in",
+            categoryId = 12L,
+            accountId = toAccountId,
+            date = date,
+            memberId = memberId,
+            transferPair = pairId,
+            createdAt = createdAt + 1L
+        )
+        return CuciTransferPair(pairId = pairId, outTrx = outTrx, inTrx = inTrx)
+    }
+
+    fun applyTransactionBalanceDelta(
+        accounts: List<CuciAccountEntity>,
+        trx: CuciTransactionEntity,
+        revert: Boolean = false
+    ): List<CuciAccountEntity> {
+        val sign = if (trx.direction == "in") 1L else -1L
+        val delta = if (revert) -sign * trx.amount else sign * trx.amount
+        return accounts.map { acc ->
+            if (acc.id == trx.accountId) acc.copy(balance = acc.balance + delta) else acc
+        }
+    }
+
+    fun applyTransferPairBalances(
+        accounts: List<CuciAccountEntity>,
+        pair: CuciTransferPair,
+        revert: Boolean = false
+    ): List<CuciAccountEntity> {
+        val afterOut = applyTransactionBalanceDelta(accounts, pair.outTrx, revert = revert)
+        return applyTransactionBalanceDelta(afterOut, pair.inTrx, revert = revert)
+    }
+
     /**
      * Safe arithmetic parser for the calculator keyboard (supports +, -, ×, ÷, decimals).
      */

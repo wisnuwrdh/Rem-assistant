@@ -109,4 +109,107 @@ class ToolCallMapperTest {
         assertEquals("https://kotlinlang.org", link.url)
         assertEquals(listOf("dev", "android"), link.tags)
     }
+
+    @Test
+    fun mapToolCallsSupportsTransferLinkkuEditDelAndDailyOsEditHabit() {
+        val calls = listOf(
+            LlmToolCallDto(
+                id = "trf_ok",
+                function = LlmToolCallFunctionDto(
+                    name = "manage_cucimoney",
+                    arguments = """{"action":"transfer","amount":150000,"account":"BCA","to_account":"OVO","book":"Personal","title":"Top Up OVO","date":"2026-11-25"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "trf_same",
+                function = LlmToolCallFunctionDto(
+                    name = "manage_cucimoney",
+                    arguments = """{"action":"transfer","amount":50000,"account":"BCA","to_account":"bca"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "lnk_edit",
+                function = LlmToolCallFunctionDto(
+                    name = "manage_linkku",
+                    arguments = """{"action":"edit","target":"lnk_9","title":"Compose Docs","note":"-","category":"Reading","tags":["android","compose"]}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "lnk_del",
+                function = LlmToolCallFunctionDto(
+                    name = "manage_linkku",
+                    arguments = """{"action":"del","target":"lnk_10"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "hab_edit",
+                function = LlmToolCallFunctionDto(
+                    name = "manage_dailyos",
+                    arguments = """{"action":"edit_habit","target":"hab_1","title":"Jogging","category":"Olahraga","icon":"walk","active_days":[1,3,5,7]}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "hab_bad_days",
+                function = LlmToolCallFunctionDto(
+                    name = "manage_dailyos",
+                    arguments = """{"action":"edit_habit","target":"hab_1","active_days":"0,8"}"""
+                )
+            )
+        )
+
+        val mapped = ToolCallMapper.mapToolCalls(calls)
+
+        assertEquals(1, mapped.cuciActions.size)
+        val trf = mapped.cuciActions.single() as SseTagParser.CuciChatAction.Transfer
+        assertEquals(150_000L, trf.amount)
+        assertEquals("BCA", trf.fromAccountName)
+        assertEquals("OVO", trf.toAccountName)
+        assertEquals("Personal", trf.bookName)
+        assertEquals("Top Up OVO", trf.title)
+        assertEquals("2026-11-25", trf.date)
+
+        assertEquals(2, mapped.linkkuActions.size)
+        val editLink = mapped.linkkuActions[0] as SseTagParser.LinkkuChatAction.EditLink
+        assertEquals("lnk_9", editLink.target)
+        assertEquals("Compose Docs", editLink.title)
+        assertEquals("__CLEAR__", editLink.note)
+        assertEquals("Reading", editLink.category)
+        assertEquals(listOf("android", "compose"), editLink.tags)
+
+        val delLink = mapped.linkkuActions[1] as SseTagParser.LinkkuChatAction.DeleteLink
+        assertEquals("lnk_10", delLink.target)
+
+        assertEquals(1, mapped.dailyOsActions.size)
+        val editHabit = mapped.dailyOsActions.single() as SseTagParser.DailyOsChatAction.EditHabit
+        assertEquals("hab_1", editHabit.target)
+        assertEquals("Jogging", editHabit.name)
+        assertEquals("Olahraga", editHabit.category)
+        assertEquals("walk", editHabit.icon)
+        assertEquals(listOf(1, 3, 5, 0), editHabit.activeDays)
+    }
+
+    @Test
+    fun mapToolCallsMapsReadUrlToUrlSearchAction() {
+        val calls = listOf(
+            LlmToolCallDto(
+                id = "url_1",
+                function = LlmToolCallFunctionDto(
+                    name = "read_url",
+                    arguments = """{"url":"https://developer.android.com/jetpack/compose"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "url_empty",
+                function = LlmToolCallFunctionDto(
+                    name = "read_url",
+                    arguments = """{"url":""}"""
+                )
+            )
+        )
+
+        val mapped = ToolCallMapper.mapToolCalls(calls)
+        assertEquals(1, mapped.searchActions.size)
+        assertEquals("url", mapped.searchActions.single().scope)
+        assertEquals("https://developer.android.com/jetpack/compose", mapped.searchActions.single().query)
+    }
 }

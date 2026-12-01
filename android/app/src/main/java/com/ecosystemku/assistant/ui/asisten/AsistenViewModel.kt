@@ -10,7 +10,9 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ecosystemku.assistant.data.audio.SupertonicModelStatus
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
+import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.backup.EcosystemBackupRepository
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
 import com.ecosystemku.assistant.data.cloud.CloudAuthResult
@@ -31,6 +33,8 @@ import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.local.AssistantDatabase
+import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
+import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
@@ -162,6 +166,7 @@ data class AsistenUiState(
     val proactiveHabitsEnabled: Boolean = true,
     val proactiveReflectionEnabled: Boolean = true,
     val proactiveIdeasEnabled: Boolean = true,
+    val proactiveCalendarEnabled: Boolean = true,
     val proactiveQuietStart: String = "22:00",
     val proactiveQuietEnd: String = "07:00",
     val chatSessions: List<ChatSessionEntity> = emptyList(),
@@ -201,6 +206,11 @@ data class AsistenUiState(
     val deviceLocationOptIn: Boolean = false,
     val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
+    val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
+    val supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
+    val isImportingSupertonic: Boolean = false,
+    val voiceAutoSendEnabled: Boolean = false,
+    val pendingAttachments: List<String> = emptyList(),
     val pendingOpenApp: String? = null,
     val errorMessage: String? = null
 )
@@ -281,7 +291,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         chatDao = chatDao,
         userMemoryDao = userMemoryDao,
         remReminderDao = remReminderDao,
-        kgRepository = kgRepository
+        kgRepository = kgRepository,
+        linkkuMetaClient = linkkuMetaClient
     )
 
     private val actionDispatcher = RemActionDispatcher(
@@ -348,7 +359,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     dailyOsState = st.dailyOsState,
                     deviceLocationOptIn = st.deviceLocationOptIn,
                     toolCallMode = st.toolCallMode,
-                    maxTokens = st.maxTokensPreset.tokens
+                    maxTokens = st.maxTokensPreset.tokens,
+                    ttsEngineMode = st.ttsEngineMode
                 )
             }
             override fun setThinking(thinking: Boolean) {
@@ -460,6 +472,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val locOptIn = asistenPrefs.getBoolean("asisten_device_location_opt_in", false)
         val toolMode = ToolCallMode.fromKey(asistenPrefs.getString("asisten_tool_call_mode", ToolCallMode.AUTO.key))
         val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
+        val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
+        val voiceAutoSend = asistenPrefs.getBoolean("asisten_voice_auto_send", false)
         val frac = asistenPrefs.getFloat("asisten_stage_fraction", 0.56f).coerceIn(0.35f, 0.70f)
         val rawWallpaper = asistenPrefs.getString("asisten_wallpaper_file", null)?.trim()?.takeIf { it.isNotEmpty() }
         val validWallpaper = rawWallpaper?.takeIf { File(File(app.filesDir, "stage_wallpaper"), it).exists() }
@@ -483,6 +497,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val cloudEnc = ApiKeyStore.hasCloudPassphrase(app)
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
+        audioManager.setEngineMode(ttsMode)
+        val supertonicStatus = audioManager.getSupertonicStatus()
         applyStageWallpaperToController(validWallpaper, wallpaperDim)
         _uiState.update {
             it.copy(
@@ -513,6 +529,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 proactiveHabitsEnabled = proactiveSnap.habitsEnabled,
                 proactiveReflectionEnabled = proactiveSnap.reflectionEnabled,
                 proactiveIdeasEnabled = proactiveSnap.ideasEnabled,
+                proactiveCalendarEnabled = proactiveSnap.calendarEnabled,
                 proactiveQuietStart = proactiveSnap.quietStart,
                 proactiveQuietEnd = proactiveSnap.quietEnd,
                 autoLearnMemory = autoLearn,
@@ -525,6 +542,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 deviceLocationOptIn = locOptIn,
                 toolCallMode = toolMode,
                 maxTokensPreset = maxTok,
+                ttsEngineMode = ttsMode,
+                supertonicStatus = supertonicStatus,
+                voiceAutoSendEnabled = voiceAutoSend,
                 memoryProfile = memProfile,
                 stageFraction = frac,
                 stageWallpaperFile = validWallpaper,
@@ -896,12 +916,29 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private suspend fun deleteUnreferencedAttachments(filenames: Collection<String>) {
+        if (filenames.isEmpty()) return
+        val remainingRefs = chatDao.getAll()
+            .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+            .toSet()
+        val pendingRefs = _uiState.value.pendingAttachments.toSet()
+        val toDelete = filenames.filter { it !in remainingRefs && it !in pendingRefs }
+        if (toDelete.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                ChatAttachmentStorage.deleteFiles(getApplication(), toDelete)
+            }
+        }
+    }
+
     fun deleteChatSession(sessionId: Long) {
         if (_uiState.value.isThinking) return
         viewModelScope.launch {
             audioManager.stop()
+            val sessionFiles = chatDao.getBySessionAsc(sessionId)
+                .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
             chatDao.deleteBySession(sessionId)
             chatDao.deleteSessionById(sessionId)
+            deleteUnreferencedAttachments(sessionFiles)
             if (_activeSessionId.value == sessionId) {
                 val remaining = chatDao.getAllSessions()
                 val nextId = remaining.firstOrNull()?.id ?: createSessionWithGreeting()
@@ -916,7 +953,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun deleteSingleMessage(messageId: Long) {
         if (_uiState.value.isThinking) return
         viewModelScope.launch {
+            val targetFiles = chatDao.getMessageById(messageId)
+                ?.let { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+                .orEmpty()
             chatDao.deleteById(messageId)
+            deleteUnreferencedAttachments(targetFiles)
         }
     }
 
@@ -938,7 +979,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             streamAssistantReply(
                 sessionId = sid,
                 sourceUserMsgId = prevUser.id,
-                historyOverride = sessionMsgs.take(idx).takeLast(10).map { ChatTurnDto(it.role, it.content) }
+                historyOverride = chatOrchestrator.buildHistoryTurns(sessionMsgs.take(idx).takeLast(10))
             )
         }
     }
@@ -949,12 +990,18 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             audioManager.stop()
             val sid = _activeSessionId.value
             if (sid > 0L) {
+                val sessionFiles = chatDao.getBySessionAsc(sid)
+                    .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
                 chatDao.deleteBySession(sid)
+                deleteUnreferencedAttachments(sessionFiles)
                 chatDao.updateSession(sid, "Obrolan Baru", System.currentTimeMillis())
                 chatDao.updateRollingSummary(sid, null, 0)
             } else {
                 chatDao.clearAll()
                 chatDao.clearAllSessions()
+                withContext(Dispatchers.IO) {
+                    ChatAttachmentStorage.deleteAll(getApplication())
+                }
                 val newId = createSessionWithGreeting()
                 asistenPrefs.edit().putLong("asisten_current_session_id", newId).apply()
                 _activeSessionId.value = newId
@@ -1157,6 +1204,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             ProactiveCategory.HABITS -> ProactivePrefsKeys.PREF_HABITS
             ProactiveCategory.REFLECTION -> ProactivePrefsKeys.PREF_REFLECTION
             ProactiveCategory.IDEAS -> ProactivePrefsKeys.PREF_IDEAS
+            ProactiveCategory.CALENDAR -> ProactivePrefsKeys.PREF_CALENDAR
         }
         asistenPrefs.edit().putBoolean(prefKey, enabled).apply()
         refreshAsistenPrefsIntoState()
@@ -1210,6 +1258,66 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setMaxTokensPreset(preset: MaxTokensPreset) {
         asistenPrefs.edit().putInt("asisten_max_tokens_preset", preset.tokens).apply()
         _uiState.update { it.copy(maxTokensPreset = preset) }
+    }
+
+    fun setTtsEngineMode(mode: TtsEngineMode) {
+        asistenPrefs.edit().putString("asisten_tts_engine_mode", mode.key).apply()
+        audioManager.setEngineMode(mode)
+        _uiState.update { it.copy(ttsEngineMode = mode) }
+    }
+
+    fun setVoiceAutoSendEnabled(enabled: Boolean) {
+        asistenPrefs.edit().putBoolean("asisten_voice_auto_send", enabled).apply()
+        _uiState.update { it.copy(voiceAutoSendEnabled = enabled) }
+    }
+
+    fun setSupertonicVoice(voice: String) {
+        audioManager.setSupertonicVoice(voice)
+        _uiState.update { it.copy(supertonicStatus = audioManager.getSupertonicStatus()) }
+    }
+
+    fun importSupertonicZip(uri: Uri) {
+        launchSupertonicImport { audioManager.importSupertonicZip(uri) }
+    }
+
+    fun importSupertonicFolder(treeUri: Uri) {
+        launchSupertonicImport { audioManager.importSupertonicFolder(treeUri) }
+    }
+
+    private fun launchSupertonicImport(block: suspend () -> Result<SupertonicModelStatus>) {
+        if (_uiState.value.isImportingSupertonic) return
+        _uiState.update { it.copy(isImportingSupertonic = true) }
+        viewModelScope.launch {
+            val result = block()
+            result.onSuccess { status ->
+                _uiState.update {
+                    it.copy(
+                        isImportingSupertonic = false,
+                        supertonicStatus = status
+                    )
+                }
+                val sizeMb = status.totalSizeBytes / (1024.0 * 1024.0)
+                showBannerMessage(
+                    "Model Supertonic 3 terpasang (${status.availableVoices.size} suara, ${String.format(Locale.US, "%.1f", sizeMb)} MB)"
+                )
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isImportingSupertonic = false,
+                        supertonicStatus = audioManager.getSupertonicStatus(),
+                        errorMessage = err.message ?: "Gagal mengimpor model Supertonic 3"
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteSupertonicModel() {
+        viewModelScope.launch {
+            val status = audioManager.deleteSupertonicModel()
+            _uiState.update { it.copy(supertonicStatus = status) }
+            showBannerMessage("Model lokal Supertonic 3 dihapus")
+        }
     }
 
     fun addManualMemory(category: String, factLabel: String, factValue: String) {
@@ -1870,6 +1978,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             linkkuDao.upsertCategories(LinkkuHelpers.DEFAULT_CATEGORIES)
             chatDao.clearAll()
             chatDao.clearAllSessions()
+            _uiState.update { it.copy(pendingAttachments = emptyList()) }
+            withContext(Dispatchers.IO) {
+                ChatAttachmentStorage.deleteAll(getApplication())
+            }
             userMemoryDao.clearAll()
             userMemoryDao.clearSummaries()
             kgDao.clearAll()
@@ -2839,37 +2951,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (type == "transfer") {
                 val targetId = toAccountId ?: return@CuciMoneyActions "Pilih akun tujuan"
                 if (targetId == accountId) return@CuciMoneyActions "Akun asal dan tujuan tidak boleh sama"
-                val pairId = CuciMoneyHelpers.generateId()
-                val now = System.currentTimeMillis()
-                val outTrx = CuciTransactionEntity(
-                    id = pairId,
+                val pair = CuciMoneyHelpers.buildTransferPair(
                     bookId = bookId,
-                    title = title,
                     amount = amount,
-                    direction = "out",
-                    categoryId = 12L,
-                    accountId = accountId,
-                    date = date,
-                    memberId = memberId,
-                    transferPair = pairId,
-                    createdAt = now
-                )
-                val inTrx = CuciTransactionEntity(
-                    id = pairId + 1L,
-                    bookId = bookId,
                     title = title,
-                    amount = amount,
-                    direction = "in",
-                    categoryId = 12L,
-                    accountId = targetId,
+                    fromAccountId = accountId,
+                    toAccountId = targetId,
                     date = date,
-                    memberId = memberId,
-                    transferPair = pairId,
-                    createdAt = now + 1L
+                    memberId = memberId
                 )
-                cuciMoneyDao.upsertTransactions(listOf(outTrx, inTrx))
-                cuciMoneyDao.adjustAccountBalance(accountId, -amount)
-                cuciMoneyDao.adjustAccountBalance(targetId, amount)
+                cuciMoneyDao.executeTransferPair(pair.outTrx, pair.inTrx)
                 saveLastAccForBook(bookId, accountId)
                 null
             } else {
@@ -3410,6 +3501,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             idleTimerJob = null
             hideIdleBubble()
             audioManager.stop()
+            audioManager.onAppBackground()
         } else if (isAsistenTabActive) {
             resetIdleTimer()
         }
@@ -3450,6 +3542,46 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         sendMessageInternal(null)
     }
 
+    fun addPendingImageUris(uris: List<Uri>) {
+        if (uris.isEmpty() || _uiState.value.isThinking) return
+        val currentCount = _uiState.value.pendingAttachments.size
+        val remainingSlots = (ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE - currentCount).coerceAtLeast(0)
+        if (remainingSlots <= 0) {
+            showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+            return
+        }
+        val toProcess = uris.take(remainingSlots)
+        val skipped = uris.size > remainingSlots
+        viewModelScope.launch {
+            val saved = toProcess.mapNotNull { uri ->
+                ChatAttachmentStorage.compressAndSaveFromUri(getApplication(), uri)
+            }
+            if (saved.isNotEmpty()) {
+                _uiState.update { state ->
+                    val merged = (state.pendingAttachments + saved)
+                        .distinct()
+                        .take(ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE)
+                    state.copy(pendingAttachments = merged)
+                }
+            } else {
+                showBannerMessage("Gagal memproses gambar")
+            }
+            if (skipped) {
+                showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+            }
+        }
+    }
+
+    fun removePendingAttachment(filename: String) {
+        if (_uiState.value.isThinking) return
+        _uiState.update { state ->
+            state.copy(pendingAttachments = state.pendingAttachments.filterNot { it == filename })
+        }
+        viewModelScope.launch {
+            deleteUnreferencedAttachments(listOf(filename))
+        }
+    }
+
     fun cancelGeneration() {
         val job = streamJob
         if (job != null && job.isActive) {
@@ -3486,7 +3618,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private fun sendMessageInternal(overrideText: String?) {
         val isFromInput = overrideText == null
         val text = (overrideText ?: _inputText.value).trim()
-        if (text.isEmpty() || _uiState.value.isThinking) return
+        val attachments = if (isFromInput) _uiState.value.pendingAttachments else emptyList()
+        if ((text.isEmpty() && attachments.isEmpty()) || _uiState.value.isThinking) return
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {
             _uiState.update {
                 it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
@@ -3494,7 +3627,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        if (isFromInput) _inputText.value = ""
+        if (isFromInput) {
+            _inputText.value = ""
+            if (attachments.isNotEmpty()) {
+                _uiState.update { it.copy(pendingAttachments = emptyList()) }
+            }
+        }
 
         streamJob?.cancel()
         streamJob = viewModelScope.launch {
@@ -3511,13 +3649,19 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     sessionId = sid,
                     role = "user",
                     content = text,
-                    createdAt = nowTs
+                    createdAt = nowTs,
+                    attachmentsJson = ChatAttachmentsCodec.encode(attachments)
                 )
             )
             val session = chatDao.getSessionById(sid)
             if (session != null && session.title == "Obrolan Baru") {
                 val cleanTitle = text.replace('\n', ' ').trim()
-                val autoTitle = if (cleanTitle.length > 42) cleanTitle.take(42) + "..." else cleanTitle.ifBlank { "Obrolan" }
+                val autoTitle = when {
+                    cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
+                    cleanTitle.isNotBlank() -> cleanTitle
+                    attachments.isNotEmpty() -> "Lampiran Gambar"
+                    else -> "Obrolan"
+                }
                 chatDao.updateSession(sid, autoTitle, nowTs)
             } else {
                 chatDao.touchSession(sid, nowTs)

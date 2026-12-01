@@ -297,6 +297,61 @@ object AndroidDeviceBridge {
         }
     }
 
+    suspend fun readTodayCalendarEventsForProactive(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<com.ecosystemku.assistant.notifications.ProactiveCalendarEvent> = withContext(Dispatchers.IO) {
+        if (!hasCalendarPermission(context)) return@withContext emptyList()
+        val today = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()
+        val startMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val endMs = today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val projection = arrayOf(
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.EVENT_LOCATION
+        )
+        val out = mutableListOf<com.ecosystemku.assistant.notifications.ProactiveCalendarEvent>()
+        runCatching {
+            val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            android.content.ContentUris.appendId(builder, startMs)
+            android.content.ContentUris.appendId(builder, endMs)
+            context.contentResolver.query(
+                builder.build(),
+                projection,
+                "${CalendarContract.Instances.VISIBLE} = 1",
+                null,
+                "${CalendarContract.Instances.BEGIN} ASC"
+            )?.use { cursor ->
+                val idxTitle = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                val idxBegin = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                val idxEnd = cursor.getColumnIndex(CalendarContract.Instances.END)
+                val idxAllDay = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                val idxLoc = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
+                while (cursor.moveToNext() && out.size < 15) {
+                    val title = if (idxTitle >= 0) cursor.getString(idxTitle).orEmpty().trim() else ""
+                    if (title.isEmpty()) continue
+                    val begin = if (idxBegin >= 0) cursor.getLong(idxBegin) else 0L
+                    val end = if (idxEnd >= 0) cursor.getLong(idxEnd) else begin
+                    val allDay = idxAllDay >= 0 && cursor.getInt(idxAllDay) == 1
+                    val loc = if (idxLoc >= 0) cursor.getString(idxLoc).orEmpty().trim() else ""
+                    out.add(
+                        com.ecosystemku.assistant.notifications.ProactiveCalendarEvent(
+                            title = title,
+                            beginMs = begin,
+                            endMs = end,
+                            allDay = allDay,
+                            location = loc
+                        )
+                    )
+                }
+            }
+        }
+        out
+    }
+
     suspend fun readCoarseLocation(context: Context, optInEnabled: Boolean): String = withContext(Dispatchers.IO) {
         if (!optInEnabled) {
             return@withContext "Akses lokasi belum diaktifkan. Tuan dapat mengaktifkan 'Izinkan Rem Baca Lokasi' di tab Setelan terlebih dahulu."

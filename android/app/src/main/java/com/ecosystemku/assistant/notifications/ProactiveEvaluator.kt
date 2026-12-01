@@ -28,7 +28,8 @@ enum class ProactiveCategory(
     FINANCE("finance", DailyOsNotificationHelper.CHANNEL_PROACTIVE_FINANCE, "Keuangan"),
     HABITS("habits", DailyOsNotificationHelper.CHANNEL_PROACTIVE_HABITS, "Habit & To-Do"),
     REFLECTION("reflection", DailyOsNotificationHelper.CHANNEL_PROACTIVE_REFLECTION, "Refleksi & Kronik"),
-    IDEAS("ideas", DailyOsNotificationHelper.CHANNEL_PROACTIVE_IDEAS, "IdeKu")
+    IDEAS("ideas", DailyOsNotificationHelper.CHANNEL_PROACTIVE_IDEAS, "IdeKu"),
+    CALENDAR("calendar", DailyOsNotificationHelper.CHANNEL_PROACTIVE_CALENDAR, "Kalender")
 }
 
 data class ProactivePreferences(
@@ -37,6 +38,7 @@ data class ProactivePreferences(
     val habitsEnabled: Boolean = true,
     val reflectionEnabled: Boolean = true,
     val ideasEnabled: Boolean = true,
+    val calendarEnabled: Boolean = true,
     val quietStart: String = "22:00",
     val quietEnd: String = "07:00",
     val dailyCap: Int = 2
@@ -46,8 +48,17 @@ data class ProactivePreferences(
         ProactiveCategory.HABITS -> habitsEnabled
         ProactiveCategory.REFLECTION -> reflectionEnabled
         ProactiveCategory.IDEAS -> ideasEnabled
+        ProactiveCategory.CALENDAR -> calendarEnabled
     }
 }
+
+data class ProactiveCalendarEvent(
+    val title: String,
+    val beginMs: Long,
+    val endMs: Long,
+    val allDay: Boolean = false,
+    val location: String = ""
+)
 
 data class ProactiveSnapshot(
     val profileName: String = "Tuan",
@@ -58,7 +69,8 @@ data class ProactiveSnapshot(
     val habits: List<DailyOsHabitEntity> = emptyList(),
     val todos: List<DailyOsTodoEntity> = emptyList(),
     val kronikEntries: List<KronikEntryEntity> = emptyList(),
-    val ideas: List<IdekuIdeaEntity> = emptyList()
+    val ideas: List<IdekuIdeaEntity> = emptyList(),
+    val calendarEventsToday: List<ProactiveCalendarEvent> = emptyList()
 )
 
 data class ProactiveCooldownState(
@@ -109,7 +121,7 @@ object ProactiveEvaluator {
         }
 
         val today = zonedNow.toLocalDate()
-        val candidates = collectCandidates(snapshot, prefs, today, localTime, nowMs)
+        val candidates = collectCandidates(snapshot, prefs, today, localTime, nowMs, zoneId)
         return candidates
             .filter { candidate ->
                 val lastAt = cooldownState.lastFiredByKeyMs[candidate.cooldownKey] ?: 0L
@@ -147,7 +159,8 @@ object ProactiveEvaluator {
         prefs: ProactivePreferences,
         today: LocalDate,
         localTime: LocalTime,
-        nowMs: Long
+        nowMs: Long,
+        zoneId: ZoneId
     ): List<ProactiveAlert> {
         val name = snapshot.profileName.trim().ifBlank { "Tuan" }
         val alerts = mutableListOf<ProactiveAlert>()
@@ -165,6 +178,9 @@ object ProactiveEvaluator {
         }
         if (prefs.isCategoryEnabled(ProactiveCategory.IDEAS)) {
             evaluateStagnantIdeas(snapshot, name, nowMs)?.let(alerts::add)
+        }
+        if (prefs.isCategoryEnabled(ProactiveCategory.CALENDAR)) {
+            evaluateTodayCalendar(snapshot, name, today, nowMs, zoneId)?.let(alerts::add)
         }
         return alerts
     }
@@ -432,6 +448,68 @@ object ProactiveEvaluator {
             title = "Rem · Fokus IdeKu",
             body = "$name, ide \"${stagnant.title}\" sudah $daysOld hari di status Proses. Mau dipecah langkah kecilnya atau diparkir dulu?",
             launchAction = DailyOsNotificationHelper.ACTION_OPEN_IDEKU
+        )
+    }
+
+    private fun evaluateTodayCalendar(
+        snapshot: ProactiveSnapshot,
+        name: String,
+        today: LocalDate,
+        nowMs: Long,
+        zoneId: ZoneId
+    ): ProactiveAlert? {
+        if (snapshot.calendarEventsToday.isEmpty()) return null
+        val relevant = snapshot.calendarEventsToday
+            .filter { ev ->
+                val evDate = Instant.ofEpochMilli(ev.beginMs).atZone(zoneId).toLocalDate()
+                evDate == today && (ev.allDay || ev.beginMs >= nowMs - 15L * 60_000L)
+            }
+            .sortedWith(compareBy<ProactiveCalendarEvent> { it.allDay }.thenBy { it.beginMs })
+        if (relevant.isEmpty()) return null
+
+        val soonTimed = relevant.firstOrNull { !it.allDay && (it.beginMs - nowMs) in 0L..(2L * 3_600_000L) }
+        val todayStr = today.toString()
+        if (soonTimed != null) {
+            val zt = Instant.ofEpochMilli(soonTimed.beginMs).atZone(zoneId).toLocalTime()
+            val timeStr = String.format(Locale.US, "%02d:%02d", zt.hour, zt.minute)
+            val locPart = if (soonTimed.location.isNotBlank()) " di ${soonTimed.location.take(32)}" else ""
+            val otherCount = relevant.size - 1
+            val extraPart = if (otherCount > 0) " (plus $otherCount agenda lain hari ini)" else ""
+            return ProactiveAlert(
+                ruleKey = "CALENDAR_TODAY_SOON",
+                cooldownKey = "cal_today_$todayStr",
+                cooldownMs = 18L * 3_600_000L,
+                category = ProactiveCategory.CALENDAR,
+                priority = 85,
+                notificationId = 7501,
+                title = "Rem · Agenda Sebentar Lagi",
+                body = "$name, pukul $timeStr ada \"${soonTimed.title.take(48)}\"$locPart$extraPart.",
+                launchAction = DailyOsNotificationHelper.ACTION_OPEN_DAILYOS
+            )
+        }
+
+        val first = relevant.first()
+        val firstTimeDesc = if (first.allDay) {
+            "seharian"
+        } else {
+            val zt = Instant.ofEpochMilli(first.beginMs).atZone(zoneId).toLocalTime()
+            "pukul ${String.format(Locale.US, "%02d:%02d", zt.hour, zt.minute)}"
+        }
+        val body = if (relevant.size == 1) {
+            "$name, jadwal kalender hari ini: \"${first.title.take(48)}\" ($firstTimeDesc)."
+        } else {
+            "$name, hari ini ada ${relevant.size} agenda kalender, dimulai dengan \"${first.title.take(42)}\" ($firstTimeDesc)."
+        }
+        return ProactiveAlert(
+            ruleKey = "CALENDAR_TODAY_BRIEF",
+            cooldownKey = "cal_today_$todayStr",
+            cooldownMs = 18L * 3_600_000L,
+            category = ProactiveCategory.CALENDAR,
+            priority = 68,
+            notificationId = 7501,
+            title = "Rem · Jadwal Kalender Hari Ini",
+            body = body,
+            launchAction = DailyOsNotificationHelper.ACTION_OPEN_DAILYOS
         )
     }
 

@@ -9,6 +9,7 @@ import com.ecosystemku.assistant.data.local.IdekuDao
 import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.RemReminderDao
 import com.ecosystemku.assistant.data.local.UserMemoryDao
+import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.search.HybridSearchScorer
 import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
@@ -36,7 +37,8 @@ class LocalArchiveSearchEngine(
     private val chatDao: ChatDao,
     private val userMemoryDao: UserMemoryDao,
     private val remReminderDao: RemReminderDao,
-    private val kgRepository: KnowledgeGraphRepository
+    private val kgRepository: KnowledgeGraphRepository,
+    private val linkkuMetaClient: LinkkuMetaClient
 ) {
     suspend fun search(
         scope: String,
@@ -48,6 +50,27 @@ class LocalArchiveSearchEngine(
         deviceLocationOptIn: Boolean,
         onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit
     ): String {
+        if (scope == "url") {
+            val summary = linkkuMetaClient.fetchReadableSummary(rawQuery)
+            if (summary.error != null) {
+                return "Gagal membaca URL (${summary.url}): ${summary.error}"
+            }
+            return buildString {
+                append("Ringkasan Halaman Web (${summary.url}):\n")
+                if (summary.title.isNotBlank()) {
+                    append("Judul: ").append(summary.title).append("\n")
+                }
+                if (summary.description.isNotBlank()) {
+                    append("Deskripsi: ").append(summary.description).append("\n")
+                }
+                if (summary.excerpt.isNotBlank()) {
+                    append("Cuplikan Isi:\n").append(summary.excerpt)
+                } else {
+                    append("(Tidak ada teks artikel utama yang berhasil diekstrak dari halaman ini.)")
+                }
+            }.trim()
+        }
+
         val q = rawQuery.trim().lowercase()
         val expandedTokens = IndonesianQueryExpander.expandTokens(rawQuery)
         val ftsMatch = IndonesianQueryExpander.buildFts4MatchQuery(rawQuery)
@@ -126,7 +149,7 @@ class LocalArchiveSearchEngine(
                 hits.forEach { l ->
                     val catName = catMap[l.cat].orEmpty().ifBlank { "-" }
                     val notePart = if (l.note.isNotBlank()) " — ${l.note.take(80)}" else ""
-                    out.append("- ${l.title.ifBlank { LinkkuHelpers.extractDomain(l.url) }} [$catName] (${l.url})$notePart\n")
+                    out.append("- [id=${l.id}] ${l.title.ifBlank { LinkkuHelpers.extractDomain(l.url) }} [$catName] (${l.url})$notePart\n")
                 }
             }
         }

@@ -61,9 +61,13 @@ class RemPromptBuilder(
         val latestSummaries = userMemoryDao.getLatestSummaries(3)
         val activeSession = if (req.sessionId > 0L) chatDao.getSessionById(req.sessionId) else null
         val sessionMessages = if (req.sessionId > 0L) chatDao.getBySessionAsc(req.sessionId) else emptyList()
-        val currentUserText = sessionMessages.lastOrNull {
+        val currentUserMsg = sessionMessages.lastOrNull {
             it.role == "user" && (req.currentUserMsgId == null || it.id == req.currentUserMsgId)
-        }?.content.orEmpty()
+        }
+        val currentUserText = currentUserMsg?.content.orEmpty()
+        val currentAttachments = com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(
+            currentUserMsg?.attachmentsJson
+        )
         val kgContext = kgRepository.queryContextForMessage(currentUserText, maxEdges = 14)
         val candidateJournals = kronikDao.getVisibleEntries(60)
         val recentPublicLinks = linkkuDao.getPublicLinks(4)
@@ -115,6 +119,16 @@ class RemPromptBuilder(
             append(gapLine)
             if (profileName.isNotBlank()) {
                 append("\n\nNama pengguna (Tuan): $profileName")
+            }
+            if (currentAttachments.isNotEmpty()) {
+                append(
+                    "\n\n## Konteks Lampiran Gambar\n" +
+                        "Tuan melampirkan ${currentAttachments.size} gambar pada pesan ini. " +
+                        "Perhatikan isi gambar dengan teliti:\n" +
+                        "- Jika berupa struk belanja, nota, atau bukti transfer, ekstrak nominal, judul/merchant, kategori, dan tanggal bila terlihat, lalu catat lewat `manage_cucimoney` (`action=\"add\"`) atau `[CUCI:ADD|...]` (atau tanyakan klarifikasi dengan `[CHOICES:single|...]` jika akun/nominal kurang jelas).\n" +
+                        "- Jika berupa daftar tugas, pengingat, atau screenshot jadwal, arahkan ke `manage_dailyos` (`action=\"add_todo\"`) / `[DAILYOS:TODO|...]` atau `device_action` (`action=\"cal_add\"`) / `[DEVICE:CAL_ADD|...]`.\n" +
+                        "- Jika berupa gambar/foto/dokumen lain, jawab langsung dan natural sesuai isi gambar."
+                )
             }
             if (req.memoryProfile.sections.isNotEmpty()) {
                 append("\n\n## Ringkasan Memori Tentang Tuan\n")
@@ -263,7 +277,7 @@ class RemPromptBuilder(
                     append("\n## Bookmark LinkKu Terbaru (Publik)\n")
                     recentPublicLinks.forEach { l ->
                         val domain = LinkkuHelpers.extractDomain(l.url)
-                        append("- ${l.title.ifBlank { domain }} ($domain)\n")
+                        append("- [id=${l.id}] ${l.title.ifBlank { domain }} ($domain)\n")
                     }
                 }
             }
@@ -487,7 +501,7 @@ class RemPromptBuilder(
             return emptySet()
         }
         val domains = mutableSetOf<FocusDomain>()
-        if (Regex("""\b(uang|duit|dana|saldo|transaksi|pengeluaran|pemasukan|budget|anggaran|cucimoney|cuci|nabung|tabungan|beli|bayar|jajan)\b""").containsMatchIn(text)) {
+        if (Regex("""\b(uang|duit|dana|saldo|transaksi|pengeluaran|pemasukan|budget|anggaran|cucimoney|cuci|nabung|tabungan|beli|bayar|jajan|transfer|pindah saldo|pindahkan)\b""").containsMatchIn(text)) {
             domains.add(FocusDomain.CUCI)
         }
         if (Regex("""\b(kronik|jurnal|diary|mood|curhat|refleksi|catatan harian)\b""").containsMatchIn(text)) {
@@ -666,8 +680,8 @@ class RemPromptBuilder(
         private const val NATIVE_TOOL_ADDENDUM = """
 
 ## Mode Tool Calling Native Aktif
-Kamu dibekali fungsi tool terstruktur (`search_archive`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_memory_kg`, `device_action`).
-- Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`) maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
+Kamu dibekali fungsi tool terstruktur (`search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_memory_kg`, `device_action`).
+- Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`), membaca isi tautan web publik saat diminta merangkum (`read_url`), maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
 - Untuk ekspresi `[EXPR:...]`, pilihan cepat `[CHOICES:...]`, dan buka layar eksplisit `[OPEN:...]`, tetap sisipkan di akhir teks jawaban seperti aturan di atas."""
 
         val BASE_SYSTEM_PROMPT = """
@@ -701,8 +715,13 @@ Kamu dibekali fungsi tool terstruktur (`search_archive`, `manage_cucimoney`, `ma
             Jika Tuan meminta menghapus, mengarsipkan, atau menggabungkan catatan Kronik, sisipkan [KRONIK:DEL|id_atau_kata_kunci], [KRONIK:ARCHIVE|id_atau_kata_kunci], atau [KRONIK:MERGE|sumber|tujuan]. Jika target Kronik belum ada di ringkasan, panggil [SEARCH:kronik|...] dulu untuk mendapatkan id pasti.
             Jika Tuan membagikan tautan/URL atau meminta menyimpan bookmark ke LinkKu, sisipkan:
             [LINKKU:ADD|url_lengkap|judul_singkat|catatan_opsional|kategori_opsional|tag1,tag2]
+            Jika Tuan meminta mengubah atau menghapus bookmark LinkKu publik (gunakan id jika ada atau kata kunci unik; isi '-' untuk menghapus catatan/kategori/tag):
+            [LINKKU:EDIT|id_atau_kata_kunci|judul_baru_atau_kosong|catatan_baru_atau_kosong|kategori_baru_atau_kosong|tag_koma_atau_kosong]
+            [LINKKU:DEL|id_atau_kata_kunci]
             Jika Tuan menyebut pengeluaran/pemasukan atau meminta mencatat transaksi keuangan ke CuciMoney+, sisipkan:
             [CUCI:ADD|out_atau_in|nominal_angka|judul|kategori_opsional|akun_opsional|buku_opsional|tanggal_yyyy-mm-dd_atau_kosong]
+            Jika Tuan meminta memindahkan saldo / transfer antar akun di CuciMoney+ (akun asal dan tujuan wajib berbeda), sisipkan:
+            [CUCI:TRANSFER|nominal_angka|akun_asal|akun_tujuan|buku_opsional|catatan_opsional]
             Jika Tuan mengoreksi transaksi yang sudah tercatat (nominal/judul/kategori/akun/tanggal), gunakan id jika ada atau kata kunci unik:
             [CUCI:EDIT|id_atau_kata_kunci|nominal_baru_atau_kosong|judul_baru_atau_kosong|kategori_baru_atau_kosong|akun_baru_atau_kosong|tanggal_yyyy-mm-dd_atau_kosong]
             Jika Tuan meminta menghapus transaksi tertentu, sisipkan:
@@ -723,6 +742,8 @@ Kamu dibekali fungsi tool terstruktur (`search_archive`, `manage_cucimoney`, `ma
             Jika Tuan meminta memarkir/mengarsipkan, menggabungkan dua item mirip, atau menghapus ide/wishlist tertentu, sisipkan [IDEKU:ARCHIVE|id_atau_kata_kunci], [IDEKU:MERGE|sumber|tujuan], atau [IDEKU:DEL|id_atau_kata_kunci].
             Jika Tuan meminta membuat habit baru di Daily OS, sisipkan:
             [DAILYOS:HABIT|nama_habit|kategori_opsional|ikon_opsional]
+            Jika Tuan meminta mengubah nama, kategori, ikon, atau jadwal hari aktif habit Daily OS (1=Senin..7=Minggu dipisah koma, atau '-' untuk setiap hari), sisipkan:
+            [DAILYOS:EDIT_HABIT|id_atau_kata_kunci|nama_baru_atau_kosong|kategori_baru_atau_kosong|ikon_opsional|hari_aktif_1_7_atau_kosong]
             Jika Tuan meminta mencatat tugas/to-do ke Daily OS, sisipkan:
             [DAILYOS:TODO|judul_task|urgent_atau_soon_atau_normal|deadline_yyyy-mm-dd_atau_kosong]
             Jika Tuan menyatakan sudah menyelesaikan salah satu habit/to-do hari ini, sisipkan:
@@ -753,7 +774,7 @@ Kamu dibekali fungsi tool terstruktur (`search_archive`, `manage_cucimoney`, `ma
             Rem juga bisa membaca jadwal kalender perangkat, status baterai, lokasi perkiraan, dan daftar pengingat aktif lewat [SEARCH:device|...].
 
             ## Pencarian Arsip Lokal & Info Perangkat (On-Demand Search)
-            Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, kg, device, chat, all; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, atau reminders; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...] atau tool `search_archive`. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
+            Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, kg, device, url, chat, all; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, atau reminders; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus jika Tuan membagikan tautan/URL dan meminta Rem membaca atau merangkum isinya, gunakan tool `read_url` atau `[SEARCH:url|https://...]` (hanya URL publik http/https; jangan ambil URL jika Tuan hanya menyuruh simpan langsung tanpa meminta ringkasan). Setelah membaca isi halaman, rangkum singkat dan tawarkan untuk menyimpannya ke LinkKu atau IdeKu dengan `[CHOICES:single|...]`. Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...] atau tool `search_archive`/`read_url`. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
 
             ## Memori Personal & Otak Digital
             Jika Tuan secara eksplisit meminta Rem mengingat, memperbarui, mengarsipkan, menggabungkan, atau menonaktifkan informasi tertentu:

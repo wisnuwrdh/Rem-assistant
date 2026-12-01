@@ -16,19 +16,6 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "1.3.0"
-
-        val apiBaseUrl = (providers.gradleProperty("API_BASE_URL").orNull
-            ?: System.getenv("API_BASE_URL")
-            ?: "https://ais-pre-ofggbiqriitpg36wilx47j-898717817150.asia-east1.run.app")
-            .trim()
-            .ifEmpty { "https://ais-pre-ofggbiqriitpg36wilx47j-898717817150.asia-east1.run.app" }
-
-        // URL backend server (/api/chat & /api/tts). Bisa di-override via Gradle property atau env API_BASE_URL di CI.
-        buildConfigField(
-            "String",
-            "API_BASE_URL",
-            "\"$apiBaseUrl\""
-        )
     }
 
     // Keystore tetap (di-commit) supaya signature APK sama di setiap build/CI,
@@ -121,6 +108,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.biometric)
     implementation(libs.bcprov)
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
 }

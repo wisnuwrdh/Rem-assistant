@@ -125,6 +125,16 @@ interface CuciMoneyDao {
     @Query("UPDATE cuci_accounts SET balance = balance + :delta WHERE id = :accountId")
     suspend fun adjustAccountBalance(accountId: Long, delta: Long)
 
+    @Transaction
+    suspend fun executeTransferPair(
+        outTrx: CuciTransactionEntity,
+        inTrx: CuciTransactionEntity
+    ) {
+        upsertTransactions(listOf(outTrx, inTrx))
+        adjustAccountBalance(outTrx.accountId, -outTrx.amount)
+        adjustAccountBalance(inTrx.accountId, inTrx.amount)
+    }
+
     // ── Deletes ─────────────────────────────────────────────────────────────
     @Query("DELETE FROM cuci_books WHERE id = :id")
     suspend fun deleteBookById(id: Long)

@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,13 +57,16 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -73,7 +79,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,7 +91,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -102,8 +113,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ecosystemku.assistant.R
+import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
+import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesData
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
@@ -129,6 +143,7 @@ import com.ecosystemku.assistant.ui.theme.UiSans
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -142,6 +157,8 @@ fun AsistenScreen(
     idleBubbleTextFlow: StateFlow<String?> = MutableStateFlow(null),
     onInputChanged: (String) -> Unit,
     onSend: () -> Unit,
+    onAddImageUris: (List<Uri>) -> Unit = {},
+    onRemovePendingAttachment: (String) -> Unit = {},
     onCancelGeneration: () -> Unit = {},
     onStageDragDelta: (Float) -> Unit,
     onDismissError: () -> Unit,
@@ -149,6 +166,7 @@ fun AsistenScreen(
     onRetryModel: () -> Unit = {},
     onToggleMute: () -> Unit = {},
     onToggleVoiceClipMute: () -> Unit = {},
+    onToggleVoiceAutoSend: (Boolean) -> Unit = {},
     onClearChat: () -> Unit = {},
     onSelectChoices: (Long, List<String>) -> Unit = { _, _ -> },
     onNewChatSession: () -> Unit = {},
@@ -618,6 +636,8 @@ fun AsistenScreen(
                     HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
                 }
 
+                var previewImageFilename by remember { mutableStateOf<String?>(null) }
+
                 // Daftar Pesan Chat (Room Persistent + Live Streaming terisolasi)
                 ChatMessageList(
                     messages = uiState.messages,
@@ -627,6 +647,7 @@ fun AsistenScreen(
                     onSelectChoices = onSelectChoices,
                     onDeleteMessage = onDeleteMessage,
                     onRegenerateMessage = onRegenerateMessage,
+                    onPreviewImage = { previewImageFilename = it },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -635,13 +656,138 @@ fun AsistenScreen(
                 // Capsule Input Bar (terisolasi dari AsistenUiState agar ketikan tidak me-recompose parent)
                 ChatInputCapsule(
                     inputTextFlow = inputTextFlow,
+                    pendingAttachments = uiState.pendingAttachments,
                     isThinking = uiState.isThinking,
                     profileName = uiState.profileName,
+                    voiceAutoSendEnabled = uiState.voiceAutoSendEnabled,
+                    onToggleVoiceAutoSend = onToggleVoiceAutoSend,
                     onInputChanged = onInputChanged,
+                    onAddImageUris = onAddImageUris,
+                    onRemovePendingAttachment = onRemovePendingAttachment,
                     onSend = onSend,
                     onCancelGeneration = onCancelGeneration
                 )
+
+                previewImageFilename?.let { filename ->
+                    ImageZoomPreviewDialog(
+                        filename = filename,
+                        onDismiss = { previewImageFilename = null }
+                    )
+                }
             }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatAttachmentThumbnail(
+    filename: String,
+    maxSizePx: Int = 512,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = filename) {
+        value = ChatAttachmentStorage.decodeThumbnailBitmap(context, filename, maxSizePx)
+            ?.asImageBitmap()
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!,
+            contentDescription = "Lampiran gambar",
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(SecondarySurface),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = AccentBlue
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageZoomPreviewDialog(
+    filename: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = filename) {
+        value = ChatAttachmentStorage.decodeThumbnailBitmap(context, filename, 1280)
+            ?.asImageBitmap()
+    }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val newScale = (scale * zoom).coerceIn(1f, 4f)
+                        scale = newScale
+                        offset = if (newScale > 1f) offset + pan else Offset.Zero
+                    }
+                }
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (scale <= 1.05f) onDismiss() else {
+                        scale = 1f
+                        offset = Offset.Zero
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap!!,
+                    contentDescription = "Pratinjau gambar",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        }
+                )
+            } else {
+                CircularProgressIndicator(color = AccentBlue)
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(ElevatedSurface.copy(alpha = 0.85f))
+                    .border(1.dp, BorderLight, CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Tutup Pratinjau",
+                    tint = TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
@@ -654,11 +800,13 @@ private fun ChatBubbleRow(
     text: String,
     profileName: String = "Tuan",
     messageId: Long? = null,
+    attachments: List<String> = emptyList(),
     choices: ChatChoicesData? = null,
     isThinking: Boolean = false,
     onSelectChoices: (List<String>) -> Unit = {},
     onDeleteMessage: (() -> Unit)? = null,
-    onRegenerateMessage: (() -> Unit)? = null
+    onRegenerateMessage: (() -> Unit)? = null,
+    onPreviewImage: (String) -> Unit = {}
 ) {
     var bubbleMenuExpanded by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
@@ -753,7 +901,7 @@ private fun ChatBubbleRow(
             horizontalArrangement = Arrangement.End
         ) {
             Box {
-                Box(
+                Column(
                     modifier = Modifier
                         .widthIn(max = 280.dp)
                         .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp))
@@ -767,15 +915,35 @@ private fun ChatBubbleRow(
                                 )
                             } else Modifier
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = text,
-                        fontFamily = UiSans,
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
-                        color = TextPrimary
-                    )
+                    if (attachments.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            attachments.forEach { filename ->
+                                ChatAttachmentThumbnail(
+                                    filename = filename,
+                                    modifier = Modifier
+                                        .size(if (attachments.size == 1) 168.dp else 112.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
+                                        .clickable { onPreviewImage(filename) }
+                                )
+                            }
+                        }
+                    }
+                    if (text.isNotBlank()) {
+                        Text(
+                            text = text,
+                            fontFamily = UiSans,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+                    }
                 }
                 bubbleActionMenu()
             }
@@ -1057,6 +1225,7 @@ private fun ChatMessageList(
     onSelectChoices: (Long, List<String>) -> Unit,
     onDeleteMessage: (Long) -> Unit,
     onRegenerateMessage: (Long) -> Unit,
+    onPreviewImage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val streamingText by streamingTextFlow.collectAsStateWithLifecycle()
@@ -1086,16 +1255,19 @@ private fun ChatMessageList(
     ) {
         items(messages, key = { it.id }) { msg ->
             val decodedChoices = remember(msg.choicesJson) { ChatChoicesCodec.decode(msg.choicesJson) }
+            val decodedAttachments = remember(msg.attachmentsJson) { ChatAttachmentsCodec.decode(msg.attachmentsJson) }
             ChatBubbleRow(
                 isUser = msg.role == "user",
                 text = msg.content,
                 profileName = profileName,
                 messageId = msg.id,
+                attachments = decodedAttachments,
                 choices = decodedChoices,
                 isThinking = isThinking,
                 onSelectChoices = { picked -> onSelectChoices(msg.id, picked) },
                 onDeleteMessage = { onDeleteMessage(msg.id) },
-                onRegenerateMessage = { onRegenerateMessage(msg.id) }
+                onRegenerateMessage = { onRegenerateMessage(msg.id) },
+                onPreviewImage = onPreviewImage
             )
         }
 
@@ -1114,9 +1286,14 @@ private fun ChatMessageList(
 @Composable
 private fun ChatInputCapsule(
     inputTextFlow: StateFlow<String>,
+    pendingAttachments: List<String>,
     isThinking: Boolean,
     profileName: String,
+    voiceAutoSendEnabled: Boolean,
+    onToggleVoiceAutoSend: (Boolean) -> Unit,
     onInputChanged: (String) -> Unit,
+    onAddImageUris: (List<Uri>) -> Unit,
+    onRemovePendingAttachment: (String) -> Unit,
     onSend: () -> Unit,
     onCancelGeneration: () -> Unit = {}
 ) {
@@ -1124,6 +1301,31 @@ private fun ChatInputCapsule(
     val remToast = LocalRemToast.current
     val inputText by inputTextFlow.collectAsStateWithLifecycle()
     var showVoiceDialog by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onAddImageUris(uris)
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capturedUri = pendingCameraUri
+        val capturedFile = pendingCameraFile
+        pendingCameraUri = null
+        pendingCameraFile = null
+        if (success && capturedUri != null) {
+            onAddImageUris(listOf(capturedUri))
+        } else {
+            runCatching { capturedFile?.delete() }
+        }
+    }
 
     fun appendSpokenText(spoken: String) {
         val clean = spoken.trim()
@@ -1170,10 +1372,19 @@ private fun ChatInputCapsule(
     if (showVoiceDialog) {
         RemVoiceInputDialog(
             profileName = profileName,
+            autoSendEnabled = voiceAutoSendEnabled,
+            onToggleAutoSend = onToggleVoiceAutoSend,
             onDismiss = { showVoiceDialog = false },
             onResult = { spoken ->
                 showVoiceDialog = false
                 appendSpokenText(spoken)
+            },
+            onAutoSendResult = { spoken ->
+                showVoiceDialog = false
+                appendSpokenText(spoken)
+                if (!isThinking) {
+                    onSend()
+                }
             },
             onFallbackSystemVoice = {
                 showVoiceDialog = false
@@ -1182,126 +1393,269 @@ private fun ChatInputCapsule(
         )
     }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .padding(bottom = 12.dp, top = 4.dp)
-            .heightIn(min = 48.dp, max = 140.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(ElevatedSurface)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp))
-            .padding(start = 16.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.Bottom
+            .padding(bottom = 12.dp, top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 34.dp, max = 126.dp)
-                .padding(vertical = 5.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (inputText.isEmpty()) {
-                Text(
-                    text = "Ketik pesan...",
-                    fontFamily = UiSans,
-                    fontSize = 13.sp,
-                    color = TextSubtle
-                )
-            }
-            BasicTextField(
-                value = inputText,
-                onValueChange = onInputChanged,
-                singleLine = false,
-                maxLines = 5,
-                textStyle = TextStyle(
-                    fontFamily = UiSans,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
-                    color = TextPrimary
-                ),
-                cursorBrush = SolidColor(AccentBlue),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Default
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // Tombol Mikrofon (Input Suara STT Custom Rem + fallback sistem)
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .shadow(8.dp, CircleShape, ambientColor = AccentBlue, spotColor = AccentBlue)
-                .clip(CircleShape)
-                .background(AccentBlue)
-                .clickable(
-                    enabled = !isThinking,
-                    role = Role.Button,
-                    onClick = {
-                        val hasMicPerm = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasMicPerm) {
-                            if (SpeechRecognizer.isRecognitionAvailable(context)) {
-                                showVoiceDialog = true
-                            } else {
-                                launchSystemSpeechFallback()
-                            }
-                        } else {
-                            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        if (pendingAttachments.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                pendingAttachments.forEach { filename ->
+                    Box(modifier = Modifier.size(64.dp)) {
+                        ChatAttachmentThumbnail(
+                            filename = filename,
+                            maxSizePx = 256,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(3.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(DominantBg.copy(alpha = 0.85f))
+                                .border(1.dp, BorderLight, CircleShape)
+                                .clickable(enabled = !isThinking) { onRemovePendingAttachment(filename) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Hapus Lampiran",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(12.dp)
+                            )
                         }
                     }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Mic,
-                contentDescription = "Input Suara",
-                tint = DominantBg,
-                modifier = Modifier.size(17.dp)
-            )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
-
-        // Tombol Stop (saat AI berpikir/streaming) atau Kirim (/api/chat SSE)
-        if (isThinking) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(StatusSpeaking)
-                    .clickable(role = Role.Button, onClickLabel = "Hentikan Respons", onClick = onCancelGeneration),
-                contentAlignment = Alignment.Center
-            ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp, max = 140.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(ElevatedSurface)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp))
+                .padding(start = 7.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            // Tombol + (Lampirkan Gambar dari Galeri / Kamera)
+            Box {
+                val canAttach = !isThinking &&
+                    pendingAttachments.size < ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE
                 Box(
                     modifier = Modifier
-                        .size(11.dp)
-                        .clip(RoundedCornerShape(2.5.dp))
-                        .background(DominantBg)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(SecondarySurface)
+                        .border(1.dp, BorderSubtle, CircleShape)
+                        .clickable(
+                            enabled = !isThinking,
+                            role = Role.Button,
+                            onClick = {
+                                if (!canAttach) {
+                                    remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+                                } else {
+                                    showAttachMenu = true
+                                }
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Lampirkan Gambar",
+                        tint = if (canAttach) TextPrimary else TextSubtle,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showAttachMenu,
+                    onDismissRequest = { showAttachMenu = false },
+                    modifier = Modifier.background(ElevatedSurface)
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Galeri",
+                                fontFamily = UiSans,
+                                fontSize = 13.sp,
+                                color = TextPrimary
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoLibrary,
+                                contentDescription = null,
+                                tint = AccentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showAttachMenu = false
+                            runCatching {
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }.onFailure {
+                                remToast?.warning("Gagal membuka galeri")
+                            }
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Kamera",
+                                fontFamily = UiSans,
+                                fontSize = 13.sp,
+                                color = TextPrimary
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.CameraAlt,
+                                contentDescription = null,
+                                tint = AccentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showAttachMenu = false
+                            runCatching {
+                                val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
+                                pendingCameraUri = uri
+                                pendingCameraFile = file
+                                cameraLauncher.launch(uri)
+                            }.onFailure {
+                                remToast?.warning("Kamera tidak tersedia di perangkat ini")
+                            }
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 34.dp, max = 126.dp)
+                    .padding(vertical = 5.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (inputText.isEmpty()) {
+                    Text(
+                        text = if (pendingAttachments.isNotEmpty()) "Tambah keterangan (opsional)..." else "Ketik pesan...",
+                        fontFamily = UiSans,
+                        fontSize = 13.sp,
+                        color = TextSubtle
+                    )
+                }
+                BasicTextField(
+                    value = inputText,
+                    onValueChange = onInputChanged,
+                    singleLine = false,
+                    maxLines = 5,
+                    textStyle = TextStyle(
+                        fontFamily = UiSans,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = TextPrimary
+                    ),
+                    cursorBrush = SolidColor(AccentBlue),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Default
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-        } else {
-            val canSend = inputText.isNotBlank()
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Tombol Mikrofon (Input Suara STT Custom Rem + fallback sistem)
             Box(
                 modifier = Modifier
                     .size(34.dp)
+                    .shadow(8.dp, CircleShape, ambientColor = AccentBlue, spotColor = AccentBlue)
                     .clip(CircleShape)
-                    .background(if (canSend) AccentBlue else AccentBlue.copy(alpha = 0.45f))
-                    .clickable(enabled = canSend, role = Role.Button, onClick = onSend),
+                    .background(AccentBlue)
+                    .clickable(
+                        enabled = !isThinking,
+                        role = Role.Button,
+                        onClick = {
+                            val hasMicPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasMicPerm) {
+                                if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                                    showVoiceDialog = true
+                                } else {
+                                    launchSystemSpeechFallback()
+                                }
+                            } else {
+                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Kirim Pesan",
+                    imageVector = Icons.Outlined.Mic,
+                    contentDescription = "Input Suara",
                     tint = DominantBg,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(17.dp)
                 )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // Tombol Stop (saat AI berpikir/streaming) atau Kirim (/api/chat SSE)
+            if (isThinking) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(StatusSpeaking)
+                        .clickable(role = Role.Button, onClickLabel = "Hentikan Respons", onClick = onCancelGeneration),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clip(RoundedCornerShape(2.5.dp))
+                            .background(DominantBg)
+                    )
+                }
+            } else {
+                val canSend = inputText.isNotBlank() || pendingAttachments.isNotEmpty()
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (canSend) AccentBlue else AccentBlue.copy(alpha = 0.45f))
+                        .clickable(enabled = canSend, role = Role.Button, onClick = onSend),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Kirim Pesan",
+                        tint = DominantBg,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
     }

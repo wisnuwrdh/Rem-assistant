@@ -1,7 +1,6 @@
 package com.ecosystemku.assistant.ui.apps.linkku
 
 import android.graphics.Bitmap
-import android.util.Base64
 import android.util.LruCache
 import com.ecosystemku.assistant.data.local.LinkkuBackupCatDto
 import com.ecosystemku.assistant.data.local.LinkkuBackupLinkDto
@@ -18,6 +17,7 @@ import java.security.SecureRandom
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -95,12 +95,12 @@ object LinkkuCrypto {
         val combined = ByteArray(iv.size + encrypted.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-        return Base64.encodeToString(combined, Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(combined)
     }
 
     fun decryptPrivatePayload(b64: String, pinHash: String): String {
         val key = deriveAesKey(pinHash)
-        val combined = Base64.decode(b64, Base64.DEFAULT)
+        val combined = Base64.getMimeDecoder().decode(b64)
         require(combined.size > 12) { "Ciphertext invalid" }
         val iv = combined.copyOfRange(0, 12)
         val data = combined.copyOfRange(12, combined.size)

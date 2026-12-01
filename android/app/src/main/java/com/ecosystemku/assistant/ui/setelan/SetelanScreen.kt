@@ -129,6 +129,8 @@ import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
 import com.ecosystemku.assistant.ui.components.RemTimePickerDialog
 import com.ecosystemku.assistant.BuildConfig
+import com.ecosystemku.assistant.data.audio.SupertonicModelStatus
+import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
 import com.ecosystemku.assistant.data.cloud.CloudAuthResult
 import com.ecosystemku.assistant.data.cloud.CloudBackupUiState
@@ -184,6 +186,9 @@ fun SetelanScreen(
     isTestingApi: Boolean = false,
     toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
+    ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
+    supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
+    isImportingSupertonic: Boolean = false,
     notifHabitEnabled: Boolean = true,
     notifTodoEnabled: Boolean = true,
     notifHabitTime: String = "07:00",
@@ -193,6 +198,7 @@ fun SetelanScreen(
     proactiveHabitsEnabled: Boolean = true,
     proactiveReflectionEnabled: Boolean = true,
     proactiveIdeasEnabled: Boolean = true,
+    proactiveCalendarEnabled: Boolean = true,
     proactiveQuietStart: String = "22:00",
     proactiveQuietEnd: String = "07:00",
     memories: List<UserMemoryEntity> = emptyList(),
@@ -219,6 +225,11 @@ fun SetelanScreen(
     onTestApiConnection: () -> Unit = {},
     onSetToolCallMode: (ToolCallMode) -> Unit = {},
     onSetMaxTokensPreset: (MaxTokensPreset) -> Unit = {},
+    onSetTtsEngineMode: (TtsEngineMode) -> Unit = {},
+    onImportSupertonicZip: (Uri) -> Unit = {},
+    onImportSupertonicFolder: (Uri) -> Unit = {},
+    onDeleteSupertonicModel: () -> Unit = {},
+    onSetSupertonicVoice: (String) -> Unit = {},
     onSetNotifHabitEnabled: (Boolean) -> Unit = {},
     onSetNotifTodoEnabled: (Boolean) -> Unit = {},
     onSetNotifTimes: (String, String) -> Unit = { _, _ -> },
@@ -275,6 +286,18 @@ fun SetelanScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) onPickStageWallpaper(uri)
+    }
+
+    val supertonicZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) onImportSupertonicZip(uri)
+    }
+
+    val supertonicFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) onImportSupertonicFolder(uri)
     }
 
     val cloudAuthLauncher = rememberLauncherForActivityResult(
@@ -816,7 +839,7 @@ fun SetelanScreen(
                                     icon = Icons.Outlined.Settings,
                                     iconTint = AccentBlue,
                                     title = "AI & Suara",
-                                    summary = "${aiConfig.displayFor(AiConfigField.LLM_MODEL)} • ${toolCallMode.label} • ${maxTokensPreset.label}",
+                                    summary = "${aiConfig.displayFor(AiConfigField.LLM_MODEL)} • ${ttsEngineMode.label} • ${toolCallMode.label}",
                                     badgeText = aiBadgeText,
                                     badgeColor = aiBadgeColor,
                                     onClick = { activeSubPage = SetelanSubPage.AI_SUARA }
@@ -1399,6 +1422,29 @@ fun SetelanScreen(
                             }
                         }
 
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "LLM Vision / Gambar (Opsional — agar model utama tetap hemat)",
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextMuted
+                            )
+                            listOf(
+                                AiConfigField.LLM_VISION_MODEL,
+                                AiConfigField.LLM_VISION_BASE_URL,
+                                AiConfigField.LLM_VISION_API_KEY
+                            ).forEach { field ->
+                                AiConfigRow(
+                                    label = field.title,
+                                    displayValue = aiConfig.displayFor(field),
+                                    filled = aiConfig.isFilled(field),
+                                    isSecret = field.isSecret,
+                                    onClick = { openFieldEditor(field) }
+                                )
+                            }
+                        }
+
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = "Mode Tool Calling AI",
@@ -1488,7 +1534,246 @@ fun SetelanScreen(
                         HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
                         Text(
-                            text = "TTS (Suara Rem — Fish Audio)",
+                            text = "Suara Rem (Text-to-Speech)",
+                            fontFamily = UiSans,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextMuted
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Engine Suara Aktif",
+                                fontFamily = UiSans,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextMuted
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TtsEngineMode.entries.forEach { mode ->
+                                    val active = ttsEngineMode == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
+                                            .border(
+                                                1.dp,
+                                                if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { onSetTtsEngineMode(mode) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) AccentBlue else TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = ttsEngineMode.description,
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                color = TextSubtle
+                            )
+                        }
+
+                        var confirmDeleteSupertonic by remember { mutableStateOf(false) }
+                        if (confirmDeleteSupertonic) {
+                            RemAlertDialog(
+                                title = "Hapus Model Supertonic 3?",
+                                description = "File model ONNX dan preset suara lokal akan dihapus dari penyimpanan aplikasi. Anda bisa mengimpornya kembali kapan saja.",
+                                confirmText = "Hapus",
+                                dismissText = "Batal",
+                                tone = RemAlertTone.DANGER,
+                                onConfirm = {
+                                    confirmDeleteSupertonic = false
+                                    onDeleteSupertonicModel()
+                                },
+                                onDismiss = { confirmDeleteSupertonic = false }
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ElevatedSurface)
+                                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Supertonic 3 ONNX (Lokal)",
+                                        fontFamily = UiSans,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Model diimpor eksternal (tidak dibundel di APK).",
+                                        fontFamily = UiSans,
+                                        fontSize = 10.5.sp,
+                                        color = TextSubtle
+                                    )
+                                }
+                                val stColor = when {
+                                    isImportingSupertonic -> SemanticWarning
+                                    supertonicStatus.isInstalled -> SemanticSuccess
+                                    else -> TextMuted
+                                }
+                                val stText = when {
+                                    isImportingSupertonic -> "Mengimpor…"
+                                    supertonicStatus.isInstalled -> {
+                                        val mb = supertonicStatus.totalSizeBytes / (1024.0 * 1024.0)
+                                        "Siap · ${String.format(Locale.US, "%.1f", mb)} MB"
+                                    }
+                                    else -> "Belum ada"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(stColor.copy(alpha = 0.12f))
+                                        .border(1.dp, stColor.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = stText,
+                                        fontFamily = UiSans,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = stColor
+                                    )
+                                }
+                            }
+
+                            if (!supertonicStatus.isInstalled && supertonicStatus.totalSizeBytes > 0L && supertonicStatus.missingFiles.isNotEmpty()) {
+                                Text(
+                                    text = "Berkas kurang: ${supertonicStatus.missingFiles.joinToString(", ")}",
+                                    fontFamily = UiSans,
+                                    fontSize = 10.5.sp,
+                                    color = SemanticWarning
+                                )
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(AccentBlue.copy(alpha = 0.14f))
+                                        .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !isImportingSupertonic) {
+                                            supertonicZipLauncher.launch(
+                                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
+                                            )
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isImportingSupertonic) "Memproses…" else "Import ZIP",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = AccentBlue
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SecondarySurface)
+                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !isImportingSupertonic) {
+                                            supertonicFolderLauncher.launch(null)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Import Folder",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary
+                                    )
+                                }
+                                if (supertonicStatus.isInstalled || supertonicStatus.totalSizeBytes > 0L) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SemanticDanger.copy(alpha = 0.12f))
+                                            .border(1.dp, SemanticDanger.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                            .clickable(enabled = !isImportingSupertonic) {
+                                                confirmDeleteSupertonic = true
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Hapus Model",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = SemanticDanger
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (supertonicStatus.isInstalled && supertonicStatus.availableVoices.isNotEmpty()) {
+                                Text(
+                                    text = "Preset Suara (${supertonicStatus.selectedVoice})",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextMuted
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    supertonicStatus.availableVoices.forEach { voice ->
+                                        val active = supertonicStatus.selectedVoice == voice
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (active) AccentBlue.copy(alpha = 0.2f) else SecondarySurface)
+                                                .border(
+                                                    1.dp,
+                                                    if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable { onSetSupertonicVoice(voice) }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = voice,
+                                                fontFamily = UiSans,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (active) AccentBlue else TextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Fish Audio Cloud (Opsional)",
                             fontFamily = UiSans,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1824,7 +2109,8 @@ fun SetelanScreen(
                                 Triple(ProactiveCategory.FINANCE, "Keuangan", proactiveFinanceEnabled),
                                 Triple(ProactiveCategory.HABITS, "Habit & To-Do", proactiveHabitsEnabled),
                                 Triple(ProactiveCategory.REFLECTION, "Kronik", proactiveReflectionEnabled),
-                                Triple(ProactiveCategory.IDEAS, "IdeKu", proactiveIdeasEnabled)
+                                Triple(ProactiveCategory.IDEAS, "IdeKu", proactiveIdeasEnabled),
+                                Triple(ProactiveCategory.CALENDAR, "Kalender", proactiveCalendarEnabled)
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),

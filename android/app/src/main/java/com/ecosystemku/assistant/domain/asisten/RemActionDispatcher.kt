@@ -296,7 +296,7 @@ class RemActionDispatcher(
         }
 
         if (parsed.linkkuActions.isNotEmpty()) {
-            val savedTitles = mutableListOf<String>()
+            val savedLabels = mutableListOf<String>()
             val allCats = linkkuDao.getAllCategories().filter { !it.isPrivate }
             parsed.linkkuActions.forEach { act ->
                 when (act) {
@@ -318,7 +318,7 @@ class RemActionDispatcher(
                             ts = System.currentTimeMillis()
                         )
                         linkkuDao.upsertLink(entity)
-                        savedTitles.add(entity.title)
+                        savedLabels.add("Tersimpan \"${entity.title}\"")
                         backgroundScope.launch {
                             val meta = linkkuMetaClient.fetchMetadata(act.url)
                             val cur = linkkuDao.getById(id) ?: return@launch
@@ -329,12 +329,77 @@ class RemActionDispatcher(
                             }
                         }
                     }
+                    is SseTagParser.LinkkuChatAction.EditLink -> {
+                        when (val res = resolveLinkkuPublicTarget(act.target, linkkuDao.getAllLinks())) {
+                            is TargetResolution.Found -> {
+                                val existing = res.item
+                                val nextUrl = act.url.ifBlank { existing.url }
+                                val nextTitle = act.title.ifBlank { existing.title }
+                                val nextNote = when (act.note) {
+                                    "__CLEAR__" -> ""
+                                    "" -> existing.note
+                                    else -> act.note
+                                }
+                                val nextCat = when (act.category) {
+                                    "__CLEAR__" -> ""
+                                    "" -> existing.cat
+                                    else -> {
+                                        allCats.firstOrNull {
+                                            it.name.equals(act.category, ignoreCase = true) ||
+                                                it.id.equals(act.category, ignoreCase = true)
+                                        }?.id ?: allCats.firstOrNull {
+                                            it.name.contains(act.category, ignoreCase = true)
+                                        }?.id ?: existing.cat
+                                    }
+                                }
+                                val nextTagsJson = act.tags?.let { LinkkuHelpers.encodeTags(it) } ?: existing.tagsJson
+                                val nextThumb = if (act.url.isNotBlank() && !act.url.equals(existing.url, ignoreCase = true)) {
+                                    LinkkuHelpers.youtubeThumb(nextUrl)
+                                } else existing.thumb
+                                val updated = existing.copy(
+                                    url = nextUrl,
+                                    title = nextTitle,
+                                    note = nextNote,
+                                    cat = nextCat,
+                                    tagsJson = nextTagsJson,
+                                    thumb = nextThumb
+                                )
+                                linkkuDao.upsertLink(updated)
+                                val display = updated.title.ifBlank { LinkkuHelpers.extractDomain(updated.url) }
+                                savedLabels.add("Diperbarui \"$display\"")
+                            }
+                            is TargetResolution.Ambiguous -> {
+                                val opts = res.candidates.take(4).joinToString("; ") {
+                                    "[id=${it.id}] ${it.title.ifBlank { LinkkuHelpers.extractDomain(it.url) }} (${it.url})"
+                                }
+                                ambiguousHints.add("Bookmark LinkKu \"${act.target}\" ambigu: $opts")
+                            }
+                            TargetResolution.NotFound -> Unit
+                        }
+                    }
+                    is SseTagParser.LinkkuChatAction.DeleteLink -> {
+                        when (val res = resolveLinkkuPublicTarget(act.target, linkkuDao.getAllLinks())) {
+                            is TargetResolution.Found -> {
+                                val existing = res.item
+                                linkkuDao.deleteLinkById(existing.id)
+                                val display = existing.title.ifBlank { LinkkuHelpers.extractDomain(existing.url) }
+                                savedLabels.add("Dihapus \"$display\"")
+                            }
+                            is TargetResolution.Ambiguous -> {
+                                val opts = res.candidates.take(4).joinToString("; ") {
+                                    "[id=${it.id}] ${it.title.ifBlank { LinkkuHelpers.extractDomain(it.url) }} (${it.url})"
+                                }
+                                ambiguousHints.add("Bookmark LinkKu \"${act.target}\" ambigu: $opts")
+                            }
+                            TargetResolution.NotFound -> Unit
+                        }
+                    }
                 }
             }
-            if (savedTitles.isNotEmpty()) {
+            if (savedLabels.isNotEmpty()) {
                 didMutateModuleAction = true
-                lastBanner = "LinkKu: Tersimpan \"${savedTitles.first()}\""
-                executedSummaries.addAll(savedTitles.map { "LinkKu: Tersimpan $it" })
+                lastBanner = "LinkKu: ${savedLabels.first()}"
+                executedSummaries.addAll(savedLabels.map { "LinkKu: $it" })
             }
         }
 
@@ -403,6 +468,45 @@ class RemActionDispatcher(
                         cuciMoneyDao.adjustAccountBalance(matchedAccId, if (dir == "in") act.amount else -act.amount)
                         wishlistCallbacks.saveLastAccForBook(targetBookId, matchedAccId)
                         savedLabels.add("${act.title} (${CuciMoneyHelpers.formatRp(act.amount)})")
+                    }
+                    is SseTagParser.CuciChatAction.Transfer -> {
+                        val (targetBookId, targetBookAccs) = resolveBook(act.bookName)
+                        val nonSavingsAll = cuciState.accounts.filter { !it.isSavings }
+                        val fromRes = resolveCuciTransferAccount(act.fromAccountName, targetBookAccs, nonSavingsAll)
+                        val toRes = resolveCuciTransferAccount(act.toAccountName, targetBookAccs, nonSavingsAll)
+                        when {
+                            fromRes is TargetResolution.Ambiguous -> {
+                                val opts = fromRes.candidates.take(4).joinToString("; ") { "[id=${it.id}] ${it.name}" }
+                                ambiguousHints.add("Akun asal \"${act.fromAccountName}\" ambigu: $opts")
+                            }
+                            toRes is TargetResolution.Ambiguous -> {
+                                val opts = toRes.candidates.take(4).joinToString("; ") { "[id=${it.id}] ${it.name}" }
+                                ambiguousHints.add("Akun tujuan \"${act.toAccountName}\" ambigu: $opts")
+                            }
+                            fromRes is TargetResolution.Found && toRes is TargetResolution.Found -> {
+                                val fromAcc = fromRes.item
+                                val toAcc = toRes.item
+                                if (fromAcc.id == toAcc.id) {
+                                    ambiguousHints.add("Transfer ditolak: akun asal dan tujuan tidak boleh sama (${fromAcc.name}).")
+                                } else if (act.amount > 0L) {
+                                    val trxDate = act.date.ifBlank { today }
+                                    val trfTitle = act.title.ifBlank { "Transfer ${fromAcc.name} → ${toAcc.name}" }
+                                    val pair = CuciMoneyHelpers.buildTransferPair(
+                                        bookId = targetBookId,
+                                        amount = act.amount,
+                                        title = trfTitle,
+                                        fromAccountId = fromAcc.id,
+                                        toAccountId = toAcc.id,
+                                        date = trxDate,
+                                        memberId = cuciState.members.firstOrNull()?.id ?: "m1"
+                                    )
+                                    cuciMoneyDao.executeTransferPair(pair.outTrx, pair.inTrx)
+                                    wishlistCallbacks.saveLastAccForBook(targetBookId, fromAcc.id)
+                                    savedLabels.add("Transfer ${fromAcc.name} → ${toAcc.name} (${CuciMoneyHelpers.formatRp(act.amount)})")
+                                }
+                            }
+                            else -> Unit
+                        }
                     }
                     is SseTagParser.CuciChatAction.SaveWishlist -> {
                         val (targetBookId, targetBookAccs) = resolveBook(act.bookName)
@@ -906,6 +1010,37 @@ class RemActionDispatcher(
                             TargetResolution.NotFound -> Unit
                         }
                     }
+                    is SseTagParser.DailyOsChatAction.EditHabit -> {
+                        when (val res = resolveDailyOsHabitTarget(act.target, dailyOsDao.getAllHabits())) {
+                            is TargetResolution.Found -> {
+                                val existing = res.item
+                                val nextName = act.name.ifBlank { existing.name }
+                                val nextCategory = act.category.ifBlank { existing.category }
+                                val nextIcon = if (act.icon.isNotBlank()) {
+                                    DailyOsHelpers.HABIT_ICONS.firstOrNull {
+                                        it.key.equals(act.icon, ignoreCase = true) ||
+                                            it.label.equals(act.icon, ignoreCase = true)
+                                    }?.key ?: existing.icon
+                                } else existing.icon
+                                val nextActiveDaysJson = act.activeDays?.let {
+                                    DailyOsHelpers.encodeActiveDays(it)
+                                } ?: existing.activeDaysJson
+                                val updated = existing.copy(
+                                    name = nextName,
+                                    category = nextCategory,
+                                    icon = nextIcon,
+                                    activeDaysJson = nextActiveDaysJson
+                                )
+                                dailyOsDao.upsertHabit(updated)
+                                savedMsgs.add("Habit diperbarui \"${updated.name}\"")
+                            }
+                            is TargetResolution.Ambiguous -> {
+                                val opts = res.candidates.take(4).joinToString("; ") { "[id=${it.id}] ${it.name}" }
+                                ambiguousHints.add("Habit \"${act.target}\" ambigu: $opts")
+                            }
+                            TargetResolution.NotFound -> Unit
+                        }
+                    }
                     is SseTagParser.DailyOsChatAction.ArchiveHabit -> {
                         val q = act.target.trim()
                         val allHabits = dailyOsDao.getAllHabits()
@@ -1117,6 +1252,80 @@ class RemActionDispatcher(
             partial.size == 1 -> TargetResolution.Found(partial.first())
             partial.size > 1 -> TargetResolution.Ambiguous(partial)
             else -> TargetResolution.NotFound
+        }
+    }
+
+    companion object {
+        private fun <T> resolveByTiers(tiers: List<List<T>>): TargetResolution<T> {
+            for (tier in tiers) {
+                if (tier.size == 1) return TargetResolution.Found(tier.first())
+                if (tier.size > 1) return TargetResolution.Ambiguous(tier)
+            }
+            return TargetResolution.NotFound
+        }
+
+        fun resolveCuciTransferAccount(
+            accountName: String,
+            bookAccounts: List<CuciAccountEntity>,
+            allAccounts: List<CuciAccountEntity>
+        ): TargetResolution<CuciAccountEntity> {
+            val clean = accountName.trim()
+            if (clean.isEmpty()) return TargetResolution.NotFound
+            val bookNonSav = bookAccounts.filter { !it.isSavings }
+            val allNonSav = allAccounts.filter { !it.isSavings }
+            return resolveByTiers(
+                listOf(
+                    bookNonSav.filter { it.name.equals(clean, ignoreCase = true) },
+                    allNonSav.filter { it.name.equals(clean, ignoreCase = true) },
+                    bookNonSav.filter { it.name.contains(clean, ignoreCase = true) },
+                    allNonSav.filter { it.name.contains(clean, ignoreCase = true) }
+                )
+            )
+        }
+
+        fun resolveLinkkuPublicTarget(
+            target: String,
+            links: List<LinkkuLinkEntity>
+        ): TargetResolution<LinkkuLinkEntity> {
+            val clean = target.trim()
+            if (clean.isEmpty()) return TargetResolution.NotFound
+            val publicLinks = links.filter { !it.isPrivate }
+            publicLinks.firstOrNull { it.id.equals(clean, ignoreCase = true) }?.let {
+                return TargetResolution.Found(it)
+            }
+            val q = clean.lowercase()
+            val qUrl = q.trimEnd('/')
+            return resolveByTiers(
+                listOf(
+                    publicLinks.filter { it.url.lowercase().trimEnd('/') == qUrl },
+                    publicLinks.filter { it.title.equals(clean, ignoreCase = true) },
+                    publicLinks.filter { it.title.lowercase().contains(q) || it.url.lowercase().contains(q) }
+                )
+            )
+        }
+
+        fun resolveDailyOsHabitTarget(
+            target: String,
+            habits: List<DailyOsHabitEntity>
+        ): TargetResolution<DailyOsHabitEntity> {
+            val clean = target.trim()
+            if (clean.isEmpty()) return TargetResolution.NotFound
+            habits.firstOrNull { it.id.equals(clean, ignoreCase = true) }?.let {
+                return TargetResolution.Found(it)
+            }
+            val q = clean.lowercase()
+            val pools = listOf(habits.filter { !it.archived }, habits)
+            for (pool in pools) {
+                if (pool.isEmpty()) continue
+                val res = resolveByTiers(
+                    listOf(
+                        pool.filter { it.name.equals(clean, ignoreCase = true) },
+                        pool.filter { it.name.lowercase().contains(q) }
+                    )
+                )
+                if (res !is TargetResolution.NotFound) return res
+            }
+            return TargetResolution.NotFound
         }
     }
 }
