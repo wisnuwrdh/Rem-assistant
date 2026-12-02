@@ -32,7 +32,6 @@ import java.text.Normalizer
 import java.util.Random
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.isFinite
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -646,8 +645,8 @@ class SupertonicTtsEngine(
             if (samples.isEmpty()) return samples
             var peak = 0f
             for (s in samples) {
-                if (s.isFinite()) {
-                    val a = kotlin.math.abs(s)
+                if (!s.isNaN() && !s.isInfinite()) {
+                    val a = abs(s)
                     if (a > peak) peak = a
                 }
             }
@@ -657,10 +656,10 @@ class SupertonicTtsEngine(
                 peak < targetPeak -> min(maxGain, targetPeak / peak)
                 else -> 1.0f
             }
-            if (kotlin.math.abs(gain - 1.0f) < 0.01f) return samples
+            if (abs(gain - 1.0f) < 0.01f) return samples
             return FloatArray(samples.size) { i ->
                 val v = samples[i]
-                if (v.isFinite()) (v * gain).coerceIn(-0.98f, 0.98f) else 0f
+                if (!v.isNaN() && !v.isInfinite()) (v * gain).coerceIn(-0.98f, 0.98f) else 0f
             }
         }
     }
