@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 class InMemoryWavRegistry {
     private val entries = ConcurrentHashMap<String, ByteArray>()
 
-    fun register(gen: Int, chunkIndex: Int, wavBytes: ByteArray): Uri {
+    fun register(gen: Int, chunkIndex: Int, wavBytes: ByteArray, ext: String = "wav"): Uri {
         val key = "${gen}_${chunkIndex}"
         entries[key] = wavBytes
         if (entries.size > MAX_ENTRIES) {
@@ -30,6 +30,7 @@ class InMemoryWavRegistry {
         return Uri.Builder()
             .scheme(SCHEME)
             .authority(key)
+            .appendPath("audio.$ext")
             .build()
     }
 

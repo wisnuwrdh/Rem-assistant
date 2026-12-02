@@ -212,6 +212,7 @@ data class AsistenUiState(
     val supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
     val isImportingSupertonic: Boolean = false,
     val isTestingSupertonic: Boolean = false,
+    val isTestingElevenLabs: Boolean = false,
     val voiceAutoSendEnabled: Boolean = false,
     val pendingAttachments: List<String> = emptyList(),
     val isCallModeActive: Boolean = false,
@@ -1364,6 +1365,31 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 }
             } finally {
                 _uiState.update { it.copy(isTestingSupertonic = false) }
+            }
+        }
+    }
+
+    fun testElevenLabsVoice() {
+        if (_uiState.value.isTestingElevenLabs) return
+        if (!ApiKeyStore.isElevenLabsConfigured(appContext)) {
+            showBannerMessage("Isi ElevenLabs API Key dan Voice ID terlebih dahulu.")
+            return
+        }
+        _uiState.update { it.copy(isTestingElevenLabs = true) }
+        viewModelScope.launch {
+            try {
+                val name = _uiState.value.profileName.trim()
+                val sample = if (name.isNotBlank()) {
+                    "Halo Tuan $name, suara ElevenLabs Rem aktif dalam bahasa Indonesia dan siap menemani."
+                } else {
+                    "Halo Tuan, suara ElevenLabs Rem aktif dalam bahasa Indonesia dan siap menemani."
+                }
+                val ok = audioManager.playElevenLabsTestSample(sample)
+                if (!ok) {
+                    showBannerMessage("Gagal memutar ElevenLabs. Periksa API Key, Voice ID, Model, atau koneksi internet.")
+                }
+            } finally {
+                _uiState.update { it.copy(isTestingElevenLabs = false) }
             }
         }
     }

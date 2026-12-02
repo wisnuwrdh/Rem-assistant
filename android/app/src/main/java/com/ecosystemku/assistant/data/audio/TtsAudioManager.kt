@@ -49,11 +49,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -275,8 +278,18 @@ class TtsAudioManager(
         _isCallAudioBusy.value = isCallStreamFeeding || exoActive || androidLastUtteranceId != null
     }
 
+    private fun hasValidElevenLabsConfig(): Boolean =
+        ApiKeyStore.isElevenLabsConfigured(appContext)
+
+    private fun shouldUseElevenLabs(): Boolean {
+        val mode = engineMode
+        return (mode == TtsEngineMode.ELEVENLABS || mode == TtsEngineMode.AUTO) &&
+            hasValidElevenLabsConfig()
+    }
+
     fun getCallEngineLabel(): String = when {
         isTtsMuted -> "Suara Dibisukan"
+        shouldUseElevenLabs() -> "ElevenLabs · Cloud"
         engineMode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable() ->
             "Supertonic 3 · Lokal"
         else -> "Android TTS · Lokal"
@@ -288,8 +301,9 @@ class TtsAudioManager(
             stopImmediateInternal()
             callAudioRouter.enterCallMode(preferSpeakerWhenNoExternal)
             applyPlayerAudioUsage(inCall = true)
-            supertonicEngine.setKeepWarm(true)
-            if (engineMode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable()) {
+            val useElevenLabs = shouldUseElevenLabs()
+            supertonicEngine.setKeepWarm(!useElevenLabs)
+            if (!useElevenLabs && engineMode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable()) {
                 supertonicEngine.prewarm()
             } else {
                 ensureAndroidTtsReady()
@@ -356,7 +370,8 @@ class TtsAudioManager(
         if (isTtsMuted) return
         if (engineMode == TtsEngineMode.ANDROID_LOCAL ||
             engineMode == TtsEngineMode.CLIPS_ONLY ||
-            engineMode == TtsEngineMode.FISH_AUDIO
+            engineMode == TtsEngineMode.FISH_AUDIO ||
+            shouldUseElevenLabs()
         ) return
         if (!supertonicEngine.isModelAvailable()) return
         scope.launch {
@@ -367,7 +382,10 @@ class TtsAudioManager(
     fun prewarmPreferredEngineAsync() {
         if (isTtsMuted) return
         val mode = engineMode
-        if (mode == TtsEngineMode.CLIPS_ONLY || mode == TtsEngineMode.FISH_AUDIO) return
+        if (mode == TtsEngineMode.CLIPS_ONLY ||
+            mode == TtsEngineMode.FISH_AUDIO ||
+            shouldUseElevenLabs()
+        ) return
         val hasFishKey = mode == TtsEngineMode.AUTO &&
             ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
         if (hasFishKey) return
@@ -378,6 +396,32 @@ class TtsAudioManager(
             } else {
                 ensureAndroidTtsReady()
             }
+        }
+    }
+
+    private fun enqueueInMemoryAudioChunk(
+        gen: Int,
+        chunkIndex: Int,
+        bytes: ByteArray,
+        ext: String,
+        playbackParams: PlaybackParameters,
+        replacePlaylist: Boolean = false
+    ) {
+        stopAndroidTtsImmediate()
+        activeBundledClip = null
+        releaseFallbackPlayer()
+        val memUri = inMemoryWavRegistry.register(gen, chunkIndex, bytes, ext = ext)
+        val item = MediaItem.fromUri(memUri)
+        if (replacePlaylist ||
+            exoPlayer.playbackState == Player.STATE_IDLE ||
+            exoPlayer.playbackState == Player.STATE_ENDED
+        ) {
+            exoPlayer.setPlaybackParameters(playbackParams)
+            exoPlayer.setMediaItem(item)
+            exoPlayer.prepare()
+            exoPlayer.play()
+        } else {
+            exoPlayer.addMediaItem(item)
         }
     }
 
@@ -401,7 +445,7 @@ class TtsAudioManager(
         }
 
         callStreamJob = scope.launch {
-            var supChunkIdx = 0
+            var memChunkIdx = 0
             var androidChunkIdx = 0
             var androidStarted = false
             var anyAudioQueued = false
@@ -420,18 +464,34 @@ class TtsAudioManager(
                     val normalized = IndonesianTtsNormalizer.normalize(batchBuilder.toString())
                     if (normalized.isBlank()) continue
 
-                    val useSupertonic = engineMode != TtsEngineMode.ANDROID_LOCAL &&
+                    val useElevenLabs = shouldUseElevenLabs()
+                    val allowSupertonicFallback = engineMode != TtsEngineMode.ANDROID_LOCAL &&
                         supertonicEngine.isModelAvailable()
-                    val subChunks = if (useSupertonic) {
-                        SseTagParser.splitForTts(normalized, minLen = 40, maxChunks = 16, maxTotalChars = 4000)
-                    } else {
-                        SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 12, maxTotalChars = 4000)
+                    val subChunks = when {
+                        useElevenLabs -> SseTagParser.splitForTts(normalized, minLen = 28, maxChunks = 16, maxTotalChars = 4000)
+                        allowSupertonicFallback -> SseTagParser.splitForTts(normalized, minLen = 40, maxChunks = 16, maxTotalChars = 4000)
+                        else -> SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 12, maxTotalChars = 4000)
                     }
 
                     for (sub in subChunks) {
                         if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                        var playedWithSupertonic = false
-                        if (useSupertonic) {
+                        var playedChunk = false
+                        if (useElevenLabs) {
+                            val mp3Bytes = fetchElevenLabsAudioBytes(sub)
+                            if (mp3Bytes != null && !isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
+                                androidStarted = false
+                                enqueueInMemoryAudioChunk(
+                                    gen = myGen,
+                                    chunkIndex = memChunkIdx++,
+                                    bytes = mp3Bytes,
+                                    ext = "mp3",
+                                    playbackParams = PlaybackParameters.DEFAULT
+                                )
+                                playedChunk = true
+                                anyAudioQueued = true
+                            }
+                        }
+                        if (!playedChunk && allowSupertonicFallback && !isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                             val tuning = supertonicModelManager.getTuning()
                             val voiceName = supertonicModelManager.getSelectedVoiceFast()
                             val effectiveSteps = if (inCall) minOf(tuning.steps, 5) else tuning.steps
@@ -445,31 +505,24 @@ class TtsAudioManager(
                                 blendRatio = tuning.blendRatio
                             )
                             if (wavBytes != null && !isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
-                                stopAndroidTtsImmediate()
-                                activeBundledClip = null
-                                releaseFallbackPlayer()
                                 val playbackParams = if (abs(tuning.pitch - 1.0f) < 0.005f) {
                                     PlaybackParameters.DEFAULT
                                 } else {
                                     PlaybackParameters(1.0f, tuning.pitch)
                                 }
-                                exoPlayer.setPlaybackParameters(playbackParams)
-                                val memUri = inMemoryWavRegistry.register(myGen, supChunkIdx++, wavBytes)
-                                val item = MediaItem.fromUri(memUri)
-                                if (exoPlayer.playbackState == Player.STATE_IDLE ||
-                                    exoPlayer.playbackState == Player.STATE_ENDED
-                                ) {
-                                    exoPlayer.setMediaItem(item)
-                                    exoPlayer.prepare()
-                                    exoPlayer.play()
-                                } else {
-                                    exoPlayer.addMediaItem(item)
-                                }
-                                playedWithSupertonic = true
+                                androidStarted = false
+                                enqueueInMemoryAudioChunk(
+                                    gen = myGen,
+                                    chunkIndex = memChunkIdx++,
+                                    bytes = wavBytes,
+                                    ext = "wav",
+                                    playbackParams = playbackParams
+                                )
+                                playedChunk = true
                                 anyAudioQueued = true
                             }
                         }
-                        if (!playedWithSupertonic && !isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
+                        if (!playedChunk && !isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                             val ready = ensureAndroidTtsReady()
                             val tts = androidTts
                             if (ready && tts != null && !isTtsMuted && myGen == playbackGen.get()) {
@@ -596,6 +649,16 @@ class TtsAudioManager(
         return tryPlayAndroidTts(sampleText, myGen, fallbackClip = null)
     }
 
+    suspend fun playElevenLabsTestSample(
+        sampleText: String = "Halo Tuan, suara ElevenLabs Rem aktif dalam bahasa Indonesia."
+    ): Boolean {
+        if (!hasValidElevenLabsConfig()) return false
+        stopTtsImmediateInternal()
+        cleanupStaleTtsCacheAsync()
+        val myGen = playbackGen.incrementAndGet()
+        return tryPlayElevenLabs(sampleText, myGen, ignoreMute = true)
+    }
+
     fun onAppBackground() {
         if (!isCallModeActive) {
             supertonicEngine.scheduleUnloadAsync()
@@ -637,8 +700,15 @@ class TtsAudioManager(
             return
         }
 
+        val hasElevenLabs = hasValidElevenLabsConfig()
         val hasFishKey = ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
         if (mode == TtsEngineMode.FISH_AUDIO && !hasFishKey) {
+            if (!fallbackClip.isNullOrBlank()) {
+                playBundledAssetClip(fallbackClip)
+            }
+            return
+        }
+        if (mode == TtsEngineMode.ELEVENLABS && !hasElevenLabs) {
             if (!fallbackClip.isNullOrBlank()) {
                 playBundledAssetClip(fallbackClip)
             }
@@ -652,6 +722,15 @@ class TtsAudioManager(
         activeFetchJob = scope.launch {
             var played = false
             when (mode) {
+                TtsEngineMode.ELEVENLABS -> {
+                    played = tryPlayElevenLabs(text, myGen)
+                    if (!played && myGen == playbackGen.get() && !isTtsMuted && supertonicEngine.isModelAvailable()) {
+                        played = tryPlaySupertonic(text, myGen)
+                    }
+                    if (!played && myGen == playbackGen.get() && !isTtsMuted) {
+                        played = tryPlayAndroidTts(text, myGen, fallbackClip)
+                    }
+                }
                 TtsEngineMode.FISH_AUDIO -> {
                     played = tryPlayFishAudio(text, isJapanese, myGen)
                 }
@@ -665,7 +744,10 @@ class TtsAudioManager(
                     played = tryPlayAndroidTts(text, myGen, fallbackClip)
                 }
                 TtsEngineMode.AUTO -> {
-                    if (hasFishKey) {
+                    if (hasElevenLabs) {
+                        played = tryPlayElevenLabs(text, myGen)
+                    }
+                    if (!played && myGen == playbackGen.get() && !isTtsMuted && hasFishKey) {
                         played = tryPlayFishAudio(text, isJapanese, myGen)
                     }
                     if (!played && myGen == playbackGen.get() && !isTtsMuted && supertonicEngine.isModelAvailable()) {
@@ -692,6 +774,46 @@ class TtsAudioManager(
                 }
             }
         }
+    }
+
+    private suspend fun tryPlayElevenLabs(
+        rawText: String,
+        myGen: Int,
+        ignoreMute: Boolean = false
+    ): Boolean {
+        if (!hasValidElevenLabsConfig()) return false
+        val normalized = IndonesianTtsNormalizer.normalize(rawText)
+        val chunks = SseTagParser.splitForTts(normalized, minLen = 28, maxChunks = 16, maxTotalChars = 4000)
+        if (chunks.isEmpty()) return false
+
+        val firstBytes = fetchElevenLabsAudioBytes(chunks.first())
+        if (firstBytes == null || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) {
+            return false
+        }
+
+        enqueueInMemoryAudioChunk(
+            gen = myGen,
+            chunkIndex = 0,
+            bytes = firstBytes,
+            ext = "mp3",
+            playbackParams = PlaybackParameters.DEFAULT,
+            replacePlaylist = true
+        )
+
+        for (idx in 1 until chunks.size) {
+            if ((!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) break
+            val nextBytes = fetchElevenLabsAudioBytes(chunks[idx])
+            if (nextBytes == null || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) break
+            enqueueInMemoryAudioChunk(
+                gen = myGen,
+                chunkIndex = idx,
+                bytes = nextBytes,
+                ext = "mp3",
+                playbackParams = PlaybackParameters.DEFAULT,
+                replacePlaylist = false
+            )
+        }
+        return true
     }
 
     private suspend fun tryPlayFishAudio(
@@ -1212,6 +1334,54 @@ class TtsAudioManager(
         }.getOrNull()
     }
 
+    private suspend fun fetchElevenLabsAudioBytes(rawText: String): ByteArray? {
+        val apiKey = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_API_KEY, appContext).trim()
+        val voiceId = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_VOICE_ID, appContext).trim()
+        if (apiKey.isBlank() || voiceId.isBlank()) return null
+
+        val rawBase = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_BASE_URL, appContext)
+            .trim()
+            .ifBlank { DEFAULT_ELEVENLABS_BASE }
+        if (!rawBase.startsWith("http://", ignoreCase = true) &&
+            !rawBase.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+
+        val modelId = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_MODEL, appContext)
+            .trim()
+            .ifBlank { DEFAULT_ELEVENLABS_MODEL }
+
+        val cleaned = cleanTtsText(rawText)
+        if (cleaned.isEmpty()) return null
+        val finalText = truncateTtsText(cleaned, MAX_ELEVENLABS_CHARS)
+        if (finalText.isEmpty()) return null
+
+        val url = buildElevenLabsStreamUrl(rawBase, voiceId)
+        val bodyJson = buildElevenLabsRequestJson(finalText, modelId)
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("xi-api-key", apiKey)
+                    .header("Accept", "audio/mpeg")
+                    .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+
+                httpClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "ElevenLabs TTS HTTP ${resp.code}")
+                        return@use null
+                    }
+                    resp.body?.bytes()?.takeIf { it.isNotEmpty() }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "ElevenLabs TTS request failed: ${err.message}")
+            }.getOrNull()
+        }
+    }
+
     private suspend fun translateToJapanese(text: String): String {
         val res = DirectLlmClient.complete(
             httpClient = httpClient,
@@ -1262,6 +1432,30 @@ class TtsAudioManager(
         private const val DEFAULT_TTS_MODEL = "s2.1-pro-free"
         private const val DEFAULT_VOICE_ID = "eb79df9571014449b42bcd869f86fe0a"
         private const val MAX_TTS_CHARS = 500
+        private const val DEFAULT_ELEVENLABS_BASE = "https://api.elevenlabs.io/v1"
+        private const val DEFAULT_ELEVENLABS_MODEL = "eleven_flash_v2_5"
+        private const val MAX_ELEVENLABS_CHARS = 1200
+
+        internal fun buildElevenLabsStreamUrl(rawBase: String, voiceId: String): String {
+            val trimmed = rawBase.trim().ifBlank { DEFAULT_ELEVENLABS_BASE }.trimEnd('/')
+            val apiBase = if (trimmed.endsWith("/v1")) trimmed else "$trimmed/v1"
+            val encodedVoice = URLEncoder.encode(voiceId.trim(), "UTF-8").replace("+", "%20")
+            return "$apiBase/text-to-speech/$encodedVoice/stream?optimize_streaming_latency=3&output_format=mp3_44100_128"
+        }
+
+        internal fun buildElevenLabsRequestJson(text: String, modelId: String): String {
+            val resolvedModel = modelId.trim().ifBlank { DEFAULT_ELEVENLABS_MODEL }
+            val normalizedModel = resolvedModel.lowercase(Locale.ROOT)
+            val supportsLanguageCode = normalizedModel.startsWith("eleven_flash") ||
+                normalizedModel.startsWith("eleven_turbo_v2_5")
+            return buildJsonObject {
+                put("text", text)
+                put("model_id", resolvedModel)
+                if (supportsLanguageCode) {
+                    put("language_code", "id")
+                }
+            }.toString()
+        }
 
         internal fun shouldUseCommunicationStream(route: CallAudioRoute, hasA2dp: Boolean): Boolean =
             when (route) {

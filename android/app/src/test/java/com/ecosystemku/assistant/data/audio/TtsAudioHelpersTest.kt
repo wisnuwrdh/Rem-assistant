@@ -12,6 +12,7 @@ class TtsAudioHelpersTest {
         assertEquals(TtsEngineMode.SUPERTONIC_LOCAL, TtsEngineMode.fromKey("SUPERTONIC"))
         assertEquals(TtsEngineMode.ANDROID_LOCAL, TtsEngineMode.fromKey(" android_tts "))
         assertEquals(TtsEngineMode.FISH_AUDIO, TtsEngineMode.fromKey("fish_audio"))
+        assertEquals(TtsEngineMode.ELEVENLABS, TtsEngineMode.fromKey("elevenlabs"))
         assertEquals(TtsEngineMode.CLIPS_ONLY, TtsEngineMode.fromKey("clips_only"))
         assertEquals(TtsEngineMode.AUTO, TtsEngineMode.fromKey(null))
         assertEquals(TtsEngineMode.AUTO, TtsEngineMode.fromKey("unknown_engine"))
@@ -170,5 +171,25 @@ class TtsAudioHelpersTest {
         assertEquals(0f, processed.first(), 0.0001f)
         assertEquals(0f, processed.last(), 0.0001f)
         org.junit.Assert.assertTrue(processed.all { kotlin.math.abs(it) <= 0.92f })
+    }
+
+    @Test
+    fun elevenLabsUrlAndPayloadRespectModelCapabilities() {
+        assertEquals(
+            "https://api.elevenlabs.io/v1/text-to-speech/voice123/stream?optimize_streaming_latency=3&output_format=mp3_44100_128",
+            TtsAudioManager.buildElevenLabsStreamUrl("", "voice123")
+        )
+        assertEquals(
+            "https://api.elevenlabs.io/v1/text-to-speech/voice123/stream?optimize_streaming_latency=3&output_format=mp3_44100_128",
+            TtsAudioManager.buildElevenLabsStreamUrl("https://api.elevenlabs.io/", "voice123")
+        )
+
+        val flashJson = TtsAudioManager.buildElevenLabsRequestJson("Halo Tuan", "eleven_flash_v2_5")
+        org.junit.Assert.assertTrue(flashJson.contains("\"model_id\":\"eleven_flash_v2_5\""))
+        org.junit.Assert.assertTrue(flashJson.contains("\"language_code\":\"id\""))
+
+        val multiJson = TtsAudioManager.buildElevenLabsRequestJson("Halo Tuan", "eleven_multilingual_v2")
+        org.junit.Assert.assertTrue(multiJson.contains("\"model_id\":\"eleven_multilingual_v2\""))
+        org.junit.Assert.assertFalse(multiJson.contains("language_code"))
     }
 }

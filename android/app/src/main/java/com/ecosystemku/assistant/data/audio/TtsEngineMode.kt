@@ -8,7 +8,12 @@ enum class TtsEngineMode(
     AUTO(
         key = "auto",
         label = "Otomatis",
-        description = "Urutan: Fish Audio (jika API Key terisi) → Supertonic 3 lokal (jika model terimpor) → Android TTS (id-ID) → klip bawaan."
+        description = "Urutan: ElevenLabs (jika API Key & Voice ID terisi) → Fish Audio (jika API Key terisi) → Supertonic 3 lokal → Android TTS (id-ID) → klip bawaan."
+    ),
+    ELEVENLABS(
+        key = "elevenlabs",
+        label = "ElevenLabs",
+        description = "Suara natural ElevenLabs berbahasa Indonesia (Chat & Mode Call) dengan API Key & Voice ID."
     ),
     SUPERTONIC_LOCAL(
         key = "supertonic",

@@ -97,6 +97,38 @@ enum class AiConfigField(
         placeholder = "https://api.fish.audio/v1/tts",
         helper = "Kosongkan untuk memakai endpoint bawaan Fish Audio.",
         emptyLabel = "Bawaan (Fish Audio)"
+    ),
+    ELEVENLABS_API_KEY(
+        prefKey = "elevenlabs_api_key",
+        title = "API Key ElevenLabs",
+        isSecret = true,
+        placeholder = "sk_...",
+        helper = "Disimpan terenkripsi AES-256-GCM di Android Keystore perangkat ini.",
+        emptyLabel = "Belum diisi"
+    ),
+    ELEVENLABS_VOICE_ID(
+        prefKey = "elevenlabs_voice_id",
+        title = "Voice ID ElevenLabs",
+        isSecret = false,
+        placeholder = "21m00Tcm4TlvDq8ikWAM",
+        helper = "Masukkan Voice ID dari ElevenLabs Voice Library / suara kustom kamu.",
+        emptyLabel = "Belum diisi"
+    ),
+    ELEVENLABS_MODEL(
+        prefKey = "elevenlabs_model",
+        title = "Model ElevenLabs",
+        isSecret = false,
+        placeholder = "eleven_flash_v2_5",
+        helper = "Kosongkan untuk memakai eleven_flash_v2_5 (cepat & mendukung Bahasa Indonesia). Bisa juga eleven_multilingual_v2.",
+        emptyLabel = "Bawaan (eleven_flash_v2_5)"
+    ),
+    ELEVENLABS_BASE_URL(
+        prefKey = "elevenlabs_base_url",
+        title = "Base URL ElevenLabs",
+        isSecret = false,
+        placeholder = "https://api.elevenlabs.io/v1",
+        helper = "Kosongkan untuk memakai endpoint bawaan ElevenLabs.",
+        emptyLabel = "Bawaan (ElevenLabs)"
     )
 }
 
@@ -111,7 +143,12 @@ data class AiConfigSnapshot(
     val ttsVoiceId: String = AiConfigField.TTS_VOICE_ID.emptyLabel,
     val ttsModel: String = AiConfigField.TTS_MODEL.emptyLabel,
     val ttsBaseUrl: String = AiConfigField.TTS_BASE_URL.emptyLabel,
-    val isLlmConfigured: Boolean = false
+    val elevenLabsMaskedKey: String = AiConfigField.ELEVENLABS_API_KEY.emptyLabel,
+    val elevenLabsVoiceId: String = AiConfigField.ELEVENLABS_VOICE_ID.emptyLabel,
+    val elevenLabsModel: String = AiConfigField.ELEVENLABS_MODEL.emptyLabel,
+    val elevenLabsBaseUrl: String = AiConfigField.ELEVENLABS_BASE_URL.emptyLabel,
+    val isLlmConfigured: Boolean = false,
+    val isElevenLabsConfigured: Boolean = false
 ) {
     fun displayFor(field: AiConfigField): String = when (field) {
         AiConfigField.LLM_BASE_URL -> llmBaseUrl
@@ -124,6 +161,10 @@ data class AiConfigSnapshot(
         AiConfigField.TTS_VOICE_ID -> ttsVoiceId
         AiConfigField.TTS_MODEL -> ttsModel
         AiConfigField.TTS_BASE_URL -> ttsBaseUrl
+        AiConfigField.ELEVENLABS_API_KEY -> elevenLabsMaskedKey
+        AiConfigField.ELEVENLABS_VOICE_ID -> elevenLabsVoiceId
+        AiConfigField.ELEVENLABS_MODEL -> elevenLabsModel
+        AiConfigField.ELEVENLABS_BASE_URL -> elevenLabsBaseUrl
     }
 
     fun isFilled(field: AiConfigField): Boolean = displayFor(field) != field.emptyLabel
@@ -191,6 +232,17 @@ object ApiKeyStore {
             key.isNotBlank()
     }
 
+    fun isElevenLabsConfigured(context: Context? = appContext): Boolean {
+        val key = getValue(AiConfigField.ELEVENLABS_API_KEY, context)
+        val voiceId = getValue(AiConfigField.ELEVENLABS_VOICE_ID, context)
+        val base = getValue(AiConfigField.ELEVENLABS_BASE_URL, context)
+            .ifBlank { "https://api.elevenlabs.io/v1" }
+        return key.isNotBlank() &&
+            voiceId.isNotBlank() &&
+            (base.startsWith("http://", ignoreCase = true) ||
+                base.startsWith("https://", ignoreCase = true))
+    }
+
     fun snapshot(context: Context? = appContext): AiConfigSnapshot = AiConfigSnapshot(
         llmBaseUrl = displayValue(AiConfigField.LLM_BASE_URL, context),
         llmModel = displayValue(AiConfigField.LLM_MODEL, context),
@@ -202,7 +254,12 @@ object ApiKeyStore {
         ttsVoiceId = displayValue(AiConfigField.TTS_VOICE_ID, context),
         ttsModel = displayValue(AiConfigField.TTS_MODEL, context),
         ttsBaseUrl = displayValue(AiConfigField.TTS_BASE_URL, context),
-        isLlmConfigured = isLlmConfigured(context)
+        elevenLabsMaskedKey = displayValue(AiConfigField.ELEVENLABS_API_KEY, context),
+        elevenLabsVoiceId = displayValue(AiConfigField.ELEVENLABS_VOICE_ID, context),
+        elevenLabsModel = displayValue(AiConfigField.ELEVENLABS_MODEL, context),
+        elevenLabsBaseUrl = displayValue(AiConfigField.ELEVENLABS_BASE_URL, context),
+        isLlmConfigured = isLlmConfigured(context),
+        isElevenLabsConfigured = isElevenLabsConfigured(context)
     )
 
     fun activeHeaders(context: Context? = appContext): Map<String, String> {

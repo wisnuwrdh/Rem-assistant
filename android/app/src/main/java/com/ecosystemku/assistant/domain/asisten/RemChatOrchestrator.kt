@@ -176,15 +176,20 @@ class RemChatOrchestrator(
         var parsedResult: SseTagParser.ParsedFinal? = null
         var finalDoneTts = ""
         var useNativeTools = shouldUseNativeTools(snap0.toolCallMode, forVision = hasVisionInputs)
+        val hasElevenLabs = ApiKeyStore.isElevenLabsConfigured(appContext)
+        val usesElevenLabs = snap0.ttsEngineMode == TtsEngineMode.ELEVENLABS ||
+            (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasElevenLabs)
         val hasFishKey = ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
-        val usesFishAudio = snap0.ttsEngineMode == TtsEngineMode.FISH_AUDIO ||
-            (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasFishKey)
+        val usesFishAudio = !usesElevenLabs && (
+            snap0.ttsEngineMode == TtsEngineMode.FISH_AUDIO ||
+                (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasFishKey)
+            )
         val includeJapaneseTts = !isCallMode && !snap0.isMuted && usesFishAudio
-        val streamLocalTts = !snap0.isMuted && !usesFishAudio && snap0.ttsEngineMode != TtsEngineMode.CLIPS_ONLY
-        if (streamLocalTts) {
+        val streamSpeech = !snap0.isMuted && !usesFishAudio && snap0.ttsEngineMode != TtsEngineMode.CLIPS_ONLY
+        if (streamSpeech && !usesElevenLabs) {
             audioManager.prewarmSupertonicAsync()
         }
-        val speechSplitter = if (streamLocalTts) {
+        val speechSplitter = if (streamSpeech) {
             CallSentenceSplitter(minFirstChunkChars = 22, minFollowupChunkChars = 110)
         } else null
         var speechStreamStarted = false

@@ -192,6 +192,7 @@ fun SetelanScreen(
     supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
     isImportingSupertonic: Boolean = false,
     isTestingSupertonic: Boolean = false,
+    isTestingElevenLabs: Boolean = false,
     notifHabitEnabled: Boolean = true,
     notifTodoEnabled: Boolean = true,
     notifHabitTime: String = "07:00",
@@ -236,6 +237,7 @@ fun SetelanScreen(
     onSetSupertonicVoice: (String) -> Unit = {},
     onUpdateSupertonicTuning: (SupertonicTuningConfig) -> Unit = {},
     onTestSupertonicVoice: () -> Unit = {},
+    onTestElevenLabsVoice: () -> Unit = {},
     onSetNotifHabitEnabled: (Boolean) -> Unit = {},
     onSetNotifTodoEnabled: (Boolean) -> Unit = {},
     onSetNotifTimes: (String, String) -> Unit = { _, _ -> },
@@ -2061,6 +2063,98 @@ fun SetelanScreen(
                                         color = TextSubtle
                                     )
                                 }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ElevatedSurface)
+                                .border(
+                                    1.dp,
+                                    if (aiConfig.isElevenLabsConfigured) SemanticSuccess.copy(alpha = 0.35f) else BorderSubtle,
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "ElevenLabs Cloud (Indonesia)",
+                                    fontFamily = UiSans,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                val elBadgeColor = if (aiConfig.isElevenLabsConfigured) SemanticSuccess else SemanticWarning
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(elBadgeColor.copy(alpha = 0.14f))
+                                        .border(1.dp, elBadgeColor.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = if (aiConfig.isElevenLabsConfigured) "Siap · Chat & Call" else "Belum Lengkap",
+                                        fontFamily = UiSans,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = elBadgeColor
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Dipakai langsung di Chat dan Mode Call dalam bahasa Indonesia tanpa menghasilkan teks [JA].",
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                color = TextSubtle
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    AiConfigField.ELEVENLABS_API_KEY,
+                                    AiConfigField.ELEVENLABS_VOICE_ID,
+                                    AiConfigField.ELEVENLABS_MODEL,
+                                    AiConfigField.ELEVENLABS_BASE_URL
+                                ).forEach { field ->
+                                    AiConfigRow(
+                                        label = field.title,
+                                        displayValue = aiConfig.displayFor(field),
+                                        filled = aiConfig.isFilled(field),
+                                        isSecret = field.isSecret,
+                                        onClick = { openFieldEditor(field) }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(AccentBlue.copy(alpha = 0.14f))
+                                    .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !isTestingElevenLabs) {
+                                        onTestElevenLabsVoice()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = null,
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isTestingElevenLabs) "Menguji ElevenLabs…" else "Test Suara ElevenLabs",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AccentBlue
+                                )
                             }
                         }
 
