@@ -1,91 +1,75 @@
 package com.ecosystemku.assistant.domain.asisten
 
+import com.ecosystemku.assistant.data.network.SseTagParser
+
 /**
- * Memecah teks respons streaming SSE menjadi potongan kalimat lengkap secara inkremental
- * agar Mode Telepon Rem bisa langsung mensintesis & memutar kalimat pertama sebelum
- * seluruh respons LLM selesai di-stream.
+ * Akumulator streaming teks jawaban Rem di Mode Telepon untuk memecah
+ * kalimat utuh secara bertahap agar TTS mulai berbicara lebih cepat
+ * tanpa memotong terlalu kecil di setiap tanda titik.
  */
 class CallSentenceSplitter(
-    private val minChunkChars: Int = 14
+    private val minFirstChunkChars: Int = 110,
+    private val minFollowupChunkChars: Int = 220
 ) {
-    private var consumedLength: Int = 0
-    private var consumedPrefix: String = ""
-
-    fun reset() {
-        consumedLength = 0
-        consumedPrefix = ""
-    }
+    private val buffer = StringBuilder()
+    private var processedVisibleLen = 0
+    private var hasEmittedFirst = false
 
     fun appendVisible(visibleText: String): List<String> {
-        if (visibleText.isEmpty()) return emptyList()
-        if (visibleText.length < consumedLength || !visibleText.startsWith(consumedPrefix)) {
-            reset()
+        if (visibleText.length <= processedVisibleLen) return emptyList()
+        val delta = visibleText.substring(processedVisibleLen)
+        processedVisibleLen = visibleText.length
+        buffer.append(delta)
+        return drainCompleteSentences()
+    }
+
+    fun flushTail(): String? {
+        val cleaned = SseTagParser.stripAllTags(buffer.toString()).trim()
+        buffer.clear()
+        return cleaned.takeIf { it.isNotBlank() }
+    }
+
+    fun reset() {
+        buffer.clear()
+        processedVisibleLen = 0
+        hasEmittedFirst = false
+    }
+
+    private fun drainCompleteSentences(): List<String> {
+        val out = mutableListOf<String>()
+        while (true) {
+            val text = buffer.toString()
+            val minTarget = if (hasEmittedFirst) minFollowupChunkChars else minFirstChunkChars
+            val cutIdx = findSentenceBoundary(text, minTarget)
+            if (cutIdx <= 0) break
+            val rawChunk = text.substring(0, cutIdx)
+            buffer.delete(0, cutIdx)
+            val cleaned = SseTagParser.stripAllTags(rawChunk).trim()
+            if (cleaned.isNotBlank()) {
+                out.add(cleaned)
+                hasEmittedFirst = true
+            }
         }
+        return out
+    }
 
-        val emitted = mutableListOf<String>()
-        var cursor = consumedLength
-        var idx = cursor
-        while (idx < visibleText.length) {
-            val ch = visibleText[idx]
-            val isNewline = ch == '\n'
-            val isSentencePunct = ch == '.' || ch == '!' || ch == '?' ||
-                ch == '。' || ch == '！' || ch == '？'
-
-            if (isNewline) {
-                val candidate = visibleText.substring(cursor, idx).trim()
-                if (candidate.length >= minChunkChars) {
-                    emitted.add(candidate)
-                    cursor = idx + 1
-                    while (cursor < visibleText.length && visibleText[cursor].isWhitespace()) {
-                        cursor++
-                    }
-                    idx = cursor
-                    continue
-                }
-            } else if (isSentencePunct && idx + 1 < visibleText.length && visibleText[idx + 1].isWhitespace()) {
-                val candidate = visibleText.substring(cursor, idx + 1).trim()
-                val endsWithAbbrev = ch == '.' && isCommonAbbreviation(candidate)
-                if (!endsWithAbbrev && candidate.length >= minChunkChars) {
-                    emitted.add(candidate)
-                    cursor = idx + 1
-                    while (cursor < visibleText.length && visibleText[cursor].isWhitespace()) {
-                        cursor++
-                    }
-                    idx = cursor
-                    continue
+    private fun findSentenceBoundary(text: String, minChars: Int): Int {
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val isTerminator = c == '.' || c == '!' || c == '?' || c == '\n'
+            if (isTerminator) {
+                val next = text.getOrNull(i + 1)
+                val endOfWord = next == null || next.isWhitespace()
+                val prev = text.getOrNull(i - 1)
+                val looksLikeDecimalOrNumberList =
+                    c == '.' && prev != null && prev.isDigit() && next != null && next.isDigit()
+                if (endOfWord && !looksLikeDecimalOrNumberList && (i + 1) >= minChars) {
+                    return if (next != null && next.isWhitespace()) i + 2 else i + 1
                 }
             }
-            idx++
+            i++
         }
-
-        if (cursor > consumedLength) {
-            consumedLength = cursor
-            consumedPrefix = visibleText.substring(0, cursor)
-        }
-        return emitted
-    }
-
-    fun flushTail(finalCleanText: String): String? {
-        val tail = when {
-            consumedLength == 0 -> finalCleanText
-            finalCleanText.startsWith(consumedPrefix) -> finalCleanText.substring(consumedLength)
-            finalCleanText.length > consumedLength -> finalCleanText.substring(consumedLength)
-            else -> ""
-        }.trim()
-
-        consumedLength = finalCleanText.length
-        consumedPrefix = finalCleanText
-        return tail.takeIf { it.isNotEmpty() }
-    }
-
-    private fun isCommonAbbreviation(segment: String): Boolean {
-        val lastToken = segment.trimEnd('.').substringAfterLast(' ').lowercase()
-        return lastToken in ABBREVIATIONS
-    }
-
-    private companion object {
-        val ABBREVIATIONS = setOf(
-            "rp", "no", "dr", "jl", "mr", "mrs", "ms", "prof", "dll", "dsb", "dst", "hal", "tgl"
-        )
+        return -1
     }
 }

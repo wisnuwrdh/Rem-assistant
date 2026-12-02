@@ -41,12 +41,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Headset
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material3.Icon
+import com.ecosystemku.assistant.data.audio.CallAudioRoute
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -634,14 +637,16 @@ fun RemCallScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val (routeIcon, routeLabel, routeActive) = when (uiState.callAudioRoute) {
+                    CallAudioRoute.BLUETOOTH -> Triple(Icons.Outlined.BluetoothAudio, "TWS / BT", true)
+                    CallAudioRoute.WIRED_HEADSET -> Triple(Icons.Outlined.Headset, "Headset", true)
+                    CallAudioRoute.SPEAKER -> Triple(Icons.AutoMirrored.Outlined.VolumeUp, "Speaker", true)
+                    CallAudioRoute.EARPIECE -> Triple(Icons.Outlined.PhoneInTalk, "Earpiece", false)
+                }
                 CallControlCircleButton(
-                    icon = if (uiState.isCallSpeakerOn) {
-                        Icons.AutoMirrored.Outlined.VolumeUp
-                    } else {
-                        Icons.Outlined.PhoneInTalk
-                    },
-                    label = if (uiState.isCallSpeakerOn) "Speaker" else "Earpiece",
-                    active = uiState.isCallSpeakerOn,
+                    icon = routeIcon,
+                    label = routeLabel,
+                    active = routeActive,
                     activeColor = AccentBlue,
                     onClick = onToggleSpeaker
                 )

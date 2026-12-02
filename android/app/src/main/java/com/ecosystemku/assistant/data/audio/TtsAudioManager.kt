@@ -98,6 +98,8 @@ class TtsAudioManager(
     private val _isCallAudioBusy = MutableStateFlow(false)
     val isCallAudioBusy: StateFlow<Boolean> = _isCallAudioBusy.asStateFlow()
 
+    val callAudioRoute: StateFlow<CallAudioRoute> = callAudioRouter.currentRoute
+
     private var androidTts: TextToSpeech? = null
     private var androidTtsInit: CompletableDeferred<Boolean>? = null
     private var androidPulseJob: Job? = null
@@ -135,6 +137,13 @@ class TtsAudioManager(
 
     init {
         appContext.registerComponentCallbacks(trimCallback)
+        scope.launch {
+            callAudioRouter.requiresCommunicationUsage.collect {
+                if (isCallModeActive) {
+                    applyPlayerAudioUsage(inCall = true)
+                }
+            }
+        }
     }
 
     private val rmsSink = object : TeeAudioProcessor.AudioBufferSink {
@@ -262,11 +271,11 @@ class TtsAudioManager(
         else -> "Android TTS · Lokal"
     }
 
-    fun enterCallMode(speakerOn: Boolean) {
+    fun enterCallMode(preferSpeakerWhenNoExternal: Boolean = true) {
         scope.launch {
             isCallModeActive = true
             stopImmediateInternal()
-            callAudioRouter.enterCallMode(speakerOn)
+            callAudioRouter.enterCallMode(preferSpeakerWhenNoExternal)
             applyPlayerAudioUsage(inCall = true)
             supertonicEngine.setKeepWarm(true)
             if (engineMode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable()) {
@@ -278,6 +287,14 @@ class TtsAudioManager(
     fun setCallSpeaker(speakerOn: Boolean) {
         if (isCallModeActive) {
             callAudioRouter.setSpeakerEnabled(speakerOn)
+            applyPlayerAudioUsage(inCall = true)
+        }
+    }
+
+    fun toggleCallOutputRoute() {
+        if (isCallModeActive) {
+            callAudioRouter.toggleOutputRoute()
+            applyPlayerAudioUsage(inCall = true)
         }
     }
 
@@ -292,7 +309,8 @@ class TtsAudioManager(
     }
 
     private fun applyPlayerAudioUsage(inCall: Boolean) {
-        val exoUsage = if (inCall) C.USAGE_VOICE_COMMUNICATION else C.USAGE_MEDIA
+        val useCommunication = inCall && callAudioRouter.requiresCommunicationUsage.value
+        val exoUsage = if (useCommunication) C.USAGE_VOICE_COMMUNICATION else C.USAGE_MEDIA
         exoPlayer.setAudioAttributes(
             AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
@@ -300,19 +318,25 @@ class TtsAudioManager(
                 .build(),
             !inCall
         )
-        val platformUsage = if (inCall) {
-            PlatformAudioAttributes.USAGE_VOICE_COMMUNICATION
+        applyAndroidTtsUsage(inCall)
+    }
+
+    private fun currentCallAndroidStream(): Int {
+        return if (callAudioRouter.requiresCommunicationUsage.value) {
+            AudioManager.STREAM_VOICE_CALL
         } else {
-            PlatformAudioAttributes.USAGE_MEDIA
+            AudioManager.STREAM_MUSIC
         }
-        runCatching {
-            androidTts?.setAudioAttributes(
-                PlatformAudioAttributes.Builder()
-                    .setContentType(PlatformAudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setUsage(platformUsage)
-                    .build()
-            )
+    }
+
+    private fun speakAndroidChunk(tts: TextToSpeech, text: String, uid: String, qMode: Int): Int {
+        val params = Bundle().apply {
+            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
+            if (isCallModeActive) {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, currentCallAndroidStream())
+            }
         }
+        return tts.speak(text, qMode, params, uid)
     }
 
     fun startCallSpeechStream() {
@@ -331,14 +355,31 @@ class TtsAudioManager(
                 var androidChunkIdx = 0
                 var androidStarted = false
                 try {
-                    for (rawSentence in channel) {
+                    for (firstSentence in channel) {
                         if (isTtsMuted || myGen != playbackGen.get() || !isCallModeActive) break
-                        val normalized = IndonesianTtsNormalizer.normalize(rawSentence)
-                        val subChunks = SseTagParser.splitForTts(normalized, minLen = 12, maxChunks = 8)
+                        // Kumpulkan kalimat lain yang sudah siap di channel agar tidak dipecah per tanda titik.
+                        val batchBuilder = StringBuilder(firstSentence.trim())
+                        while (batchBuilder.length < 420) {
+                            val extra = channel.tryReceive().getOrNull()?.trim() ?: break
+                            if (extra.isNotBlank()) {
+                                if (batchBuilder.isNotEmpty()) batchBuilder.append(' ')
+                                batchBuilder.append(extra)
+                            }
+                        }
+                        val normalized = IndonesianTtsNormalizer.normalize(batchBuilder.toString())
+                        if (normalized.isBlank()) continue
+
+                        val useSupertonic = engineMode != TtsEngineMode.ANDROID_LOCAL &&
+                            supertonicEngine.isModelAvailable()
+                        val subChunks = if (useSupertonic) {
+                            SseTagParser.splitForTts(normalized, minLen = 110, maxChunks = 4)
+                        } else {
+                            // Android TTS menangani kalimat majemuk bertitik secara alami dalam 1 utterance tanpa jeda antar-request.
+                            SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 3)
+                        }
+
                         for (sub in subChunks) {
                             if (isTtsMuted || myGen != playbackGen.get() || !isCallModeActive) break
-                            val useSupertonic = engineMode != TtsEngineMode.ANDROID_LOCAL &&
-                                supertonicEngine.isModelAvailable()
                             var playedWithSupertonic = false
                             if (useSupertonic) {
                                 val outFile = File(appContext.cacheDir, "sup_${myGen}_${supChunkIdx++}.wav")
@@ -385,11 +426,7 @@ class TtsAudioManager(
                                     }
                                     androidChunkIdx++
                                     androidLastUtteranceId = uid
-                                    val params = Bundle().apply {
-                                        putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
-                                        putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_VOICE_CALL)
-                                    }
-                                    val rc = tts.speak(sub, qMode, params, uid)
+                                    val rc = speakAndroidChunk(tts, sub, uid, qMode)
                                     if (rc != TextToSpeech.SUCCESS) {
                                         androidLastUtteranceId = null
                                     }
@@ -592,7 +629,7 @@ class TtsAudioManager(
     private suspend fun tryPlaySupertonic(rawText: String, myGen: Int): Boolean {
         if (!supertonicEngine.isModelAvailable()) return false
         val normalized = IndonesianTtsNormalizer.normalize(rawText)
-        val chunks = SseTagParser.splitForTts(normalized, minLen = 12, maxChunks = 8)
+        val chunks = SseTagParser.splitForTts(normalized, minLen = 110, maxChunks = 4)
         if (chunks.isEmpty()) return false
 
         val voiceName = supertonicModelManager.getSelectedVoice()
@@ -642,7 +679,7 @@ class TtsAudioManager(
         fallbackClip: String?
     ): Boolean {
         val normalized = IndonesianTtsNormalizer.normalize(rawText)
-        val chunks = SseTagParser.splitForTts(normalized, minLen = 12, maxChunks = 8)
+        val chunks = SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 3)
         if (chunks.isEmpty()) return false
 
         val ready = ensureAndroidTtsReady()
@@ -663,13 +700,7 @@ class TtsAudioManager(
         for ((idx, chunk) in chunks.withIndex()) {
             val uid = "rem_${myGen}_$idx"
             val qMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val params = Bundle().apply {
-                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
-                if (isCallModeActive) {
-                    putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_VOICE_CALL)
-                }
-            }
-            val rc = tts.speak(chunk, qMode, params, uid)
+            val rc = speakAndroidChunk(tts, chunk, uid, qMode)
             if (rc == TextToSpeech.SUCCESS) {
                 anyQueued = true
             }
@@ -788,7 +819,8 @@ class TtsAudioManager(
     }
 
     private fun applyAndroidTtsUsage(inCall: Boolean) {
-        val usage = if (inCall) {
+        val useCommunication = inCall && callAudioRouter.requiresCommunicationUsage.value
+        val usage = if (useCommunication) {
             PlatformAudioAttributes.USAGE_VOICE_COMMUNICATION
         } else {
             PlatformAudioAttributes.USAGE_MEDIA

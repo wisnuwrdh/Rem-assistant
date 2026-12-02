@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ecosystemku.assistant.data.audio.CallAudioRoute
 import com.ecosystemku.assistant.data.audio.SupertonicModelStatus
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
@@ -214,6 +215,7 @@ data class AsistenUiState(
     val isCallModeActive: Boolean = false,
     val isCallMicMuted: Boolean = false,
     val isCallSpeakerOn: Boolean = true,
+    val callAudioRoute: CallAudioRoute = CallAudioRoute.SPEAKER,
     val isCallAudioBusy: Boolean = false,
     val callEngineLabel: String = "Android TTS · Lokal",
     val pendingOpenApp: String? = null,
@@ -681,6 +683,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             audioManager.isCallAudioBusy.collect { busy ->
                 _uiState.update { it.copy(isCallAudioBusy = busy) }
+            }
+        }
+
+        viewModelScope.launch {
+            audioManager.callAudioRoute.collect { route ->
+                _uiState.update {
+                    it.copy(
+                        callAudioRoute = route,
+                        isCallSpeakerOn = route == CallAudioRoute.SPEAKER
+                    )
+                }
             }
         }
 
@@ -3558,12 +3571,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
         // Tukar-memori: lepas & hancurkan WebView Live2D (~150-300 MB) sebelum prewarm Supertonic 3
         stageController.destroyWebView()
-        audioManager.enterCallMode(speakerOn = true)
+        audioManager.enterCallMode(preferSpeakerWhenNoExternal = true)
+        val initialRoute = audioManager.callAudioRoute.value
         _uiState.update {
             it.copy(
                 isCallModeActive = true,
                 isCallMicMuted = false,
-                isCallSpeakerOn = true,
+                callAudioRoute = initialRoute,
+                isCallSpeakerOn = initialRoute == CallAudioRoute.SPEAKER,
                 isCallAudioBusy = false,
                 isModelReady = false,
                 modelError = null,
@@ -3596,9 +3611,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleCallSpeaker() {
         if (!_uiState.value.isCallModeActive) return
-        val next = !_uiState.value.isCallSpeakerOn
-        audioManager.setCallSpeaker(next)
-        _uiState.update { it.copy(isCallSpeakerOn = next) }
+        audioManager.toggleCallOutputRoute()
     }
 
     fun bargeInCall() {

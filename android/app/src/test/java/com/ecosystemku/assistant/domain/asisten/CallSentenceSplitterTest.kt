@@ -2,55 +2,52 @@ package com.ecosystemku.assistant.domain.asisten
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallSentenceSplitterTest {
 
     @Test
-    fun emitsCompleteSentencesIncrementallyAndFlushesTail() {
-        val splitter = CallSentenceSplitter(minChunkChars = 14)
+    fun `keeps short multi-sentence reply in one smooth tail chunk without period pause`() {
+        val splitter = CallSentenceSplitter(minFirstChunkChars = 110, minFollowupChunkChars = 220)
 
-        assertTrue(splitter.appendVisible("Halo Tuan").isEmpty())
-        assertTrue(splitter.appendVisible("Halo Tuan, saldo").isEmpty())
-
-        val firstBatch = splitter.appendVisible("Halo Tuan, saldo BCA aman. Hari ini")
-        assertEquals(listOf("Halo Tuan, saldo BCA aman."), firstBatch)
-
-        val secondBatch = splitter.appendVisible(
-            "Halo Tuan, saldo BCA aman. Hari ini belum ada pengeluaran! Mau cek apa lagi?"
-        )
-        assertEquals(listOf("Hari ini belum ada pengeluaran!"), secondBatch)
-
-        val tail = splitter.flushTail(
-            "Halo Tuan, saldo BCA aman. Hari ini belum ada pengeluaran! Mau cek apa lagi?"
-        )
-        assertEquals("Mau cek apa lagi?", tail)
+        assertEquals(emptyList<String>(), splitter.appendVisible("Baik, Tuan. "))
+        assertEquals(emptyList<String>(), splitter.appendVisible("Baik, Tuan. Rem sudah catat pengingatnya."))
+        assertEquals("Baik, Tuan. Rem sudah catat pengingatnya.", splitter.flushTail())
+        assertNull(splitter.flushTail())
     }
 
     @Test
-    fun doesNotSplitOnRupiahThousandsDecimalsOrUrls() {
-        val splitter = CallSentenceSplitter(minChunkChars = 14)
+    fun `emits batched first chunk once threshold is reached and groups followup sentences`() {
+        val splitter = CallSentenceSplitter(minFirstChunkChars = 50, minFollowupChunkChars = 120)
 
-        val step1 = splitter.appendVisible("Total jajan hari ini Rp 25.000 di ")
-        assertTrue(step1.isEmpty())
+        val step1 = splitter.appendVisible("Selamat pagi Tuan. ")
+        assertEquals(emptyList<String>(), step1)
 
-        val step2 = splitter.appendVisible("Total jajan hari ini Rp 25.000 di example.com ya. ")
-        assertEquals(listOf("Total jajan hari ini Rp 25.000 di example.com ya."), step2)
-
-        assertNull(splitter.flushTail("Total jajan hari ini Rp 25.000 di example.com ya."))
+        val step2 = splitter.appendVisible(
+            "Selamat pagi Tuan. Jadwal rapat pertama Tuan hari ini dimulai pukul sembilan pagi. Setelah itu kosong."
+        )
+        assertEquals(
+            listOf("Selamat pagi Tuan. Jadwal rapat pertama Tuan hari ini dimulai pukul sembilan pagi."),
+            step2
+        )
+        assertEquals("Setelah itu kosong.", splitter.flushTail())
     }
 
     @Test
-    fun mergesShortFragmentsUntilMinLengthAndResetsCleanly() {
-        val splitter = CallSentenceSplitter(minChunkChars = 14)
+    fun `ignores decimal dots inside numbers`() {
+        val splitter = CallSentenceSplitter(minFirstChunkChars = 20, minFollowupChunkChars = 40)
 
-        assertTrue(splitter.appendVisible("Oh! ").isEmpty())
-        val emitted = splitter.appendVisible("Oh! Baik Tuan, sudah Rem catat. ")
-        assertEquals(listOf("Oh! Baik Tuan, sudah Rem catat."), emitted)
+        val emitted = splitter.appendVisible("Total saldo 12.500 rupiah sudah tercatat. Selesai")
+        assertEquals(listOf("Total saldo 12.500 rupiah sudah tercatat."), emitted)
+        assertEquals("Selesai", splitter.flushTail())
+    }
 
-        splitter.reset()
-        val afterReset = splitter.flushTail("Siap, Tuan.")
-        assertEquals("Siap, Tuan.", afterReset)
+    @Test
+    fun `strips inline sse tags when emitting`() {
+        val splitter = CallSentenceSplitter(minFirstChunkChars = 14, minFollowupChunkChars = 30)
+
+        val emitted = splitter.appendVisible("[EXPRESSION:happy] Siap Tuan, jadwal sudah beres. Sampai nanti")
+        assertEquals(listOf("Siap Tuan, jadwal sudah beres."), emitted)
+        assertEquals("Sampai nanti", splitter.flushTail())
     }
 }
