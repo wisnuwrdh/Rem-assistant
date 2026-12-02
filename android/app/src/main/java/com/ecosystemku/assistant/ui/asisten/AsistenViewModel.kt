@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
 import com.ecosystemku.assistant.data.audio.SupertonicModelStatus
+import com.ecosystemku.assistant.data.audio.SupertonicTuningConfig
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.backup.EcosystemBackupRepository
@@ -210,6 +211,7 @@ data class AsistenUiState(
     val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
     val supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
     val isImportingSupertonic: Boolean = false,
+    val isTestingSupertonic: Boolean = false,
     val voiceAutoSendEnabled: Boolean = false,
     val pendingAttachments: List<String> = emptyList(),
     val isCallModeActive: Boolean = false,
@@ -1301,6 +1303,67 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setSupertonicVoice(voice: String) {
         audioManager.setSupertonicVoice(voice)
         _uiState.update { it.copy(supertonicStatus = audioManager.getSupertonicStatus()) }
+    }
+
+    fun setSupertonicTuning(tuning: SupertonicTuningConfig) {
+        val status = audioManager.setSupertonicTuning(tuning)
+        _uiState.update { it.copy(supertonicStatus = status) }
+    }
+
+    fun importSupertonicStyleFile(uri: Uri) {
+        if (_uiState.value.isImportingSupertonic) return
+        _uiState.update { it.copy(isImportingSupertonic = true) }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val displayName = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor ->
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                        }
+                }.getOrNull()
+            }
+            val res = audioManager.importSupertonicStyleFile(uri, displayName)
+            res.onSuccess { status ->
+                _uiState.update {
+                    it.copy(
+                        isImportingSupertonic = false,
+                        supertonicStatus = status
+                    )
+                }
+                showBannerMessage("Style suara \"${status.selectedVoice}\" berhasil ditambahkan")
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isImportingSupertonic = false,
+                        supertonicStatus = audioManager.getSupertonicStatus(),
+                        errorMessage = err.message ?: "Gagal mengimpor file style (.json)"
+                    )
+                }
+            }
+        }
+    }
+
+    fun testSupertonicVoice() {
+        if (_uiState.value.isTestingSupertonic) return
+        _uiState.update { it.copy(isTestingSupertonic = true) }
+        viewModelScope.launch {
+            try {
+                val name = _uiState.value.profileName.trim()
+                val sample = if (name.isNotBlank()) {
+                    "Halo Tuan $name, bagaimana perasaan Tuan hari ini? Rem selalu siap membantu Tuan."
+                } else {
+                    "Halo Tuan, bagaimana perasaan Tuan hari ini? Rem selalu siap membantu Tuan."
+                }
+                val ok = audioManager.playSupertonicTestSample(sample)
+                if (!ok) {
+                    showBannerMessage("Gagal memutar suara uji. Pastikan model Supertonic atau TTS perangkat siap.")
+                }
+            } finally {
+                _uiState.update { it.copy(isTestingSupertonic = false) }
+            }
+        }
     }
 
     fun importSupertonicZip(uri: Uri) {

@@ -138,6 +138,24 @@ class CallAudioRouter(context: Context) {
 
     private fun routeToSpeaker() {
         stopLegacySco()
+        val hasExternal = hasExternalOutputDevice()
+        if (!hasExternal) {
+            // Mode Telepon bersifat bergantian (mic mati saat Rem bicara), sehingga bila tidak ada
+            // TWS/headset, memakai MODE_NORMAL + USAGE_MEDIA memberi volume speaker penuh tanpa
+            // tercekik limiter/AEC stream panggilan Android.
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager.clearCommunicationDevice()
+                }
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = false
+                audioManager.mode = AudioManager.MODE_NORMAL
+            }
+            _requiresCommunicationUsage.value = false
+            _currentRoute.value = CallAudioRoute.SPEAKER
+            return
+        }
+
         runCatching {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

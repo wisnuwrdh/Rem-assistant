@@ -38,12 +38,42 @@ enum class TtsEngineMode(
     }
 }
 
+data class SupertonicTuningConfig(
+    val steps: Int = DEFAULT_STEPS,
+    val speed: Float = DEFAULT_SPEED,
+    val pitch: Float = DEFAULT_PITCH,
+    val blendVoice: String? = null,
+    val blendRatio: Float = 0f
+) {
+    fun clamped(): SupertonicTuningConfig = copy(
+        steps = steps.coerceIn(MIN_STEPS, MAX_STEPS),
+        speed = speed.coerceIn(MIN_SPEED, MAX_SPEED),
+        pitch = pitch.coerceIn(MIN_PITCH, MAX_PITCH),
+        blendVoice = blendVoice?.trim()?.takeIf { it.isNotEmpty() },
+        blendRatio = if (blendVoice.isNullOrBlank()) 0f else blendRatio.coerceIn(0f, MAX_BLEND_RATIO)
+    )
+
+    companion object {
+        const val MIN_STEPS = 2
+        const val MAX_STEPS = 12
+        const val DEFAULT_STEPS = 8
+        const val MIN_SPEED = 0.70f
+        const val MAX_SPEED = 1.40f
+        const val DEFAULT_SPEED = 0.96f
+        const val MIN_PITCH = 0.85f
+        const val MAX_PITCH = 1.20f
+        const val DEFAULT_PITCH = 1.00f
+        const val MAX_BLEND_RATIO = 0.80f
+    }
+}
+
 data class SupertonicModelStatus(
     val isInstalled: Boolean = false,
     val availableVoices: List<String> = emptyList(),
     val selectedVoice: String = "F1",
     val totalSizeBytes: Long = 0L,
-    val missingFiles: List<String> = emptyList()
+    val missingFiles: List<String> = emptyList(),
+    val tuning: SupertonicTuningConfig = SupertonicTuningConfig()
 )
 
 object IndonesianTtsNormalizer {

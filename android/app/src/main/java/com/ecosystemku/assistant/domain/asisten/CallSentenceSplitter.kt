@@ -6,8 +6,8 @@ package com.ecosystemku.assistant.domain.asisten
  * agar TTS Mode Telepon Rem tidak memotong di setiap tanda titik yang membuat jeda lama.
  */
 class CallSentenceSplitter(
-    private val minFirstChunkChars: Int = 110,
-    private val minFollowupChunkChars: Int = 220
+    private val minFirstChunkChars: Int = 45,
+    private val minFollowupChunkChars: Int = 140
 ) {
     private var consumedLength: Int = 0
     private var consumedPrefix: String = ""

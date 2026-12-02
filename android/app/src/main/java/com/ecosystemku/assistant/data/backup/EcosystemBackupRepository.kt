@@ -1,6 +1,9 @@
 package com.ecosystemku.assistant.data.backup
 
 import android.content.Context
+import com.ecosystemku.assistant.data.audio.SupertonicModelManager
+import com.ecosystemku.assistant.data.audio.SupertonicTuningConfig
+import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.hesych.HesychBackupCodec
 import com.ecosystemku.assistant.data.hesych.HesychBackupCodec.toEntity
 import com.ecosystemku.assistant.data.kg.KgBackupWrapperDto
@@ -35,6 +38,7 @@ import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers.toEntity
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.util.Date
@@ -104,6 +108,17 @@ private data class AsistenBackupWrapperDto(
     val memories: List<AsistenBackupMemoryDto> = emptyList(),
     val summaries: List<AsistenBackupSummaryDto> = emptyList(),
     val memoryProfileJson: String? = null
+)
+
+@Serializable
+private data class SupertonicVoiceBackupDto(
+    val ttsEngineMode: String = TtsEngineMode.AUTO.key,
+    val selectedVoice: String = "F1",
+    val steps: Int = SupertonicTuningConfig.DEFAULT_STEPS,
+    val speed: Float = SupertonicTuningConfig.DEFAULT_SPEED,
+    val pitch: Float = SupertonicTuningConfig.DEFAULT_PITCH,
+    val blendVoice: String? = null,
+    val blendRatio: Float = 0f
 )
 
 sealed interface EcosystemZipImportResult {
@@ -234,6 +249,22 @@ class EcosystemBackupRepository(private val appContext: Context) {
             meta = hesychDao.getAllMeta()
         )
 
+        val supertonicManager = SupertonicModelManager(appContext)
+        val supTuning = supertonicManager.getTuning()
+        val supBackupJson = DailyOsHelpers.json.encodeToString(
+            SupertonicVoiceBackupDto(
+                ttsEngineMode = asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key)
+                    ?: TtsEngineMode.AUTO.key,
+                selectedVoice = supertonicManager.getSelectedVoice(),
+                steps = supTuning.steps,
+                speed = supTuning.speed,
+                pitch = supTuning.pitch,
+                blendVoice = supTuning.blendVoice,
+                blendRatio = supTuning.blendRatio
+            )
+        )
+        val customVoiceStyles = supertonicManager.listCustomVoiceStyleFiles()
+
         val entries = mapOf(
             "manifest.json" to manifestJson,
             "dailyos.json" to dailyJson,
@@ -243,7 +274,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
             "linkku.json" to linkkuJson,
             "asisten.json" to asistenJson,
             "knowledge_graph.json" to kgJson,
-            "hesych.json" to hesychJson
+            "hesych.json" to hesychJson,
+            "supertonic_voice.json" to supBackupJson
         )
 
         val referencedAttachments = allChatMsgs
@@ -265,6 +297,13 @@ class EcosystemBackupRepository(private val appContext: Context) {
                     zos.closeEntry()
                 }
             }
+            customVoiceStyles.forEach { styleFile ->
+                if (styleFile.exists() && styleFile.length() > 0L) {
+                    zos.putNextEntry(ZipEntry("assistant/supertonic_styles/${styleFile.name}"))
+                    zos.write(styleFile.readBytes())
+                    zos.closeEntry()
+                }
+            }
         }
 
         if (updateLocalStamp) {
@@ -282,15 +321,21 @@ class EcosystemBackupRepository(private val appContext: Context) {
         runCatching {
             val files = mutableMapOf<String, String>()
             val attachmentBytes = mutableMapOf<String, ByteArray>()
+            val customStyleBytes = mutableMapOf<String, ByteArray>()
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory) {
                         val normalized = entry.name.replace('\\', '/').trimStart('/')
                         if (normalized.startsWith("assistant/attachments/")) {
-                            val attName = java.io.File(normalized).name
+                            val attName = File(normalized).name
                             if (attName.isNotBlank()) {
                                 attachmentBytes[attName] = zis.readBytes()
+                            }
+                        } else if (normalized.startsWith("assistant/supertonic_styles/")) {
+                            val styleName = File(normalized).name
+                            if (styleName.endsWith(".json", ignoreCase = true)) {
+                                customStyleBytes[styleName] = zis.readBytes()
                             }
                         } else {
                             val name = normalized.substringAfterLast('/')
@@ -689,6 +734,36 @@ class EcosystemBackupRepository(private val appContext: Context) {
                             if (freshHist.isNotEmpty()) hesychDao.insertHistoryAll(freshHist)
                             restoredModules++
                         }
+                    }
+                }
+            }
+
+            if (customStyleBytes.isNotEmpty() || files["supertonic_voice.json"] != null) {
+                val supertonicManager = SupertonicModelManager(appContext)
+                customStyleBytes.forEach { (styleName, bytes) ->
+                    runCatching {
+                        supertonicManager.saveCustomVoiceStyleBytes(styleName, bytes, overwrite = replaceAll)
+                    }
+                }
+                files["supertonic_voice.json"]?.let { raw ->
+                    runCatching {
+                        val dto = DailyOsHelpers.json.decodeFromString<SupertonicVoiceBackupDto>(raw)
+                        if (replaceAll || !asistenPrefs.contains("asisten_tts_engine_mode")) {
+                            val mode = TtsEngineMode.fromKey(dto.ttsEngineMode)
+                            asistenPrefs.edit().putString("asisten_tts_engine_mode", mode.key).apply()
+                        }
+                        if (dto.selectedVoice.isNotBlank()) {
+                            supertonicManager.setSelectedVoice(dto.selectedVoice)
+                        }
+                        supertonicManager.setTuning(
+                            SupertonicTuningConfig(
+                                steps = dto.steps,
+                                speed = dto.speed,
+                                pitch = dto.pitch,
+                                blendVoice = dto.blendVoice,
+                                blendRatio = dto.blendRatio
+                            )
+                        )
                     }
                 }
             }

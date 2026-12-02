@@ -42,4 +42,13 @@ class CallSentenceSplitterTest {
         )
         assertEquals("Terima kasih.", splitter.flushTail(streamed))
     }
+
+    @Test
+    fun `default thresholds emit first complete sentence around 45 chars for fast response`() {
+        val splitter = CallSentenceSplitter()
+        val first = "Selamat pagi, Tuan. Semoga hari Tuan lancar ya."
+        val second = "Ada yang bisa Rem bantu pagi ini?"
+        assertEquals(listOf(first), splitter.appendVisible("$first $second"))
+        assertEquals(second, splitter.flushTail("$first $second"))
+    }
 }

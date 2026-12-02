@@ -124,12 +124,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
 import com.ecosystemku.assistant.ui.components.RemTimePickerDialog
 import com.ecosystemku.assistant.BuildConfig
 import com.ecosystemku.assistant.data.audio.SupertonicModelStatus
+import com.ecosystemku.assistant.data.audio.SupertonicTuningConfig
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
 import com.ecosystemku.assistant.data.cloud.CloudAuthResult
@@ -189,6 +191,7 @@ fun SetelanScreen(
     ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
     supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
     isImportingSupertonic: Boolean = false,
+    isTestingSupertonic: Boolean = false,
     notifHabitEnabled: Boolean = true,
     notifTodoEnabled: Boolean = true,
     notifHabitTime: String = "07:00",
@@ -228,8 +231,11 @@ fun SetelanScreen(
     onSetTtsEngineMode: (TtsEngineMode) -> Unit = {},
     onImportSupertonicZip: (Uri) -> Unit = {},
     onImportSupertonicFolder: (Uri) -> Unit = {},
+    onImportSupertonicStyle: (Uri) -> Unit = {},
     onDeleteSupertonicModel: () -> Unit = {},
     onSetSupertonicVoice: (String) -> Unit = {},
+    onUpdateSupertonicTuning: (SupertonicTuningConfig) -> Unit = {},
+    onTestSupertonicVoice: () -> Unit = {},
     onSetNotifHabitEnabled: (Boolean) -> Unit = {},
     onSetNotifTodoEnabled: (Boolean) -> Unit = {},
     onSetNotifTimes: (String, String) -> Unit = { _, _ -> },
@@ -298,6 +304,12 @@ fun SetelanScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) onImportSupertonicFolder(uri)
+    }
+
+    val supertonicStyleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) onImportSupertonicStyle(uri)
     }
 
     val cloudAuthLauncher = rememberLauncherForActivityResult(
@@ -1711,6 +1723,52 @@ fun SetelanScreen(
                                         color = TextPrimary
                                     )
                                 }
+                                if (supertonicStatus.isInstalled) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SecondarySurface)
+                                            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                            .clickable(enabled = !isImportingSupertonic) {
+                                                supertonicStyleLauncher.launch(arrayOf("application/json", "text/json", "*/*"))
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Import Style (.json)",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(AccentBlue.copy(alpha = 0.14f))
+                                        .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !isTestingSupertonic && !isImportingSupertonic) {
+                                            onTestSupertonicVoice()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                                        contentDescription = null,
+                                        tint = AccentBlue,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (isTestingSupertonic) "Menguji…" else "Test Suara",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AccentBlue
+                                    )
+                                }
                                 if (supertonicStatus.isInstalled || supertonicStatus.totalSizeBytes > 0L) {
                                     Box(
                                         modifier = Modifier
@@ -1734,6 +1792,12 @@ fun SetelanScreen(
                             }
 
                             if (supertonicStatus.isInstalled && supertonicStatus.availableVoices.isNotEmpty()) {
+                                val tuning = supertonicStatus.tuning
+                                var draftSpeed by remember(tuning.speed) { mutableStateOf(tuning.speed) }
+                                var draftPitch by remember(tuning.pitch) { mutableStateOf(tuning.pitch) }
+                                var draftSteps by remember(tuning.steps) { mutableStateOf(tuning.steps) }
+                                var draftBlendRatio by remember(tuning.blendRatio) { mutableStateOf(tuning.blendRatio) }
+
                                 Text(
                                     text = "Preset Suara (${supertonicStatus.selectedVoice})",
                                     fontFamily = UiSans,
@@ -1768,6 +1832,234 @@ fun SetelanScreen(
                                             )
                                         }
                                     }
+                                }
+
+                                val blendCandidates = supertonicStatus.availableVoices.filter {
+                                    !it.equals(supertonicStatus.selectedVoice, ignoreCase = true)
+                                }
+                                if (blendCandidates.isNotEmpty()) {
+                                    Text(
+                                        text = "Campur Suara Kedua (Opsional)",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextMuted
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        val offActive = tuning.blendVoice == null
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (offActive) AccentBlue.copy(alpha = 0.2f) else SecondarySurface)
+                                                .border(
+                                                    1.dp,
+                                                    if (offActive) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable {
+                                                    onUpdateSupertonicTuning(tuning.copy(blendVoice = null, blendRatio = 0f))
+                                                }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Mati",
+                                                fontFamily = UiSans,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (offActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (offActive) AccentBlue else TextMuted
+                                            )
+                                        }
+                                        blendCandidates.forEach { candidate ->
+                                            val active = tuning.blendVoice == candidate
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (active) AccentBlue.copy(alpha = 0.2f) else SecondarySurface)
+                                                    .border(
+                                                        1.dp,
+                                                        if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                        RoundedCornerShape(8.dp)
+                                                    )
+                                                    .clickable {
+                                                        val nextRatio = if (tuning.blendRatio > 0.05f) tuning.blendRatio else 0.35f
+                                                        onUpdateSupertonicTuning(
+                                                            tuning.copy(blendVoice = candidate, blendRatio = nextRatio)
+                                                        )
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "+ $candidate",
+                                                    fontFamily = UiSans,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (active) AccentBlue else TextMuted
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (tuning.blendVoice != null) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Rasio Campuran (${tuning.blendVoice})",
+                                                    fontFamily = UiSans,
+                                                    fontSize = 11.sp,
+                                                    color = TextMuted
+                                                )
+                                                Text(
+                                                    text = "${(draftBlendRatio * 100).roundToInt()}%",
+                                                    fontFamily = UiSans,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = AccentBlue
+                                                )
+                                            }
+                                            Slider(
+                                                value = draftBlendRatio.coerceIn(0f, SupertonicTuningConfig.MAX_BLEND_RATIO),
+                                                onValueChange = { draftBlendRatio = it },
+                                                onValueChangeFinished = {
+                                                    onUpdateSupertonicTuning(tuning.copy(blendRatio = draftBlendRatio))
+                                                },
+                                                valueRange = 0.05f..SupertonicTuningConfig.MAX_BLEND_RATIO,
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = AccentBlue,
+                                                    activeTrackColor = AccentBlue,
+                                                    inactiveTrackColor = SecondarySurface
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Tuning Karakter Suara",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextMuted
+                                    )
+                                    val isDefaultTuning = tuning == SupertonicTuningConfig()
+                                    if (!isDefaultTuning) {
+                                        Text(
+                                            text = "Reset Default",
+                                            fontFamily = UiSans,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = AccentBlue,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onUpdateSupertonicTuning(SupertonicTuningConfig()) }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Kecepatan Bicara", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
+                                        Text(
+                                            text = String.format(Locale.US, "%.2fx", draftSpeed),
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = AccentBlue
+                                        )
+                                    }
+                                    Slider(
+                                        value = draftSpeed.coerceIn(0.75f, 1.25f),
+                                        onValueChange = { draftSpeed = it },
+                                        onValueChangeFinished = {
+                                            onUpdateSupertonicTuning(tuning.copy(speed = draftSpeed))
+                                        },
+                                        valueRange = 0.75f..1.25f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = AccentBlue,
+                                            activeTrackColor = AccentBlue,
+                                            inactiveTrackColor = SecondarySurface
+                                        )
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Nada / Pitch", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
+                                        Text(
+                                            text = String.format(Locale.US, "%.2fx", draftPitch),
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = AccentBlue
+                                        )
+                                    }
+                                    Slider(
+                                        value = draftPitch.coerceIn(0.88f, 1.16f),
+                                        onValueChange = { draftPitch = it },
+                                        onValueChangeFinished = {
+                                            onUpdateSupertonicTuning(tuning.copy(pitch = draftPitch))
+                                        },
+                                        valueRange = 0.88f..1.16f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = AccentBlue,
+                                            activeTrackColor = AccentBlue,
+                                            inactiveTrackColor = SecondarySurface
+                                        )
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Kehalusan (Steps)", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
+                                        Text(
+                                            text = "$draftSteps step",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = AccentBlue
+                                        )
+                                    }
+                                    Slider(
+                                        value = draftSteps.toFloat().coerceIn(4f, 12f),
+                                        onValueChange = { draftSteps = it.roundToInt().coerceIn(4, 12) },
+                                        onValueChangeFinished = {
+                                            onUpdateSupertonicTuning(tuning.copy(steps = draftSteps))
+                                        },
+                                        valueRange = 4f..12f,
+                                        steps = 7,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = AccentBlue,
+                                            activeTrackColor = AccentBlue,
+                                            inactiveTrackColor = SecondarySurface
+                                        )
+                                    )
+                                    Text(
+                                        text = "Lebih tinggi = lebih halus dan tidak robotik, sedikit lebih lama.",
+                                        fontFamily = UiSans,
+                                        fontSize = 10.sp,
+                                        color = TextSubtle
+                                    )
                                 }
                             }
                         }

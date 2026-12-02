@@ -180,15 +180,21 @@ class RemChatOrchestrator(
         val usesFishAudio = snap0.ttsEngineMode == TtsEngineMode.FISH_AUDIO ||
             (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasFishKey)
         val includeJapaneseTts = !isCallMode && !snap0.isMuted && usesFishAudio
-        val callSplitter = if (isCallMode) CallSentenceSplitter() else null
-        var callSpeechStarted = false
+        val streamLocalTts = !snap0.isMuted && !usesFishAudio && snap0.ttsEngineMode != TtsEngineMode.CLIPS_ONLY
+        if (streamLocalTts) {
+            audioManager.prewarmSupertonicAsync()
+        }
+        val speechSplitter = if (streamLocalTts) {
+            CallSentenceSplitter(minFirstChunkChars = 45, minFollowupChunkChars = 140)
+        } else null
+        var speechStreamStarted = false
 
         fun resetCallStreamForRetry() {
-            if (callSpeechStarted) {
+            if (speechStreamStarted) {
                 audioManager.stopTts()
-                callSpeechStarted = false
+                speechStreamStarted = false
             }
-            callSplitter?.reset()
+            speechSplitter?.reset()
         }
 
         var executedWriteRoundResult: ActionDispatchResult? = null
@@ -241,14 +247,14 @@ class RemChatOrchestrator(
                         val visible = SseTagParser.visibleTextDuringStream(rawAcc.toString())
                         if (visible.isNotEmpty()) {
                             callbacks.setStreamingText(visible)
-                            if (callSplitter != null) {
-                                val sentences = callSplitter.appendVisible(visible)
+                            if (speechSplitter != null) {
+                                val sentences = speechSplitter.appendVisible(visible)
                                 if (sentences.isNotEmpty()) {
-                                    if (!callSpeechStarted) {
-                                        audioManager.startCallSpeechStream()
-                                        callSpeechStarted = true
+                                    if (!speechStreamStarted) {
+                                        audioManager.startSpeechStream(inCall = isCallMode)
+                                        speechStreamStarted = true
                                     }
-                                    sentences.forEach { audioManager.enqueueCallSentence(it) }
+                                    sentences.forEach { audioManager.enqueueSpeechSentence(it) }
                                 }
                             }
                         }
@@ -518,12 +524,12 @@ class RemChatOrchestrator(
 
         if (isCallMode) {
             if (finalReplyText.isNotBlank()) {
-                val tail = callSplitter?.flushTail(finalReplyText) ?: finalReplyText
-                if (!callSpeechStarted) {
-                    audioManager.startCallSpeechStream()
-                    callSpeechStarted = true
+                val tail = speechSplitter?.flushTail(finalReplyText) ?: finalReplyText
+                if (!speechStreamStarted) {
+                    audioManager.startSpeechStream(inCall = true)
+                    speechStreamStarted = true
                 }
-                audioManager.finishCallSpeechStream(tail)
+                audioManager.finishSpeechStream(tail, fallbackClip = null)
             } else {
                 resetCallStreamForRetry()
             }
@@ -537,13 +543,19 @@ class RemChatOrchestrator(
                 didOpenApp = didOpenApp,
                 isFirstTurn = isFirstTurnInSession
             )
-            val ttsTarget = finalDoneTts.ifBlank { finalReplyText }
-            if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
-                audioManager.playTts(
-                    text = ttsTarget,
-                    isJapanese = finalDoneTts.isNotBlank(),
-                    fallbackClip = fallbackClip
-                )
+            if (speechStreamStarted && finalReplyText.isNotBlank()) {
+                val tail = speechSplitter?.flushTail(finalReplyText)
+                audioManager.finishSpeechStream(tail, fallbackClip = fallbackClip)
+            } else {
+                resetCallStreamForRetry()
+                val ttsTarget = finalDoneTts.ifBlank { finalReplyText }
+                if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
+                    audioManager.playTts(
+                        text = ttsTarget,
+                        isJapanese = finalDoneTts.isNotBlank(),
+                        fallbackClip = fallbackClip
+                    )
+                }
             }
         }
 

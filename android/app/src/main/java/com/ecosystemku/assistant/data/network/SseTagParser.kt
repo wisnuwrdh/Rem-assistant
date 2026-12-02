@@ -1583,8 +1583,13 @@ object SseTagParser {
         return PENDING_SEARCH_REGEX.containsMatchIn(lower)
     }
 
-    fun splitForTts(text: String, minLen: Int = 12, maxChunks: Int = 4): List<String> {
-        val trimmed = text.trim().take(500)
+    fun splitForTts(
+        text: String,
+        minLen: Int = 12,
+        maxChunks: Int = 4,
+        maxTotalChars: Int = 500
+    ): List<String> {
+        val trimmed = text.trim().take(maxTotalChars.coerceAtLeast(50))
         if (trimmed.isEmpty()) return emptyList()
 
         val sentenceRegex = Regex("""[^。！？!?.]+[。！？!?.]*""")

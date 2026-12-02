@@ -5,6 +5,9 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
@@ -14,6 +17,7 @@ class SupertonicModelManager(context: Context) {
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val modelRootDir = File(appContext.filesDir, MODEL_REL_DIR)
     private val stagingDir = File(appContext.filesDir, "${MODEL_REL_DIR}_staging")
+    private val json = Json { ignoreUnknownKeys = true }
 
     fun getStatus(): SupertonicModelStatus {
         val voicesDir = File(modelRootDir, VOICE_STYLES_DIR)
@@ -52,7 +56,8 @@ class SupertonicModelManager(context: Context) {
             availableVoices = voices,
             selectedVoice = resolvedVoice,
             totalSizeBytes = totalBytes,
-            missingFiles = missing
+            missingFiles = missing,
+            tuning = getTuning()
         )
     }
 
@@ -65,6 +70,38 @@ class SupertonicModelManager(context: Context) {
         }
     }
 
+    fun getTuning(): SupertonicTuningConfig {
+        val steps = prefs.getInt(PREF_STEPS, SupertonicTuningConfig.DEFAULT_STEPS)
+        val speed = prefs.getFloat(PREF_SPEED, SupertonicTuningConfig.DEFAULT_SPEED)
+        val pitch = prefs.getFloat(PREF_PITCH, SupertonicTuningConfig.DEFAULT_PITCH)
+        val blendVoice = prefs.getString(PREF_BLEND_VOICE, null)
+        val blendRatio = prefs.getFloat(PREF_BLEND_RATIO, 0f)
+        return SupertonicTuningConfig(
+            steps = steps,
+            speed = speed,
+            pitch = pitch,
+            blendVoice = blendVoice,
+            blendRatio = blendRatio
+        ).clamped()
+    }
+
+    fun setTuning(config: SupertonicTuningConfig): SupertonicModelStatus {
+        val c = config.clamped()
+        prefs.edit().apply {
+            putInt(PREF_STEPS, c.steps)
+            putFloat(PREF_SPEED, c.speed)
+            putFloat(PREF_PITCH, c.pitch)
+            if (c.blendVoice.isNullOrBlank()) {
+                remove(PREF_BLEND_VOICE)
+                putFloat(PREF_BLEND_RATIO, 0f)
+            } else {
+                putString(PREF_BLEND_VOICE, c.blendVoice)
+                putFloat(PREF_BLEND_RATIO, c.blendRatio)
+            }
+        }.apply()
+        return getStatus()
+    }
+
     fun resolveVoiceStyleFile(voice: String): File? {
         val voicesDir = File(modelRootDir, VOICE_STYLES_DIR)
         val exact = File(voicesDir, "$voice.json")
@@ -72,6 +109,42 @@ class SupertonicModelManager(context: Context) {
         return voicesDir.listFiles()
             ?.firstOrNull { it.isFile && it.name.endsWith(".json", ignoreCase = true) && it.length() > 0L }
     }
+
+    suspend fun importSingleVoiceStyle(uri: Uri, displayName: String? = null): Result<SupertonicModelStatus> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val rawText = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                } ?: throw IllegalStateException("File style suara tidak dapat dibaca")
+
+                val rootObj = runCatching { json.parseToJsonElement(rawText).jsonObject }.getOrNull()
+                    ?: throw IllegalStateException("File harus berupa JSON voice style Supertonic yang valid")
+                val ttl = rootObj["style_ttl"]?.jsonObject
+                    ?: throw IllegalStateException("JSON tidak memiliki tensor 'style_ttl'")
+                val dp = rootObj["style_dp"]?.jsonObject
+                    ?: throw IllegalStateException("JSON tidak memiliki tensor 'style_dp'")
+                if (ttl["dims"]?.jsonArray.isNullOrEmpty() || ttl["data"]?.jsonArray.isNullOrEmpty() ||
+                    dp["dims"]?.jsonArray.isNullOrEmpty() || dp["data"]?.jsonArray.isNullOrEmpty()
+                ) {
+                    throw IllegalStateException("Data tensor style_ttl / style_dp kosong")
+                }
+
+                val rawName = (displayName ?: uri.lastPathSegment ?: "custom_voice")
+                    .substringAfterLast('/')
+                    .substringBeforeLast('.', missingDelimiterValue = displayName ?: "custom_voice")
+                val safeName = rawName
+                    .replace(Regex("""[^A-Za-z0-9_-]+"""), "_")
+                    .trim('_')
+                    .ifBlank { "custom_voice" }
+                    .take(40)
+
+                val voicesDir = File(modelRootDir, VOICE_STYLES_DIR).apply { mkdirs() }
+                val outFile = File(voicesDir, "$safeName.json")
+                outFile.writeText(rawText, Charsets.UTF_8)
+                setSelectedVoice(safeName)
+                getStatus()
+            }
+        }
 
     suspend fun importFromZip(uri: Uri): Result<SupertonicModelStatus> = withContext(Dispatchers.IO) {
         runCatching {
@@ -182,6 +255,21 @@ class SupertonicModelManager(context: Context) {
             throw IllegalStateException("File model Supertonic tidak lengkap: ${missing.joinToString(", ")}")
         }
 
+        val existingVoicesDir = File(modelRootDir, VOICE_STYLES_DIR)
+        val stagedVoicesDir = File(stagingDir, VOICE_STYLES_DIR)
+        if (existingVoicesDir.isDirectory) {
+            existingVoicesDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".json", ignoreCase = true) && f.length() > 0L &&
+                    !VOICE_FILE_REGEX.matches(f.name)
+                ) {
+                    val dst = File(stagedVoicesDir, f.name)
+                    if (!dst.exists()) {
+                        runCatching { f.copyTo(dst, overwrite = false) }
+                    }
+                }
+            }
+        }
+
         modelRootDir.deleteRecursively()
         modelRootDir.parentFile?.mkdirs()
         if (!stagingDir.renameTo(modelRootDir)) {
@@ -191,9 +279,38 @@ class SupertonicModelManager(context: Context) {
         return getStatus()
     }
 
+    fun listCustomVoiceStyleFiles(): List<File> {
+        val voicesDir = File(modelRootDir, VOICE_STYLES_DIR)
+        if (!voicesDir.isDirectory) return emptyList()
+        return voicesDir.listFiles()
+            ?.filter {
+                it.isFile &&
+                    it.name.endsWith(".json", ignoreCase = true) &&
+                    it.length() in 1L..2_000_000L &&
+                    !VOICE_FILE_REGEX.matches(it.name)
+            }
+            .orEmpty()
+    }
+
+    fun saveCustomVoiceStyleBytes(fileName: String, bytes: ByteArray, overwrite: Boolean) {
+        if (bytes.isEmpty() || bytes.size > 2_000_000) return
+        val base = File(fileName).name
+        if (!base.endsWith(".json", ignoreCase = true) || VOICE_FILE_REGEX.matches(base)) return
+        val voicesDir = File(modelRootDir, VOICE_STYLES_DIR).apply { mkdirs() }
+        val outFile = File(voicesDir, base)
+        if (overwrite || !outFile.exists()) {
+            outFile.writeBytes(bytes)
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "supertonic_prefs"
         private const val PREF_SELECTED_VOICE = "selected_voice"
+        private const val PREF_STEPS = "tuning_steps"
+        private const val PREF_SPEED = "tuning_speed"
+        private const val PREF_PITCH = "tuning_pitch"
+        private const val PREF_BLEND_VOICE = "tuning_blend_voice"
+        private const val PREF_BLEND_RATIO = "tuning_blend_ratio"
         private const val MODEL_REL_DIR = "tts_models/supertonic3"
         private const val VOICE_STYLES_DIR = "voice_styles"
         private val VOICE_FILE_REGEX = Regex("""^[FM]\d+\.json$""", RegexOption.IGNORE_CASE)

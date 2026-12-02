@@ -30,7 +30,9 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.text.Normalizer
 import java.util.Random
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.isFinite
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -47,7 +49,7 @@ class SupertonicTtsEngine(
     )
 
     private class LoadedStyle(
-        val voiceName: String,
+        val styleKey: String,
         val ttlTensor: OnnxTensor,
         val dpTensor: OnnxTensor
     ) {
@@ -99,17 +101,20 @@ class SupertonicTtsEngine(
         }
     }
 
-    suspend fun prewarm(voiceName: String = modelManager.getSelectedVoice()): Boolean =
-        withContext(Dispatchers.Default) {
-            if (!isModelAvailable()) return@withContext false
-            mutex.withLock {
-                idleUnloadJob?.cancel()
-                idleUnloadJob = null
-                runCatching { ensureLoadedLocked(voiceName) }
-                    .onFailure { err -> Log.e(TAG, "Failed to prewarm Supertonic ONNX", err) }
-                    .isSuccess
-            }
+    suspend fun prewarm(
+        voiceName: String = modelManager.getSelectedVoice(),
+        blendVoice: String? = modelManager.getTuning().blendVoice,
+        blendRatio: Float = modelManager.getTuning().blendRatio
+    ): Boolean = withContext(Dispatchers.Default) {
+        if (!isModelAvailable()) return@withContext false
+        mutex.withLock {
+            idleUnloadJob?.cancel()
+            idleUnloadJob = null
+            runCatching { ensureLoadedLocked(voiceName, blendVoice, blendRatio) }
+                .onFailure { err -> Log.e(TAG, "Failed to prewarm Supertonic ONNX", err) }
+                .isSuccess
         }
+    }
 
     suspend fun synthesizeChunkToWavFile(
         text: String,
@@ -117,14 +122,18 @@ class SupertonicTtsEngine(
         voiceName: String = modelManager.getSelectedVoice(),
         lang: String = "id",
         totalSteps: Int = DEFAULT_STEPS,
-        speed: Float = DEFAULT_SPEED
+        speed: Float = DEFAULT_SPEED,
+        blendVoice: String? = null,
+        blendRatio: Float = 0f
     ): Boolean = withContext(Dispatchers.Default) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return@withContext false
 
         mutex.withLock {
             idleUnloadJob?.cancel()
-            val rt = runCatching { ensureLoadedLocked(voiceName) }.getOrElse { err ->
+            val rt = runCatching {
+                ensureLoadedLocked(voiceName, blendVoice, blendRatio)
+            }.getOrElse { err ->
                 Log.e(TAG, "Failed to load Supertonic ONNX runtime", err)
                 return@withLock false
             }
@@ -139,7 +148,7 @@ class SupertonicTtsEngine(
                     rt = rt,
                     style = style,
                     textIds = textIds,
-                    totalSteps = totalSteps.coerceIn(2, 12),
+                    totalSteps = totalSteps.coerceIn(SupertonicTuningConfig.MIN_STEPS, SupertonicTuningConfig.MAX_STEPS),
                     speed = speed.coerceIn(0.6f, 1.6f)
                 ) ?: return@runCatching false
 
@@ -184,12 +193,17 @@ class SupertonicTtsEngine(
         }
     }
 
-    private fun ensureLoadedLocked(voiceName: String): LoadedRuntime {
+    private fun ensureLoadedLocked(
+        voiceName: String,
+        blendVoice: String?,
+        blendRatio: Float
+    ): LoadedRuntime {
+        val targetKey = styleCacheKey(voiceName, blendVoice, blendRatio)
         val existing = runtime
         if (existing != null) {
-            if (existing.style?.voiceName != voiceName) {
+            if (existing.style?.styleKey != targetKey) {
                 existing.style?.close()
-                existing.style = loadStyleLocked(existing.env, voiceName)
+                existing.style = loadStyleLocked(existing.env, voiceName, blendVoice, blendRatio)
             }
             return existing
         }
@@ -219,7 +233,7 @@ class SupertonicTtsEngine(
             vectorEstSession = vectorEstSession,
             vocoderSession = vocoderSession
         )
-        rt.style = loadStyleLocked(env, voiceName)
+        rt.style = loadStyleLocked(env, voiceName, blendVoice, blendRatio)
         runtime = rt
         return rt
     }
@@ -241,23 +255,72 @@ class SupertonicTtsEngine(
         return LongArray(arr.size) { idx -> arr[idx].jsonPrimitive.long }
     }
 
-    private fun loadStyleLocked(env: OrtEnvironment, voiceName: String): LoadedStyle {
-        val styleFile = modelManager.resolveVoiceStyleFile(voiceName)
-            ?: throw IllegalStateException("File voice_style tidak ditemukan")
-        val root = json.parseToJsonElement(styleFile.readText()).jsonObject
+    private data class ParsedStyleData(
+        val resolvedName: String,
+        val ttlDims: LongArray,
+        val ttlFlat: FloatArray,
+        val dpDims: LongArray,
+        val dpFlat: FloatArray
+    )
 
+    private fun parseStyleFile(styleFile: File): ParsedStyleData {
+        val root = json.parseToJsonElement(styleFile.readText()).jsonObject
         val ttlObj = root["style_ttl"]!!.jsonObject
         val ttlDims = ttlObj["dims"]!!.jsonArray.map { it.jsonPrimitive.long }.toLongArray()
         val ttlFlat = flattenFloat3D(ttlObj["data"]!!.jsonArray)
-        val ttlTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(ttlFlat), ttlDims)
 
         val dpObj = root["style_dp"]!!.jsonObject
         val dpDims = dpObj["dims"]!!.jsonArray.map { it.jsonPrimitive.long }.toLongArray()
         val dpFlat = flattenFloat3D(dpObj["data"]!!.jsonArray)
-        val dpTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(dpFlat), dpDims)
+        return ParsedStyleData(
+            resolvedName = styleFile.name.removeSuffix(".json"),
+            ttlDims = ttlDims,
+            ttlFlat = ttlFlat,
+            dpDims = dpDims,
+            dpFlat = dpFlat
+        )
+    }
 
-        val resolvedName = styleFile.name.removeSuffix(".json")
-        return LoadedStyle(resolvedName, ttlTensor, dpTensor)
+    private fun loadStyleLocked(
+        env: OrtEnvironment,
+        voiceName: String,
+        blendVoice: String?,
+        blendRatio: Float
+    ): LoadedStyle {
+        val primaryFile = modelManager.resolveVoiceStyleFile(voiceName)
+            ?: throw IllegalStateException("File voice_style tidak ditemukan")
+        val primary = parseStyleFile(primaryFile)
+
+        val cleanBlend = blendVoice?.trim()?.takeIf { it.isNotEmpty() && !it.equals(primary.resolvedName, ignoreCase = true) }
+        val ratio = blendRatio.coerceIn(0f, SupertonicTuningConfig.MAX_BLEND_RATIO)
+        var finalTtl = primary.ttlFlat
+        var finalDp = primary.dpFlat
+
+        if (cleanBlend != null && ratio > 0.01f) {
+            val secFile = modelManager.resolveVoiceStyleFile(cleanBlend)
+            if (secFile != null) {
+                runCatching { parseStyleFile(secFile) }.getOrNull()?.let { sec ->
+                    if (sec.ttlDims.contentEquals(primary.ttlDims) && sec.dpDims.contentEquals(primary.dpDims)) {
+                        val rowDim = primary.ttlDims.lastOrNull()?.toInt() ?: 0
+                        finalTtl = blendStyleTensors(primary.ttlFlat, sec.ttlFlat, ratio, rowDim = rowDim)
+                        finalDp = blendStyleTensors(primary.dpFlat, sec.dpFlat, ratio, rowDim = 0)
+                    }
+                }
+            }
+        }
+
+        val ttlTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(finalTtl), primary.ttlDims)
+        val dpTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(finalDp), primary.dpDims)
+        return LoadedStyle(
+            styleKey = styleCacheKey(voiceName, blendVoice, blendRatio),
+            ttlTensor = ttlTensor,
+            dpTensor = dpTensor
+        )
+    }
+
+    private fun styleCacheKey(voiceName: String, blendVoice: String?, blendRatio: Float): String {
+        val ratioPct = (blendRatio.coerceIn(0f, 1f) * 100f).toInt()
+        return "$voiceName|${blendVoice?.trim().orEmpty()}|$ratioPct"
     }
 
     private fun flattenFloat3D(arr: JsonArray): FloatArray {
@@ -489,7 +552,8 @@ class SupertonicTtsEngine(
     }
 
     private fun writeWav16BitMono(outFile: File, samples: FloatArray, sampleRate: Int) {
-        val dataByteLen = samples.size * 2
+        val normalized = normalizeWavSamples(samples)
+        val dataByteLen = normalized.size * 2
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray(Charsets.US_ASCII))
             putInt(36 + dataByteLen)
@@ -507,7 +571,7 @@ class SupertonicTtsEngine(
         }.array()
 
         val pcmBuf = ByteBuffer.allocate(dataByteLen).order(ByteOrder.LITTLE_ENDIAN)
-        for (sample in samples) {
+        for (sample in normalized) {
             val clamped = (sample * 32767f).toInt().coerceIn(-32768, 32767)
             pcmBuf.putShort(clamped.toShort())
         }
@@ -521,9 +585,10 @@ class SupertonicTtsEngine(
 
     companion object {
         private const val TAG = "SupertonicTtsEngine"
-        private const val INTRA_OP_THREADS = 3
-        private const val DEFAULT_STEPS = 5
-        private const val DEFAULT_SPEED = 1.02f
+        private val INTRA_OP_THREADS: Int
+            get() = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        private const val DEFAULT_STEPS = SupertonicTuningConfig.DEFAULT_STEPS
+        private const val DEFAULT_SPEED = SupertonicTuningConfig.DEFAULT_SPEED
         private const val IDLE_UNLOAD_DELAY_MS = 180_000L
         private val TRAILING_PUNCT_REGEX = Regex(""".*[.!?;:,'"\u201C\u201D\u2018\u2019)\]}…。」』】〉》›»]$""")
 
@@ -532,5 +597,71 @@ class SupertonicTtsEngine(
             "fi", "fr", "hi", "hr", "hu", "id", "it", "lt", "lv", "nl", "pl",
             "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi", "na"
         )
+
+        internal fun blendStyleTensors(
+            primary: FloatArray,
+            secondary: FloatArray,
+            ratio: Float,
+            rowDim: Int = 0
+        ): FloatArray {
+            if (primary.size != secondary.size || primary.isEmpty()) return primary
+            val alpha = ratio.coerceIn(0f, 1f)
+            if (alpha <= 0.001f) return primary
+            val inv = 1f - alpha
+            val out = FloatArray(primary.size) { i -> inv * primary[i] + alpha * secondary[i] }
+
+            if (rowDim > 0 && out.size % rowDim == 0) {
+                val rows = out.size / rowDim
+                for (r in 0 until rows) {
+                    val base = r * rowDim
+                    var primSq = 0.0
+                    var secSq = 0.0
+                    var outSq = 0.0
+                    for (c in 0 until rowDim) {
+                        val pv = primary[base + c].toDouble()
+                        val sv = secondary[base + c].toDouble()
+                        val ov = out[base + c].toDouble()
+                        primSq += pv * pv
+                        secSq += sv * sv
+                        outSq += ov * ov
+                    }
+                    val targetNorm = inv * sqrt(primSq) + alpha * sqrt(secSq)
+                    val outNorm = sqrt(outSq)
+                    if (outNorm > 1e-8 && targetNorm > 1e-8) {
+                        val scale = (targetNorm / outNorm).toFloat()
+                        for (c in 0 until rowDim) {
+                            out[base + c] *= scale
+                        }
+                    }
+                }
+            }
+            return out
+        }
+
+        internal fun normalizeWavSamples(
+            samples: FloatArray,
+            targetPeak: Float = 0.88f,
+            maxGain: Float = 4.0f
+        ): FloatArray {
+            if (samples.isEmpty()) return samples
+            var peak = 0f
+            for (s in samples) {
+                if (s.isFinite()) {
+                    val a = kotlin.math.abs(s)
+                    if (a > peak) peak = a
+                }
+            }
+            if (peak < 1e-5f) return samples
+            val gain = when {
+                peak > 0.98f -> targetPeak / peak
+                peak < targetPeak -> min(maxGain, targetPeak / peak)
+                else -> 1.0f
+            }
+            if (kotlin.math.abs(gain - 1.0f) < 0.01f) return samples
+            return FloatArray(samples.size) { i ->
+                val v = samples[i]
+                if (v.isFinite()) (v * gain).coerceIn(-0.98f, 0.98f) else 0f
+            }
+        }
     }
 }
