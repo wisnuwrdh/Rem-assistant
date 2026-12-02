@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.network.ChatTurnDto
@@ -86,6 +87,7 @@ class TtsAudioManager(
     val supertonicModelManager = SupertonicModelManager(appContext)
     private val supertonicEngine = SupertonicTtsEngine(supertonicModelManager)
     private val callAudioRouter = CallAudioRouter(appContext)
+    private val inMemoryWavRegistry = InMemoryWavRegistry()
 
     @Volatile
     private var engineMode: TtsEngineMode = TtsEngineMode.AUTO
@@ -214,6 +216,9 @@ class TtsAudioManager(
         }
 
         ExoPlayer.Builder(appContext, renderersFactory)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(RoutingAudioDataSourceFactory(appContext, inMemoryWavRegistry))
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
@@ -227,7 +232,8 @@ class TtsAudioManager(
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                             activeBundledClip = null
-                            if (androidLastUtteranceId == null) {
+                            val streamStillProducing = isCallStreamFeeding || callStreamJob?.isActive == true
+                            if (androidLastUtteranceId == null && !streamStillProducing) {
                                 _isSpeaking.value = false
                                 _mouthLevel.value = 0f
                             }
@@ -285,6 +291,8 @@ class TtsAudioManager(
             supertonicEngine.setKeepWarm(true)
             if (engineMode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable()) {
                 supertonicEngine.prewarm()
+            } else {
+                ensureAndroidTtsReady()
             }
         }
     }
@@ -321,7 +329,7 @@ class TtsAudioManager(
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                 .setUsage(exoUsage)
                 .build(),
-            !inCall
+            true
         )
         applyAndroidTtsUsage(inCall)
     }
@@ -353,6 +361,23 @@ class TtsAudioManager(
         if (!supertonicEngine.isModelAvailable()) return
         scope.launch {
             supertonicEngine.prewarm()
+        }
+    }
+
+    fun prewarmPreferredEngineAsync() {
+        if (isTtsMuted) return
+        val mode = engineMode
+        if (mode == TtsEngineMode.CLIPS_ONLY || mode == TtsEngineMode.FISH_AUDIO) return
+        val hasFishKey = mode == TtsEngineMode.AUTO &&
+            ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
+        if (hasFishKey) return
+
+        scope.launch {
+            if (mode != TtsEngineMode.ANDROID_LOCAL && supertonicEngine.isModelAvailable()) {
+                supertonicEngine.prewarm()
+            } else {
+                ensureAndroidTtsReady()
+            }
         }
     }
 
@@ -398,9 +423,9 @@ class TtsAudioManager(
                     val useSupertonic = engineMode != TtsEngineMode.ANDROID_LOCAL &&
                         supertonicEngine.isModelAvailable()
                     val subChunks = if (useSupertonic) {
-                        SseTagParser.splitForTts(normalized, minLen = 50, maxChunks = 12, maxTotalChars = 1400)
+                        SseTagParser.splitForTts(normalized, minLen = 40, maxChunks = 16, maxTotalChars = 4000)
                     } else {
-                        SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 4, maxTotalChars = 1400)
+                        SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 12, maxTotalChars = 4000)
                     }
 
                     for (sub in subChunks) {
@@ -408,24 +433,29 @@ class TtsAudioManager(
                         var playedWithSupertonic = false
                         if (useSupertonic) {
                             val tuning = supertonicModelManager.getTuning()
-                            val voiceName = supertonicModelManager.getSelectedVoice()
-                            val outFile = File(appContext.cacheDir, "sup_${myGen}_${supChunkIdx++}.wav")
-                            val ok = supertonicEngine.synthesizeChunkToWavFile(
+                            val voiceName = supertonicModelManager.getSelectedVoiceFast()
+                            val effectiveSteps = if (inCall) minOf(tuning.steps, 5) else tuning.steps
+                            val wavBytes = supertonicEngine.synthesizeChunkToWavBytes(
                                 text = sub,
-                                outFile = outFile,
                                 voiceName = voiceName,
                                 lang = "id",
-                                totalSteps = tuning.steps,
+                                totalSteps = effectiveSteps,
                                 speed = tuning.speed,
                                 blendVoice = tuning.blendVoice,
                                 blendRatio = tuning.blendRatio
                             )
-                            if (ok && !isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
+                            if (wavBytes != null && !isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                                 stopAndroidTtsImmediate()
                                 activeBundledClip = null
                                 releaseFallbackPlayer()
-                                exoPlayer.setPlaybackParameters(PlaybackParameters(1.0f, tuning.pitch))
-                                val item = MediaItem.fromUri(Uri.fromFile(outFile))
+                                val playbackParams = if (abs(tuning.pitch - 1.0f) < 0.005f) {
+                                    PlaybackParameters.DEFAULT
+                                } else {
+                                    PlaybackParameters(1.0f, tuning.pitch)
+                                }
+                                exoPlayer.setPlaybackParameters(playbackParams)
+                                val memUri = inMemoryWavRegistry.register(myGen, supChunkIdx++, wavBytes)
+                                val item = MediaItem.fromUri(memUri)
                                 if (exoPlayer.playbackState == Player.STATE_IDLE ||
                                     exoPlayer.playbackState == Player.STATE_ENDED
                                 ) {
@@ -474,6 +504,12 @@ class TtsAudioManager(
                     isCallStreamFeeding = false
                     callSentenceChannel = null
                     callStreamJob = null
+                    val exoEnded = exoPlayer.playbackState == Player.STATE_ENDED ||
+                        exoPlayer.playbackState == Player.STATE_IDLE
+                    if (exoEnded && androidLastUtteranceId == null && activeBundledClip == null) {
+                        _isSpeaking.value = false
+                        _mouthLevel.value = 0f
+                    }
                     refreshCallAudioBusy()
                     val fb = streamFallbackClip
                     if (!anyAudioQueued && !inCall && !isTtsMuted && !fb.isNullOrBlank()) {
@@ -663,7 +699,7 @@ class TtsAudioManager(
         isJapanese: Boolean,
         myGen: Int
     ): Boolean {
-        val chunks = SseTagParser.splitForTts(text)
+        val chunks = SseTagParser.splitForTts(text, minLen = 12, maxChunks = 4, maxTotalChars = 500)
         if (chunks.isEmpty()) return false
 
         val files = withContext(Dispatchers.IO) {
@@ -698,15 +734,13 @@ class TtsAudioManager(
     ): Boolean {
         if (!supertonicEngine.isModelAvailable()) return false
         val normalized = IndonesianTtsNormalizer.normalize(rawText)
-        val chunks = SseTagParser.splitForTts(normalized, minLen = 50, maxChunks = 12, maxTotalChars = 1400)
+        val chunks = SseTagParser.splitForTts(normalized, minLen = 40, maxChunks = 16, maxTotalChars = 4000)
         if (chunks.isEmpty()) return false
 
-        val voiceName = supertonicModelManager.getSelectedVoice()
+        val voiceName = supertonicModelManager.getSelectedVoiceFast()
         val tuning = supertonicModelManager.getTuning()
-        val firstFile = File(appContext.cacheDir, "sup_${myGen}_0.wav")
-        val firstOk = supertonicEngine.synthesizeChunkToWavFile(
+        val firstBytes = supertonicEngine.synthesizeChunkToWavBytes(
             text = chunks.first(),
-            outFile = firstFile,
             voiceName = voiceName,
             lang = "id",
             totalSteps = tuning.steps,
@@ -714,24 +748,28 @@ class TtsAudioManager(
             blendVoice = tuning.blendVoice,
             blendRatio = tuning.blendRatio
         )
-        if (!firstOk || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) {
+        if (firstBytes == null || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) {
             return false
         }
 
+        val playbackParams = if (abs(tuning.pitch - 1.0f) < 0.005f) {
+            PlaybackParameters.DEFAULT
+        } else {
+            PlaybackParameters(1.0f, tuning.pitch)
+        }
         stopAndroidTtsImmediate()
         activeBundledClip = null
         releaseFallbackPlayer()
-        exoPlayer.setPlaybackParameters(PlaybackParameters(1.0f, tuning.pitch))
-        exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(firstFile)))
+        exoPlayer.setPlaybackParameters(playbackParams)
+        val firstUri = inMemoryWavRegistry.register(myGen, 0, firstBytes)
+        exoPlayer.setMediaItem(MediaItem.fromUri(firstUri))
         exoPlayer.prepare()
         exoPlayer.play()
 
         for (idx in 1 until chunks.size) {
             if ((!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) break
-            val nextFile = File(appContext.cacheDir, "sup_${myGen}_${idx}.wav")
-            val ok = supertonicEngine.synthesizeChunkToWavFile(
+            val nextBytes = supertonicEngine.synthesizeChunkToWavBytes(
                 text = chunks[idx],
-                outFile = nextFile,
                 voiceName = voiceName,
                 lang = "id",
                 totalSteps = tuning.steps,
@@ -739,10 +777,11 @@ class TtsAudioManager(
                 blendVoice = tuning.blendVoice,
                 blendRatio = tuning.blendRatio
             )
-            if (!ok || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) break
-            val item = MediaItem.fromUri(Uri.fromFile(nextFile))
+            if (nextBytes == null || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) break
+            val nextUri = inMemoryWavRegistry.register(myGen, idx, nextBytes)
+            val item = MediaItem.fromUri(nextUri)
             if (exoPlayer.playbackState == Player.STATE_IDLE || exoPlayer.playbackState == Player.STATE_ENDED) {
-                exoPlayer.setPlaybackParameters(PlaybackParameters(1.0f, tuning.pitch))
+                exoPlayer.setPlaybackParameters(playbackParams)
                 exoPlayer.setMediaItem(item)
                 exoPlayer.prepare()
                 exoPlayer.play()
@@ -759,7 +798,7 @@ class TtsAudioManager(
         fallbackClip: String?
     ): Boolean {
         val normalized = IndonesianTtsNormalizer.normalize(rawText)
-        val chunks = SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 3)
+        val chunks = SseTagParser.splitForTts(normalized, minLen = 360, maxChunks = 12, maxTotalChars = 4000)
         if (chunks.isEmpty()) return false
 
         val ready = ensureAndroidTtsReady()
@@ -873,6 +912,23 @@ class TtsAudioManager(
                             instance.setLanguage(Locale.getDefault()) >= TextToSpeech.LANG_AVAILABLE
                         } else true
                     } else true
+                    if (ok) {
+                        runCatching {
+                            val bestVoice = instance.voices
+                                ?.filter { v ->
+                                    v.locale?.language in setOf("id", "in") && !v.isNetworkConnectionRequired
+                                }
+                                ?.maxWithOrNull(
+                                    compareBy<android.speech.tts.Voice> { it.quality }
+                                        .thenBy { -it.latency }
+                                )
+                            if (bestVoice != null) {
+                                instance.voice = bestVoice
+                            }
+                            instance.setSpeechRate(1.02f)
+                            instance.setPitch(1.0f)
+                        }
+                    }
                     deferred.complete(ok)
                 } else {
                     deferred.complete(false)
@@ -967,7 +1023,8 @@ class TtsAudioManager(
     }
 
     private fun stopTtsImmediateInternal() {
-        playbackGen.incrementAndGet()
+        val nextGen = playbackGen.incrementAndGet()
+        inMemoryWavRegistry.evictOlderThan(nextGen)
         activeFetchJob?.cancel()
         activeFetchJob = null
         isCallStreamFeeding = false
@@ -1078,6 +1135,7 @@ class TtsAudioManager(
         callAudioRouter.exitCallMode()
         scope.launch {
             stopImmediateInternal()
+            inMemoryWavRegistry.clear()
             runCatching { androidTts?.shutdown() }
             androidTts = null
             androidTtsInit = null
@@ -1204,5 +1262,12 @@ class TtsAudioManager(
         private const val DEFAULT_TTS_MODEL = "s2.1-pro-free"
         private const val DEFAULT_VOICE_ID = "eb79df9571014449b42bcd869f86fe0a"
         private const val MAX_TTS_CHARS = 500
+
+        internal fun shouldUseCommunicationStream(route: CallAudioRoute, hasA2dp: Boolean): Boolean =
+            when (route) {
+                CallAudioRoute.SPEAKER, CallAudioRoute.WIRED_HEADSET -> false
+                CallAudioRoute.BLUETOOTH -> !hasA2dp
+                CallAudioRoute.EARPIECE -> true
+            }
     }
 }

@@ -182,10 +182,45 @@ class CallAudioRouter(context: Context) {
         val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
             .getOrDefault(emptyList())
 
+        // Mode Telepon bersifat bergantian (mic mati saat Rem bicara): gunakan MODE_NORMAL + USAGE_MEDIA
+        // untuk TWS A2DP dan headset kabel agar tidak bentrok dengan lifecycle SCO/SpeechRecognizer.
+        val hasBluetoothMedia = outputs.any {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+        }
+        if (hasBluetoothMedia) {
+            runCatching {
+                audioManager.clearCommunicationDevice()
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = false
+                audioManager.mode = AudioManager.MODE_NORMAL
+            }
+            _requiresCommunicationUsage.value = false
+            _currentRoute.value = CallAudioRoute.BLUETOOTH
+            return
+        }
+
+        val hasWired = outputs.any { isWiredOutput(it) } ||
+            commDevices.any {
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+            }
+        if (hasWired) {
+            runCatching {
+                audioManager.clearCommunicationDevice()
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = false
+                audioManager.mode = AudioManager.MODE_NORMAL
+            }
+            _requiresCommunicationUsage.value = false
+            _currentRoute.value = CallAudioRoute.WIRED_HEADSET
+            return
+        }
+
         val btComm = commDevices.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                it.type == AudioDeviceInfo.TYPE_HEARING_AID
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == AudioDeviceInfo.TYPE_HEARING_AID ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
         }
         if (btComm != null) {
             runCatching {
@@ -194,52 +229,6 @@ class CallAudioRouter(context: Context) {
             }
             _requiresCommunicationUsage.value = true
             _currentRoute.value = CallAudioRoute.BLUETOOTH
-            return
-        }
-
-        val wiredComm = commDevices.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
-        }
-        if (wiredComm != null) {
-            runCatching {
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                audioManager.setCommunicationDevice(wiredComm)
-            }
-            _requiresCommunicationUsage.value = true
-            _currentRoute.value = CallAudioRoute.WIRED_HEADSET
-            return
-        }
-
-        // TWS dalam mode A2DP-only (profil Calls dimatikan / belum negosiasi SCO) atau headphone 3.5mm tanpa mic:
-        // Android tidak merutekan VOICE_COMMUNICATION ke A2DP, jadi gunakan MODE_NORMAL + USAGE_MEDIA.
-        val hasA2dpOnly = outputs.any {
-            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-        }
-        if (hasA2dpOnly) {
-            runCatching {
-                audioManager.clearCommunicationDevice()
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = false
-                audioManager.mode = AudioManager.MODE_NORMAL
-            }
-            _requiresCommunicationUsage.value = false
-            _currentRoute.value = CallAudioRoute.BLUETOOTH
-            return
-        }
-
-        val hasWiredNoMic = outputs.any { isWiredOutput(it) }
-        if (hasWiredNoMic) {
-            runCatching {
-                audioManager.clearCommunicationDevice()
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = false
-                audioManager.mode = AudioManager.MODE_NORMAL
-            }
-            _requiresCommunicationUsage.value = false
-            _currentRoute.value = CallAudioRoute.WIRED_HEADSET
             return
         }
 
@@ -267,6 +256,24 @@ class CallAudioRouter(context: Context) {
         val hasWired = outputs.any { isWiredOutput(it) }
 
         when {
+            hasA2dp -> {
+                stopLegacySco()
+                runCatching {
+                    audioManager.isSpeakerphoneOn = false
+                    audioManager.mode = AudioManager.MODE_NORMAL
+                }
+                _requiresCommunicationUsage.value = false
+                _currentRoute.value = CallAudioRoute.BLUETOOTH
+            }
+            hasWired -> {
+                stopLegacySco()
+                runCatching {
+                    audioManager.isSpeakerphoneOn = false
+                    audioManager.mode = AudioManager.MODE_NORMAL
+                }
+                _requiresCommunicationUsage.value = false
+                _currentRoute.value = CallAudioRoute.WIRED_HEADSET
+            }
             hasSco -> {
                 runCatching {
                     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -278,24 +285,6 @@ class CallAudioRouter(context: Context) {
                     audioManager.isBluetoothScoOn = true
                 }
                 _requiresCommunicationUsage.value = true
-                _currentRoute.value = CallAudioRoute.BLUETOOTH
-            }
-            hasWired -> {
-                stopLegacySco()
-                runCatching {
-                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                    audioManager.isSpeakerphoneOn = false
-                }
-                _requiresCommunicationUsage.value = true
-                _currentRoute.value = CallAudioRoute.WIRED_HEADSET
-            }
-            hasA2dp -> {
-                stopLegacySco()
-                runCatching {
-                    audioManager.isSpeakerphoneOn = false
-                    audioManager.mode = AudioManager.MODE_NORMAL
-                }
-                _requiresCommunicationUsage.value = false
                 _currentRoute.value = CallAudioRoute.BLUETOOTH
             }
             else -> {

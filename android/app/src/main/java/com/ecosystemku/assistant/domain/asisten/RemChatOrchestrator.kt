@@ -185,7 +185,7 @@ class RemChatOrchestrator(
             audioManager.prewarmSupertonicAsync()
         }
         val speechSplitter = if (streamLocalTts) {
-            CallSentenceSplitter(minFirstChunkChars = 45, minFollowupChunkChars = 140)
+            CallSentenceSplitter(minFirstChunkChars = 22, minFollowupChunkChars = 110)
         } else null
         var speechStreamStarted = false
 

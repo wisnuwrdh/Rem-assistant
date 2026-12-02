@@ -16,8 +16,29 @@ class SupertonicModelManager(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val modelRootDir = File(appContext.filesDir, MODEL_REL_DIR)
+    val ortCacheDir = File(appContext.filesDir, "${MODEL_REL_DIR}_ort_cache")
     private val stagingDir = File(appContext.filesDir, "${MODEL_REL_DIR}_staging")
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var cachedInstalled: Boolean? = null
+
+    fun isInstalledFast(): Boolean {
+        cachedInstalled?.let { return it }
+        val coreOk = REQUIRED_CORE_FILES.all { name ->
+            val f = File(modelRootDir, name)
+            f.isFile && f.length() > 0L
+        }
+        val hasVoice = coreOk && File(modelRootDir, VOICE_STYLES_DIR).list()
+            ?.any { it.endsWith(".json", ignoreCase = true) } == true
+        cachedInstalled = hasVoice
+        return hasVoice
+    }
+
+    fun getSelectedVoiceFast(): String {
+        val saved = prefs.getString(PREF_SELECTED_VOICE, null)?.trim()
+        return if (!saved.isNullOrEmpty()) saved else "F1"
+    }
 
     fun getStatus(): SupertonicModelStatus {
         val voicesDir = File(modelRootDir, VOICE_STYLES_DIR)
@@ -36,6 +57,7 @@ class SupertonicModelManager(context: Context) {
         }
 
         val installed = missing.isEmpty()
+        cachedInstalled = installed
         val savedVoice = prefs.getString(PREF_SELECTED_VOICE, "F1")?.trim().orEmpty()
         val resolvedVoice = when {
             voices.isEmpty() -> savedVoice.ifBlank { "F1" }
@@ -61,7 +83,7 @@ class SupertonicModelManager(context: Context) {
         )
     }
 
-    fun getSelectedVoice(): String = getStatus().selectedVoice
+    fun getSelectedVoice(): String = getSelectedVoiceFast()
 
     fun setSelectedVoice(voice: String) {
         val clean = voice.trim()
@@ -186,7 +208,9 @@ class SupertonicModelManager(context: Context) {
     }
 
     suspend fun deleteModel(): SupertonicModelStatus = withContext(Dispatchers.IO) {
+        cachedInstalled = null
         stagingDir.deleteRecursively()
+        ortCacheDir.deleteRecursively()
         modelRootDir.deleteRecursively()
         getStatus()
     }
@@ -270,6 +294,7 @@ class SupertonicModelManager(context: Context) {
             }
         }
 
+        ortCacheDir.deleteRecursively()
         modelRootDir.deleteRecursively()
         modelRootDir.parentFile?.mkdirs()
         if (!stagingDir.renameTo(modelRootDir)) {

@@ -335,4 +335,22 @@ class SseTagParserTest {
         assertEquals("url", aliasParsed.searchActions.single().scope)
         assertEquals("https://kotlinlang.org/docs/home.html", aliasParsed.searchActions.single().query)
     }
+
+    @Test
+    fun splitForTtsPreservesLongTextDecimalsAndCapsChunkLength() {
+        val text = "Versi 1.3.0 rilis hari ini, dr. Budi cek saldo Rp. 25.000 di Jl. Sudirman. " +
+            "Kalimat kedua sangat panjang ".repeat(12) + "Selesai."
+        val chunks = SseTagParser.splitForTts(
+            text = text,
+            minLen = 40,
+            maxChunks = 16,
+            maxTotalChars = 4000,
+            maxChunkChars = 220
+        )
+        assertTrue(chunks.size >= 2)
+        assertFalse(chunks.first().endsWith("1."))
+        assertFalse(chunks.first().endsWith("dr."))
+        assertTrue(chunks.all { it.length <= 240 })
+        assertTrue(chunks.last().endsWith("Selesai."))
+    }
 }

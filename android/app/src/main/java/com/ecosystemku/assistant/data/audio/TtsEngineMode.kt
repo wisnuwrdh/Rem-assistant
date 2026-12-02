@@ -83,11 +83,32 @@ object IndonesianTtsNormalizer {
     private val CODE_REGEX = Regex("""`([^`]+)`""")
     private val HEADING_REGEX = Regex("""(?m)^#{1,6}\s+""")
     private val BULLET_REGEX = Regex("""\n[-*•]\s+""")
+    private val URL_REGEX = Regex("""https?://[^\s)\]]+""", RegexOption.IGNORE_CASE)
+    private val ABBREV_SD_REGEX = Regex("""(?i)\bs/d\b""")
+    private val ABBREV_WORD_REGEX = Regex("""(?i)\b(yg|dgn|utk|dll|dsb|dst)\b""")
     private val CURRENCY_REGEX = Regex(
         """(?i)\b(?:rp\.?|idr)\s*([0-9][0-9.,]*)(?:\s*(miliar|m|jt|juta|rb|ribu|k)\b)?"""
     )
+    private val ISO_DATE_REGEX = Regex("""\b(\d{4})-(\d{2})-(\d{2})\b""")
     private val TIME_REGEX = Regex("""(?i)(?:(jam|pukul)\s+)?(?<![0-9:])([01]?\d|2[0-3]):([0-5]\d)(?![0-9:])""")
     private val PERCENT_REGEX = Regex("""(\d+(?:[.,]\d+)?)\s*%""")
+    private val ORDINAL_REGEX = Regex("""(?i)\bke-(\d{1,6})\b""")
+    private val THOUSANDS_REGEX = Regex("""\b\d{1,3}(?:\.\d{3})+\b""")
+    private val DECIMAL_REGEX = Regex("""\b(\d+)[,.](\d{1,2})\b(?!\.)""")
+    private val INTEGER_REGEX = Regex("""\b(\d{1,12})\b""")
+    private val NEWLINE_REGEX = Regex("""\n+""")
+    private val MULTI_SPACE_REGEX = Regex("""\s{2,}""")
+    private val TRAILING_CENTS_REGEX = Regex("""[.,]00$""")
+    private val NON_DIGIT_REGEX = Regex("""[^0-9]""")
+
+    private val SMALL_WORDS = arrayOf(
+        "nol", "satu", "dua", "tiga", "empat", "lima",
+        "enam", "tujuh", "delapan", "sembilan", "sepuluh", "sebelas"
+    )
+    private val MONTHS_ID = arrayOf(
+        "", "januari", "februari", "maret", "april", "mei", "juni",
+        "juli", "agustus", "september", "oktober", "november", "desember"
+    )
 
     fun normalize(raw: String): String {
         var text = raw
@@ -102,28 +123,134 @@ object IndonesianTtsNormalizer {
             .replace("—", ", ")
             .replace("–", ", ")
 
+        text = URL_REGEX.replace(text, "tautan")
+        text = ABBREV_SD_REGEX.replace(text, "sampai dengan")
+        text = ABBREV_WORD_REGEX.replace(text) { m ->
+            when (m.groupValues[1].lowercase()) {
+                "yg" -> "yang"
+                "dgn" -> "dengan"
+                "utk" -> "untuk"
+                "dll" -> "dan lain-lain"
+                "dsb" -> "dan sebagainya"
+                "dst" -> "dan seterusnya"
+                else -> m.value
+            }
+        }
+
         text = CURRENCY_REGEX.replace(text) { m ->
             val rawNum = m.groupValues[1]
             val suffix = m.groupValues[2].lowercase()
             formatRupiahSpoken(rawNum, suffix)
         }
 
+        text = ISO_DATE_REGEX.replace(text) { m ->
+            val year = m.groupValues[1].toLongOrNull() ?: return@replace m.value
+            val month = m.groupValues[2].toIntOrNull() ?: return@replace m.value
+            val day = m.groupValues[3].toIntOrNull() ?: return@replace m.value
+            if (month !in 1..12 || day !in 1..31) return@replace m.value
+            "${numberToWordsId(day.toLong())} ${MONTHS_ID[month]} ${numberToWordsId(year)}"
+        }
+
         text = TIME_REGEX.replace(text) { m ->
             val prefix = m.groupValues[1].lowercase().ifBlank { "jam" }
             val hour = m.groupValues[2].toIntOrNull() ?: return@replace m.value
             val minute = m.groupValues[3].toIntOrNull() ?: return@replace m.value
-            if (minute == 0) "$prefix $hour" else "$prefix $hour lewat $minute"
+            val hourWords = numberToWordsId(hour.toLong())
+            if (minute == 0) "$prefix $hourWords" else "$prefix $hourWords lewat ${numberToWordsId(minute.toLong())}"
         }
 
         text = PERCENT_REGEX.replace(text) { m ->
-            val num = m.groupValues[1].replace(".", " koma ").replace(",", " koma ")
-            "$num persen"
+            "${spokenDecimalString(m.groupValues[1])} persen"
+        }
+
+        text = ORDINAL_REGEX.replace(text) { m ->
+            val n = m.groupValues[1].toLongOrNull() ?: return@replace m.value
+            if (n == 1L) "pertama" else "ke${numberToWordsId(n)}"
+        }
+
+        text = THOUSANDS_REGEX.replace(text) { m ->
+            val n = m.value.replace(".", "").toLongOrNull() ?: return@replace m.value
+            numberToWordsId(n)
+        }
+
+        text = DECIMAL_REGEX.replace(text) { m ->
+            val intPart = m.groupValues[1].toLongOrNull() ?: return@replace m.value
+            val fracPart = digitsToWordByDigit(m.groupValues[2])
+            "${numberToWordsId(intPart)} koma $fracPart"
+        }
+
+        text = INTEGER_REGEX.replace(text) { m ->
+            val n = m.groupValues[1].toLongOrNull() ?: return@replace m.value
+            numberToWordsId(n)
         }
 
         return text
-            .replace(Regex("""\n+"""), ". ")
-            .replace(Regex("""\s{2,}"""), " ")
+            .replace(NEWLINE_REGEX, ". ")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
+    }
+
+    fun numberToWordsId(value: Long): String {
+        if (value < 0L) return "minus ${numberToWordsId(-value)}"
+        if (value < 12L) return SMALL_WORDS[value.toInt()]
+        if (value < 20L) return "${numberToWordsId(value - 10L)} belas"
+        if (value < 100L) {
+            val tens = numberToWordsId(value / 10L)
+            val rem = value % 10L
+            return if (rem == 0L) "$tens puluh" else "$tens puluh ${numberToWordsId(rem)}"
+        }
+        if (value < 200L) {
+            val rem = value % 100L
+            return if (rem == 0L) "seratus" else "seratus ${numberToWordsId(rem)}"
+        }
+        if (value < 1_000L) {
+            val hundreds = numberToWordsId(value / 100L)
+            val rem = value % 100L
+            return if (rem == 0L) "$hundreds ratus" else "$hundreds ratus ${numberToWordsId(rem)}"
+        }
+        if (value < 2_000L) {
+            val rem = value % 1_000L
+            return if (rem == 0L) "seribu" else "seribu ${numberToWordsId(rem)}"
+        }
+        if (value < 1_000_000L) {
+            val thousands = numberToWordsId(value / 1_000L)
+            val rem = value % 1_000L
+            return if (rem == 0L) "$thousands ribu" else "$thousands ribu ${numberToWordsId(rem)}"
+        }
+        if (value < 1_000_000_000L) {
+            val millions = numberToWordsId(value / 1_000_000L)
+            val rem = value % 1_000_000L
+            return if (rem == 0L) "$millions juta" else "$millions juta ${numberToWordsId(rem)}"
+        }
+        if (value < 1_000_000_000_000L) {
+            val billions = numberToWordsId(value / 1_000_000_000L)
+            val rem = value % 1_000_000_000L
+            return if (rem == 0L) "$billions miliar" else "$billions miliar ${numberToWordsId(rem)}"
+        }
+        val trillions = numberToWordsId(value / 1_000_000_000_000L)
+        val rem = value % 1_000_000_000_000L
+        return if (rem == 0L) "$trillions triliun" else "$trillions triliun ${numberToWordsId(rem)}"
+    }
+
+    private fun digitsToWordByDigit(digits: String): String {
+        return digits.mapNotNull { ch ->
+            ch.digitToIntOrNull()?.let { SMALL_WORDS[it] }
+        }.joinToString(" ")
+    }
+
+    private fun spokenDecimalString(raw: String): String {
+        val clean = raw.replace(TRAILING_CENTS_REGEX, "").trim()
+        val sepIdx = clean.indexOfFirst { it == ',' || it == '.' }
+        if (sepIdx >= 0 && clean.count { it == ',' || it == '.' } == 1 && clean.length - sepIdx - 1 in 1..2) {
+            val intPart = clean.substring(0, sepIdx).toLongOrNull()
+            val fracPart = clean.substring(sepIdx + 1)
+            if (intPart != null && fracPart.all { it.isDigit() }) {
+                return "${numberToWordsId(intPart)} koma ${digitsToWordByDigit(fracPart)}"
+            }
+        }
+        val digits = clean.replace(NON_DIGIT_REGEX, "")
+        val num = digits.toLongOrNull() ?: return clean
+        return numberToWordsId(num)
     }
 
     private fun formatRupiahSpoken(rawNum: String, suffix: String): String {
@@ -134,43 +261,13 @@ object IndonesianTtsNormalizer {
                 "rb", "ribu", "k" -> "ribu"
                 else -> ""
             }
-            val cleanNum = rawNum
-                .replace(Regex("""[.,]00$"""), "")
-                .replace(".", " koma ")
-                .replace(",", " koma ")
-                .trim()
-            return if (spokenUnit.isNotEmpty()) "$cleanNum $spokenUnit rupiah" else "$cleanNum rupiah"
+            val spokenNum = spokenDecimalString(rawNum)
+            return if (spokenUnit.isNotEmpty()) "$spokenNum $spokenUnit rupiah" else "$spokenNum rupiah"
         }
 
-        val withoutCents = rawNum.replace(Regex("""[.,]00$"""), "")
-        val digits = withoutCents.replace(Regex("""[^0-9]"""), "")
+        val withoutCents = rawNum.replace(TRAILING_CENTS_REGEX, "")
+        val digits = withoutCents.replace(NON_DIGIT_REGEX, "")
         val amount = digits.toLongOrNull() ?: return "$rawNum rupiah"
-        return "${formatCompactAmountWords(amount)} rupiah"
-    }
-
-    private fun formatCompactAmountWords(amount: Long): String {
-        if (amount <= 0L) return "0"
-        val parts = mutableListOf<String>()
-        var rem = amount
-
-        if (rem >= 1_000_000_000L) {
-            val b = rem / 1_000_000_000L
-            parts.add("$b miliar")
-            rem %= 1_000_000_000L
-        }
-        if (rem >= 1_000_000L) {
-            val m = rem / 1_000_000L
-            parts.add("$m juta")
-            rem %= 1_000_000L
-        }
-        if (rem >= 1_000L) {
-            val k = rem / 1_000L
-            parts.add(if (k == 1L && parts.isEmpty()) "seribu" else "$k ribu")
-            rem %= 1_000L
-        }
-        if (rem > 0L) {
-            parts.add(rem.toString())
-        }
-        return parts.joinToString(" ")
+        return "${numberToWordsId(amount)} rupiah"
     }
 }

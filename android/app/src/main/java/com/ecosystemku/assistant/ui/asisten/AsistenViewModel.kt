@@ -509,6 +509,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
+        audioManager.prewarmPreferredEngineAsync()
         val supertonicStatus = audioManager.getSupertonicStatus()
         applyStageWallpaperToController(validWallpaper, wallpaperDim)
         _uiState.update {
@@ -1292,6 +1293,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setTtsEngineMode(mode: TtsEngineMode) {
         asistenPrefs.edit().putString("asisten_tts_engine_mode", mode.key).apply()
         audioManager.setEngineMode(mode)
+        audioManager.prewarmPreferredEngineAsync()
         _uiState.update { it.copy(ttsEngineMode = mode) }
     }
 
@@ -3616,6 +3618,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
         } else if (isForeground && !inCall) {
             resetIdleTimer()
+            audioManager.prewarmPreferredEngineAsync()
         }
     }
 
@@ -3647,6 +3650,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 modelError = null,
                 callEngineLabel = audioManager.getCallEngineLabel()
             )
+        }
+        if (_uiState.value.isMuted) {
+            showBannerMessage("Suara TTS Rem sedang dibisukan — nyalakan ikon speaker di chat agar Rem bersuara")
         }
     }
 

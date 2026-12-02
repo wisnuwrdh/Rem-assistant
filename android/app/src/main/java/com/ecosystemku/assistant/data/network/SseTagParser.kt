@@ -1583,39 +1583,132 @@ object SseTagParser {
         return PENDING_SEARCH_REGEX.containsMatchIn(lower)
     }
 
+    private val TTS_ABBREVIATIONS = setOf(
+        "rp", "no", "dr", "jl", "mr", "mrs", "ms", "prof", "dll", "dsb", "dst", "hal", "tgl"
+    )
+
     fun splitForTts(
         text: String,
         minLen: Int = 12,
-        maxChunks: Int = 4,
-        maxTotalChars: Int = 500
+        maxChunks: Int = 16,
+        maxTotalChars: Int = 4000,
+        maxChunkChars: Int = 240
     ): List<String> {
         val trimmed = text.trim().take(maxTotalChars.coerceAtLeast(50))
         if (trimmed.isEmpty()) return emptyList()
 
-        val sentenceRegex = Regex("""[^。！？!?.]+[。！？!?.]*""")
-        val parts = sentenceRegex.findAll(trimmed).map { it.value }.toList().ifEmpty { listOf(trimmed) }
+        val safeMaxChunk = maxChunkChars.coerceAtLeast(minLen.coerceAtLeast(40))
+        val rawSentences = splitSafeSentences(trimmed)
+        val boundedSegments = rawSentences.flatMap { splitLongSegment(it, safeMaxChunk) }
+            .ifEmpty { listOf(trimmed) }
 
         val chunks = mutableListOf<String>()
-        var buf = StringBuilder()
-        for (part in parts) {
-            buf.append(part)
-            if (buf.toString().trim().length >= minLen) {
+        val buf = StringBuilder()
+        for (seg in boundedSegments) {
+            if (buf.isNotEmpty() && buf.length + 1 + seg.length > safeMaxChunk) {
                 chunks.add(buf.toString().trim())
-                buf = StringBuilder()
+                buf.setLength(0)
+            }
+            if (buf.isNotEmpty()) buf.append(' ')
+            buf.append(seg)
+            if (buf.length >= minLen) {
+                chunks.add(buf.toString().trim())
+                buf.setLength(0)
             }
         }
         val leftover = buf.toString().trim()
         if (leftover.isNotEmpty()) {
-            if (chunks.isNotEmpty()) {
+            if (chunks.isNotEmpty() && chunks.last().length + 1 + leftover.length <= safeMaxChunk) {
                 chunks[chunks.lastIndex] = "${chunks.last()} $leftover"
             } else {
                 chunks.add(leftover)
             }
         }
-        while (chunks.size > maxChunks) {
+        while (chunks.size > maxChunks && chunks.size >= 2) {
             val last = chunks.removeAt(chunks.lastIndex)
             chunks[chunks.lastIndex] = "${chunks.last()} $last"
         }
         return chunks
+    }
+
+    private fun splitSafeSentences(text: String): List<String> {
+        val out = mutableListOf<String>()
+        var start = 0
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            val ch = text[i]
+            val isFullWidthEnd = ch == '。' || ch == '！' || ch == '？'
+            val isNewline = ch == '\n'
+            val isAsciiEnd = ch == '.' || ch == '!' || ch == '?'
+
+            var shouldSplit = false
+            var splitEnd = i + 1
+
+            if (isNewline) {
+                shouldSplit = true
+                splitEnd = i
+            } else if (isFullWidthEnd) {
+                shouldSplit = true
+            } else if (isAsciiEnd) {
+                while (splitEnd < n && text[splitEnd] in charArrayOf('.', '!', '?')) {
+                    splitEnd++
+                }
+                val followedByBoundary = splitEnd >= n || text[splitEnd].isWhitespace()
+                if (followedByBoundary) {
+                    val candidate = text.substring(start, splitEnd).trim()
+                    val isAbbrev = ch == '.' &&
+                        candidate.trimEnd('.').substringAfterLast(' ').lowercase() in TTS_ABBREVIATIONS
+                    if (!isAbbrev) {
+                        shouldSplit = true
+                    }
+                }
+                i = splitEnd - 1
+            }
+
+            if (shouldSplit) {
+                val piece = text.substring(start, splitEnd).trim()
+                if (piece.isNotEmpty()) out.add(piece)
+                var nextStart = if (isNewline) i + 1 else splitEnd
+                while (nextStart < n && text[nextStart].isWhitespace()) nextStart++
+                start = nextStart
+                i = nextStart
+                continue
+            }
+            i++
+        }
+        if (start < n) {
+            val tail = text.substring(start).trim()
+            if (tail.isNotEmpty()) out.add(tail)
+        }
+        return out
+    }
+
+    private fun splitLongSegment(segment: String, maxChunkChars: Int): List<String> {
+        if (segment.length <= maxChunkChars) return listOf(segment)
+        val out = mutableListOf<String>()
+        var remaining = segment.trim()
+        while (remaining.length > maxChunkChars) {
+            val window = remaining.substring(0, maxChunkChars)
+            val minClause = maxChunkChars / 2
+            val clauseIdx = maxOf(
+                window.lastIndexOf(','),
+                window.lastIndexOf(';'),
+                window.lastIndexOf(':'),
+                window.lastIndexOf('、')
+            )
+            val cutIdx = when {
+                clauseIdx >= minClause -> clauseIdx + 1
+                else -> {
+                    val spaceIdx = window.lastIndexOf(' ')
+                    if (spaceIdx >= maxChunkChars / 3) spaceIdx else maxChunkChars
+                }
+            }
+            val head = remaining.substring(0, cutIdx).trim()
+            if (head.isNotEmpty()) out.add(head)
+            remaining = remaining.substring(cutIdx).trim()
+        }
+        if (remaining.isNotEmpty()) out.add(remaining)
+        return out
     }
 }

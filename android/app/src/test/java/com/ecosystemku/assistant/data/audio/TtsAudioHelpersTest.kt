@@ -22,17 +22,25 @@ class TtsAudioHelpersTest {
         val raw = "**Pengeluaran** `makan`: Rp 25.000 pada 14:30 -> budget tersisa 75%."
         val normalized = IndonesianTtsNormalizer.normalize(raw)
         assertEquals(
-            "Pengeluaran makan: 25 ribu rupiah pada jam 14 lewat 30 ke budget tersisa 75 persen.",
+            "Pengeluaran makan: dua puluh lima ribu rupiah pada jam empat belas lewat tiga puluh ke budget tersisa tujuh puluh lima persen.",
             normalized
         )
     }
 
     @Test
-    fun indonesianNormalizerHandlesOClockPukulAndMillionRupiah() {
-        assertEquals("pukul 9", IndonesianTtsNormalizer.normalize("pukul 09:00"))
-        assertEquals("1 juta 500 ribu rupiah", IndonesianTtsNormalizer.normalize("Rp 1.500.000"))
-        assertEquals("2 koma 5 juta rupiah", IndonesianTtsNormalizer.normalize("Rp 2,5 jt"))
+    fun indonesianNormalizerHandlesOClockPukulMillionRupiahDatesAndOrdinals() {
+        assertEquals("pukul sembilan", IndonesianTtsNormalizer.normalize("pukul 09:00"))
+        assertEquals("satu juta lima ratus ribu rupiah", IndonesianTtsNormalizer.normalize("Rp 1.500.000"))
+        assertEquals("dua koma lima juta rupiah", IndonesianTtsNormalizer.normalize("Rp 2,5 jt"))
         assertEquals("seribu rupiah", IndonesianTtsNormalizer.normalize("Rp 1.000"))
+        assertEquals(
+            "dua desember dua ribu dua puluh enam, tahap kedua selama lima belas menit.",
+            IndonesianTtsNormalizer.normalize("2026-12-02, tahap ke-2 selama 15 menit.")
+        )
+        assertEquals(
+            "yang dengan untuk tautan",
+            IndonesianTtsNormalizer.normalize("yg dgn utk https://example.com/a/b")
+        )
     }
 
     @Test
@@ -119,5 +127,48 @@ class TtsAudioHelpersTest {
         for (s in limited) {
             org.junit.Assert.assertTrue(kotlin.math.abs(s) <= 0.98f)
         }
+    }
+
+    @Test
+    fun callRoutingUsesMediaForSpeakerAndA2dpAndCommunicationOnlyForEarpiece() {
+        org.junit.Assert.assertFalse(TtsAudioManager.shouldUseCommunicationStream(CallAudioRoute.SPEAKER, hasA2dp = false))
+        org.junit.Assert.assertFalse(TtsAudioManager.shouldUseCommunicationStream(CallAudioRoute.BLUETOOTH, hasA2dp = true))
+        org.junit.Assert.assertFalse(TtsAudioManager.shouldUseCommunicationStream(CallAudioRoute.WIRED_HEADSET, hasA2dp = false))
+        org.junit.Assert.assertTrue(TtsAudioManager.shouldUseCommunicationStream(CallAudioRoute.EARPIECE, hasA2dp = false))
+        org.junit.Assert.assertTrue(TtsAudioManager.shouldUseCommunicationStream(CallAudioRoute.BLUETOOTH, hasA2dp = false))
+    }
+
+    @Test
+    fun encodeWav16BitMonoBytesWritesValidRiffHeaderAndPcmPayload() {
+        val wav = SupertonicTtsEngine.encodeWav16BitMonoBytes(
+            samples = floatArrayOf(0.1f, 0.5f, -0.5f),
+            sampleRate = 44100
+        )
+        assertEquals('R'.code.toByte(), wav[0])
+        assertEquals('I'.code.toByte(), wav[1])
+        assertEquals('F'.code.toByte(), wav[2])
+        assertEquals('F'.code.toByte(), wav[3])
+        assertEquals('W'.code.toByte(), wav[8])
+        assertEquals('A'.code.toByte(), wav[9])
+        assertEquals('V'.code.toByte(), wav[10])
+        assertEquals('E'.code.toByte(), wav[11])
+        assertEquals(44 + 6, wav.size)
+    }
+
+    @Test
+    fun postProcessWavSamplesTrimsExcessSilenceNormalizesRmsAndFadesEdges() {
+        val sampleRate = 1000 // 40ms padding = 40 samples, 4ms fade = 4 samples
+        val leadingSilence = FloatArray(150) { 0f }
+        val active = FloatArray(40) { idx -> if (idx % 2 == 0) 0.05f else -0.05f }
+        val trailingSilence = FloatArray(150) { 0f }
+        val input = leadingSilence + active + trailingSilence
+
+        val processed = SupertonicTtsEngine.postProcessWavSamples(input, sampleRate = sampleRate)
+        // Trimmed to at most 40 + 40 + 40 = 120 samples (much shorter than 340)
+        org.junit.Assert.assertTrue(processed.size in 40..125)
+        // Edges fade to zero without exceeding 0.92f ceiling
+        assertEquals(0f, processed.first(), 0.0001f)
+        assertEquals(0f, processed.last(), 0.0001f)
+        org.junit.Assert.assertTrue(processed.all { kotlin.math.abs(it) <= 0.92f })
     }
 }
