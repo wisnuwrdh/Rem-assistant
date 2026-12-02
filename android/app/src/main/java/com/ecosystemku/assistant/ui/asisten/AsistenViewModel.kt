@@ -1371,7 +1371,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun testElevenLabsVoice() {
         if (_uiState.value.isTestingElevenLabs) return
-        if (!ApiKeyStore.isElevenLabsConfigured(appContext)) {
+        if (!ApiKeyStore.isElevenLabsConfigured(getApplication<Application>())) {
             showBannerMessage("Isi ElevenLabs API Key dan Voice ID terlebih dahulu.")
             return
         }
