@@ -1384,9 +1384,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     "Halo Tuan, suara ElevenLabs Rem aktif dalam bahasa Indonesia dan siap menemani."
                 }
-                val ok = audioManager.playElevenLabsTestSample(sample)
-                if (!ok) {
-                    showBannerMessage("Gagal memutar ElevenLabs. Periksa API Key, Voice ID, Model, atau koneksi internet.")
+                audioManager.playElevenLabsTestSample(sample).onFailure { err ->
+                    showBannerMessage(
+                        err.message?.takeIf { it.isNotBlank() }
+                            ?: "Gagal memutar ElevenLabs. Periksa API Key, Voice ID, Model, atau koneksi internet."
+                    )
                 }
             } finally {
                 _uiState.update { it.copy(isTestingElevenLabs = false) }

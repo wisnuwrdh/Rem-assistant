@@ -176,12 +176,16 @@ class TtsAudioHelpersTest {
     @Test
     fun elevenLabsUrlAndPayloadRespectModelCapabilities() {
         assertEquals(
-            "https://api.elevenlabs.io/v1/text-to-speech/voice123/stream?optimize_streaming_latency=3&output_format=mp3_44100_128",
+            "https://api.elevenlabs.io/v1/text-to-speech/voice123/stream?output_format=mp3_44100_128",
             TtsAudioManager.buildElevenLabsStreamUrl("", "voice123")
         )
         assertEquals(
-            "https://api.elevenlabs.io/v1/text-to-speech/voice123/stream?optimize_streaming_latency=3&output_format=mp3_44100_128",
+            "https://api.elevenlabs.io/v1/text-to-speech/voice123/stream?output_format=mp3_44100_128",
             TtsAudioManager.buildElevenLabsStreamUrl("https://api.elevenlabs.io/", "voice123")
+        )
+        assertEquals(
+            "https://api.elevenlabs.io/v1/text-to-speech/voice123/stream?output_format=mp3_44100_128",
+            TtsAudioManager.buildElevenLabsStreamUrl("https://api.elevenlabs.io/v1/text-to-speech/", "voice123")
         )
 
         val flashJson = TtsAudioManager.buildElevenLabsRequestJson("Halo Tuan", "eleven_flash_v2_5")
@@ -191,5 +195,13 @@ class TtsAudioHelpersTest {
         val multiJson = TtsAudioManager.buildElevenLabsRequestJson("Halo Tuan", "eleven_multilingual_v2")
         org.junit.Assert.assertTrue(multiJson.contains("\"model_id\":\"eleven_multilingual_v2\""))
         org.junit.Assert.assertFalse(multiJson.contains("language_code"))
+
+        assertEquals(
+            "ElevenLabs HTTP 402: Free users cannot use library voices via the API.",
+            TtsAudioManager.parseElevenLabsErrorMessage(
+                402,
+                """{"detail":{"status":"payment_required","message":"Free users cannot use library voices via the API."}}"""
+            )
+        )
     }
 }

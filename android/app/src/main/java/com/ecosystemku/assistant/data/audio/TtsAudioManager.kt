@@ -49,6 +49,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
@@ -651,12 +653,14 @@ class TtsAudioManager(
 
     suspend fun playElevenLabsTestSample(
         sampleText: String = "Halo Tuan, suara ElevenLabs Rem aktif dalam bahasa Indonesia."
-    ): Boolean {
-        if (!hasValidElevenLabsConfig()) return false
+    ): Result<Unit> {
+        if (!hasValidElevenLabsConfig()) {
+            return Result.failure(IllegalStateException("API Key atau Voice ID ElevenLabs belum lengkap."))
+        }
         stopTtsImmediateInternal()
         cleanupStaleTtsCacheAsync()
         val myGen = playbackGen.incrementAndGet()
-        return tryPlayElevenLabs(sampleText, myGen, ignoreMute = true)
+        return tryPlayElevenLabsResult(sampleText, myGen, ignoreMute = true)
     }
 
     fun onAppBackground() {
@@ -780,15 +784,26 @@ class TtsAudioManager(
         rawText: String,
         myGen: Int,
         ignoreMute: Boolean = false
-    ): Boolean {
-        if (!hasValidElevenLabsConfig()) return false
+    ): Boolean = tryPlayElevenLabsResult(rawText, myGen, ignoreMute).isSuccess
+
+    private suspend fun tryPlayElevenLabsResult(
+        rawText: String,
+        myGen: Int,
+        ignoreMute: Boolean = false
+    ): Result<Unit> {
+        if (!hasValidElevenLabsConfig()) {
+            return Result.failure(IllegalStateException("API Key atau Voice ID ElevenLabs belum lengkap."))
+        }
         val normalized = IndonesianTtsNormalizer.normalize(rawText)
         val chunks = SseTagParser.splitForTts(normalized, minLen = 28, maxChunks = 16, maxTotalChars = 4000)
-        if (chunks.isEmpty()) return false
+        if (chunks.isEmpty()) {
+            return Result.failure(IllegalStateException("Teks uji kosong setelah normalisasi."))
+        }
 
-        val firstBytes = fetchElevenLabsAudioBytes(chunks.first())
-        if (firstBytes == null || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) {
-            return false
+        val firstRes = fetchElevenLabsAudioResult(chunks.first())
+        val firstBytes = firstRes.getOrElse { return Result.failure(it) }
+        if ((!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) {
+            return Result.failure(IllegalStateException("Pemutaran dibatalkan atau suara sedang dibisukan."))
         }
 
         enqueueInMemoryAudioChunk(
@@ -802,7 +817,7 @@ class TtsAudioManager(
 
         for (idx in 1 until chunks.size) {
             if ((!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) break
-            val nextBytes = fetchElevenLabsAudioBytes(chunks[idx])
+            val nextBytes = fetchElevenLabsAudioResult(chunks[idx]).getOrNull()
             if (nextBytes == null || (!ignoreMute && isTtsMuted) || myGen != playbackGen.get()) break
             enqueueInMemoryAudioChunk(
                 gen = myGen,
@@ -813,7 +828,7 @@ class TtsAudioManager(
                 replacePlaylist = false
             )
         }
-        return true
+        return Result.success(Unit)
     }
 
     private suspend fun tryPlayFishAudio(
@@ -1334,10 +1349,15 @@ class TtsAudioManager(
         }.getOrNull()
     }
 
-    private suspend fun fetchElevenLabsAudioBytes(rawText: String): ByteArray? {
+    private suspend fun fetchElevenLabsAudioBytes(rawText: String): ByteArray? =
+        fetchElevenLabsAudioResult(rawText).getOrNull()
+
+    private suspend fun fetchElevenLabsAudioResult(rawText: String): Result<ByteArray> {
         val apiKey = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_API_KEY, appContext).trim()
         val voiceId = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_VOICE_ID, appContext).trim()
-        if (apiKey.isBlank() || voiceId.isBlank()) return null
+        if (apiKey.isBlank() || voiceId.isBlank()) {
+            return Result.failure(IllegalStateException("API Key atau Voice ID ElevenLabs kosong."))
+        }
 
         val rawBase = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_BASE_URL, appContext)
             .trim()
@@ -1345,7 +1365,7 @@ class TtsAudioManager(
         if (!rawBase.startsWith("http://", ignoreCase = true) &&
             !rawBase.startsWith("https://", ignoreCase = true)
         ) {
-            return null
+            return Result.failure(IllegalStateException("Base URL ElevenLabs harus diawali http:// atau https://"))
         }
 
         val modelId = ApiKeyStore.getValue(AiConfigField.ELEVENLABS_MODEL, appContext)
@@ -1353,9 +1373,13 @@ class TtsAudioManager(
             .ifBlank { DEFAULT_ELEVENLABS_MODEL }
 
         val cleaned = cleanTtsText(rawText)
-        if (cleaned.isEmpty()) return null
+        if (cleaned.isEmpty()) {
+            return Result.failure(IllegalStateException("Teks kosong setelah pembersihan."))
+        }
         val finalText = truncateTtsText(cleaned, MAX_ELEVENLABS_CHARS)
-        if (finalText.isEmpty()) return null
+        if (finalText.isEmpty()) {
+            return Result.failure(IllegalStateException("Teks kosong."))
+        }
 
         val url = buildElevenLabsStreamUrl(rawBase, voiceId)
         val bodyJson = buildElevenLabsRequestJson(finalText, modelId)
@@ -1371,14 +1395,20 @@ class TtsAudioManager(
 
                 httpClient.newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        Log.w(TAG, "ElevenLabs TTS HTTP ${resp.code}")
-                        return@use null
+                        val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                        val detail = parseElevenLabsErrorMessage(resp.code, errBody)
+                        Log.w(TAG, detail)
+                        throw IllegalStateException(detail)
                     }
-                    resp.body?.bytes()?.takeIf { it.isNotEmpty() }
+                    val bytes = resp.body?.bytes()
+                    if (bytes == null || bytes.isEmpty()) {
+                        throw IllegalStateException("ElevenLabs mengembalikan audio kosong.")
+                    }
+                    bytes
                 }
             }.onFailure { err ->
                 Log.w(TAG, "ElevenLabs TTS request failed: ${err.message}")
-            }.getOrNull()
+            }
         }
     }
 
@@ -1437,10 +1467,34 @@ class TtsAudioManager(
         private const val MAX_ELEVENLABS_CHARS = 1200
 
         internal fun buildElevenLabsStreamUrl(rawBase: String, voiceId: String): String {
-            val trimmed = rawBase.trim().ifBlank { DEFAULT_ELEVENLABS_BASE }.trimEnd('/')
-            val apiBase = if (trimmed.endsWith("/v1")) trimmed else "$trimmed/v1"
+            var base = rawBase.trim().ifBlank { DEFAULT_ELEVENLABS_BASE }.trimEnd('/')
+            val ttsIdx = base.indexOf("/text-to-speech", ignoreCase = true)
+            if (ttsIdx > 0) {
+                base = base.substring(0, ttsIdx).trimEnd('/')
+            }
+            val apiBase = if (base.endsWith("/v1")) base else "$base/v1"
             val encodedVoice = URLEncoder.encode(voiceId.trim(), "UTF-8").replace("+", "%20")
-            return "$apiBase/text-to-speech/$encodedVoice/stream?optimize_streaming_latency=3&output_format=mp3_44100_128"
+            return "$apiBase/text-to-speech/$encodedVoice/stream?output_format=mp3_44100_128"
+        }
+
+        internal fun parseElevenLabsErrorMessage(statusCode: Int, rawBody: String): String {
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty()) return "ElevenLabs HTTP $statusCode"
+            val parsed = runCatching {
+                val root = Json.parseToJsonElement(trimmed) as? JsonObject ?: return@runCatching null
+                val detail = root["detail"]
+                when (detail) {
+                    is JsonObject -> {
+                        val msg = (detail["message"] as? JsonPrimitive)?.content?.trim()
+                        val st = (detail["status"] as? JsonPrimitive)?.content?.trim()
+                        msg?.takeIf { it.isNotEmpty() } ?: st?.takeIf { it.isNotEmpty() }
+                    }
+                    is JsonPrimitive -> detail.content.trim().takeIf { it.isNotEmpty() }
+                    else -> (root["message"] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+                }
+            }.getOrNull()
+            val reason = (parsed ?: trimmed).replace(Regex("""\s+"""), " ").take(160)
+            return "ElevenLabs HTTP $statusCode: $reason"
         }
 
         internal fun buildElevenLabsRequestJson(text: String, modelId: String): String {
