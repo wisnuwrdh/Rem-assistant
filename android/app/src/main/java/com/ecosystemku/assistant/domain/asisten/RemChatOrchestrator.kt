@@ -12,6 +12,7 @@ import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
+import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.UserMemoryDao
 import com.ecosystemku.assistant.data.network.ChatSseClient
 import com.ecosystemku.assistant.data.network.ChatStreamEvent
@@ -206,7 +207,7 @@ class RemChatOrchestrator(
 
         for (round in 0..3) {
             val snap = callbacks.getSnapshot()
-            val personalizedPrompt = promptBuilder.buildPersonalizedPrompt(
+            val builtPrompt = promptBuilder.buildPersonalizedPromptWithMeta(
                 PromptBuildRequest(
                     sessionId = sessionId,
                     currentUserMsgId = sourceUserMsgId,
@@ -225,6 +226,10 @@ class RemChatOrchestrator(
                     isCallMode = isCallMode
                 )
             )
+            if (round == 0 && sessionId > 0L) {
+                chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(builtPrompt.resolvedSkillIds))
+            }
+            val personalizedPrompt = builtPrompt.systemPrompt
 
             val rawAcc = StringBuilder()
             var finalDoneText = ""

@@ -420,6 +420,7 @@ object SseTagParser {
             "ideku", "ide", "wishlist" -> "ideku"
             "dailyos", "daily", "habit", "todo" -> "dailyos"
             "kg", "graph", "knowledge_graph", "otak", "kepribadian", "pola_pikir" -> "kg"
+            "skills", "skill", "keahlian", "referensi" -> "skills"
             "device", "perangkat", "hp", "android", "calendar", "kalender", "battery", "baterai", "location", "lokasi", "reminder", "reminders", "pengingat" -> "device"
             "url", "web", "page", "baca_url", "read_url" -> "url"
             "chat", "obrolan", "sessions", "sesi", "log" -> "chat"

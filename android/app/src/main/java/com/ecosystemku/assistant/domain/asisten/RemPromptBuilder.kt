@@ -9,10 +9,14 @@ import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuDao
 import com.ecosystemku.assistant.data.local.RemReminderDao
+import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.UserMemoryDao
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
+import com.ecosystemku.assistant.data.skills.ActiveRemSkill
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
+import com.ecosystemku.assistant.data.skills.RetrievedReferenceChunk
+import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
@@ -44,6 +48,12 @@ data class PromptBuildRequest(
     val isCallMode: Boolean = false
 )
 
+data class BuiltPromptResult(
+    val systemPrompt: String,
+    val resolvedSkillIds: List<String> = emptyList(),
+    val retrievedChunkCount: Int = 0
+)
+
 class RemPromptBuilder(
     private val chatDao: ChatDao,
     private val userMemoryDao: UserMemoryDao,
@@ -51,13 +61,18 @@ class RemPromptBuilder(
     private val kronikDao: KronikDao,
     private val linkkuDao: LinkkuDao,
     private val remReminderDao: RemReminderDao,
-    private val skillRegistry: RemSkillRegistry
+    private val skillRegistry: RemSkillRegistry,
+    private val skillReferenceRetriever: SkillReferenceRetriever? = null
 ) {
-    private enum class FocusDomain {
+    enum class FocusDomain {
         KRONIK, LINKKU, CUCI, IDEKU, DAILYOS, KG, DEVICE
     }
 
     suspend fun buildPersonalizedPrompt(req: PromptBuildRequest): String {
+        return buildPersonalizedPromptWithMeta(req).systemPrompt
+    }
+
+    suspend fun buildPersonalizedPromptWithMeta(req: PromptBuildRequest): BuiltPromptResult {
         val topMemories = userMemoryDao.getTopMemories(20)
         val latestSummaries = userMemoryDao.getLatestSummaries(3)
         val activeSession = if (req.sessionId > 0L) chatDao.getSessionById(req.sessionId) else null
@@ -69,14 +84,38 @@ class RemPromptBuilder(
         val currentAttachments = com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(
             currentUserMsg?.attachmentsJson
         )
+        val isKenaliAku = activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
+        val sessionActiveSkillIds = SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
+        val activeSkills = if (req.skillsEnabled) {
+            skillRegistry.resolveSkillsForTurn(
+                userMessage = currentUserText,
+                sessionTitle = activeSession?.title,
+                isKenaliAku = isKenaliAku,
+                sessionActiveSkillIds = sessionActiveSkillIds,
+                maxSkills = 2,
+                maxTotalChars = 2600
+            )
+        } else {
+            emptyList()
+        }
+        val preRetrievedChunks = if (req.skillsEnabled && activeSkills.isNotEmpty() && skillReferenceRetriever != null) {
+            skillReferenceRetriever.retrieveTopChunks(
+                query = currentUserText,
+                activeSkills = activeSkills,
+                maxChunks = 3,
+                maxTotalChars = 1800
+            )
+        } else {
+            emptyList()
+        }
+
         val kgContext = kgRepository.queryContextForMessage(currentUserText, maxEdges = 14)
         val candidateJournals = kronikDao.getVisibleEntries(60)
         val recentPublicLinks = linkkuDao.getPublicLinks(4)
         val cuciState = req.cuciMoneyState
         val profileName = req.profileName.trim()
 
-        val focusedDomains = detectFocusedDomains(currentUserText)
-        val useSelectiveBudget = focusedDomains.size in 1..2
+        val (useSelectiveBudget, focusedDomains) = resolveEffectiveFocus(currentUserText, activeSkills)
 
         val nowMs = System.currentTimeMillis()
         val nowZdt = LocalDateTime.now(ZoneId.systemDefault())
@@ -110,13 +149,16 @@ class RemPromptBuilder(
             "\nJeda sejak pesan terakhir Tuan ($scope): ${formatElapsedGapId(gapRef.createdAt, nowMs)}"
         } else ""
 
-        return buildString {
+        val promptText = buildString {
             append(BASE_SYSTEM_PROMPT)
             if (req.useNativeTools) {
                 append(NATIVE_TOOL_ADDENDUM)
             }
             if (req.isCallMode) {
                 append(CALL_MODE_ADDENDUM)
+            }
+            if (activeSkills.isNotEmpty()) {
+                append(assembleStaticSkillSection(activeSkills))
             }
             append("\n\n## Konteks Waktu Saat Ini\n")
             append("Waktu lokal perangkat: $dayNameId, ${nowZdt.dayOfMonth} $monthNameId ${nowZdt.year}, pukul $timeFormatted ($timeOfDayId)")
@@ -149,7 +191,6 @@ class RemPromptBuilder(
                 }
             }
 
-            val isKenaliAku = activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
             val userTurnsInSession = sessionMessages.count { it.role == "user" }
             if (isKenaliAku) {
                 val userWantsConclusion = userTurnsInSession >= 2 && Regex(
@@ -182,23 +223,6 @@ class RemPromptBuilder(
                     append(
                         "\n\nCatatan opsional: bila terasa natural dan relevan dengan topik, Rem boleh menyelipkan maksimal satu pertanyaan ringan singkat untuk lebih memahami alasan/preferensi/pola pikir Tuan (jangan memaksa jika Tuan sedang terburu-buru atau bertanya hal teknis)."
                     )
-                }
-            }
-
-            if (req.skillsEnabled) {
-                val activeSkills = skillRegistry.resolveSkills(
-                    userMessage = currentUserText,
-                    sessionTitle = activeSession?.title,
-                    isKenaliAku = isKenaliAku,
-                    maxSkills = 2,
-                    maxTotalChars = 2600
-                )
-                if (activeSkills.isNotEmpty()) {
-                    activeSkills.forEach { skill ->
-                        append("\n\n## Panduan Keahlian Aktif (${skill.title})\n")
-                        append(skill.body)
-                        append("\n")
-                    }
                 }
             }
 
@@ -468,6 +492,10 @@ class RemPromptBuilder(
                 }
             }
 
+            if (preRetrievedChunks.isNotEmpty()) {
+                append(formatEphemeralReferencesSection(preRetrievedChunks))
+            }
+
             if (!req.searchContextOverride.isNullOrBlank()) {
                 append("\n## Hasil Pencarian Arsip Lokal\n")
                 append(req.searchContextOverride)
@@ -491,42 +519,11 @@ class RemPromptBuilder(
                 append(req.actionRetryCorrection)
             }
         }
-    }
-
-    private fun detectFocusedDomains(userMessage: String): Set<FocusDomain> {
-        val text = userMessage.trim().lowercase(Locale.ROOT)
-        if (text.isEmpty() ||
-            text.contains("semua modul") ||
-            text.contains("lintas modul") ||
-            text.contains("review minggu") ||
-            text.contains("evaluasi minggu") ||
-            text.contains("rekap minggu")
-        ) {
-            return emptySet()
-        }
-        val domains = mutableSetOf<FocusDomain>()
-        if (Regex("""\b(uang|duit|dana|saldo|transaksi|pengeluaran|pemasukan|budget|anggaran|cucimoney|cuci|nabung|tabungan|beli|bayar|jajan|transfer|pindah saldo|pindahkan)\b""").containsMatchIn(text)) {
-            domains.add(FocusDomain.CUCI)
-        }
-        if (Regex("""\b(kronik|jurnal|diary|mood|curhat|refleksi|catatan harian)\b""").containsMatchIn(text)) {
-            domains.add(FocusDomain.KRONIK)
-        }
-        if (Regex("""\b(ide|ideku|wishlist|proyek|project|gagasan|parkir)\b""").containsMatchIn(text)) {
-            domains.add(FocusDomain.IDEKU)
-        }
-        if (Regex("""\b(habit|todo|to-do|tugas|streak|daily\s*os|dailyos|checklist|centang|jadwal harian)\b""").containsMatchIn(text)) {
-            domains.add(FocusDomain.DAILYOS)
-        }
-        if (Regex("""\b(link|linkku|bookmark|tautan|url|https?://)\b""").containsMatchIn(text)) {
-            domains.add(FocusDomain.LINKKU)
-        }
-        if (Regex("""\b(alarm|timer|pomodoro|kalender|calendar|baterai|battery|lokasi|location|ingatkan|pengingat|reminder)\b""").containsMatchIn(text)) {
-            domains.add(FocusDomain.DEVICE)
-        }
-        if (Regex("""\b(otak digital|knowledge graph|pola pikir|kenali aku|memori)\b""").containsMatchIn(text)) {
-            domains.add(FocusDomain.KG)
-        }
-        return domains
+        return BuiltPromptResult(
+            systemPrompt = promptText,
+            resolvedSkillIds = activeSkills.map { it.id },
+            retrievedChunkCount = preRetrievedChunks.size
+        )
     }
 
     private fun appendCuciMoneyContext(sb: StringBuilder, cuciState: CuciMoneyUiState) {
@@ -681,10 +678,108 @@ class RemPromptBuilder(
     }
 
     companion object {
+        fun detectFocusedDomains(userMessage: String): Set<FocusDomain> {
+            val text = userMessage.trim().lowercase(Locale.ROOT)
+            if (text.isEmpty() ||
+                text.contains("semua modul") ||
+                text.contains("lintas modul") ||
+                text.contains("review minggu") ||
+                text.contains("evaluasi minggu") ||
+                text.contains("rekap minggu")
+            ) {
+                return emptySet()
+            }
+            val domains = mutableSetOf<FocusDomain>()
+            if (Regex("""\b(uang|duit|dana|saldo|transaksi|pengeluaran|pemasukan|budget|anggaran|cucimoney|cuci|nabung|tabungan|beli|bayar|jajan|transfer|pindah saldo|pindahkan)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.CUCI)
+            }
+            if (Regex("""\b(kronik|jurnal|diary|mood|curhat|refleksi|catatan harian)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.KRONIK)
+            }
+            if (Regex("""\b(ide|ideku|wishlist|proyek|project|gagasan|parkir)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.IDEKU)
+            }
+            if (Regex("""\b(habit|todo|to-do|tugas|streak|daily\s*os|dailyos|checklist|centang|jadwal harian)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.DAILYOS)
+            }
+            if (Regex("""\b(link|linkku|bookmark|tautan|url|https?://)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.LINKKU)
+            }
+            if (Regex("""\b(alarm|timer|pomodoro|kalender|calendar|baterai|battery|lokasi|location|ingatkan|pengingat|reminder)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.DEVICE)
+            }
+            if (Regex("""\b(otak digital|knowledge graph|pola pikir|kenali aku|memori)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.KG)
+            }
+            return domains
+        }
+
+        fun mapSkillModulesToDomains(modules: List<String>): Set<FocusDomain> {
+            val out = mutableSetOf<FocusDomain>()
+            modules.forEach { mod ->
+                when (mod.trim().lowercase(Locale.ROOT)) {
+                    "kronik" -> out.add(FocusDomain.KRONIK)
+                    "linkku" -> out.add(FocusDomain.LINKKU)
+                    "cuci", "cucimoney", "cucimoney+" -> out.add(FocusDomain.CUCI)
+                    "ideku" -> out.add(FocusDomain.IDEKU)
+                    "dailyos", "daily_os" -> out.add(FocusDomain.DAILYOS)
+                    "kg", "otak_digital" -> out.add(FocusDomain.KG)
+                    "device" -> out.add(FocusDomain.DEVICE)
+                }
+            }
+            return out
+        }
+
+        fun resolveEffectiveFocus(
+            userMessage: String,
+            activeSkills: List<ActiveRemSkill>
+        ): Pair<Boolean, Set<FocusDomain>> {
+            val text = userMessage.trim().lowercase(Locale.ROOT)
+            val isCrossModule = text.contains("semua modul") ||
+                text.contains("lintas modul") ||
+                text.contains("review minggu") ||
+                text.contains("evaluasi minggu") ||
+                text.contains("rekap minggu") ||
+                activeSkills.any { it.id == "weekly-life-review" }
+            if (isCrossModule) {
+                return false to emptySet()
+            }
+
+            val msgDomains = detectFocusedDomains(userMessage)
+            val skillDomains = activeSkills.flatMap { mapSkillModulesToDomains(it.modules) }.toSet()
+            val hasExplicitSkillModules = activeSkills.any { it.modules.isNotEmpty() }
+            val combined = msgDomains + skillDomains
+            val useSelective = combined.isNotEmpty() || hasExplicitSkillModules
+            return useSelective to combined
+        }
+
+        fun assembleStaticSkillSection(activeSkills: List<ActiveRemSkill>): String {
+            if (activeSkills.isEmpty()) return ""
+            return buildString {
+                activeSkills.forEach { skill ->
+                    append("\n\n## Panduan Keahlian Aktif (${skill.title})\n")
+                    append(skill.body)
+                    append("\n")
+                }
+            }
+        }
+
+        fun formatEphemeralReferencesSection(chunks: List<RetrievedReferenceChunk>): String {
+            if (chunks.isEmpty()) return ""
+            return buildString {
+                append("\n\n## Referensi Keahlian Relevan (Sementara)\n")
+                append("Gunakan cuplikan referensi lokal berikut sebagai acuan utama (jangan mengarang di luar data ini; panggil [SEARCH:skills|...] jika butuh bagian lain):\n")
+                chunks.forEach { c ->
+                    append("- [Skill: ${c.skillTitle} | File: ${c.fileName} | Bagian: ${c.sectionTitle}]\n")
+                    append("  ${c.content.replace("\n", "\n  ")}\n")
+                }
+            }
+        }
+
         private const val NATIVE_TOOL_ADDENDUM = """
 
 ## Mode Tool Calling Native Aktif
-Kamu dibekali fungsi tool terstruktur (`search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_memory_kg`, `device_action`).
+Kamu dibekali fungsi tool terstruktur (`search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_memory_kg`, `manage_skill`, `device_action`).
 - Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`), membaca isi tautan web publik saat diminta merangkum (`read_url`), maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
 - Untuk ekspresi `[EXPR:...]`, pilihan cepat `[CHOICES:...]`, dan buka layar eksplisit `[OPEN:...]`, tetap sisipkan di akhir teks jawaban seperti aturan di atas."""
 
@@ -771,7 +866,8 @@ Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands
             Jika Tuan meminta menghapus to-do, sisipkan:
             [DAILYOS:DEL_TODO|id_atau_kata_kunci]
             Jika Tuan meminta mengarsipkan atau menghapus habit, sisipkan [DAILYOS:ARCHIVE_HABIT|id_atau_kata_kunci] atau [DAILYOS:DEL_HABIT|id_atau_kata_kunci].
-            ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori, Otak Digital, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
+            ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori, Otak Digital, Skill/Referensi, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
+            Jika menggunakan mode tag teks untuk menyimpan/memperbarui skill atau menambah referensi, gunakan blok `[SKILL_SAVE]{"action":"create_skill|update_skill|append_reference|replace_reference","slug":"...","title":"...","description":"...","triggers":["..."],"modules":["..."],"instructions":"...","ref_filename":"...","ref_title":"...","ref_content":"..."}[/SKILL_SAVE]` sebelum `[EXPR:...]`.
             Aturan [OPEN:app] (KETAT): JANGAN pernah menyisipkan [OPEN:kronik], [OPEN:linkku], [OPEN:cucimoney], [OPEN:ideku], atau [OPEN:dailyos] saat Tuan hanya membahas, membaca, bertanya isi, menganalisis, atau mencatat data via chat. Sisipkan [OPEN:nama_app] sebelum [EXPR:...] HANYA jika Tuan secara eksplisit menyuruh membuka atau berpindah ke layar aplikasi tersebut (contoh: "buka Kronik", "bukain CuciMoney+", "pindah ke Daily OS").
 
             ## Fungsi Perangkat Android
@@ -786,7 +882,7 @@ Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands
             Rem juga bisa membaca jadwal kalender perangkat, status baterai, lokasi perkiraan, dan daftar pengingat aktif lewat [SEARCH:device|...].
 
             ## Pencarian Arsip Lokal & Info Perangkat (On-Demand Search)
-            Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, kg, device, url, chat, all; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, atau reminders; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus jika Tuan membagikan tautan/URL dan meminta Rem membaca atau merangkum isinya, gunakan tool `read_url` atau `[SEARCH:url|https://...]` (hanya URL publik http/https; jangan ambil URL jika Tuan hanya menyuruh simpan langsung tanpa meminta ringkasan). Setelah membaca isi halaman, rangkum singkat dan tawarkan untuk menyimpannya ke LinkKu atau IdeKu dengan `[CHOICES:single|...]`. Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...] atau tool `search_archive`/`read_url`. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
+            Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, referensi keahlian/skill yang lebih rinci, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, kg, skills, device, url, chat, all; untuk scope skills, isi query bebas atau skill=slug;q=kata_kunci; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, atau reminders; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus jika Tuan membagikan tautan/URL dan meminta Rem membaca atau merangkum isinya, gunakan tool `read_url` atau `[SEARCH:url|https://...]` (hanya URL publik http/https; jangan ambil URL jika Tuan hanya menyuruh simpan langsung tanpa meminta ringkasan). Setelah membaca isi halaman, rangkum singkat dan tawarkan untuk menyimpannya ke LinkKu atau IdeKu dengan `[CHOICES:single|...]`. Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...] atau tool `search_archive`/`read_url`. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
 
             ## Memori Personal & Otak Digital
             Jika Tuan secara eksplisit meminta Rem mengingat, memperbarui, mengarsipkan, menggabungkan, atau menonaktifkan informasi tertentu:

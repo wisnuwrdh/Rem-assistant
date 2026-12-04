@@ -13,6 +13,7 @@ import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.search.HybridSearchScorer
 import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
+import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
 import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
@@ -38,7 +39,8 @@ class LocalArchiveSearchEngine(
     private val userMemoryDao: UserMemoryDao,
     private val remReminderDao: RemReminderDao,
     private val kgRepository: KnowledgeGraphRepository,
-    private val linkkuMetaClient: LinkkuMetaClient
+    private val linkkuMetaClient: LinkkuMetaClient,
+    private val skillReferenceRetriever: SkillReferenceRetriever? = null
 ) {
     suspend fun search(
         scope: String,
@@ -416,9 +418,54 @@ class LocalArchiveSearchEngine(
             }
         }
 
+        if (scope == "skills" || scope == "all") {
+            val retriever = skillReferenceRetriever
+            if (retriever != null) {
+                val (targetSkill, queryText) = parseSkillSearchFilter(rawQuery)
+                val effectiveQuery = queryText.ifBlank { rawQuery }
+                val skillHits = retriever.searchAllEnabledChunks(
+                    query = effectiveQuery,
+                    targetSkillId = targetSkill,
+                    maxChunks = if (scope == "skills") 6 else 3,
+                    maxTotalChars = if (scope == "skills") 2400 else 1000
+                )
+                if (skillHits.isNotEmpty()) {
+                    out.append("Referensi Keahlian (${skillHits.size} potongan cocok):\n")
+                    skillHits.forEach { hit ->
+                        out.append("- [${hit.skillTitle} | ${hit.fileName} | ${hit.sectionTitle}] ${hit.content}\n")
+                    }
+                }
+            }
+        }
+
         val resultStr = out.toString().trim()
         return resultStr.ifBlank {
             "Tidak ditemukan data yang cocok di arsip $scope untuk kata kunci \"$rawQuery\"."
         }
+    }
+
+    private fun parseSkillSearchFilter(rawQuery: String): Pair<String?, String> {
+        val parts = rawQuery.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        var skill: String? = null
+        var q = ""
+        var structured = false
+        parts.forEach { part ->
+            val eq = part.indexOf('=')
+            if (eq > 0) {
+                val k = part.substring(0, eq).trim().lowercase(Locale.ROOT)
+                val v = part.substring(eq + 1).trim()
+                when (k) {
+                    "skill", "id" -> {
+                        skill = v
+                        structured = true
+                    }
+                    "q", "query" -> {
+                        q = v
+                        structured = true
+                    }
+                }
+            }
+        }
+        return if (structured) skill to q else null to rawQuery.trim()
     }
 }
