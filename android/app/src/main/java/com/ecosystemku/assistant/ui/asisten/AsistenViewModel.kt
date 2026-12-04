@@ -30,11 +30,22 @@ import com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.kg.SimilarityBenchmark
 import com.ecosystemku.assistant.data.kg.SimilarityRunReport
+import com.ecosystemku.assistant.data.skills.ExternalSkillSyncManager
+import com.ecosystemku.assistant.data.skills.MarkdownImportCandidate
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
+import com.ecosystemku.assistant.data.skills.RemSkillSelector
+import com.ecosystemku.assistant.data.skills.SkillFileStore
+import com.ecosystemku.assistant.data.skills.SkillMarkdownParser
+import com.ecosystemku.assistant.data.skills.SkillReferenceFileUiItem
+import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
+import com.ecosystemku.assistant.data.skills.SkillUiItem
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.local.AssistantDatabase
+import com.ecosystemku.assistant.data.local.SkillJsonListCodec
+import com.ecosystemku.assistant.data.local.SkillReferenceOrigin
+import com.ecosystemku.assistant.data.local.SkillSourceType
 import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
@@ -195,6 +206,11 @@ data class AsistenUiState(
     val isSyncingKg: Boolean = false,
     val kgMicroQuestionsEnabled: Boolean = true,
     val skillsEnabled: Boolean = true,
+    val skills: List<SkillUiItem> = emptyList(),
+    val skillReferencesBySkillId: Map<String, List<SkillReferenceFileUiItem>> = emptyMap(),
+    val linkedSkillFolderName: String? = null,
+    val lastSkillSyncLabel: String = "Belum pernah",
+    val isSyncingSkills: Boolean = false,
     val kgWeeklyReflectionEnabled: Boolean = false,
     val kgWeeklyReflectionDay: Int = Calendar.SUNDAY,
     val kgWeeklyReflectionTime: String = "20:00",
@@ -238,10 +254,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val dailyOsDao = db.dailyOsDao()
     private val remReminderDao = db.remReminderDao()
     private val kgDao = db.knowledgeGraphDao()
+    private val skillDao = db.skillDao()
     private val kgRepository = KnowledgeGraphRepository(kgDao)
     private val behavioralSignalSync = BehavioralSignalSync(db, kgRepository)
-    private val skillRegistry = RemSkillRegistry(application)
     private val asistenPrefs = application.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
+    private val skillFileStore = SkillFileStore(application)
+    private val skillRegistry = RemSkillRegistry(application, skillDao, skillFileStore)
+    private val skillReferenceRetriever = SkillReferenceRetriever(skillDao)
+    private val externalSkillSyncManager = ExternalSkillSyncManager(application, asistenPrefs, skillDao)
     private val linkkuPrefs = application.getSharedPreferences("linkku_prefs", Context.MODE_PRIVATE)
     private val cuciPrefs = application.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
     private val idekuPrefs = application.getSharedPreferences("ideku_prefs", Context.MODE_PRIVATE)
@@ -293,7 +313,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         kronikDao = kronikDao,
         linkkuDao = linkkuDao,
         remReminderDao = remReminderDao,
-        skillRegistry = skillRegistry
+        skillRegistry = skillRegistry,
+        skillReferenceRetriever = skillReferenceRetriever
     )
 
     private val searchEngine = LocalArchiveSearchEngine(
@@ -304,7 +325,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         userMemoryDao = userMemoryDao,
         remReminderDao = remReminderDao,
         kgRepository = kgRepository,
-        linkkuMetaClient = linkkuMetaClient
+        linkkuMetaClient = linkkuMetaClient,
+        skillReferenceRetriever = skillReferenceRetriever
     )
 
     private val actionDispatcher = RemActionDispatcher(
@@ -336,7 +358,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 this@AsistenViewModel.saveLastAccForBook(bookId, accId)
             }
         },
-        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) }
+        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
+        skillRegistry = skillRegistry,
+        chatDao = chatDao
     )
 
     private val chatOrchestrator = RemChatOrchestrator(
@@ -548,6 +572,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 autoLearnMemory = autoLearn,
                 kgMicroQuestionsEnabled = kgMicroQuestions,
                 skillsEnabled = skillsOn,
+                linkedSkillFolderName = externalSkillSyncManager.getLinkedFolderDisplayName(),
+                lastSkillSyncLabel = formatSkillSyncLabel(
+                    externalSkillSyncManager.getLastSyncTimestamp(),
+                    externalSkillSyncManager.getLastSyncStatus()
+                ),
                 kgWeeklyReflectionEnabled = kgWeeklyOn,
                 kgWeeklyReflectionDay = kgWeeklyDay,
                 kgWeeklyReflectionTime = kgWeeklyTime,
@@ -599,13 +628,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun createSessionWithGreeting(title: String = "Obrolan Baru"): Long {
+    private suspend fun createSessionWithGreeting(
+        title: String = "Obrolan Baru",
+        initialActiveSkills: List<String> = emptyList()
+    ): Long {
         val now = System.currentTimeMillis()
         val sessionId = chatDao.insertSession(
             ChatSessionEntity(
                 title = title,
                 createdAt = now,
-                updatedAt = now
+                updatedAt = now,
+                activeSkillIdsJson = SkillJsonListCodec.encode(initialActiveSkills)
             )
         )
         chatDao.insert(
@@ -747,6 +780,79 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             kronikDao.observeVisibleEntries().collect { list ->
                 _uiState.update { it.copy(kronikEntries = list) }
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            skillRegistry.ensureBuiltinsSeeded()
+            skillRegistry.syncInternalFilesToDb()
+            val syncRes = externalSkillSyncManager.syncIfConfigured(force = false)
+            if (syncRes != null) {
+                refreshSkillSyncLabels()
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                skillDao.observeAllSkills(),
+                skillDao.observeAllReferenceChunks()
+            ) { skillsList, allChunks ->
+                val activeChunks = SkillReferenceRetriever.resolveActiveChunksWithoutShadowed(allChunks)
+                val chunksBySkill = activeChunks.groupBy { it.skillId }
+                val allChunksBySkill = allChunks.groupBy { it.skillId }
+
+                val uiSkills = skillsList.map { s ->
+                    val sActive = chunksBySkill[s.id].orEmpty()
+                    val fileNames = sActive.map { it.fileName }.distinct()
+                    SkillUiItem(
+                        id = s.id,
+                        title = s.title,
+                        description = s.description,
+                        sourceType = s.sourceType,
+                        enabled = s.enabled,
+                        isExclusive = s.isExclusive,
+                        triggers = SkillJsonListCodec.decode(s.triggersJson),
+                        modules = SkillJsonListCodec.decode(s.modulesJson),
+                        rawMarkdown = s.rawMarkdown,
+                        body = s.body,
+                        refFileCount = fileNames.size,
+                        refChunkCount = sActive.size
+                    )
+                }
+
+                val refsMap = allChunksBySkill.mapValues { (skillId, chunks) ->
+                    val internalFiles = chunks
+                        .filter { it.sourceOrigin == SkillReferenceOrigin.INTERNAL }
+                        .map { it.fileName }
+                        .toSet()
+
+                    chunks.groupBy { it.fileName to it.sourceOrigin }
+                        .entries
+                        .sortedWith(compareBy<Map.Entry<Pair<String, String>, List<com.ecosystemku.assistant.data.local.SkillReferenceChunkEntity>>> { it.key.first }.thenBy { it.key.second != SkillReferenceOrigin.INTERNAL })
+                        .map { (key, groupChunks) ->
+                            val (fileName, origin) = key
+                            val diskContent = if (origin == SkillReferenceOrigin.INTERNAL) {
+                                skillFileStore.readReferenceFile(skillId, fileName)
+                            } else null
+                            val displayContent = diskContent ?: groupChunks.sortedBy { it.chunkIndex }
+                                .joinToString("\n\n") { c -> "## ${c.sectionTitle}\n\n${c.content}" }
+                            SkillReferenceFileUiItem(
+                                fileName = fileName,
+                                sourceOrigin = origin,
+                                chunkCount = groupChunks.size,
+                                content = displayContent,
+                                isShadowed = origin == SkillReferenceOrigin.EXTERNAL_SAF && fileName in internalFiles
+                            )
+                        }
+                }
+                uiSkills to refsMap
+            }.collect { (uiSkills, refsMap) ->
+                _uiState.update {
+                    it.copy(
+                        skills = uiSkills,
+                        skillReferencesBySkillId = refsMap
+                    )
+                }
             }
         }
 
@@ -1600,6 +1706,195 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    private fun formatSkillSyncLabel(tsMs: Long, status: String): String {
+        if (tsMs <= 0L) return status.ifBlank { "Belum pernah" }
+        val fmt = SimpleDateFormat("dd MMM HH:mm", Locale("in", "ID")).format(Date(tsMs))
+        return if (status.isBlank()) fmt else "$fmt • $status"
+    }
+
+    private fun refreshSkillSyncLabels() {
+        _uiState.update {
+            it.copy(
+                linkedSkillFolderName = externalSkillSyncManager.getLinkedFolderDisplayName(),
+                lastSkillSyncLabel = formatSkillSyncLabel(
+                    externalSkillSyncManager.getLastSyncTimestamp(),
+                    externalSkillSyncManager.getLastSyncStatus()
+                )
+            )
+        }
+    }
+
+    fun linkSkillFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingSkills = true) }
+            val res = externalSkillSyncManager.linkAndSyncFolder(treeUri)
+            _uiState.update { it.copy(isSyncingSkills = false) }
+            refreshSkillSyncLabels()
+            showBannerMessage(res.message)
+        }
+    }
+
+    fun syncExternalSkillsNow() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingSkills = true) }
+            val res = externalSkillSyncManager.syncIfConfigured(force = true)
+            _uiState.update { it.copy(isSyncingSkills = false) }
+            refreshSkillSyncLabels()
+            showBannerMessage(res?.message ?: "Belum ada folder HP yang terhubung")
+        }
+    }
+
+    fun unlinkSkillFolder() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingSkills = true) }
+            val res = externalSkillSyncManager.unlinkFolder()
+            _uiState.update { it.copy(isSyncingSkills = false) }
+            refreshSkillSyncLabels()
+            showBannerMessage(res.message)
+        }
+    }
+
+    fun toggleSkillEnabled(skillId: String, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            skillDao.setSkillEnabled(skillId, enabled, System.currentTimeMillis())
+        }
+    }
+
+    fun saveManualSkill(
+        slug: String?,
+        title: String,
+        description: String,
+        triggersRaw: String,
+        modules: List<String>,
+        body: String
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val triggers = triggersRaw.split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val saved = skillRegistry.saveInternalSkill(
+                requestedSlug = slug,
+                title = title,
+                description = description,
+                triggers = triggers,
+                modules = modules,
+                body = body
+            )
+            showBannerMessage("Skill '${saved.title}' disimpan")
+        }
+    }
+
+    fun forkSkillToInternal(skillId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val forked = skillRegistry.forkSkillToInternal(skillId)
+            if (forked != null) {
+                showBannerMessage("Disalin ke internal: '${forked.title}'")
+            } else {
+                showBannerMessage("Gagal menduplikasi skill")
+            }
+        }
+    }
+
+    fun deleteInternalSkill(skillId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = skillRegistry.deleteInternalSkill(skillId)
+            if (deleted) {
+                showBannerMessage("Skill dihapus")
+            } else {
+                showBannerMessage("Skill bawaan/folder HP tidak bisa dihapus langsung")
+            }
+        }
+    }
+
+    fun saveInternalReferenceFile(skillId: String, fileName: String, content: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (skill, chunkCount) = skillRegistry.appendOrReplaceReference(
+                skillId = skillId,
+                fileName = fileName,
+                sectionTitle = null,
+                content = content,
+                append = false
+            )
+            showBannerMessage("Referensi '${skill.title}' diindeks ($chunkCount bagian)")
+        }
+    }
+
+    fun deleteInternalReferenceFile(skillId: String, fileName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            skillRegistry.deleteInternalReference(skillId, fileName)
+            showBannerMessage("Referensi '$fileName' dihapus")
+        }
+    }
+
+    suspend fun parseMarkdownImportCandidate(uri: Uri): MarkdownImportCandidate? = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val rawText = runCatching {
+            app.contentResolver.openInputStream(uri)?.use { it.bufferedReader(Charsets.UTF_8).readText() }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@withContext null
+
+        var displayName = "catatan.md"
+        runCatching {
+            app.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)?.trim()
+                        if (!name.isNullOrEmpty()) displayName = name
+                    }
+                }
+            }
+        }
+
+        val fallbackSlug = SkillMarkdownParser.slugify(displayName.removeSuffix(".md"))
+        val parsed = SkillMarkdownParser.parse(rawText, fallbackSlug = fallbackSlug)
+        val looksLikeSkill = parsed.hasFrontmatter &&
+            (parsed.description.isNotBlank() || parsed.triggers.isNotEmpty() || parsed.modules.isNotEmpty() || displayName.equals("SKILL.md", ignoreCase = true))
+
+        MarkdownImportCandidate(
+            fileName = displayName,
+            rawText = rawText,
+            parsed = parsed,
+            looksLikeSkillDefinition = looksLikeSkill
+        )
+    }
+
+    fun importNewSkillFromCandidate(candidate: MarkdownImportCandidate) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val p = candidate.parsed
+            val cleanTitle = p.name.ifBlank {
+                candidate.fileName.removeSuffix(".md").replace('-', ' ').trim().ifBlank { "Skill Impor" }
+            }
+            val saved = skillRegistry.saveInternalSkill(
+                requestedSlug = SkillMarkdownParser.slugify(cleanTitle),
+                title = cleanTitle,
+                description = p.description,
+                triggers = p.triggers,
+                modules = p.modules,
+                body = p.body
+            )
+            showBannerMessage("Skill '${saved.title}' diimpor & siap dipakai")
+        }
+    }
+
+    fun importReferenceFromCandidate(skillId: String, candidate: MarkdownImportCandidate) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (skill, chunkCount) = skillRegistry.appendOrReplaceReference(
+                skillId = skillId,
+                fileName = candidate.fileName,
+                sectionTitle = null,
+                content = candidate.rawText,
+                append = false
+            )
+            showBannerMessage("Referensi dipasang ke '${skill.title}' ($chunkCount bagian)")
+        }
+    }
+
     fun setKgWeeklyReflectionEnabled(enabled: Boolean) {
         val app = getApplication<Application>()
         asistenPrefs.edit().putBoolean("asisten_kg_weekly_enabled", enabled).apply()
@@ -1845,6 +2140,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    fun startSkillCreatorSession() {
+        startGuidedSession(
+            sessionTitle = "Buat Skill Baru",
+            starterText = "Rem, ayo buat skill baru untukku.",
+            initialActiveSkills = listOf(RemSkillSelector.SKILL_ARCHITECT)
+        )
+    }
+
     fun startProactiveCheckInSession() {
         startGuidedSession(
             sessionTitle = "Check-In Bersama Rem",
@@ -1852,7 +2155,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun startGuidedSession(sessionTitle: String, starterText: String) {
+    private fun startGuidedSession(
+        sessionTitle: String,
+        starterText: String,
+        initialActiveSkills: List<String> = emptyList()
+    ) {
         if (_uiState.value.isThinking) return
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {
             _uiState.update {
@@ -1863,7 +2170,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         streamJob?.cancel()
         streamJob = viewModelScope.launch {
             audioManager.stop()
-            val sid = createSessionWithGreeting(title = sessionTitle)
+            val sid = createSessionWithGreeting(
+                title = sessionTitle,
+                initialActiveSkills = initialActiveSkills
+            )
             asistenPrefs.edit().putLong("asisten_current_session_id", sid).apply()
             _activeSessionId.value = sid
             _uiState.update { it.copy(currentSessionId = sid) }
@@ -1896,6 +2206,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             userMemoryDao.clearAll()
             userMemoryDao.clearSummaries()
             kgDao.clearAll()
+            withContext(Dispatchers.IO) {
+                skillFileStore.deleteAll()
+                skillDao.deleteAllChunksByOrigin(SkillReferenceOrigin.INTERNAL)
+                skillDao.deleteAllSkillsBySource(SkillSourceType.INTERNAL)
+                skillRegistry.ensureBuiltinsSeeded()
+            }
             chatOrchestrator.lastBehavioralKgSyncAt = 0L
             clearMemoryProfile(showBanner = false)
             _activeSessionId.value = createSessionWithGreeting()
@@ -2101,6 +2417,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(pendingAttachments = emptyList()) }
             withContext(Dispatchers.IO) {
                 ChatAttachmentStorage.deleteAll(getApplication())
+                skillFileStore.deleteAll()
+                skillDao.deleteAllChunksByOrigin(SkillReferenceOrigin.INTERNAL)
+                skillDao.deleteAllSkillsBySource(SkillSourceType.INTERNAL)
+                skillRegistry.ensureBuiltinsSeeded()
             }
             userMemoryDao.clearAll()
             userMemoryDao.clearSummaries()
@@ -2129,6 +2449,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     ): EcosystemZipImportResult {
         val res = backupRepository.importEcosystemZipBytes(zipBytes, replaceAll, linkkuPin)
         if (res is EcosystemZipImportResult.Success) {
+            withContext(Dispatchers.IO) {
+                skillRegistry.syncInternalFilesToDb()
+            }
             refreshAsistenPrefsIntoState()
             refreshDailyOsPrefsIntoState()
             refreshCuciPrefsIntoState()

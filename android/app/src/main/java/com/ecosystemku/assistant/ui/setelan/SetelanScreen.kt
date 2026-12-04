@@ -91,6 +91,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
@@ -144,6 +145,9 @@ import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.network.ToolCallMode
+import com.ecosystemku.assistant.data.skills.MarkdownImportCandidate
+import com.ecosystemku.assistant.data.skills.SkillReferenceFileUiItem
+import com.ecosystemku.assistant.data.skills.SkillUiItem
 import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.notifications.ProactiveCategory
@@ -166,6 +170,7 @@ private enum class SetelanSubPage(
     val subtitle: String
 ) {
     AI_SUARA("AI & Suara", "Model LLM, mode tool, max_tokens, & TTS"),
+    KEAHLIAN_REFERENSI("Keahlian & Referensi", "Skill dinamis, folder HP, & referensi Markdown"),
     MEMORI_KG("Memori & Otak Digital", "Auto-learn, fakta personal, ringkasan, & KG"),
     NOTIFIKASI_IZIN("Notifikasi & Izin", "Pengingat Daily OS, proaktif, & akses perangkat"),
     BACKUP_DATA("Backup & Data", "Export/Import ZIP v3, Drive, & reset aplikasi")
@@ -215,6 +220,11 @@ fun SetelanScreen(
     kgEdgeCount: Int = 0,
     kgMicroQuestionsEnabled: Boolean = true,
     skillsEnabled: Boolean = true,
+    skills: List<SkillUiItem> = emptyList(),
+    skillReferencesBySkillId: Map<String, List<SkillReferenceFileUiItem>> = emptyMap(),
+    linkedSkillFolderName: String? = null,
+    lastSkillSyncLabel: String = "Belum pernah",
+    isSyncingSkills: Boolean = false,
     kgWeeklyReflectionEnabled: Boolean = false,
     kgWeeklyReflectionDay: Int = Calendar.SUNDAY,
     kgWeeklyReflectionTime: String = "20:00",
@@ -250,6 +260,19 @@ fun SetelanScreen(
     onOpenKnowledgeGraph: () -> Unit = {},
     onToggleKgMicroQuestions: (Boolean) -> Unit = {},
     onToggleSkillsEnabled: (Boolean) -> Unit = {},
+    onPickSkillFolder: (Uri) -> Unit = {},
+    onSyncSkillsNow: () -> Unit = {},
+    onUnlinkSkillFolder: () -> Unit = {},
+    onStartSkillCreator: () -> Unit = {},
+    onToggleSingleSkill: (String, Boolean) -> Unit = { _, _ -> },
+    onSaveManualSkill: (String?, String, String, String, List<String>, String) -> Unit = { _, _, _, _, _, _ -> },
+    onForkSkillToInternal: (String) -> Unit = {},
+    onDeleteInternalSkill: (String) -> Unit = {},
+    onSaveInternalReference: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteInternalReference: (String, String) -> Unit = { _, _ -> },
+    onParseMarkdownCandidate: suspend (Uri) -> MarkdownImportCandidate? = { null },
+    onImportNewSkillFromCandidate: (MarkdownImportCandidate) -> Unit = {},
+    onImportReferenceFromCandidate: (String, MarkdownImportCandidate) -> Unit = { _, _ -> },
     onToggleKgWeeklyReflection: (Boolean) -> Unit = {},
     onSetKgWeeklyReflectionSchedule: (Int, String) -> Unit = { _, _ -> },
     onSetDeviceLocationOptIn: (Boolean) -> Unit = {},
@@ -312,6 +335,40 @@ fun SetelanScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) onImportSupertonicStyle(uri)
+    }
+
+    var pendingImportTargetSkillId by remember { mutableStateOf<String?>(null) }
+    var pendingImportCandidate by remember { mutableStateOf<MarkdownImportCandidate?>(null) }
+    var editingSkillTarget by remember { mutableStateOf<SkillUiItem?>(null) }
+    var showCreateManualSkillDialog by remember { mutableStateOf(false) }
+
+    val skillFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) onPickSkillFolder(uri)
+    }
+
+    val skillMarkdownImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val cand = onParseMarkdownCandidate(uri)
+                if (cand == null) {
+                    onShowBanner("File .md kosong atau gagal dibaca")
+                    return@launch
+                }
+                val directTarget = pendingImportTargetSkillId
+                pendingImportTargetSkillId = null
+                if (directTarget != null) {
+                    onImportReferenceFromCandidate(directTarget, cand)
+                } else {
+                    pendingImportCandidate = cand
+                }
+            }
+        } else {
+            pendingImportTargetSkillId = null
+        }
     }
 
     val cloudAuthLauncher = rememberLauncherForActivityResult(
@@ -671,6 +728,28 @@ fun SetelanScreen(
         )
     }
 
+    SetelanSkillsDialogsHost(
+        skills = skills,
+        referencesBySkillId = skillReferencesBySkillId,
+        pendingImportCandidate = pendingImportCandidate,
+        editingSkillTarget = editingSkillTarget,
+        showCreateManualDialog = showCreateManualSkillDialog,
+        onDismissImportCandidate = { pendingImportCandidate = null },
+        onConfirmImportAsNewSkill = { onImportNewSkillFromCandidate(it) },
+        onConfirmImportReferenceToSkill = { skillId, cand -> onImportReferenceFromCandidate(skillId, cand) },
+        onDismissCreateManual = { showCreateManualSkillDialog = false },
+        onSaveSkill = onSaveManualSkill,
+        onDismissEditingSkill = { editingSkillTarget = null },
+        onForkSkillToInternal = onForkSkillToInternal,
+        onDeleteInternalSkill = onDeleteInternalSkill,
+        onSaveReferenceFile = onSaveInternalReference,
+        onDeleteReferenceFile = onDeleteInternalReference,
+        onPickReferenceForSkill = { skillId ->
+            pendingImportTargetSkillId = skillId
+            skillMarkdownImportLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+        }
+    )
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -858,6 +937,17 @@ fun SetelanScreen(
                                     badgeColor = aiBadgeColor,
                                     onClick = { activeSubPage = SetelanSubPage.AI_SUARA }
                                 )
+                                val totalRefFiles = skills.sumOf { it.refFileCount }
+                                val activeSkillsCount = skills.count { it.enabled }
+                                SetelanNavRow(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    iconTint = AccentBlue,
+                                    title = "Keahlian & Referensi",
+                                    summary = "$activeSkillsCount/${skills.size} skill aktif • $totalRefFiles file referensi" +
+                                        (linkedSkillFolderName?.let { " • Folder: $it" } ?: ""),
+                                    badgeText = if (skillsEnabled) "Aktif" else null,
+                                    onClick = { activeSubPage = SetelanSubPage.KEAHLIAN_REFERENSI }
+                                )
                                 SetelanNavRow(
                                     icon = Icons.Outlined.Psychology,
                                     iconTint = AppIdeKu,
@@ -885,6 +975,30 @@ fun SetelanScreen(
                             }
                         }
                     }
+                }
+                if (currentPage == SetelanSubPage.KEAHLIAN_REFERENSI) {
+                    setelanSkillsItems(
+                        skillsEnabled = skillsEnabled,
+                        skills = skills,
+                        linkedFolderName = linkedSkillFolderName,
+                        lastSyncLabel = lastSkillSyncLabel,
+                        isSyncingSkills = isSyncingSkills,
+                        onToggleSkillsEnabled = onToggleSkillsEnabled,
+                        onPickFolder = { skillFolderLauncher.launch(null) },
+                        onSyncNow = onSyncSkillsNow,
+                        onUnlinkFolder = onUnlinkSkillFolder,
+                        onStartSkillCreatorWithRem = {
+                            activeSubPage = null
+                            onStartSkillCreator()
+                        },
+                        onOpenCreateManual = { showCreateManualSkillDialog = true },
+                        onOpenImportMarkdown = {
+                            pendingImportTargetSkillId = null
+                            skillMarkdownImportLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                        },
+                        onToggleSingleSkill = onToggleSingleSkill,
+                        onOpenSkillDetail = { editingSkillTarget = it }
+                    )
                 }
                 if (currentPage == SetelanSubPage.MEMORI_KG) {
                     // 1B. Memori AI & Personalisasi
