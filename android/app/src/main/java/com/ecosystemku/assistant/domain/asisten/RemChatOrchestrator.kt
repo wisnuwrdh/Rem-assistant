@@ -378,7 +378,8 @@ class RemChatOrchestrator(
                 val dispatchRes = actionDispatcher.dispatch(
                     parsed = candidateParsed,
                     sourceUserMsgId = sourceUserMsgId,
-                    cuciState = snap.cuciMoneyState
+                    cuciState = snap.cuciMoneyState,
+                    sessionId = sessionId
                 )
                 executedWriteRoundResult = dispatchRes
                 if (dispatchRes.didMutateMemory) {
@@ -465,7 +466,8 @@ class RemChatOrchestrator(
             val res = actionDispatcher.dispatch(
                 parsed = parsed,
                 sourceUserMsgId = sourceUserMsgId,
-                cuciState = snapEnd.cuciMoneyState
+                cuciState = snapEnd.cuciMoneyState,
+                sessionId = sessionId
             )
             if (res.didMutateMemory) {
                 callbacks.onMemoryMutated(true)

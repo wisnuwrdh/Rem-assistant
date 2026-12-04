@@ -16,7 +16,8 @@ data class MappedToolCalls(
     val cuciActions: List<SseTagParser.CuciChatAction> = emptyList(),
     val idekuActions: List<SseTagParser.IdekuChatAction> = emptyList(),
     val dailyOsActions: List<SseTagParser.DailyOsChatAction> = emptyList(),
-    val deviceActions: List<SseTagParser.DeviceChatAction> = emptyList()
+    val deviceActions: List<SseTagParser.DeviceChatAction> = emptyList(),
+    val skillActions: List<SseTagParser.SkillChatAction> = emptyList()
 )
 
 object ToolCallMapper {
@@ -34,6 +35,7 @@ object ToolCallMapper {
         val idekuActions = mutableListOf<SseTagParser.IdekuChatAction>()
         val dailyOsActions = mutableListOf<SseTagParser.DailyOsChatAction>()
         val deviceActions = mutableListOf<SseTagParser.DeviceChatAction>()
+        val skillActions = mutableListOf<SseTagParser.SkillChatAction>()
 
         toolCalls.forEach { call ->
             val args = parseArgsObject(call.function.arguments) ?: return@forEach
@@ -49,6 +51,7 @@ object ToolCallMapper {
                     mapMemory(args)?.let(memoryActions::add)
                     mapKg(args)?.let(kgActions::add)
                 }
+                "manage_skill" -> mapSkill(args)?.let(skillActions::add)
                 "device_action" -> mapDevice(args)?.let(deviceActions::add)
             }
         }
@@ -62,7 +65,8 @@ object ToolCallMapper {
             cuciActions = cuciActions,
             idekuActions = idekuActions,
             dailyOsActions = dailyOsActions,
-            deviceActions = deviceActions
+            deviceActions = deviceActions,
+            skillActions = skillActions
         )
     }
 
@@ -81,7 +85,8 @@ object ToolCallMapper {
             cuciActions = base.cuciActions + mapped.cuciActions,
             idekuActions = base.idekuActions + mapped.idekuActions,
             dailyOsActions = base.dailyOsActions + mapped.dailyOsActions,
-            deviceActions = base.deviceActions + mapped.deviceActions
+            deviceActions = base.deviceActions + mapped.deviceActions,
+            skillActions = base.skillActions + mapped.skillActions
         )
     }
 
@@ -564,5 +569,9 @@ object ToolCallMapper {
             }
             else -> null
         }
+    }
+
+    private fun mapSkill(args: JsonObject): SseTagParser.SkillChatAction? {
+        return SseTagParser.parseSkillActionJson(args)
     }
 }

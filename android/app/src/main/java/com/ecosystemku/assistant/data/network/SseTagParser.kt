@@ -1,9 +1,17 @@
 package com.ecosystemku.assistant.data.network
 
 import com.ecosystemku.assistant.data.local.ChatChoicesData
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 object SseTagParser {
+    private val skillJson = Json { ignoreUnknownKeys = true }
     private val JA_REGEX = Regex("""\[JA][\s\S]*?(\[/JA]|$)""", RegexOption.IGNORE_CASE)
+    private val SKILL_SAVE_STREAM_REGEX = Regex("""\[SKILL_SAVE][\s\S]*?(\[/SKILL_SAVE]|$)""", RegexOption.IGNORE_CASE)
+    private val SKILL_SAVE_COMPLETE_REGEX = Regex("""\[SKILL_SAVE]([\s\S]*?)\[/SKILL_SAVE]""", RegexOption.IGNORE_CASE)
     private val EXPR_REGEX = Regex("""\[EXPR:([a-z]+)]""", RegexOption.IGNORE_CASE)
     private val OPEN_REGEX = Regex("""\[OPEN:([a-z0-9-]+)]""", RegexOption.IGNORE_CASE)
     private val CHOICES_REGEX = Regex("""\[(?:CHOICES|OPTIONS):([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
@@ -270,6 +278,29 @@ object SseTagParser {
         ) : DeviceChatAction()
     }
 
+    sealed class SkillChatAction {
+        data class SaveSkill(
+            val slug: String = "",
+            val title: String,
+            val description: String = "",
+            val triggers: List<String> = emptyList(),
+            val modules: List<String> = emptyList(),
+            val instructions: String,
+            val isUpdate: Boolean = false,
+            val refFilename: String = "",
+            val refTitle: String = "",
+            val refContent: String = ""
+        ) : SkillChatAction()
+
+        data class SaveReference(
+            val slug: String,
+            val refFilename: String,
+            val refTitle: String = "",
+            val refContent: String,
+            val append: Boolean = true
+        ) : SkillChatAction()
+    }
+
     private val ITALIC_STAR_REGEX = Regex("""\*([^*\r\n]+)\*""")
     private val BACKTICK_REGEX = Regex("""`([^`\r\n]+)`""")
     private val HEADING_REGEX = Regex("""(?m)^#{1,6}\s+""")
@@ -292,6 +323,7 @@ object SseTagParser {
     fun visibleTextDuringStream(raw: String): String {
         var v = raw
             .replace(JA_REGEX, "")
+            .replace(SKILL_SAVE_STREAM_REGEX, "")
             .replace(EXPR_REGEX, "")
             .replace(OPEN_REGEX, "")
             .replace(CHOICES_REGEX, "")
@@ -325,7 +357,8 @@ object SseTagParser {
         val cuciActions: List<CuciChatAction> = emptyList(),
         val idekuActions: List<IdekuChatAction> = emptyList(),
         val dailyOsActions: List<DailyOsChatAction> = emptyList(),
-        val deviceActions: List<DeviceChatAction> = emptyList()
+        val deviceActions: List<DeviceChatAction> = emptyList(),
+        val skillActions: List<SkillChatAction> = emptyList()
     ) {
         fun hasAnyWriteAction(): Boolean =
             memoryActions.isNotEmpty() ||
@@ -335,7 +368,8 @@ object SseTagParser {
                 cuciActions.isNotEmpty() ||
                 idekuActions.isNotEmpty() ||
                 dailyOsActions.isNotEmpty() ||
-                deviceActions.isNotEmpty()
+                deviceActions.isNotEmpty() ||
+                skillActions.isNotEmpty()
     }
 
     fun parseFinal(rawText: String): ParsedFinal {
@@ -373,10 +407,17 @@ object SseTagParser {
         val deviceActions = DEVICE_REGEX.findAll(rawText).mapNotNull { match ->
             parseDevicePayload(match.groupValues.getOrNull(1).orEmpty())
         }.toList()
+        val skillActions = SKILL_SAVE_COMPLETE_REGEX.findAll(rawText).mapNotNull { match ->
+            val jsonPayload = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            runCatching { skillJson.parseToJsonElement(jsonPayload).jsonObject }
+                .getOrNull()
+                ?.let(::parseSkillActionJson)
+        }.toList()
 
         val clean = cleanChatFormatting(
             rawText
                 .replace(JA_REGEX, "")
+                .replace(SKILL_SAVE_STREAM_REGEX, "")
                 .replace(EXPR_REGEX, "")
                 .replace(OPEN_REGEX, "")
                 .replace(CHOICES_REGEX, "")
@@ -405,8 +446,57 @@ object SseTagParser {
             cuciActions = cuciActions,
             idekuActions = idekuActions,
             dailyOsActions = dailyOsActions,
-            deviceActions = deviceActions
+            deviceActions = deviceActions,
+            skillActions = skillActions
         )
+    }
+
+    internal fun parseSkillActionJson(obj: JsonObject): SkillChatAction? {
+        fun str(key: String): String = (obj[key] as? JsonPrimitive)?.content?.trim().orEmpty()
+        fun strList(key: String): List<String> = when (val el = obj[key]) {
+            is JsonArray -> el.mapNotNull { (it as? JsonPrimitive)?.content?.trim() }.filter { it.isNotEmpty() }
+            is JsonPrimitive -> el.content.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            else -> emptyList()
+        }
+
+        val action = str("action").lowercase()
+        val slug = str("slug")
+        val title = str("title")
+        val refFilename = str("ref_filename").ifBlank { "referensi.md" }
+        val refTitle = str("ref_title")
+        val refContent = str("ref_content")
+
+        return when (action) {
+            "create_skill", "update_skill" -> {
+                val instructions = str("instructions")
+                val resolvedTitle = title.ifBlank { slug }
+                if (resolvedTitle.isBlank() || instructions.isBlank()) return null
+                SkillChatAction.SaveSkill(
+                    slug = slug,
+                    title = resolvedTitle,
+                    description = str("description"),
+                    triggers = strList("triggers"),
+                    modules = strList("modules"),
+                    instructions = instructions,
+                    isUpdate = action == "update_skill",
+                    refFilename = if (refContent.isNotBlank()) refFilename else "",
+                    refTitle = refTitle,
+                    refContent = refContent
+                )
+            }
+            "append_reference", "replace_reference" -> {
+                val targetSlug = slug.ifBlank { title }
+                if (targetSlug.isBlank() || refContent.isBlank()) return null
+                SkillChatAction.SaveReference(
+                    slug = targetSlug,
+                    refFilename = refFilename,
+                    refTitle = refTitle,
+                    refContent = refContent,
+                    append = action == "append_reference"
+                )
+            }
+            else -> null
+        }
     }
 
     internal fun parseSearchPayload(payload: String): SearchQueryAction? {

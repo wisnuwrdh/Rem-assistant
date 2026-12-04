@@ -2,6 +2,7 @@ package com.ecosystemku.assistant.domain.asisten
 
 import android.content.Context
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
+import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciMoneyDao
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
@@ -17,9 +18,12 @@ import com.ecosystemku.assistant.data.local.LinkkuDao
 import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
 import com.ecosystemku.assistant.data.local.RemReminderDao
 import com.ecosystemku.assistant.data.local.RemReminderEntity
+import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.UserMemoryDao
 import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.SseTagParser
+import com.ecosystemku.assistant.data.skills.RemSkillRegistry
+import com.ecosystemku.assistant.data.skills.RemSkillSelector
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
@@ -74,7 +78,9 @@ class RemActionDispatcher(
     private val dailyOsDao: DailyOsDao,
     private val remReminderDao: RemReminderDao,
     private val wishlistCallbacks: ActionWishlistCallbacks,
-    private val onDeviceEvent: (DeviceActionEvent) -> Unit
+    private val onDeviceEvent: (DeviceActionEvent) -> Unit,
+    private val skillRegistry: RemSkillRegistry? = null,
+    private val chatDao: ChatDao? = null
 ) {
     suspend fun deprecateMemoryByKeyOrQuery(query: String): Int {
         val raw = query.trim().lowercase()
@@ -94,7 +100,8 @@ class RemActionDispatcher(
     suspend fun dispatch(
         parsed: SseTagParser.ParsedFinal,
         sourceUserMsgId: Long,
-        cuciState: CuciMoneyUiState
+        cuciState: CuciMoneyUiState,
+        sessionId: Long = 0L
     ): ActionDispatchResult {
         var didMutateModuleAction = false
         var didRealizeWishlist = false
@@ -1156,6 +1163,65 @@ class RemActionDispatcher(
                 didMutateModuleAction = true
                 lastBanner = "Perangkat: ${deviceLabels.first()}"
                 executedSummaries.addAll(deviceLabels.map { "Perangkat: $it" })
+            }
+        }
+
+        if (parsed.skillActions.isNotEmpty() && skillRegistry != null) {
+            val savedLabels = mutableListOf<String>()
+            var lastSavedSkillId: String? = null
+            parsed.skillActions.forEach { act ->
+                when (act) {
+                    is SseTagParser.SkillChatAction.SaveSkill -> {
+                        val saved = skillRegistry.saveInternalSkill(
+                            requestedSlug = act.slug.ifBlank { null },
+                            title = act.title,
+                            description = act.description,
+                            triggers = act.triggers,
+                            modules = act.modules,
+                            body = act.instructions
+                        )
+                        lastSavedSkillId = saved.id
+                        if (act.refContent.isNotBlank()) {
+                            val fname = act.refFilename.ifBlank { "referensi.md" }
+                            val (_, chunksCount) = skillRegistry.appendOrReplaceReference(
+                                skillId = saved.id,
+                                fileName = fname,
+                                sectionTitle = act.refTitle.ifBlank { null },
+                                content = act.refContent,
+                                append = false
+                            )
+                            savedLabels.add("Skill '${saved.title}' + $fname ($chunksCount bagian)")
+                        } else {
+                            savedLabels.add("Skill '${saved.title}' disimpan")
+                        }
+                    }
+                    is SseTagParser.SkillChatAction.SaveReference -> {
+                        val (targetSkill, chunksCount) = skillRegistry.appendOrReplaceReference(
+                            skillId = act.slug,
+                            fileName = act.refFilename.ifBlank { "referensi.md" },
+                            sectionTitle = act.refTitle.ifBlank { null },
+                            content = act.refContent,
+                            append = act.append
+                        )
+                        lastSavedSkillId = targetSkill.id
+                        savedLabels.add("Referensi '${targetSkill.title}' diperbarui ($chunksCount bagian)")
+                    }
+                }
+            }
+            if (savedLabels.isNotEmpty()) {
+                didMutateModuleAction = true
+                lastBanner = savedLabels.first()
+                executedSummaries.addAll(savedLabels)
+                if (sessionId > 0L && chatDao != null) {
+                    val sess = chatDao.getSessionById(sessionId)
+                    if (sess != null) {
+                        val curSkills = SkillJsonListCodec.decode(sess.activeSkillIdsJson)
+                        if (RemSkillSelector.SKILL_ARCHITECT in curSkills) {
+                            val nextSkills = listOfNotNull(lastSavedSkillId)
+                            chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(nextSkills))
+                        }
+                    }
+                }
             }
         }
 

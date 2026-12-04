@@ -219,6 +219,22 @@ object RemToolDefinitions {
             put("url", stringProp("URL http/https untuk open_url"))
             put("text", stringProp("Teks untuk share"))
             put("target", stringProp("ID atau kata kunci pengingat untuk del_reminder"))
+        },
+        tool(
+            name = "manage_skill",
+            description = "Buat atau perbarui skill Rem (SKILL.md) beserta file referensi Markdown-nya (references/*.md), atau tambahkan bagian referensi baru ke skill yang sudah ada.",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi skill", listOf("create_skill", "update_skill", "append_reference", "replace_reference")))
+            put("slug", stringProp("Identifier kebab-case skill (mis. copywriting-jualan)"))
+            put("title", stringProp("Judul skill yang mudah dibaca"))
+            put("description", stringProp("Ringkasan 1 kalimat kapan skill ini aktif"))
+            put("triggers", stringProp("Daftar kata kunci pemicu dipisah koma (mis. copywriting, headline, iklan)"))
+            put("modules", stringProp("Modul aplikasi terkait dipisah koma: kronik, linkku, cuci, ideku, dailyos, kg, device, atau none"))
+            put("instructions", stringProp("Isi instruksi SKILL.md dalam Markdown terstruktur (#, ##, aturan main, pantangan)"))
+            put("ref_filename", stringProp("Nama file referensi .md (mis. hook-formulas.md)"))
+            put("ref_title", stringProp("Judul sub-bagian saat menambah referensi"))
+            put("ref_content", stringProp("Isi referensi Markdown yang padat dan mandiri"))
         }
     )
 }
