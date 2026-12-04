@@ -27,7 +27,11 @@ import com.ecosystemku.assistant.data.local.KgNodeEntity
 import com.ecosystemku.assistant.data.local.LinkkuBackupWrapperDto
 import com.ecosystemku.assistant.data.local.LinkkuCategoryEntity
 import com.ecosystemku.assistant.data.local.LinkkuEncryptedPrivatePayloadDto
+import com.ecosystemku.assistant.data.local.SkillReferenceOrigin
+import com.ecosystemku.assistant.data.local.SkillSourceType
 import com.ecosystemku.assistant.data.network.DailyOsCoachMemoryDto
+import com.ecosystemku.assistant.data.skills.RemSkillRegistry
+import com.ecosystemku.assistant.data.skills.SkillFileStore
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
@@ -77,7 +81,8 @@ private data class AsistenBackupSessionDto(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val rollingSummary: String? = null,
-    val summarizedCount: Int = 0
+    val summarizedCount: Int = 0,
+    val activeSkillIdsJson: String = "[]"
 )
 
 @Serializable
@@ -143,6 +148,7 @@ class EcosystemBackupRepository(private val appContext: Context) {
     private val dailyOsDao = db.dailyOsDao()
     private val kgDao = db.knowledgeGraphDao()
     private val hesychDao = db.hesychDao()
+    private val skillDao = db.skillDao()
 
     private val asistenPrefs = appContext.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
     private val linkkuPrefs = appContext.getSharedPreferences("linkku_prefs", Context.MODE_PRIVATE)
@@ -209,7 +215,15 @@ class EcosystemBackupRepository(private val appContext: Context) {
             profileName = profileName,
             autoLearnMemory = autoLearnMemory,
             sessions = chatDao.getAllSessions().map {
-                AsistenBackupSessionDto(it.id, it.title, it.createdAt, it.updatedAt, it.rollingSummary, it.summarizedCount)
+                AsistenBackupSessionDto(
+                    id = it.id,
+                    title = it.title,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                    rollingSummary = it.rollingSummary,
+                    summarizedCount = it.summarizedCount,
+                    activeSkillIdsJson = it.activeSkillIdsJson
+                )
             },
             messages = allChatMsgs.map {
                 AsistenBackupChatDto(
@@ -264,6 +278,13 @@ class EcosystemBackupRepository(private val appContext: Context) {
             )
         )
         val customVoiceStyles = supertonicManager.listCustomVoiceStyleFiles()
+        val skillFileStore = SkillFileStore(appContext)
+        val skillFilesMap = SkillBackupCodec.packSkillFiles(skillFileStore)
+        val skillsMetaJson = SkillBackupCodec.encodeMeta(
+            SkillsBackupMetaDto(
+                enabledBySkillId = skillDao.getAllSkills().associate { it.id to it.enabled }
+            )
+        )
 
         val entries = mapOf(
             "manifest.json" to manifestJson,
@@ -275,7 +296,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
             "asisten.json" to asistenJson,
             "knowledge_graph.json" to kgJson,
             "hesych.json" to hesychJson,
-            "supertonic_voice.json" to supBackupJson
+            "supertonic_voice.json" to supBackupJson,
+            "skills_meta.json" to skillsMetaJson
         )
 
         val referencedAttachments = allChatMsgs
@@ -304,6 +326,11 @@ class EcosystemBackupRepository(private val appContext: Context) {
                     zos.closeEntry()
                 }
             }
+            skillFilesMap.forEach { (entryPath, bytes) ->
+                zos.putNextEntry(ZipEntry(entryPath))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
         }
 
         if (updateLocalStamp) {
@@ -322,6 +349,7 @@ class EcosystemBackupRepository(private val appContext: Context) {
             val files = mutableMapOf<String, String>()
             val attachmentBytes = mutableMapOf<String, ByteArray>()
             val customStyleBytes = mutableMapOf<String, ByteArray>()
+            val skillEntryBytes = mutableMapOf<String, ByteArray>()
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
@@ -337,6 +365,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
                             if (styleName.endsWith(".json", ignoreCase = true)) {
                                 customStyleBytes[styleName] = zis.readBytes()
                             }
+                        } else if (normalized.startsWith(SkillBackupCodec.SKILL_ZIP_PREFIX)) {
+                            skillEntryBytes[normalized] = zis.readBytes()
                         } else {
                             val name = normalized.substringAfterLast('/')
                             files[name] = zis.readBytes().toString(Charsets.UTF_8)
@@ -588,7 +618,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
                                     createdAt = created,
                                     updatedAt = updated,
                                     rollingSummary = s.rollingSummary,
-                                    summarizedCount = s.summarizedCount
+                                    summarizedCount = s.summarizedCount,
+                                    activeSkillIdsJson = s.activeSkillIdsJson
                                 )
                             )
                             sessionIdMap[s.id] = s.id
@@ -601,7 +632,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
                                     createdAt = created,
                                     updatedAt = updated,
                                     rollingSummary = s.rollingSummary,
-                                    summarizedCount = s.summarizedCount
+                                    summarizedCount = s.summarizedCount,
+                                    activeSkillIdsJson = s.activeSkillIdsJson
                                 )
                             )
                             sessionIdMap[s.id] = newId
@@ -764,6 +796,29 @@ class EcosystemBackupRepository(private val appContext: Context) {
                                 blendRatio = dto.blendRatio
                             )
                         )
+                    }
+                }
+            }
+
+            if (skillEntryBytes.isNotEmpty() || files["skills_meta.json"] != null || replaceAll) {
+                val skillFileStore = SkillFileStore(appContext)
+                if (replaceAll) {
+                    skillDao.deleteAllChunksByOrigin(SkillReferenceOrigin.INTERNAL)
+                    skillDao.deleteAllSkillsBySource(SkillSourceType.INTERNAL)
+                }
+                if (skillEntryBytes.isNotEmpty()) {
+                    SkillBackupCodec.unpackSkillFiles(skillEntryBytes, skillFileStore, replaceAll = replaceAll)
+                    restoredModules++
+                }
+                val skillReg = RemSkillRegistry(appContext, skillDao, skillFileStore)
+                skillReg.syncInternalFilesToDb()
+                files["skills_meta.json"]?.let { rawMeta ->
+                    SkillBackupCodec.decodeMeta(rawMeta)?.let { meta ->
+                        val nowMeta = System.currentTimeMillis()
+                        meta.enabledBySkillId.forEach { (id, enabled) ->
+                            skillDao.setSkillEnabled(id, enabled, nowMeta)
+                        }
+                        if (skillEntryBytes.isEmpty()) restoredModules++
                     }
                 }
             }

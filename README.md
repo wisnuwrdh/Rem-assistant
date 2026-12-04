@@ -78,7 +78,7 @@ Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budget
    * **Memori Fakta Teratas (`user_memories`):** Hingga 20 fakta personal aktif (`identitas`, `preferensi`, `kebiasaan`, `tujuan`, `catatan`), dengan pelacakan riwayat perubahan dan deprikasi.
    * **Ringkasan Sesi Lalu (`conversation_summaries`):** 3 ringkasan sesi terdahulu.
    * **Rolling Context Compaction (`rollingSummary` di `chat_sessions`):** Saat pesan dalam satu sesi melebihi 10 pesan, pesan lama dipadatkan secara inkremental agar percakapan panjang tetap nyambung tanpa membengkakkan token.
-4. **Mode Keahlian Multi-Skill (`RemSkillRegistry`):** Jika `skillsEnabled` aktif, `RemSkillSelector.selectSkills` memilih **maksimal 2 panduan keahlian relevan secara bersamaan** dari `assets/skills/` (total budget karakter adaptif `2600` chars; `digital-twin-interviewer` tetap eksklusif pada Sesi Kenali Aku), dengan 0 token tambahan pada obrolan biasa.
+4. **Mode Keahlian Dinamis & Referensi (`RemSkillRegistry` + `SkillReferenceRetriever`):** Jika `skillsEnabled` aktif, `RemSkillSelector.selectSkillsDynamic` mendukung 3 sumber skill sekaligus (6 skill bawaan `assets/skills/` termasuk Meta-Skill `rem-skill-architect`, folder eksternal HP via `OpenDocumentTree` dengan sinkronisasi baca inkremental, dan skill/referensi internal `filesDir/skills/`) dengan kontinuitas multi-turn per sesi (`activeSkillIdsJson`), `digital-twin-interviewer` tetap eksklusif pada Sesi Kenali Aku, serta *zero-roundtrip pre-retrieval* FTS4 + `IndonesianQueryExpander` + `HybridSearchScorer` yang menyuntikkan maksimal 2–3 potongan referensi paling relevan secara *ephemeral* (tidak masuk ke riwayat chat) dengan urutan prompt statis-di-awal ramah *prompt caching* dan pemangkasan modul tak relevan.
 5. **Ringkasan Live 5 Sub-App (Selective Budgeting):** Pada pesan ringan/sapaan, ringkasan modul dipadatkan ke metrik kunci; pada pertanyaan spesifik atau lintas-modul, konteks relevan diperluas:
    * **Daily OS:** Status habit hari ini, streak berturut-turut per-habit (`calculateHabitStreak`) & overall streak, daftar to-do aktif/prioritas & selesai terbaru (beserta ID & checklist).
    * **CuciMoney+:** Daftar buku, akun beserta saldo saat ini, daftar kategori pemasukan & pengeluaran resmi, ringkasan breakdown pemasukan & pengeluaran bulan berjalan per kategori, 5 transaksi terakhir (beserta ID), status Master Budget bulanan, dan ringkasan saldo total pot tabungan Wishlist.
@@ -212,16 +212,18 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 
 ---
 
-## 5. Skema Database Android (Room v19 + FTS4)
+## 5. Skema Database Android (Room v20 + FTS4)
 
-`AssistantDatabase` (`version = 19`, `exportSchema = false`) mengelola **23 Entity standar** serta **5 Entitas Virtual FTS4 (`@Fts4`)** (`KronikFtsEntity`, `IdekuFtsEntity`, `ChatMessageFtsEntity`, `KgNodeFtsEntity`, `UserMemoryFtsEntity`) dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_18_19` beserta trigger sinkronisasi otomatis Room FTS4:
+`AssistantDatabase` (`version = 20`, `exportSchema = false`) mengelola **25 Entity standar** serta **6 Entitas Virtual FTS4 (`@Fts4`)** (`KronikFtsEntity`, `IdekuFtsEntity`, `ChatMessageFtsEntity`, `KgNodeFtsEntity`, `UserMemoryFtsEntity`, `SkillReferenceFtsEntity`) dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_19_20` beserta trigger sinkronisasi otomatis Room FTS4:
 
 | Domain | Entity | Peran Utama |
 | --- | --- | --- |
-| **Chat & Memori** | `ChatSessionEntity` | Sesi obrolan (`id`, `title`, `rollingSummary`, `createdAt`, `updatedAt`) |
+| **Chat & Memori** | `ChatSessionEntity` | Sesi obrolan (`id`, `title`, `rollingSummary`, `activeSkillIdsJson`, `createdAt`, `updatedAt`) |
 | | `ChatMessageEntity` | Pesan per sesi (`role`, `content`, `expressionTag`, `choicesJson`, `attachmentsJson`, `createdAt`) |
 | | `UserMemoryEntity` | Fakta personal unik berdasarkan `factKey`, kategori, `confidence`, `status` (`active`/`deprecated`), `deprecatedAt`, `supersededBy` |
 | | `ConversationSummaryEntity` | Ringkasan sesi percakapan terdahulu |
+| **Keahlian & Referensi** | `SkillEntity` | Katalog skill terpadu (`BUILTIN`, `EXTERNAL_SAF`, `INTERNAL`, `enabled`, `isExclusive`, `triggersJson`, `modulesJson`, `body`, `contentHash`) |
+| | `SkillReferenceChunkEntity` | Micro-chunk dokumen `references/*.md` per sub-judul (`skillId`, `fileName`, `sourceOrigin`, `sectionTitle`, `content`, `fileHash`) |
 | **Knowledge Graph** | `KgNodeEntity` | Simpul konsep diri/pola pikir/kebiasaan/nilai/tujuan (`nodeKey` unik, `nodeType`, `salience`, `sourceType`, `sourceRef`, `confidence`, `status`, `lastConfirmedAt`, `validationState`) |
 | | `KgEdgeEntity` | Relasi berarah antar-simpul (`fromNodeId`, `toNodeId`, `relation`, `evidence`, `weight`, `confidence`, `status`, `createdAt`, `lastConfirmedAt`, `sourceType`, `sourceRef`) |
 | **Perangkat & Pengingat** | `RemReminderEntity` | Pengingat notifikasi lokal sekali jalan (`id`, `title`, `triggerAtMs`, `fired`, `createdAt`) |
@@ -241,7 +243,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 | **Hesych (Password Vault)** | `HesychItemEntity` | Item vault terenkripsi AES-256-GCM (`title`, `username`, `password`, `totpSecret`, `customFieldsJson`, metadata v6) |
 | | `HesychHistoryEntity` | Riwayat password lama per item (maks 10 entri) |
 | | `HesychMetaEntity` | Envelope kunci Argon2id/PBKDF2 (`pw_envelope`) & verifier vault |
-| **Indeks Pencarian FTS4 (`v19`)** | `KronikFtsEntity` · `IdekuFtsEntity` · `ChatMessageFtsEntity` · `KgNodeFtsEntity` · `UserMemoryFtsEntity` | Tabel virtual `contentEntity` SQLite FTS4 yang disinkronkan otomatis oleh trigger untuk kueri `MATCH` cepat lintas-arsip |
+| **Indeks Pencarian FTS4 (`v20`)** | `KronikFtsEntity` · `IdekuFtsEntity` · `ChatMessageFtsEntity` · `KgNodeFtsEntity` · `UserMemoryFtsEntity` · `SkillReferenceFtsEntity` | Tabel virtual `contentEntity` SQLite FTS4 yang disinkronkan otomatis oleh trigger untuk kueri `MATCH` cepat lintas-arsip & referensi skill |
 
 ---
 
@@ -256,18 +258,18 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 │       ├── rem-assistant.jks          # Fixed debug/release keystore agar update APK menimpa versi lama
 │       └── src/main/
 │           ├── assets/live2d/         # stage.html, stage.js, vendor Cubism4/Pixi, model Rem + 43 audio .mp3
-│           ├── assets/skills/         # 5 skill markdown ringkas (digital-twin-interviewer, cucimoney, kronik, ideku, weekly-life-review)
+│           ├── assets/skills/         # 6 skill markdown bawaan (digital-twin-interviewer, cucimoney, kronik, ideku, weekly-life-review, rem-skill-architect)
 │           └── java/com/ecosystemku/assistant/
 │               ├── EcosystemKuApp.kt & MainActivity.kt & CrashActivity.kt
 │               ├── data/audio/        # TtsAudioManager, CallAudioRouter, TtsEngineMode, IndonesianTtsNormalizer, InMemoryWavDataSource, SupertonicModelManager, & SupertonicTtsEngine (ONNX + ExoPlayer + Android TTS)
-│               ├── data/backup/       # EcosystemBackupRepository (ZIP v3 export & import mandiri + assistant/attachments/ + knowledge_graph.json + hesych.json)
+│               ├── data/backup/       # EcosystemBackupRepository & SkillBackupCodec (ZIP v3 export/import + assistant/attachments/ + assistant/skills/ + skills_meta.json + knowledge_graph.json + hesych.json)
 │               ├── data/cloud/        # CloudBackupCrypto, GoogleDriveBackupClient, & CloudBackupWorker
 │               ├── data/hesych/       # HesychCrypto, HesychTotp, HesychPasswordGenerator, HesychHealth, HesychBreachChecker, HesychBiometric, HesychBackupCodec, & HesychVaultRepository
 │               ├── data/kg/           # KnowledgeGraphModels, KnowledgeGraphRepository, BehavioralSignalSync, & SimilarityBenchmark
-│               ├── data/local/        # AssistantDatabase (v19 + FTS4), ChatAttachmentStorage, ApiKeyStore, Entities, FtsEntities, & DAOs
+│               ├── data/local/        # AssistantDatabase (v20 + FTS4), ChatAttachmentStorage, ApiKeyStore, Entities, FtsEntities, & DAOs
 │               ├── data/network/      # ChatSseClient, VisionPayloadHelper, ToolCallingModels, ToolCallMapper, DirectLlmClient, MemoryClient, SseTagParser, & *Client modul
 │               ├── data/search/       # IndonesianQueryExpander (stemming & sinonim) & HybridSearchScorer (BM25-inspired + recency)
-│               ├── data/skills/       # RemSkillSelector & RemSkillRegistry (loader multi-skill adaptif on-demand)
+│               ├── data/skills/       # RemSkillRegistry, SkillMarkdownParser, MarkdownReferenceChunker, SkillFileStore, SkillReferenceRetriever, & ExternalSkillSyncManager
 │               ├── device/            # AndroidDeviceBridge (Alarm, Timer, Calendar, URL, Share, Battery, Location)
 │               ├── domain/asisten/    # RemChatOrchestrator, RemPromptBuilder, CallSentenceSplitter, LocalArchiveSearchEngine, & RemActionDispatcher
 │               ├── live2d/            # Live2DStageController (JS <-> Kotlin bridge)
@@ -277,7 +279,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 │                   ├── apps/          # AppsHubScreen + cucimoney/, dailyos/, hesych/, ideku/, kronik/, linkku/
 │                   ├── kg/            # KnowledgeGraphScreen (Canvas peta Otak Digital, validasi, uji kemiripan, Digital Twin)
 │                   ├── navigation/    # BottomNavBar (Asisten, Apps, Setelan)
-│                   ├── setelan/       # SetelanScreen (Hub + 4 sub-halaman: AI & Suara, Memori & KG, Notifikasi & Izin, Backup & Data)
+│                   ├── setelan/       # SetelanScreen & SetelanSkillsPage (Hub + 5 sub-halaman: AI & Suara, Keahlian & Referensi, Memori & KG, Notifikasi & Izin, Backup & Data)
 │                   └── theme/         # Color, Theme, Type (EditorialSerif & UiSans)
 └── .github/workflows/
     └── android-apk.yml                # GitHub Actions CI: JDK 17, Android SDK 35, Gradle 8.9 -> Artifact APK
@@ -309,13 +311,13 @@ Bagian ini merangkum posisi proyek saat ini sebagai konteks bagi kontributor ata
 * Arsitektur standalone BYOK Android dengan enkripsi key lokal, streaming SSE + **Native OpenAI Tool Calling** (auto-fallback & cache per `(baseUrl, model)` ke Tag Teks), preset `max_tokens`, tombol **Stop** generasi, dialog input suara ber-countdown opsional (*kirim otomatis setelah jeda*), **Mode Telepon Rem (`RemCallScreen`)** *hands-free* ala panggilan WA dengan tukar-memori WebView Live2D ↔ Supertonic 3, dan fallback suara multi-engine (`TtsEngineMode`: Fish Audio -> Supertonic 3 ONNX lokal eksternal -> Android `TextToSpeech` `id-ID` -> Voice Klip kontekstual sesuai aksi/ekspresi).
 * **Pipeline Modular `domain/asisten/`:** Pemisahan orkestrasi AI (`RemChatOrchestrator`), penyusunan prompt selektif (`RemPromptBuilder`), pemecah kalimat streaming (`CallSentenceSplitter`), mesin pencarian lokal (`LocalArchiveSearchEngine`), dan dispatcher aksi (`RemActionDispatcher` dengan anti-ambiguitas kandidat target) dari `AsistenViewModel.kt`.
 * **Personal Knowledge Graph ("Otak Digital" — Room v18 + FTS4):** Ekstraksi triple relasional (`kg_nodes` & `kg_edges`) beserta relasi policy antarsimpul (`MENYEBABKAN`, `BERTENTANGAN`, `MEMOTIVASI`, `CONTOH_DARI`, `MENGGANTIKAN`), deduplikasi semantik (`findSimilarActiveNode` + trigram Dice), metadata sumber/tanggal/confidence, status `active`/`deprecated`/`compacted`, validasi manual per simpul (**Benar** / **Salah** / **Sudah Berubah**), pemadatan riwayat lama (>90 hari tanpa menyentuh `SELF` & `NILAI`), optimasi skala 500–1.000 simpul, **Uji Kemiripan (25 Skenario)** (`SimilarityBenchmark`), injeksi konteks graf aktif berbantuan FTS4 (`queryContextForMessage`), `[SEARCH:kg|...]`, tag `[KG:UPDATE/ARCHIVE/MERGE]`, **Sesi Kenali Aku**, dan ekspor portabel **Digital Twin JSON (`rem-digital-twin-kg-v1`)**.
-* **Pencarian Arsip Lokal Hibrida (FTS4 + BM25 + Ekspansi Bahasa Indonesia):** 5 tabel virtual SQLite FTS4 (`kronik_fts`, `ideku_fts`, `chat_messages_fts`, `kg_nodes_fts`, `user_memories_fts`) dipadukan dengan `IndonesianQueryExpander` dan `HybridSearchScorer` (0-token).
-* **Mode Keahlian Adaptif Multi-Skill (`RemSkillRegistry`):** Seleksi lokal untuk memuat hingga 2 skill markdown relevan (`assets/skills/*.md`) dengan batas anggaran karakter terpadu saat pesan membutuhkannya (0 token tambahan di obrolan biasa).
+* **Pencarian Arsip Lokal Hibrida (FTS4 + BM25 + Ekspansi Bahasa Indonesia):** 6 tabel virtual SQLite FTS4 (`kronik_fts`, `ideku_fts`, `chat_messages_fts`, `kg_nodes_fts`, `user_memories_fts`, `skill_reference_fts`) dipadukan dengan `IndonesianQueryExpander` dan `HybridSearchScorer` (0-token).
+* **Mode Keahlian Dinamis & Referensi (`RemSkillRegistry` + `SkillReferenceRetriever`):** Seleksi lokal multi-turn untuk skill bawaan, folder eksternal HP (`OpenDocumentTree`), dan skill/referensi internal dengan micro-chunking per sub-judul, pre-retrieval FTS4 *ephemeral*, Meta-Skill `rem-skill-architect`, serta backup ZIP/Drive.
 * Sinkronisasi dua arah antara percakapan Rem dan 5 modul produktivitas (termasuk `[SEARCH:...]` arsip lokal 2-tahap, `[CHOICES:...]`, rolling context compaction, `[IDEKU:ARCHIVE/MERGE]`, `[KRONIK:MERGE]`, dan realisasi wishlist CuciMoney+ <-> IdeKu).
 * Eksekusi fungsi perangkat Android (`AndroidDeviceBridge` + pengingat persisten `RemReminderEntity`), dengan batasan keamanan tegas (tanpa akses internet chat bebas dan tanpa kirim pesan atas nama pengguna).
-* Backup/Restore portabel lintas-modul via ZIP v3 (termasuk `knowledge_graph.json`) maupun **Cloud Backup Google Drive (`appDataFolder`)** + Auto-Backup `WorkManager` & enkripsi passphrase AES-256-GCM.
+* Backup/Restore portabel lintas-modul via ZIP v3 (termasuk `knowledge_graph.json`, `assistant/skills/`, & `skills_meta.json`) maupun **Cloud Backup Google Drive (`appDataFolder`)** + Auto-Backup `WorkManager` & enkripsi passphrase AES-256-GCM.
 
 ### Area Terbuka & Kandidat Pengembangan Berikutnya
-1. **Automated Testing:** Telah tersedia unit test untuk `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `ToolCallMapperTest`, `RemActionTargetResolutionTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `VoiceTranscriptHelperTest`, `CallSentenceSplitterTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah unit test untuk `LinkkuCrypto` dan migrasi Room (`MigrationTestHelper`).
+1. **Automated Testing:** Telah tersedia unit test untuk `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `SseTagParserSkillTest`, `ToolCallMapperTest`, `ToolCallMapperSkillTest`, `RemActionTargetResolutionTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `VoiceTranscriptHelperTest`, `CallSentenceSplitterTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `SkillMarkdownParserTest`, `MarkdownReferenceChunkerTest`, `SkillFileStoreTest`, `SkillReferenceRetrieverTest`, `ExternalSkillReconcilerTest`, `RemPromptBuilderSkillTest`, `EcosystemSkillBackupTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah unit test untuk `LinkkuCrypto` dan migrasi Room (`MigrationTestHelper`).
 2. **Modularisasi Aksi Sub-App Lanjutan:** Orkestrasi AI & backup sudah dipisahkan dari `AsistenViewModel.kt`; pemecahan action factory 5 sub-app (`Apps` tab) ke class terpisah dapat dilanjutkan bila dibutuhkan.
 3. **Pembersihan Legacy:** Menghapus parameter `API_BASE_URL` yang sudah tidak terpakai (`@Suppress("unused")`) di client jaringan Android.
