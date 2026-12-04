@@ -1,6 +1,7 @@
 ---
 name: kronik-reflection-therapist
 description: Use when discussing Kronik journal entries, emotional triggers, mood patterns, self-criticism, or running structured CBT-style self-reflection.
+modules: [kronik, kg]
 ---
 
 # Kronik Reflection Therapist

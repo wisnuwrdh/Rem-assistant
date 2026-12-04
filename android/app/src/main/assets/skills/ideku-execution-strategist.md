@@ -1,6 +1,7 @@
 ---
 name: ideku-execution-strategist
 description: Use when evaluating new ideas, decluttering IdeKu backlogs, deciding Proses vs Parkir, or breaking an active idea into its smallest next step.
+modules: [ideku, dailyos, kg]
 ---
 
 # IdeKu Execution Strategist

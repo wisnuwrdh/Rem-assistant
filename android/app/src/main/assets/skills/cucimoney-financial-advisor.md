@@ -1,6 +1,7 @@
 ---
 name: cucimoney-financial-advisor
 description: Use when analyzing CuciMoney+ cashflow, detecting spending leaks, reviewing Master Budget, or deciding whether to buy or hold a wishlist item.
+modules: [cuci, ideku]
 ---
 
 # CuciMoney Financial Advisor
