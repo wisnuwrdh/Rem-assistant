@@ -36,9 +36,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         IdekuFtsEntity::class,
         ChatMessageFtsEntity::class,
         KgNodeFtsEntity::class,
-        UserMemoryFtsEntity::class
+        UserMemoryFtsEntity::class,
+        SkillEntity::class,
+        SkillReferenceChunkEntity::class,
+        SkillReferenceFtsEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = false
 )
 abstract class AssistantDatabase : RoomDatabase() {
@@ -52,6 +55,7 @@ abstract class AssistantDatabase : RoomDatabase() {
     abstract fun remReminderDao(): RemReminderDao
     abstract fun knowledgeGraphDao(): KnowledgeGraphDao
     abstract fun hesychDao(): HesychDao
+    abstract fun skillDao(): SkillDao
 
     companion object {
         @Volatile
@@ -581,6 +585,71 @@ abstract class AssistantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chat_sessions` ADD COLUMN `activeSkillIdsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `skills` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `isExclusive` INTEGER NOT NULL,
+                        `triggersJson` TEXT NOT NULL,
+                        `modulesJson` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `rawMarkdown` TEXT NOT NULL,
+                        `externalTreeUri` TEXT,
+                        `contentHash` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `skill_reference_chunks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `skillId` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `sourceOrigin` TEXT NOT NULL,
+                        `sectionTitle` TEXT NOT NULL,
+                        `chunkIndex` INTEGER NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `charCount` INTEGER NOT NULL,
+                        `fileHash` TEXT NOT NULL,
+                        `fileModifiedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_skill_reference_chunks_skillId` ON `skill_reference_chunks` (`skillId`)"
+                )
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `skill_reference_fts` USING FTS4(" +
+                        "`skillId` TEXT NOT NULL, `fileName` TEXT NOT NULL, `sectionTitle` TEXT NOT NULL, `content` TEXT NOT NULL, " +
+                        "content=`skill_reference_chunks`)"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_skill_reference_fts_BEFORE_UPDATE` " +
+                        "BEFORE UPDATE ON `skill_reference_chunks` BEGIN DELETE FROM `skill_reference_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_skill_reference_fts_BEFORE_DELETE` " +
+                        "BEFORE DELETE ON `skill_reference_chunks` BEGIN DELETE FROM `skill_reference_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_skill_reference_fts_AFTER_UPDATE` " +
+                        "AFTER UPDATE ON `skill_reference_chunks` BEGIN INSERT INTO `skill_reference_fts`(`docid`, `skillId`, `fileName`, `sectionTitle`, `content`) VALUES (NEW.`rowid`, NEW.`skillId`, NEW.`fileName`, NEW.`sectionTitle`, NEW.`content`); END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_skill_reference_fts_AFTER_INSERT` " +
+                        "AFTER INSERT ON `skill_reference_chunks` BEGIN INSERT INTO `skill_reference_fts`(`docid`, `skillId`, `fileName`, `sectionTitle`, `content`) VALUES (NEW.`rowid`, NEW.`skillId`, NEW.`fileName`, NEW.`sectionTitle`, NEW.`content`); END"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AssistantDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -606,7 +675,8 @@ abstract class AssistantDatabase : RoomDatabase() {
                         MIGRATION_15_16,
                         MIGRATION_16_17,
                         MIGRATION_17_18,
-                        MIGRATION_18_19
+                        MIGRATION_18_19,
+                        MIGRATION_19_20
                     )
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build()

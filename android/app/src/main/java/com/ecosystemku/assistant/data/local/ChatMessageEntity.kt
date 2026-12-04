@@ -55,7 +55,8 @@ data class ChatSessionEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val rollingSummary: String? = null,
-    val summarizedCount: Int = 0
+    val summarizedCount: Int = 0,
+    val activeSkillIdsJson: String = "[]"
 )
 
 @Entity(tableName = "chat_messages")

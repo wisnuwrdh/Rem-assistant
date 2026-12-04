@@ -41,3 +41,12 @@ data class UserMemoryFtsEntity(
     val factValue: String,
     val category: String
 )
+
+@Fts4(contentEntity = SkillReferenceChunkEntity::class)
+@Entity(tableName = "skill_reference_fts")
+data class SkillReferenceFtsEntity(
+    val skillId: String,
+    val fileName: String,
+    val sectionTitle: String,
+    val content: String
+)

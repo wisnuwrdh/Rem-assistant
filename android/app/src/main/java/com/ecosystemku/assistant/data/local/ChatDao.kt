@@ -86,6 +86,9 @@ interface ChatDao {
     @Query("UPDATE chat_sessions SET rollingSummary = :rollingSummary, summarizedCount = :summarizedCount WHERE id = :id")
     suspend fun updateRollingSummary(id: Long, rollingSummary: String?, summarizedCount: Int)
 
+    @Query("UPDATE chat_sessions SET activeSkillIdsJson = :activeSkillIdsJson WHERE id = :id")
+    suspend fun updateActiveSkills(id: Long, activeSkillIdsJson: String)
+
     @Query("DELETE FROM chat_sessions WHERE id = :id")
     suspend fun deleteSessionById(id: Long)
 
