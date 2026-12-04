@@ -145,4 +145,71 @@ class RemSkillRegistryTest {
         )
         assertEquals(listOf("digital-twin-interviewer"), exclusive)
     }
+
+    @Test
+    fun selectSkillsDynamicRespectsDisabledBuiltinsAndMatchesDescriptionFallback() {
+        val disabledFinancial = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "cucimoney-financial-advisor",
+            title = "CuciMoney Financial Advisor",
+            description = "Audit keuangan dan wishlist.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = false
+        )
+        val externalCopywriting = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "copywriting-iklan",
+            title = "Copywriting Iklan",
+            description = "Menyusun headline landing page dan naskah promosi produk digital.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.EXTERNAL_SAF,
+            enabled = true,
+            triggersJson = "[]"
+        )
+
+        val matchedDisabled = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Cek keuangan dan audit cashflow bulan ini",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(disabledFinancial, externalCopywriting)
+        )
+        assertTrue(matchedDisabled.none { it.id == "cucimoney-financial-advisor" })
+
+        val matchedDesc = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Tolong bantu buat naskah promosi landing page produk ini.",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(disabledFinancial, externalCopywriting)
+        )
+        assertEquals(listOf("copywriting-iklan"), matchedDesc.map { it.id })
+    }
+
+    @Test
+    fun selectSkillsDynamicMaintainsMultiTurnStickinessForArchitectAndReleasesOnCancel() {
+        val architect = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "rem-skill-architect",
+            title = "Rem Skill Architect",
+            description = "Pembuat skill Rem.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["buatkan skill"]"""
+        )
+
+        val followUp = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Opsi pertama aja, gaya bahasanya santai tapi tegas.",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf("rem-skill-architect"),
+            candidates = listOf(architect)
+        )
+        assertEquals(listOf("rem-skill-architect"), followUp.map { it.id })
+
+        val cancelled = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Batal deh, gak jadi buat skill.",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf("rem-skill-architect"),
+            candidates = listOf(architect)
+        )
+        assertTrue(cancelled.isEmpty())
+    }
 }
