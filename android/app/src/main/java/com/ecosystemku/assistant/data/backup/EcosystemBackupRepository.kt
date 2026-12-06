@@ -9,6 +9,9 @@ import com.ecosystemku.assistant.data.local.AssistantDatabase
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
+import com.ecosystemku.assistant.data.local.ContentHookEntity
+import com.ecosystemku.assistant.data.local.ContentItemEntity
+import com.ecosystemku.assistant.data.local.ContentProfileEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.local.CuciCategoryEntity
@@ -21,6 +24,7 @@ import com.ecosystemku.assistant.data.local.HesychMetaEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
 import com.ecosystemku.assistant.data.local.KgEdgeEntity
 import com.ecosystemku.assistant.data.local.KgNodeEntity
+import com.ecosystemku.assistant.data.local.KontenKuDao
 import com.ecosystemku.assistant.data.local.LinkkuBackupWrapperDto
 import com.ecosystemku.assistant.data.local.LinkkuCategoryEntity
 import com.ecosystemku.assistant.data.local.LinkkuEncryptedPrivatePayloadDto
@@ -33,6 +37,10 @@ import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuHelpers
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentHookBackupDto
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentItemBackupDto
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentProfileBackupDto
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuBackupWrapperDto
 import com.ecosystemku.assistant.ui.apps.kronik.KronikHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuCrypto
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
@@ -51,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 @Serializable
 private data class EcosystemManifestDto(
@@ -112,6 +121,232 @@ private data class AsistenBackupWrapperDto(
     val memoryProfileJson: String? = null
 )
 
+object KontenKuBackupCodec {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+    }
+
+    fun encodeKontenKuBackup(
+        profile: ContentProfileEntity?,
+        items: List<ContentItemEntity>,
+        hooks: List<ContentHookEntity>
+    ): String {
+        val wrapper = KontenKuBackupWrapperDto(
+            version = 1,
+            profile = profile?.toBackupDto(),
+            items = items.map { it.toBackupDto() },
+            hooks = hooks.map { it.toBackupDto() },
+            exportedAt = Instant.now().toString()
+        )
+        return json.encodeToString(wrapper)
+    }
+
+    fun decodeKontenKuBackup(rawJson: String): KontenKuBackupWrapperDto {
+        if (rawJson.isBlank()) return KontenKuBackupWrapperDto()
+        return runCatching {
+            json.decodeFromString<KontenKuBackupWrapperDto>(rawJson)
+        }.getOrDefault(KontenKuBackupWrapperDto())
+    }
+
+    suspend fun restoreToDao(
+        dao: KontenKuDao,
+        wrapper: KontenKuBackupWrapperDto,
+        replaceAll: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (replaceAll) {
+            dao.deleteAllHooks()
+            dao.deleteAllItems()
+            dao.deleteAllProfiles()
+            wrapper.profile?.let { incoming ->
+                dao.upsertProfile(incoming.toEntity(fallbackTimestamp = nowMs).copy(id = 1L))
+            }
+        } else {
+            val existingProfile = dao.getProfileOnce()
+            if (wrapper.profile != null && (existingProfile == null || existingProfile.isEffectivelyEmpty())) {
+                dao.upsertProfile(
+                    wrapper.profile.toEntity(fallbackTimestamp = nowMs)
+                        .copy(id = existingProfile?.id ?: 1L)
+                )
+            }
+        }
+
+        val existingItems = if (replaceAll) emptyList() else dao.getAllItemsOnce()
+        val occupiedItemIds = existingItems.map { it.id }.toMutableSet()
+        val existingKeyToId = mutableMapOf<String, Long>()
+        existingItems.forEach { existing ->
+            existingKeyToId.putIfAbsent(
+                itemDedupeKey(existing.title, existing.platform, existing.createdAt),
+                existing.id
+            )
+        }
+
+        val idMap = mutableMapOf<Long, Long>()
+        val itemsPendingParentRemap = mutableListOf<Pair<ContentItemEntity, Long>>()
+
+        wrapper.items.forEach { dto ->
+            val baseEntity = dto.toEntity(fallbackTimestamp = nowMs)
+            val dedupeKey = itemDedupeKey(baseEntity.title, baseEntity.platform, baseEntity.createdAt)
+            if (!replaceAll && dedupeKey in existingKeyToId) {
+                val existingId = existingKeyToId.getValue(dedupeKey)
+                if (dto.id > 0L) {
+                    idMap.putIfAbsent(dto.id, existingId)
+                }
+                return@forEach
+            }
+
+            val targetId = if (dto.id > 0L && dto.id !in occupiedItemIds) dto.id else 0L
+            val toInsert = baseEntity.copy(id = targetId, parentContentId = null)
+            val newId = dao.insertItem(toInsert)
+            occupiedItemIds.add(newId)
+            existingKeyToId.putIfAbsent(dedupeKey, newId)
+            if (dto.id > 0L) {
+                idMap[dto.id] = newId
+            }
+
+            val oldParentId = dto.parentContentId?.takeIf { it > 0L }
+            if (oldParentId != null) {
+                itemsPendingParentRemap.add(toInsert.copy(id = newId) to oldParentId)
+            }
+        }
+
+        itemsPendingParentRemap.forEach { (insertedEntity, oldParentId) ->
+            val resolvedParentId = idMap[oldParentId]
+            if (resolvedParentId != null && resolvedParentId != insertedEntity.id) {
+                dao.updateItem(insertedEntity.copy(parentContentId = resolvedParentId))
+            }
+        }
+
+        val existingHooks = if (replaceAll) emptyList() else dao.getAllHooksOnce()
+        val occupiedHookIds = existingHooks.map { it.id }.toMutableSet()
+        val existingHookKeys = existingHooks
+            .map { hookDedupeKey(it.hookText) }
+            .toMutableSet()
+
+        wrapper.hooks.forEach { dto ->
+            val hookKey = hookDedupeKey(dto.hookText)
+            if (!replaceAll && hookKey in existingHookKeys) {
+                return@forEach
+            }
+            val targetId = if (dto.id > 0L && dto.id !in occupiedHookIds) dto.id else 0L
+            val newId = dao.insertHook(dto.toEntity(idOverride = targetId, fallbackTimestamp = nowMs))
+            occupiedHookIds.add(newId)
+            existingHookKeys.add(hookKey)
+        }
+    }
+
+    private fun ContentProfileEntity.isEffectivelyEmpty(): Boolean {
+        return audienceSummary.isBlank() &&
+            brandTone.isBlank() &&
+            guardrails.isBlank() &&
+            (pillarsJson.isBlank() || pillarsJson.trim() == "[]") &&
+            (personasJson.isBlank() || personasJson.trim() == "[]") &&
+            (ctaTemplatesJson.isBlank() || ctaTemplatesJson.trim() == "[]") &&
+            (reviewsJson.isBlank() || reviewsJson.trim() == "[]")
+    }
+
+    private fun itemDedupeKey(title: String, platform: String, createdAt: Long): String {
+        return "${title.trim().lowercase(Locale.ROOT)}|${platform.trim().lowercase(Locale.ROOT)}|$createdAt"
+    }
+
+    private fun hookDedupeKey(hookText: String): String {
+        return hookText.trim().lowercase(Locale.ROOT)
+    }
+
+    private fun ContentProfileEntity.toBackupDto(): ContentProfileBackupDto = ContentProfileBackupDto(
+        id = id,
+        audienceSummary = audienceSummary,
+        brandTone = brandTone,
+        guardrails = guardrails,
+        pillarsJson = pillarsJson,
+        personasJson = personasJson,
+        ctaTemplatesJson = ctaTemplatesJson,
+        reviewsJson = reviewsJson,
+        updatedAt = updatedAt
+    )
+
+    private fun ContentProfileBackupDto.toEntity(fallbackTimestamp: Long): ContentProfileEntity = ContentProfileEntity(
+        id = if (id > 0L) id else 1L,
+        audienceSummary = audienceSummary,
+        brandTone = brandTone,
+        guardrails = guardrails,
+        pillarsJson = pillarsJson.ifBlank { "[]" },
+        personasJson = personasJson.ifBlank { "[]" },
+        ctaTemplatesJson = ctaTemplatesJson.ifBlank { "[]" },
+        reviewsJson = reviewsJson.ifBlank { "[]" },
+        updatedAt = if (updatedAt > 0L) updatedAt else fallbackTimestamp
+    )
+
+    private fun ContentItemEntity.toBackupDto(): ContentItemBackupDto = ContentItemBackupDto(
+        id = id,
+        title = title,
+        platform = platform,
+        format = format,
+        status = status,
+        pillar = pillar,
+        funnel = funnel,
+        hook = hook,
+        body = body,
+        cta = cta,
+        scheduledDate = scheduledDate,
+        parentContentId = parentContentId,
+        dailyOsTodoId = dailyOsTodoId,
+        targetNote = targetNote,
+        actualNote = actualNote,
+        learningNote = learningNote,
+        origin = origin,
+        createdAt = createdAt,
+        updatedAt = updatedAt
+    )
+
+    private fun ContentItemBackupDto.toEntity(fallbackTimestamp: Long): ContentItemEntity {
+        val resolvedCreated = if (createdAt > 0L) createdAt else fallbackTimestamp
+        val resolvedUpdated = if (updatedAt > 0L) updatedAt else resolvedCreated
+        return ContentItemEntity(
+            id = id,
+            title = title,
+            platform = platform.ifBlank { "TikTok" },
+            format = format.ifBlank { "Video" },
+            status = status.ifBlank { "IDEA" },
+            pillar = pillar,
+            funnel = funnel.ifBlank { "TOFU" },
+            hook = hook,
+            body = body,
+            cta = cta,
+            scheduledDate = scheduledDate,
+            parentContentId = parentContentId,
+            dailyOsTodoId = dailyOsTodoId,
+            targetNote = targetNote,
+            actualNote = actualNote,
+            learningNote = learningNote,
+            origin = origin.ifBlank { "manual" },
+            createdAt = resolvedCreated,
+            updatedAt = resolvedUpdated
+        )
+    }
+
+    private fun ContentHookEntity.toBackupDto(): ContentHookBackupDto = ContentHookBackupDto(
+        id = id,
+        patternType = patternType,
+        hookText = hookText,
+        sourceUrl = sourceUrl,
+        notes = notes,
+        createdAt = createdAt
+    )
+
+    private fun ContentHookBackupDto.toEntity(idOverride: Long, fallbackTimestamp: Long): ContentHookEntity =
+        ContentHookEntity(
+            id = idOverride,
+            patternType = patternType.ifBlank { "OTHER" },
+            hookText = hookText,
+            sourceUrl = sourceUrl,
+            notes = notes,
+            createdAt = if (createdAt > 0L) createdAt else fallbackTimestamp
+        )
+}
+
 sealed interface EcosystemZipImportResult {
     data class Success(val summary: String, val latestSessionId: Long? = null) : EcosystemZipImportResult
     data class NeedsPin(val zipBytes: ByteArray, val replaceAll: Boolean) : EcosystemZipImportResult
@@ -135,6 +370,7 @@ class EcosystemBackupRepository(private val appContext: Context) {
     private val kgDao = db.knowledgeGraphDao()
     private val hesychDao = db.hesychDao()
     private val skillDao = db.skillDao()
+    private val kontenKuDao = db.kontenKuDao()
 
     private val asistenPrefs = appContext.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
     private val linkkuPrefs = appContext.getSharedPreferences("linkku_prefs", Context.MODE_PRIVATE)
@@ -248,6 +484,11 @@ class EcosystemBackupRepository(private val appContext: Context) {
             history = hesychDao.getAllHistory(),
             meta = hesychDao.getAllMeta()
         )
+        val kontenKuJson = KontenKuBackupCodec.encodeKontenKuBackup(
+            profile = kontenKuDao.getProfileOnce(),
+            items = kontenKuDao.getAllItemsOnce(),
+            hooks = kontenKuDao.getAllHooksOnce()
+        )
 
         val skillFileStore = SkillFileStore(appContext)
         val skillFilesMap = SkillBackupCodec.packSkillFiles(skillFileStore)
@@ -267,6 +508,7 @@ class EcosystemBackupRepository(private val appContext: Context) {
             "asisten.json" to asistenJson,
             "knowledge_graph.json" to kgJson,
             "hesych.json" to hesychJson,
+            "kontenku.json" to kontenKuJson,
             "skills_meta.json" to skillsMetaJson
         )
 
@@ -726,6 +968,14 @@ class EcosystemBackupRepository(private val appContext: Context) {
                             restoredModules++
                         }
                     }
+                }
+            }
+
+            files["kontenku.json"]?.let { raw ->
+                runCatching {
+                    val wrapper = KontenKuBackupCodec.decodeKontenKuBackup(raw)
+                    KontenKuBackupCodec.restoreToDao(kontenKuDao, wrapper, replaceAll = replaceAll)
+                    restoredModules++
                 }
             }
 
