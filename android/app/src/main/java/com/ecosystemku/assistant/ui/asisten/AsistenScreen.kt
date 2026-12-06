@@ -65,10 +65,13 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -164,6 +167,7 @@ fun AsistenScreen(
     onRemovePendingAttachment: (String) -> Unit = {},
     onCancelGeneration: () -> Unit = {},
     onStageDragDelta: (Float) -> Unit,
+    onToggleStageHidden: () -> Unit = {},
     onDismissError: () -> Unit,
     onDismissKronikBanner: () -> Unit = {},
     onRetryModel: () -> Unit = {},
@@ -173,6 +177,8 @@ fun AsistenScreen(
     onClearChat: () -> Unit = {},
     onSelectChoices: (Long, List<String>) -> Unit = { _, _ -> },
     onNewChatSession: () -> Unit = {},
+    onStartTemporaryChat: () -> Unit = {},
+    onExitTemporaryChat: () -> Unit = {},
     onSwitchChatSession: (Long) -> Unit = {},
     onRenameChatSession: (Long, String) -> Unit = { _, _ -> },
     onDeleteChatSession: (Long) -> Unit = {},
@@ -195,27 +201,38 @@ fun AsistenScreen(
         }
 
         val totalHeightPx = with(LocalDensity.current) { maxHeight.toPx().coerceAtLeast(1f) }
+        val targetStageWeight = when {
+            uiState.isStageHidden -> 0f
+            uiState.isChatOpen -> uiState.stageFraction
+            else -> 1f
+        }
         val animatedStageWeight by animateFloatAsState(
-            targetValue = if (uiState.isChatOpen) uiState.stageFraction else 1f,
+            targetValue = targetStageWeight,
             animationSpec = tween(durationMillis = 280),
             label = "stageWeightAnim"
         )
-        val stageWeight = animatedStageWeight.coerceIn(0.35f, 1f)
-        val sheetWeight = (1f - stageWeight).coerceAtLeast(0f)
+        val stageWeight = animatedStageWeight.coerceIn(0f, 1f)
+        val sheetWeight = (1f - stageWeight).coerceIn(0f, 1f)
 
         Column(modifier = Modifier.fillMaxSize()) {
 
             // ══════════════════════════════════════════════════════════════
             // BAGIAN ATAS (~56-58%): Panggung Live2D + Aura Biru + Editorial
+            // Tetap terpasang (0.dp saat hidden) agar WebView tidak reload.
             // ══════════════════════════════════════════════════════════════
-            Box(
-                modifier = Modifier
+            val stageBoxModifier = if (stageWeight > 0.005f) {
+                Modifier
                     .fillMaxWidth()
                     .weight(stageWeight)
                     .background(DominantBg)
-            ) {
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .height(0.dp)
+            }
+            Box(modifier = stageBoxModifier) {
                 // Aura cahaya radial biru neon fallback sebelum WebView siap
-                if (!uiState.isModelReady) {
+                if (!uiState.isStageHidden && !uiState.isModelReady) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         drawRect(
                             brush = Brush.radialGradient(
@@ -231,7 +248,7 @@ fun AsistenScreen(
                     }
                 }
 
-                // Kanvas Live2D Offline (tetap terpasang di bawah overlay Mode Telepon tanpa reload ulang)
+                // Kanvas Live2D Offline (tetap terpasang saat hidden / Mode Telepon tanpa reload ulang)
                 key(uiState.stageGeneration) {
                     AndroidView(
                         factory = { ctx -> stageController.createWebView(ctx) },
@@ -239,99 +256,114 @@ fun AsistenScreen(
                     )
                 }
 
-                // Loading indikator sebelum model siap
-                if (!uiState.isCallModeActive && !uiState.isModelReady && uiState.modelError == null) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = AccentBlue,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-
-                // Model gagal dimuat / konteks WebGL hilang → tampilkan alasan + tombol muat ulang
-                if (!uiState.isCallModeActive && uiState.modelError != null) {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Rem gagal ditampilkan",
-                            fontFamily = UiSans,
-                            fontSize = 14.sp,
-                            color = TextPrimary
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = uiState.modelError,
-                            fontFamily = UiSans,
-                            fontSize = 11.sp,
-                            color = TextMuted
-                        )
-                        TextButton(onClick = onRetryModel) {
-                            Text(text = "Muat Ulang", color = AccentBlue)
+                if (!uiState.isStageHidden && stageWeight > 0.12f) {
+                    // Loading indikator sebelum model siap
+                    if (!uiState.isCallModeActive && !uiState.isModelReady && uiState.modelError == null) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = AccentBlue,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                     }
-                }
 
-                // Header Editorial Kiri Atas
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 14.dp)
-                ) {
-                    Text(
-                        text = "Rem",
-                        fontFamily = EditorialSerif,
-                        fontSize = 36.sp,
-                        lineHeight = 38.sp,
-                        color = TextPrimary
+                    // Model gagal dimuat / konteks WebGL hilang → tampilkan alasan + tombol muat ulang
+                    if (!uiState.isCallModeActive && uiState.modelError != null) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Rem gagal ditampilkan",
+                                fontFamily = UiSans,
+                                fontSize = 14.sp,
+                                color = TextPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = uiState.modelError,
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                color = TextMuted
+                            )
+                            TextButton(onClick = onRetryModel) {
+                                Text(text = "Muat Ulang", color = AccentBlue)
+                            }
+                        }
+                    }
+
+                    // Header Editorial Kiri Atas
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = "Rem",
+                            fontFamily = EditorialSerif,
+                            fontSize = 36.sp,
+                            lineHeight = 38.sp,
+                            color = TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "AI Companion",
+                            fontFamily = UiSans,
+                            fontSize = 13.sp,
+                            color = TextMuted
+                        )
+                    }
+
+                    // Idle / Touch Thought Bubble (terisolasi StateFlow-nya sendiri)
+                    IdleThoughtBubble(
+                        idleBubbleTextFlow = idleBubbleTextFlow,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 20.dp, bottom = 32.dp)
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "AI Companion",
-                        fontFamily = UiSans,
-                        fontSize = 13.sp,
-                        color = TextMuted
+
+                    // Floating Status Tag ("Rem · idle / berbicara… / status aktif")
+                    StageStatusPill(
+                        isSpeaking = uiState.isSpeaking,
+                        isThinking = uiState.isThinking,
+                        currentExpression = uiState.currentExpression,
+                        thinkingStatusFlow = thinkingStatusFlow,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 20.dp, bottom = 28.dp)
                     )
                 }
-
-                // Idle / Touch Thought Bubble (terisolasi StateFlow-nya sendiri)
-                IdleThoughtBubble(
-                    idleBubbleTextFlow = idleBubbleTextFlow,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, bottom = 32.dp)
-                )
-
-                // Floating Status Tag ("Rem · idle / berbicara… / status aktif")
-                StageStatusPill(
-                    isSpeaking = uiState.isSpeaking,
-                    isThinking = uiState.isThinking,
-                    currentExpression = uiState.currentExpression,
-                    thinkingStatusFlow = thinkingStatusFlow,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 20.dp, bottom = 28.dp)
-                )
             }
 
             // ══════════════════════════════════════════════════════════════
-            // BAGIAN BAWAH (~42-44%): Glassmorphic Draggable Chat Sheet
+            // BAGIAN BAWAH (~42-44%, atau penuh saat hidden): Draggable Chat Sheet
             // ══════════════════════════════════════════════════════════════
             if (sheetWeight > 0.01f) {
-                Column(
-                    modifier = Modifier
+                val sheetSizeModifier = if (stageWeight <= 0.005f) {
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .statusBarsPadding()
+                } else {
+                    Modifier
                         .fillMaxWidth()
                         .weight(sheetWeight)
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                }
+                val sheetShape = if (uiState.isStageHidden && stageWeight <= 0.005f) {
+                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                } else {
+                    RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                }
+                Column(
+                    modifier = sheetSizeModifier
+                        .clip(sheetShape)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
@@ -343,28 +375,37 @@ fun AsistenScreen(
                         .border(
                             width = 1.dp,
                             color = BorderLight,
-                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                            shape = sheetShape
                         )
                 ) {
                 // Drag Handle + Header Mini Sheet Chat
-                Column(
-                    modifier = Modifier
+                val headerDragModifier = if (!uiState.isStageHidden) {
+                    Modifier
                         .fillMaxWidth()
                         .pointerInput(totalHeightPx) {
                             detectVerticalDragGestures { _, dragAmount ->
                                 onStageDragDelta(dragAmount / totalHeightPx)
                             }
-                        },
+                        }
+                } else {
+                    Modifier.fillMaxWidth()
+                }
+                Column(
+                    modifier = headerDragModifier,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 10.dp, bottom = 8.dp)
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(TextSubtle.copy(alpha = 0.7f))
-                    )
+                    if (!uiState.isStageHidden) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 10.dp, bottom = 8.dp)
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(TextSubtle.copy(alpha = 0.7f))
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
 
                     var menuExpanded by remember { mutableStateOf(false) }
                     var showSessionsDialog by remember { mutableStateOf(false) }
@@ -378,45 +419,81 @@ fun AsistenScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(ElevatedSurface.copy(alpha = 0.7f))
-                                .border(1.dp, BorderSubtle, RoundedCornerShape(999.dp))
-                                .clickable { showSessionsDialog = true }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ChatBubbleOutline,
-                                contentDescription = "Log Obrolan",
-                                tint = AccentBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = activeSession?.title ?: "Obrolan Baru",
-                                fontFamily = UiSans,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        if (uiState.isTemporaryChat) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .widthIn(max = 175.dp)
-                            )
-                            if (uiState.chatSessions.size > 1) {
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(AccentBlue.copy(alpha = 0.14f))
+                                    .border(1.dp, AccentBlue.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                    .clickable { onExitTemporaryChat() }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = "Obrolan Temporary",
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
-                                    text = "${uiState.chatSessions.size}",
+                                    text = "Temporary",
                                     fontFamily = UiSans,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = AccentBlue,
+                                    color = TextPrimary,
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Keluar Temporary",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(ElevatedSurface.copy(alpha = 0.7f))
+                                    .border(1.dp, BorderSubtle, RoundedCornerShape(999.dp))
+                                    .clickable { showSessionsDialog = true }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = "Log Obrolan",
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = activeSession?.title ?: "Obrolan Baru",
+                                    fontFamily = UiSans,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .widthIn(max = 165.dp)
+                                )
+                                if (uiState.chatSessions.size > 1) {
+                                    Text(
+                                        text = "${uiState.chatSessions.size}",
+                                        fontFamily = UiSans,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AccentBlue,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
 
@@ -424,7 +501,7 @@ fun AsistenScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Add,
@@ -433,6 +510,14 @@ fun AsistenScreen(
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clickable(enabled = !uiState.isThinking) { onNewChatSession() }
+                            )
+                            Icon(
+                                imageVector = if (uiState.isStageHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (uiState.isStageHidden) "Tampilkan Rem" else "Sembunyikan Rem",
+                                tint = if (uiState.isStageHidden) TextMuted else AccentBlue,
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .clickable { onToggleStageHidden() }
                             )
                             Icon(
                                 imageVector = if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
@@ -477,6 +562,71 @@ fun AsistenScreen(
                                         onClick = {
                                             menuExpanded = false
                                             onNewChatSession()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (uiState.isTemporaryChat) {
+                                                    "Keluar Obrolan Temporary"
+                                                } else {
+                                                    "Obrolan Temporary (Read-Only)"
+                                                },
+                                                fontFamily = UiSans,
+                                                fontSize = 13.sp,
+                                                color = TextPrimary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (uiState.isTemporaryChat) {
+                                                    Icons.Outlined.Close
+                                                } else {
+                                                    Icons.Outlined.Lock
+                                                },
+                                                contentDescription = null,
+                                                tint = AccentBlue,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        enabled = !uiState.isThinking || uiState.isTemporaryChat,
+                                        onClick = {
+                                            menuExpanded = false
+                                            if (uiState.isTemporaryChat) {
+                                                onExitTemporaryChat()
+                                            } else {
+                                                onStartTemporaryChat()
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (uiState.isStageHidden) {
+                                                    "Tampilkan Panggung Rem"
+                                                } else {
+                                                    "Sembunyikan Rem (Chat Aja)"
+                                                },
+                                                fontFamily = UiSans,
+                                                fontSize = 13.sp,
+                                                color = TextPrimary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (uiState.isStageHidden) {
+                                                    Icons.Outlined.Visibility
+                                                } else {
+                                                    Icons.Outlined.VisibilityOff
+                                                },
+                                                contentDescription = null,
+                                                tint = AccentBlue,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onToggleStageHidden()
                                         }
                                     )
                                     DropdownMenuItem(
@@ -549,7 +699,11 @@ fun AsistenScreen(
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                text = "Bersihkan Obrolan Sesi Ini",
+                                                text = if (uiState.isTemporaryChat) {
+                                                    "Bersihkan Obrolan Temporary"
+                                                } else {
+                                                    "Bersihkan Obrolan Sesi Ini"
+                                                },
                                                 fontFamily = UiSans,
                                                 fontSize = 13.sp,
                                                 color = TextPrimary
@@ -573,10 +727,44 @@ fun AsistenScreen(
                         }
                     }
 
+                    if (uiState.isTemporaryChat) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AccentBlue.copy(alpha = 0.08f))
+                                .border(1.dp, AccentBlue.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = AccentBlue,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Mode Temporary Read-Only: riwayat, memori, & pengubahan data dinonaktifkan.",
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                color = TextMuted,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
                     if (confirmClearChat) {
                         RemAlertDialog(
-                            title = "Bersihkan Obrolan?",
-                            description = "Semua pesan di sesi ini akan dihapus dari layar obrolan. Lanjutkan, ${uiState.profileName}?",
+                            title = if (uiState.isTemporaryChat) "Bersihkan Obrolan Temporary?" else "Bersihkan Obrolan?",
+                            description = if (uiState.isTemporaryChat) {
+                                "Semua pesan temporary di layar ini akan dihapus. Lanjutkan, ${uiState.profileName}?"
+                            } else {
+                                "Semua pesan di sesi ini akan dihapus dari layar obrolan. Lanjutkan, ${uiState.profileName}?"
+                            },
                             confirmText = "Bersihkan",
                             dismissText = "Batal",
                             tone = RemAlertTone.DANGER,
@@ -634,6 +822,7 @@ fun AsistenScreen(
                     inputTextFlow = inputTextFlow,
                     pendingAttachments = uiState.pendingAttachments,
                     isThinking = uiState.isThinking,
+                    isTemporaryChat = uiState.isTemporaryChat,
                     profileName = uiState.profileName,
                     voiceAutoSendEnabled = uiState.voiceAutoSendEnabled,
                     onToggleVoiceAutoSend = onToggleVoiceAutoSend,
@@ -1391,6 +1580,7 @@ private fun ChatInputCapsule(
     inputTextFlow: StateFlow<String>,
     pendingAttachments: List<String>,
     isThinking: Boolean,
+    isTemporaryChat: Boolean = false,
     profileName: String,
     voiceAutoSendEnabled: Boolean,
     onToggleVoiceAutoSend: (Boolean) -> Unit,
@@ -1663,7 +1853,11 @@ private fun ChatInputCapsule(
             ) {
                 if (inputText.isEmpty()) {
                     Text(
-                        text = if (pendingAttachments.isNotEmpty()) "Tambah keterangan (opsional)..." else "Ketik pesan...",
+                        text = when {
+                            pendingAttachments.isNotEmpty() -> "Tambah keterangan (opsional)..."
+                            isTemporaryChat -> "Ketik pesan temporary (Read-Only)..."
+                            else -> "Ketik pesan..."
+                        },
                         fontFamily = UiSans,
                         fontSize = 13.sp,
                         color = TextSubtle
