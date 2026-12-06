@@ -202,4 +202,16 @@ class TtsAudioHelpersTest {
         assertTrue(TtsAudioManager.hasSpeakableContent("Halo!"))
         assertTrue(TtsAudioManager.hasSpeakableContent("こんにちは"))
     }
+
+    @Test
+    fun transientStreamResetErrorsAreDetectedAndFormattedClearly() {
+        assertTrue(TtsHttpHelpers.isTransientStreamError(java.io.IOException("stream was reset: INTERNAL_ERROR")))
+        assertTrue(TtsHttpHelpers.isTransientStreamError(java.io.EOFException("unexpected end of stream")))
+        assertFalse(TtsHttpHelpers.isTransientStreamError(IllegalStateException("ElevenLabs HTTP 401: Unauthorized")))
+        assertTrue(TtsHttpHelpers.isCloudTtsErrorBanner("stream was reset: INTERNAL_ERROR"))
+
+        val formatted = TtsAudioManager.formatErrorBanner("stream was reset: INTERNAL_ERROR")
+        assertTrue(formatted.startsWith("Gagal suara TTS:"))
+        assertTrue(formatted.contains("terputus", ignoreCase = true))
+    }
 }

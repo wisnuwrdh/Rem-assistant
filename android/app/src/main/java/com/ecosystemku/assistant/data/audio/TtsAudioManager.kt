@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
@@ -44,6 +45,9 @@ class TtsAudioManager(
     context: Context,
     private val httpClient: OkHttpClient
 ) {
+    private val ttsHttpClient: OkHttpClient = httpClient.newBuilder()
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .build()
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val playbackGen = AtomicInteger(0)
@@ -459,7 +463,7 @@ class TtsAudioManager(
         stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
         val res = provider.synthesize(
-            httpClient = httpClient,
+            httpClient = ttsHttpClient,
             request = TtsSynthesisRequest(
                 text = sampleText,
                 languageCode = config.languageCode,
@@ -628,7 +632,7 @@ class TtsAudioManager(
         for ((provider, config) in candidates) {
             val effectiveLang = TtsLanguagePreset.normalizeCode(languageCode, fallback = config.languageCode)
             val res = provider.synthesize(
-                httpClient = httpClient,
+                httpClient = ttsHttpClient,
                 request = TtsSynthesisRequest(
                     text = text,
                     languageCode = effectiveLang,
@@ -818,6 +822,12 @@ class TtsAudioManager(
         fun formatErrorBanner(rawMessage: String): String {
             val clean = rawMessage.trim()
             if (clean.isEmpty()) return "Gagal menyintesis suara Cloud TTS."
+            if (clean.contains("stream was reset", ignoreCase = true) ||
+                clean.contains("INTERNAL_ERROR", ignoreCase = true) ||
+                clean.contains("unexpected end of stream", ignoreCase = true)
+            ) {
+                return "Gagal suara TTS: Koneksi ke server suara terputus sementara ($clean)"
+            }
             return if (clean.startsWith("Gagal", ignoreCase = true) ||
                 clean.contains("belum", ignoreCase = true)
             ) {

@@ -82,17 +82,12 @@ object FishAudioTtsProvider : TtsProvider {
                     .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
 
-                httpClient.newCall(httpReq).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                        throw IllegalStateException(parseErrorMessage(resp.code, errBody))
-                    }
-                    val bytes = resp.body?.bytes()
-                    if (bytes == null || bytes.isEmpty()) {
-                        throw IllegalStateException("Fish Audio mengembalikan audio kosong.")
-                    }
-                    TtsAudioPayload(bytes = bytes, extension = "mp3")
-                }
+                TtsHttpHelpers.executeAudioCall(
+                    httpClient = httpClient,
+                    httpReq = httpReq,
+                    emptyErrorMessage = "Fish Audio mengembalikan audio kosong.",
+                    parseError = ::parseErrorMessage
+                )
             }
         }
     }
