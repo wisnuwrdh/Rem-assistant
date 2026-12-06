@@ -99,10 +99,10 @@ object RemToolDefinitions {
     val ALL_TOOLS: List<LlmToolDefinitionDto> = listOf(
         tool(
             name = "search_archive",
-            description = "Cari arsip lokal atau info perangkat secara on-demand (transaksi CuciMoney, jurnal Kronik, ide/wishlist IdeKu, bookmark LinkKu publik, habit/todo Daily OS, relasi Otak Digital/KG, referensi keahlian/skill, obrolan lama, atau status perangkat battery/calendar/location/reminders/apps).",
+            description = "Cari arsip lokal atau info perangkat secara on-demand (transaksi CuciMoney, jurnal Kronik, ide/wishlist IdeKu, bookmark LinkKu publik, habit/todo Daily OS, draf/hook KontenKu, relasi Otak Digital/KG, referensi keahlian/skill, obrolan lama, atau status perangkat battery/calendar/location/reminders/apps).",
             required = listOf("scope")
         ) {
-            put("scope", stringProp("Scope pencarian", listOf("kronik", "linkku", "cuci", "ideku", "dailyos", "kg", "skills", "device", "chat", "all")))
+            put("scope", stringProp("Scope pencarian", listOf("kronik", "linkku", "cuci", "ideku", "dailyos", "konten", "kg", "skills", "device", "chat", "all")))
             put("query", stringProp("Kata kunci atau filter terstruktur (mis. book=Personal;from=2026-07;to=2026-11;dir=in, type=Idea;status=Belum, skill=copywriting;q=headline, battery, calendar YYYY-MM-DD, location, reminders, apps [nama])"))
         },
         tool(
@@ -186,6 +186,34 @@ object RemToolDefinitions {
             put("note", stringProp("Catatan opsional (isi '-' untuk hapus catatan saat edit)"))
             put("category", stringProp("Nama kategori LinkKu publik (isi '-' untuk kosongkan kategori saat edit)"))
             put("tags", stringProp("Tag dipisahkan koma, mis. ai,belajar (isi '-' untuk hapus semua tag saat edit)"))
+        },
+        tool(
+            name = "manage_konten",
+            description = "Kelola modul KontenKu: buat draf konten baru, ubah naskah/hook/body/CTA/pilar/funnel draf, ubah status (IDEA/SCRIPTING/READY/PUBLISHED), jadwalkan tanggal tayang, simpan hook ke Bank Hook, catat learning & performa pasca-tayang, atau simpan evaluasi mingguan Keep/Stop/Iterate.",
+            required = listOf("action")
+        ) {
+            put("action", stringProp("Jenis aksi KontenKu", listOf("add_draft", "edit_draft", "set_status", "schedule", "add_hook", "log_learning", "log_review")))
+            put("target", stringProp("ID atau judul draf konten target (untuk edit_draft, set_status, schedule, log_learning)"))
+            put("title", stringProp("Judul draf konten (wajib untuk add_draft, opsional untuk edit_draft)"))
+            put("platform", stringProp("Platform konten (mis. TikTok, Instagram, Threads, X, YouTube)"))
+            put("format", stringProp("Format konten (mis. Video, Reels, Carousel, Foto, Thread, Post, Shorts)"))
+            put("pillar", stringProp("Pilar konten"))
+            put("funnel", stringProp("Tahap funnel konten", listOf("TOFU", "MOFU", "BOFU")))
+            put("status", stringProp("Status draf konten (untuk set_status)", listOf("IDEA", "SCRIPTING", "READY", "PUBLISHED")))
+            put("hook", stringProp("Kalimat hook pembuka draf"))
+            put("body", stringProp("Isi naskah / poin utama draf"))
+            put("cta", stringProp("Call-to-Action (CTA) draf"))
+            put("scheduled_date", stringProp("Tanggal tayang YYYY-MM-DD (atau hari ini/besok/lusa, atau '-' untuk hapus jadwal)"))
+            put("pattern", stringProp("Pola hook untuk add_hook", listOf("CURIOSITY", "CONTRARIAN", "PAIN_POINT", "STORY", "OTHER")))
+            put("hook_text", stringProp("Teks hook untuk disimpan ke Bank Hook (wajib untuk add_hook)"))
+            put("source_url", stringProp("URL referensi sumber hook (opsional untuk add_hook)"))
+            put("notes", stringProp("Catatan tambahan hook (opsional untuk add_hook)"))
+            put("learning_note", stringProp("Pelajaran / insight pasca-tayang (untuk log_learning)"))
+            put("actual_note", stringProp("Catatan performa aktual seperti views/save/comment (untuk log_learning)"))
+            put("kept", stringProp("Hal yang berhasil dipertahankan, dipisah koma/titik koma atau array (untuk log_review)"))
+            put("stopped", stringProp("Hal yang dihentikan, dipisah koma/titik koma atau array (untuk log_review)"))
+            put("iterate", stringProp("Hal yang perlu diuji ulang/iterasi, dipisah koma/titik koma atau array (untuk log_review)"))
+            put("summary", stringProp("Ringkasan evaluasi mingguan Keep/Stop/Iterate (untuk log_review)"))
         },
         tool(
             name = "manage_memory_kg",

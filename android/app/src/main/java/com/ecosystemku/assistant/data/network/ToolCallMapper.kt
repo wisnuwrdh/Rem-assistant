@@ -16,6 +16,7 @@ data class MappedToolCalls(
     val cuciActions: List<SseTagParser.CuciChatAction> = emptyList(),
     val idekuActions: List<SseTagParser.IdekuChatAction> = emptyList(),
     val dailyOsActions: List<SseTagParser.DailyOsChatAction> = emptyList(),
+    val kontenActions: List<SseTagParser.KontenChatAction> = emptyList(),
     val deviceActions: List<SseTagParser.DeviceChatAction> = emptyList(),
     val skillActions: List<SseTagParser.SkillChatAction> = emptyList()
 )
@@ -34,6 +35,7 @@ object ToolCallMapper {
         val cuciActions = mutableListOf<SseTagParser.CuciChatAction>()
         val idekuActions = mutableListOf<SseTagParser.IdekuChatAction>()
         val dailyOsActions = mutableListOf<SseTagParser.DailyOsChatAction>()
+        val kontenActions = mutableListOf<SseTagParser.KontenChatAction>()
         val deviceActions = mutableListOf<SseTagParser.DeviceChatAction>()
         val skillActions = mutableListOf<SseTagParser.SkillChatAction>()
 
@@ -47,6 +49,7 @@ object ToolCallMapper {
                 "manage_kronik" -> mapKronik(args)?.let(kronikActions::add)
                 "manage_ideku" -> mapIdeku(args)?.let(idekuActions::add)
                 "manage_linkku" -> mapLinkku(args)?.let(linkkuActions::add)
+                "manage_konten" -> mapKonten(args)?.let(kontenActions::add)
                 "manage_memory_kg" -> {
                     mapMemory(args)?.let(memoryActions::add)
                     mapKg(args)?.let(kgActions::add)
@@ -65,6 +68,7 @@ object ToolCallMapper {
             cuciActions = cuciActions,
             idekuActions = idekuActions,
             dailyOsActions = dailyOsActions,
+            kontenActions = kontenActions,
             deviceActions = deviceActions,
             skillActions = skillActions
         )
@@ -85,6 +89,7 @@ object ToolCallMapper {
             cuciActions = base.cuciActions + mapped.cuciActions,
             idekuActions = base.idekuActions + mapped.idekuActions,
             dailyOsActions = base.dailyOsActions + mapped.dailyOsActions,
+            kontenActions = base.kontenActions + mapped.kontenActions,
             deviceActions = base.deviceActions + mapped.deviceActions,
             skillActions = base.skillActions + mapped.skillActions
         )
@@ -108,6 +113,16 @@ object ToolCallMapper {
                 .filter { it.isNotEmpty() }
                 .joinToString(",")
             else -> ""
+        }
+    }
+
+    private fun JsonObject.strList(key: String): List<String> {
+        return when (val el = this[key]) {
+            is JsonArray -> el.mapNotNull {
+                (it as? JsonPrimitive)?.content?.trim() ?: runCatching { it.jsonPrimitive.content.trim() }.getOrNull()
+            }.filter { it.isNotEmpty() }.distinct()
+            is JsonPrimitive -> SseTagParser.parseKontenReviewList(el.content)
+            else -> emptyList()
         }
     }
 
@@ -589,5 +604,109 @@ object ToolCallMapper {
 
     private fun mapSkill(args: JsonObject): SseTagParser.SkillChatAction? {
         return SseTagParser.parseSkillActionJson(args)
+    }
+
+    private fun mapKonten(args: JsonObject): SseTagParser.KontenChatAction? {
+        return when (args.str("action").lowercase()) {
+            "add_draft", "add", "new_draft" -> {
+                val title = args.str("title")
+                if (title.isBlank()) return null
+                val rawDate = args.str("scheduled_date")
+                    .ifBlank { args.str("scheduledDate") }
+                    .ifBlank { args.str("date") }
+                SseTagParser.KontenChatAction.AddDraft(
+                    title = title,
+                    platform = args.str("platform").ifBlank { "TikTok" },
+                    format = args.str("format").ifBlank { "Video" },
+                    pillar = args.str("pillar"),
+                    funnel = SseTagParser.normalizeKontenFunnel(args.str("funnel")),
+                    hook = args.str("hook"),
+                    body = args.str("body"),
+                    cta = args.str("cta"),
+                    scheduledDate = SseTagParser.normalizeDeviceDate(rawDate)
+                )
+            }
+            "edit_draft", "edit", "update_draft", "update" -> {
+                val target = args.str("target")
+                if (target.isBlank()) return null
+                val title = args.str("title")
+                val hook = args.str("hook")
+                val body = args.str("body")
+                val cta = args.str("cta")
+                val pillar = args.str("pillar")
+                val funnelRaw = args.str("funnel")
+                val funnel = if (funnelRaw.isNotBlank()) SseTagParser.normalizeKontenFunnel(funnelRaw) else ""
+                if (title.isBlank() && hook.isBlank() && body.isBlank() && cta.isBlank() && pillar.isBlank() && funnel.isBlank()) {
+                    null
+                } else {
+                    SseTagParser.KontenChatAction.EditDraft(
+                        target = target,
+                        title = title,
+                        hook = hook,
+                        body = body,
+                        cta = cta,
+                        pillar = pillar,
+                        funnel = funnel
+                    )
+                }
+            }
+            "set_status", "status" -> {
+                val target = args.str("target")
+                val status = SseTagParser.normalizeKontenStage(args.str("status")) ?: return null
+                if (target.isBlank()) null else SseTagParser.KontenChatAction.SetStatus(target = target, status = status)
+            }
+            "schedule", "jadwal" -> {
+                val target = args.str("target")
+                if (target.isBlank()) return null
+                val rawDate = args.str("scheduled_date")
+                    .ifBlank { args.str("scheduledDate") }
+                    .ifBlank { args.str("date") }
+                val date = SseTagParser.normalizeKontenScheduleDate(rawDate) ?: return null
+                SseTagParser.KontenChatAction.Schedule(target = target, scheduledDate = date)
+            }
+            "add_hook", "hook" -> {
+                val hookText = args.str("hook_text")
+                    .ifBlank { args.str("hookText") }
+                    .ifBlank { args.str("hook") }
+                if (hookText.isBlank()) return null
+                val rawUrl = args.str("source_url").ifBlank { args.str("sourceUrl") }
+                val safeUrl = if (rawUrl.isNotBlank()) SseTagParser.normalizeHttpUrl(rawUrl).orEmpty() else ""
+                val patternRaw = args.str("pattern")
+                    .ifBlank { args.str("pattern_type") }
+                    .ifBlank { args.str("patternType") }
+                SseTagParser.KontenChatAction.AddHook(
+                    patternType = SseTagParser.normalizeHookPattern(patternRaw),
+                    hookText = hookText,
+                    sourceUrl = safeUrl,
+                    notes = args.str("notes")
+                )
+            }
+            "log_learning", "learning" -> {
+                val target = args.str("target")
+                if (target.isBlank()) return null
+                val learning = args.str("learning_note").ifBlank { args.str("learningNote") }
+                val actual = args.str("actual_note").ifBlank { args.str("actualNote") }
+                if (learning.isBlank() && actual.isBlank()) null
+                else SseTagParser.KontenChatAction.LogLearning(
+                    target = target,
+                    learningNote = learning,
+                    actualNote = actual
+                )
+            }
+            "log_review", "review" -> {
+                val kept = args.strList("kept")
+                val stopped = args.strList("stopped")
+                val iterate = args.strList("iterate")
+                val summary = args.str("summary")
+                if (kept.isEmpty() && stopped.isEmpty() && iterate.isEmpty() && summary.isBlank()) null
+                else SseTagParser.KontenChatAction.LogReview(
+                    kept = kept,
+                    stopped = stopped,
+                    iterate = iterate,
+                    summary = summary
+                )
+            }
+            else -> null
+        }
     }
 }

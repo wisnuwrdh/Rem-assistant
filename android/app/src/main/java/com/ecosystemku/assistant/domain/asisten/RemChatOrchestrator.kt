@@ -670,12 +670,13 @@ class RemChatOrchestrator(
 
         val didMutateModuleAction = roundDispatch.didMutateModuleAction
         val didRealizeWishlist = roundDispatch.didRealizeWishlist
-        val hadWriteIntent = parsed.hasAnyWriteAction() || executedWriteRoundResult != null
+        val hadWriteIntent = hasWriteActions(parsed) || executedWriteRoundResult != null
+        val blockedInTemporary = isWriteBlockedInTemporary(isTemporaryChat, parsed)
 
         val finalReplyText = when {
-            isTemporaryChat && hadWriteIntent && replyText.isBlank() ->
+            blockedInTemporary && replyText.isBlank() ->
                 "Maaf Tuan, obrolan ini sedang dalam Mode Temporary (Read-Only), jadi Rem tidak bisa mencatat atau mengubah data. Keluar ke obrolan biasa dulu jika ingin menyimpannya ya."
-            isTemporaryChat && hadWriteIntent -> {
+            blockedInTemporary -> {
                 callbacks.showBanner("Mode Temporary Read-Only: perubahan tidak disimpan")
                 "$replyText\n\n(Mode Temporary Read-Only: permintaan perubahan data tidak dijalankan.)"
             }
@@ -724,7 +725,7 @@ class RemChatOrchestrator(
         }
 
         val lastUserMsg = baseRecent.lastOrNull { it.role == "user" }?.content.orEmpty()
-        val didOpenApp = parsed.openApp in setOf("kronik", "linkku", "cucimoney", "ideku", "dailyos") &&
+        val didOpenApp = parsed.openApp in setOf("kronik", "linkku", "cucimoney", "ideku", "dailyos", "kontenku") &&
             SseTagParser.shouldAllowOpenApp(lastUserMsg, parsed.openApp.orEmpty())
         if (didOpenApp && !isCallMode) {
             callbacks.setPendingOpenApp(parsed.openApp)
@@ -993,9 +994,20 @@ class RemChatOrchestrator(
             "manage_kronik" -> "Menyiapkan catatan Kronik..."
             "manage_ideku" -> "Menyiapkan aksi IdeKu..."
             "manage_linkku" -> "Menyiapkan bookmark LinkKu..."
+            "manage_konten" -> "Menyiapkan aksi KontenKu..."
             "manage_memory_kg" -> "Memperbarui memori & Otak Digital..."
             "device_action" -> "Menyiapkan aksi perangkat..."
             else -> "Menyiapkan aksi..."
         }
+    }
+
+    companion object {
+        fun hasWriteActions(parsed: SseTagParser.ParsedFinal): Boolean =
+            parsed.hasAnyWriteAction()
+
+        fun isWriteBlockedInTemporary(
+            isReadOnlyTemporary: Boolean,
+            parsed: SseTagParser.ParsedFinal
+        ): Boolean = isReadOnlyTemporary && hasWriteActions(parsed)
     }
 }

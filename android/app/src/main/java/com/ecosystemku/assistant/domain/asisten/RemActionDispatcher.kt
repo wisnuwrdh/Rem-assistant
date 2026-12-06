@@ -3,6 +3,9 @@ package com.ecosystemku.assistant.domain.asisten
 import android.content.Context
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.ChatDao
+import com.ecosystemku.assistant.data.local.ContentHookEntity
+import com.ecosystemku.assistant.data.local.ContentItemEntity
+import com.ecosystemku.assistant.data.local.ContentProfileEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciMoneyDao
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
@@ -12,6 +15,7 @@ import com.ecosystemku.assistant.data.local.DailyOsHabitEntity
 import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
 import com.ecosystemku.assistant.data.local.IdekuDao
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
+import com.ecosystemku.assistant.data.local.KontenKuDao
 import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuDao
@@ -31,6 +35,11 @@ import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHistoryLog
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentFunnel
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentReviewEntryDto
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentStage
+import com.ecosystemku.assistant.ui.apps.kontenku.HookPattern
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuHelpers
 import com.ecosystemku.assistant.ui.apps.kronik.KronikHelpers
 import com.ecosystemku.assistant.ui.apps.kronik.KronikMood
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
@@ -83,7 +92,8 @@ class RemActionDispatcher(
     private val wishlistCallbacks: ActionWishlistCallbacks,
     private val onDeviceEvent: (DeviceActionEvent) -> Unit,
     private val skillRegistry: RemSkillRegistry? = null,
-    private val chatDao: ChatDao? = null
+    private val chatDao: ChatDao? = null,
+    private val kontenKuDao: KontenKuDao? = null
 ) {
     fun emitDeviceEvents(events: List<DeviceActionEvent>) {
         events.forEach(onDeviceEvent)
@@ -1088,6 +1098,19 @@ class RemActionDispatcher(
             }
         }
 
+        if (parsed.kontenActions.isNotEmpty() && kontenKuDao != null) {
+            val kontenBanner = dispatchKontenActions(
+                actions = parsed.kontenActions,
+                kontenKuDao = kontenKuDao,
+                executedSummaries = executedSummaries,
+                ambiguousHints = ambiguousHints
+            )
+            if (kontenBanner != null) {
+                didMutateModuleAction = true
+                lastBanner = kontenBanner
+            }
+        }
+
         var didLaunchExternalIntent = false
         if (parsed.deviceActions.isNotEmpty()) {
             val zone = ZoneId.systemDefault()
@@ -1435,6 +1458,160 @@ class RemActionDispatcher(
                 if (res !is TargetResolution.NotFound) return res
             }
             return TargetResolution.NotFound
+        }
+
+        fun resolveKontenTarget(
+            target: String,
+            items: List<ContentItemEntity>
+        ): TargetResolution<ContentItemEntity> {
+            val clean = target.trim()
+            if (clean.isEmpty()) return TargetResolution.NotFound
+            clean.toLongOrNull()?.let { exactId ->
+                val hit = items.firstOrNull { it.id == exactId }
+                return if (hit != null) TargetResolution.Found(hit) else TargetResolution.NotFound
+            }
+            val q = clean.lowercase()
+            return resolveByTiers(
+                listOf(
+                    items.filter { it.title.equals(clean, ignoreCase = true) },
+                    items.filter { it.title.lowercase().contains(q) },
+                    items.filter { it.hook.lowercase().contains(q) }
+                )
+            )
+        }
+
+        suspend fun dispatchKontenActions(
+            actions: List<SseTagParser.KontenChatAction>,
+            kontenKuDao: KontenKuDao,
+            executedSummaries: MutableList<String>,
+            ambiguousHints: MutableList<String>
+        ): String? {
+            if (actions.isEmpty()) return null
+            val savedLabels = mutableListOf<String>()
+
+            suspend fun updateResolvedItem(
+                target: String,
+                mutate: (ContentItemEntity) -> Pair<ContentItemEntity, String>
+            ) {
+                when (val res = resolveKontenTarget(target, kontenKuDao.getAllItemsOnce())) {
+                    is TargetResolution.Found -> {
+                        val (updated, label) = mutate(res.item)
+                        kontenKuDao.updateItem(updated)
+                        savedLabels.add(label)
+                    }
+                    is TargetResolution.Ambiguous -> {
+                        val opts = res.candidates.take(4).joinToString("; ") { "[id=${it.id}] ${it.title} (${it.platform})" }
+                        ambiguousHints.add("Draf KontenKu \"$target\" ambigu: $opts")
+                    }
+                    TargetResolution.NotFound -> Unit
+                }
+            }
+
+            actions.forEach { act ->
+                when (act) {
+                    is SseTagParser.KontenChatAction.AddDraft -> {
+                        val now = System.currentTimeMillis()
+                        val entity = ContentItemEntity(
+                            title = act.title,
+                            platform = act.platform.ifBlank { "TikTok" },
+                            format = act.format.ifBlank { "Video" },
+                            status = ContentStage.IDEA.key,
+                            pillar = act.pillar,
+                            funnel = ContentFunnel.fromKey(act.funnel).key,
+                            hook = act.hook,
+                            body = act.body,
+                            cta = act.cta,
+                            scheduledDate = act.scheduledDate,
+                            origin = "rem_chat",
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                        kontenKuDao.insertItem(entity)
+                        savedLabels.add("Draf \"${entity.title}\"")
+                    }
+                    is SseTagParser.KontenChatAction.EditDraft -> {
+                        updateResolvedItem(act.target) { existing ->
+                            val updated = existing.copy(
+                                title = act.title.ifBlank { existing.title },
+                                hook = act.hook.ifBlank { existing.hook },
+                                body = act.body.ifBlank { existing.body },
+                                cta = act.cta.ifBlank { existing.cta },
+                                pillar = act.pillar.ifBlank { existing.pillar },
+                                funnel = if (act.funnel.isNotBlank()) ContentFunnel.fromKey(act.funnel).key else existing.funnel,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            updated to "Diperbarui \"${updated.title}\""
+                        }
+                    }
+                    is SseTagParser.KontenChatAction.SetStatus -> {
+                        updateResolvedItem(act.target) { existing ->
+                            val stage = ContentStage.fromKey(act.status)
+                            val updated = existing.copy(
+                                status = stage.key,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            updated to "\"${updated.title}\" -> ${stage.label}"
+                        }
+                    }
+                    is SseTagParser.KontenChatAction.Schedule -> {
+                        updateResolvedItem(act.target) { existing ->
+                            val nextDate = if (act.scheduledDate == "__CLEAR__") "" else act.scheduledDate
+                            val updated = existing.copy(
+                                scheduledDate = nextDate,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            val label = if (nextDate.isBlank()) {
+                                "Jadwal \"${updated.title}\" dihapus"
+                            } else {
+                                "Dijadwalkan \"${updated.title}\" ($nextDate)"
+                            }
+                            updated to label
+                        }
+                    }
+                    is SseTagParser.KontenChatAction.AddHook -> {
+                        val pattern = HookPattern.fromKey(act.patternType)
+                        val hook = ContentHookEntity(
+                            patternType = pattern.key,
+                            hookText = act.hookText,
+                            sourceUrl = act.sourceUrl,
+                            notes = act.notes,
+                            createdAt = System.currentTimeMillis()
+                        )
+                        kontenKuDao.insertHook(hook)
+                        savedLabels.add("Hook disimpan (${pattern.key})")
+                    }
+                    is SseTagParser.KontenChatAction.LogLearning -> {
+                        updateResolvedItem(act.target) { existing ->
+                            val updated = existing.copy(
+                                learningNote = act.learningNote.ifBlank { existing.learningNote },
+                                actualNote = act.actualNote.ifBlank { existing.actualNote },
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            updated to "Learning \"${updated.title}\" dicatat"
+                        }
+                    }
+                    is SseTagParser.KontenChatAction.LogReview -> {
+                        val profile = kontenKuDao.getProfileOnce() ?: ContentProfileEntity()
+                        val existingReviews = KontenKuHelpers.decodeReviews(profile.reviewsJson)
+                        val entry = ContentReviewEntryDto(
+                            date = LocalDate.now().toString(),
+                            kept = act.kept,
+                            stopped = act.stopped,
+                            iterate = act.iterate,
+                            summary = act.summary
+                        )
+                        val updatedProfile = profile.copy(
+                            reviewsJson = KontenKuHelpers.encodeReviews(existingReviews + entry),
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        kontenKuDao.upsertProfile(updatedProfile)
+                        savedLabels.add("Review mingguan disimpan")
+                    }
+                }
+            }
+            if (savedLabels.isEmpty()) return null
+            executedSummaries.addAll(savedLabels.map { "KontenKu: $it" })
+            return "KontenKu: ${savedLabels.first()}"
         }
     }
 }
