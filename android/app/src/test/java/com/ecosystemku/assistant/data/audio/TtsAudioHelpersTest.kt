@@ -214,4 +214,12 @@ class TtsAudioHelpersTest {
         assertTrue(formatted.startsWith("Gagal suara TTS:"))
         assertTrue(formatted.contains("terputus", ignoreCase = true))
     }
+
+    @Test
+    fun hiddenStageSuppressesNormalChatAudioButAllowsCallModeTts() {
+        assertTrue(TtsAudioManager.shouldSuppressChatAudio(isMuted = false, isChatSuppressed = true, inCall = false))
+        assertFalse(TtsAudioManager.shouldSuppressChatAudio(isMuted = false, isChatSuppressed = true, inCall = true))
+        assertTrue(TtsAudioManager.shouldSuppressChatAudio(isMuted = true, isChatSuppressed = false, inCall = false))
+        assertTrue(TtsAudioManager.shouldSuppressChatAudio(isMuted = true, isChatSuppressed = true, inCall = true))
+    }
 }

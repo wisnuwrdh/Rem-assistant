@@ -216,6 +216,15 @@ class TtsAudioManager(
     @Volatile
     private var isClipMuted: Boolean = false
 
+    @Volatile
+    private var isChatAudioSuppressed: Boolean = false
+
+    private fun isEffectiveTtsMuted(inCall: Boolean = isCallModeActive): Boolean =
+        shouldSuppressChatAudio(isTtsMuted, isChatAudioSuppressed, inCall)
+
+    private fun isEffectiveClipMuted(): Boolean =
+        isClipMuted || (!isCallModeActive && isChatAudioSuppressed)
+
     private fun refreshCallAudioBusy() {
         val exoActive = (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.playWhenReady) ||
             exoPlayer.playbackState == Player.STATE_BUFFERING
@@ -314,7 +323,7 @@ class TtsAudioManager(
     fun startCallSpeechStream() = startSpeechStream(inCall = true)
 
     fun startSpeechStream(inCall: Boolean) {
-        if (isTtsMuted) return
+        if (isEffectiveTtsMuted(inCall)) return
         if (inCall && !isCallModeActive) return
         if (getActiveProviderAndConfig() == null) return
 
@@ -336,7 +345,7 @@ class TtsAudioManager(
             var abortedOnInitialError = false
             try {
                 for (firstSentence in channel) {
-                    if (abortedOnInitialError || isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                    if (abortedOnInitialError || isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
                     val batchBuilder = StringBuilder(firstSentence.trim())
                     while (batchBuilder.length < 420) {
                         val extra = channel.tryReceive().getOrNull()?.trim() ?: break
@@ -349,7 +358,7 @@ class TtsAudioManager(
                     val defaultLang = getActiveLanguageCode()
                     val segments = SseTagParser.extractSpeechSegments(batchBuilder.toString(), defaultLang)
                     for (seg in segments) {
-                        if (abortedOnInitialError || isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                        if (abortedOnInitialError || isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
                         val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
                         if (!hasSpeakableContent(normalized)) continue
                         val subChunks = SseTagParser.splitForTts(
@@ -359,11 +368,11 @@ class TtsAudioManager(
                             maxTotalChars = 4000
                         )
                         for (sub in subChunks) {
-                            if (abortedOnInitialError || isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                            if (abortedOnInitialError || isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
                             if (!hasSpeakableContent(sub)) continue
                             val res = synthesizeWithFailover(sub, seg.languageCode)
                             res.onSuccess { payload ->
-                                if (!isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
+                                if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                                     enqueueInMemoryAudioChunk(
                                         gen = myGen,
                                         chunkIndex = memChunkIdx,
@@ -399,7 +408,7 @@ class TtsAudioManager(
                         _mouthLevel.value = 0f
                     }
                     refreshCallAudioBusy()
-                    if (!anyAudioQueued && !isTtsMuted) {
+                    if (!anyAudioQueued && !isEffectiveTtsMuted(inCall)) {
                         lastErrorMsg?.let { onTtsError?.invoke(it) }
                         val fb = streamFallbackClip
                         if (!inCall && !fb.isNullOrBlank()) {
@@ -414,7 +423,7 @@ class TtsAudioManager(
     fun enqueueCallSentence(sentence: String) = enqueueSpeechSentence(sentence)
 
     fun enqueueSpeechSentence(sentence: String) {
-        if (isTtsMuted || sentence.isBlank()) return
+        if (isEffectiveTtsMuted(streamInCall) || sentence.isBlank()) return
         if (streamInCall && !isCallModeActive) return
         callSentenceChannel?.trySend(sentence)
     }
@@ -425,7 +434,7 @@ class TtsAudioManager(
         streamFallbackClip = fallbackClip
         val ch = callSentenceChannel
         if (ch != null) {
-            if (!tailText.isNullOrBlank() && !isTtsMuted && (!streamInCall || isCallModeActive)) {
+            if (!tailText.isNullOrBlank() && !isEffectiveTtsMuted(streamInCall) && (!streamInCall || isCallModeActive)) {
                 ch.trySend(tailText)
             }
             ch.close()
@@ -498,6 +507,14 @@ class TtsAudioManager(
         }
     }
 
+    fun setChatAudioSuppressed(suppressed: Boolean) {
+        isChatAudioSuppressed = suppressed
+        if (suppressed && !isCallModeActive) {
+            stopTts()
+            stopClip()
+        }
+    }
+
     fun setMuted(muted: Boolean) {
         setTtsMuted(muted)
         setClipMuted(muted)
@@ -509,7 +526,8 @@ class TtsAudioManager(
         needsTranslation: Boolean = false,
         fallbackClip: String? = null
     ) {
-        if (isTtsMuted || text.isBlank()) {
+        val inCallSnapshot = isCallModeActive
+        if (isEffectiveTtsMuted(inCallSnapshot) || text.isBlank()) {
             if (!fallbackClip.isNullOrBlank()) {
                 playBundledAssetClip(fallbackClip)
             }
@@ -527,7 +545,7 @@ class TtsAudioManager(
         stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
         val resolvedLang = TtsLanguagePreset.normalizeCode(targetLanguage, fallback = active.second.languageCode)
-        isCallTtsFetching = isCallModeActive
+        isCallTtsFetching = inCallSnapshot
         refreshCallAudioBusy()
 
         activeFetchJob = scope.launch {
@@ -546,10 +564,10 @@ class TtsAudioManager(
                 val result = synthesizeAndQueueSegments(
                     segments = segments,
                     myGen = myGen,
-                    inCall = isCallModeActive
+                    inCall = inCallSnapshot
                 )
 
-                if (result.isFailure && myGen == playbackGen.get() && !isTtsMuted) {
+                if (result.isFailure && myGen == playbackGen.get() && !isEffectiveTtsMuted(inCallSnapshot)) {
                     if (activeBundledClip == null) {
                         _isSpeaking.value = false
                         _mouthLevel.value = 0f
@@ -584,16 +602,16 @@ class TtsAudioManager(
         var lastError: Throwable? = null
 
         for (seg in segments) {
-            if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+            if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
             val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
             if (!hasSpeakableContent(normalized)) continue
             val chunks = SseTagParser.splitForTts(normalized, minLen = 28, maxChunks = 16, maxTotalChars = 4000)
             for (chunk in chunks) {
-                if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
                 if (!hasSpeakableContent(chunk)) continue
                 val res = synthesizeWithFailover(chunk, seg.languageCode)
                 res.onSuccess { payload ->
-                    if (!isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
+                    if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                         enqueueInMemoryAudioChunk(
                             gen = myGen,
                             chunkIndex = chunkIdx,
@@ -670,11 +688,11 @@ class TtsAudioManager(
     }
 
     fun playBundledAssetClip(filename: String) {
-        if (isClipMuted || isCallModeActive || filename.isBlank()) return
+        if (isEffectiveClipMuted() || isCallModeActive || filename.isBlank()) return
         scope.launch {
             val isTtsActive = (_isSpeaking.value && activeBundledClip == null) ||
-                (!isTtsMuted && (activeFetchJob?.isActive == true || callStreamJob?.isActive == true))
-            if (isClipMuted || isCallModeActive || isTtsActive) return@launch
+                (!isEffectiveTtsMuted(inCall = false) && (activeFetchJob?.isActive == true || callStreamJob?.isActive == true))
+            if (isEffectiveClipMuted() || isCallModeActive || isTtsActive) return@launch
             releaseFallbackPlayer()
             activeBundledClip = filename
             runCatching {
@@ -815,6 +833,12 @@ class TtsAudioManager(
             isFetching: Boolean,
             isExoActive: Boolean
         ): Boolean = isStreamFeeding || isFetching || isExoActive
+
+        internal fun shouldSuppressChatAudio(
+            isMuted: Boolean,
+            isChatSuppressed: Boolean,
+            inCall: Boolean
+        ): Boolean = isMuted || (isChatSuppressed && !inCall)
 
         internal fun hasSpeakableContent(text: String): Boolean =
             text.any { it.isLetterOrDigit() }
