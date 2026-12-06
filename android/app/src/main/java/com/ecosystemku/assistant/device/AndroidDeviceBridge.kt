@@ -1,6 +1,7 @@
 package com.ecosystemku.assistant.device
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -250,24 +251,52 @@ object AndroidDeviceBridge {
         }
     }
 
+    fun isDefaultDigitalAssistant(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                return roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+            }
+        }
+        val activeAssistant = runCatching {
+            Settings.Secure.getString(context.contentResolver, "assistant")
+                ?: Settings.Secure.getString(context.contentResolver, "voice_interaction_service")
+        }.getOrNull().orEmpty()
+        return activeAssistant.contains(context.packageName)
+    }
+
+    fun createRequestAssistantRoleIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val roleManager = context.getSystemService(RoleManager::class.java) ?: return null
+        if (!roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT) || roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+            return null
+        }
+        return runCatching { roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT) }.getOrNull()
+    }
+
     fun openSystemSettings(context: Context, target: String): String? {
         val action = resolveSystemSettingsAction(target)
-        return try {
-            val intent = Intent(action).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val fallbacks = buildList {
+            add(action)
+            if (action == Settings.ACTION_VOICE_INPUT_SETTINGS) {
+                add(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
             }
-            context.startActivity(intent)
-            null
-        } catch (_: ActivityNotFoundException) {
-            runCatching {
-                context.startActivity(
-                    Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                )
-                null
-            }.getOrElse { "Gagal membuka Pengaturan sistem" }
-        } catch (e: Exception) {
-            e.message ?: "Gagal membuka Pengaturan sistem"
+            add(Settings.ACTION_SETTINGS)
+        }.distinct()
+        for (candidate in fallbacks) {
+            try {
+                val intent = Intent(candidate).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                return null
+            } catch (_: ActivityNotFoundException) {
+                continue
+            } catch (e: Exception) {
+                return e.message ?: "Gagal membuka Pengaturan sistem"
+            }
         }
+        return "Gagal membuka Pengaturan sistem"
     }
 
     fun openSafeUrl(context: Context, rawUrl: String): String? {

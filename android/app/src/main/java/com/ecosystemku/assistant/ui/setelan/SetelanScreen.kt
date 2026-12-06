@@ -399,6 +399,9 @@ fun SetelanScreen(
     var hasLocPerm by remember {
         mutableStateOf(AndroidDeviceBridge.hasLocationPermission(context))
     }
+    var isDefaultAssist by remember {
+        mutableStateOf(AndroidDeviceBridge.isDefaultDigitalAssistant(context))
+    }
     var pendingTestAfterPerm by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -431,6 +434,17 @@ fun SetelanScreen(
         } else {
             onSetDeviceLocationOptIn(false)
             onShowBanner("Izin lokasi ditolak di perangkat")
+        }
+    }
+
+    val assistRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        isDefaultAssist = AndroidDeviceBridge.isDefaultDigitalAssistant(context)
+        if (isDefaultAssist) {
+            onShowBanner("Asisten Rem aktif sebagai Asisten Digital Default")
+        } else {
+            onShowBanner("Pilih Asisten Rem di dialog sistem agar tahan tombol Home memanggil overlay")
         }
     }
 
@@ -2456,7 +2470,7 @@ fun SetelanScreen(
             item {
                 SettingsSection(
                     title = "AKSES PERANGKAT",
-                    badgeText = if (hasCalPerm || (deviceLocationOptIn && hasLocPerm)) "Aktif" else null
+                    badgeText = if (hasCalPerm || (deviceLocationOptIn && hasLocPerm) || isDefaultAssist) "Aktif" else null
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -2557,29 +2571,55 @@ fun SetelanScreen(
                                     color = TextPrimary
                                 )
                                 Text(
-                                    "Atur Rem agar muncul saat menekan tahan tombol Home",
+                                    if (isDefaultAssist) {
+                                        "Aktif • Tahan tombol Home untuk memanggil Rem (pastikan gesture Asisten aktif di Setelan Navigasi)"
+                                    } else {
+                                        "Ketuk Atur lalu pilih Asisten Rem agar muncul saat menekan tahan tombol Home"
+                                    },
                                     fontFamily = UiSans,
                                     fontSize = 11.sp,
                                     color = TextMuted
                                 )
                             }
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ElevatedSurface)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        AndroidDeviceBridge.openSystemSettings(context, "assistant")
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    "Atur",
-                                    fontFamily = UiSans,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = AccentBlue
-                                )
+                                if (isDefaultAssist) {
+                                    NestedPill {
+                                        Text(
+                                            "Aktif",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            color = SemanticSuccess,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ElevatedSurface)
+                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            val roleIntent = AndroidDeviceBridge.createRequestAssistantRoleIntent(context)
+                                            if (roleIntent != null) {
+                                                runCatching { assistRoleLauncher.launch(roleIntent) }
+                                                    .onFailure { AndroidDeviceBridge.openSystemSettings(context, "assistant") }
+                                            } else {
+                                                AndroidDeviceBridge.openSystemSettings(context, "assistant")
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        if (isDefaultAssist) "Setelan" else "Atur",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = AccentBlue
+                                    )
+                                }
                             }
                         }
                     }

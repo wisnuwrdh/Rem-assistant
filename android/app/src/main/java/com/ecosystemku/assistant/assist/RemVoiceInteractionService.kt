@@ -3,9 +3,13 @@ package com.ecosystemku.assistant.assist
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
+import android.speech.RecognitionService
+import android.speech.SpeechRecognizer
 import com.ecosystemku.assistant.ui.assist.RemAssistOverlayActivity
 
 /**
@@ -21,10 +25,37 @@ class RemVoiceInteractionSessionService : VoiceInteractionSessionService() {
 }
 
 /**
- * Sesi ringkas yang langsung meneruskan pemicu gesture asisten sistem ke [RemAssistOverlayActivity]
- * lalu menutup jendela session kosong agar fokus Compose & keyboard IME tidak terhalang.
+ * Companion [RecognitionService] yang wajib dideklarasikan oleh `VoiceInteractionServiceInfo`
+ * agar Android OS menerima Rem sebagai layanan Asisten Digital Default (`ROLE_ASSISTANT`).
+ * Input suara di dalam overlay & chat tetap memakai pipeline mikrofon Rem sendiri.
+ */
+class RemRecognitionService : RecognitionService() {
+    override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
+        runCatching { listener.error(SpeechRecognizer.ERROR_CLIENT) }
+    }
+
+    override fun onCancel(listener: Callback) = Unit
+
+    override fun onStopListening(listener: Callback) {
+        runCatching { listener.error(SpeechRecognizer.ERROR_CLIENT) }
+    }
+}
+
+/**
+ * Sesi tanpa jendela UI bawaan yang langsung meluncurkan [RemAssistOverlayActivity]
+ * lewat `startAssistantActivity` (beserta fallback `context.startActivity`) saat dipicu gesture asisten.
  */
 class RemVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onCreate() {
+        super.onCreate()
+        // Matikan jendela dialog kosong VoiceInteractionSession agar overlay Activity
+        // langsung menerima fokus sentuh & keyboard IME tanpa terhalang.
+        setUiEnabled(false)
+    }
+
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         val overlayIntent = Intent(context, RemAssistOverlayActivity::class.java).apply {
@@ -34,8 +65,18 @@ class RemVoiceInteractionSession(context: Context) : VoiceInteractionSession(con
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
         }
-        runCatching { context.startActivity(overlayIntent) }
-        hide()
-        finish()
+        val launchedViaSession = runCatching {
+            startAssistantActivity(overlayIntent)
+        }.isSuccess
+        if (!launchedViaSession) {
+            runCatching { context.startActivity(overlayIntent) }
+        }
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.postDelayed({ runCatching { finish() } }, 350L)
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 }
