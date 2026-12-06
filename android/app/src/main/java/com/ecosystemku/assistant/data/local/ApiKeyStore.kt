@@ -1,9 +1,14 @@
 package com.ecosystemku.assistant.data.local
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
+import com.ecosystemku.assistant.data.audio.TtsProviderConfig
+import com.ecosystemku.assistant.data.audio.TtsProviderId
+import com.ecosystemku.assistant.data.audio.TtsProviderRegistry
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -65,71 +70,191 @@ enum class AiConfigField(
         placeholder = "sk-...",
         helper = "Opsional: isi hanya jika penyedia Vision membutuhkan API Key terpisah.",
         emptyLabel = "Pakai API Key Utama"
-    ),
-    TTS_API_KEY(
-        prefKey = "tts_api_key",
-        title = "API Key TTS",
-        isSecret = true,
-        placeholder = "Masukkan API Key Fish Audio...",
-        helper = "Disimpan terenkripsi AES-256-GCM di Android Keystore perangkat ini.",
-        emptyLabel = "Belum diisi"
-    ),
-    TTS_VOICE_ID(
-        prefKey = "tts_voice_id",
-        title = "Voice ID TTS",
-        isSecret = false,
-        placeholder = "eb79df9571014449b42bcd869f86fe0a",
-        helper = "Kosongkan untuk memakai Voice ID bawaan Fish Audio.",
-        emptyLabel = "Bawaan"
-    ),
-    TTS_MODEL(
-        prefKey = "tts_model",
-        title = "Model TTS",
-        isSecret = false,
-        placeholder = "s2.1-pro-free",
-        helper = "Kosongkan untuk memakai model bawaan Fish Audio (s2.1-pro-free).",
-        emptyLabel = "Bawaan (s2.1-pro-free)"
-    ),
-    TTS_BASE_URL(
-        prefKey = "tts_base_url",
-        title = "Base URL TTS",
-        isSecret = false,
-        placeholder = "https://api.fish.audio/v1/tts",
-        helper = "Kosongkan untuk memakai endpoint bawaan Fish Audio.",
-        emptyLabel = "Bawaan (Fish Audio)"
-    ),
-    ELEVENLABS_API_KEY(
-        prefKey = "elevenlabs_api_key",
-        title = "API Key ElevenLabs",
-        isSecret = true,
-        placeholder = "sk_...",
-        helper = "Disimpan terenkripsi AES-256-GCM di Android Keystore perangkat ini.",
-        emptyLabel = "Belum diisi"
-    ),
-    ELEVENLABS_VOICE_ID(
-        prefKey = "elevenlabs_voice_id",
-        title = "Voice ID ElevenLabs",
-        isSecret = false,
-        placeholder = "21m00Tcm4TlvDq8ikWAM",
-        helper = "Masukkan Voice ID dari ElevenLabs Voice Library / suara kustom kamu.",
-        emptyLabel = "Belum diisi"
-    ),
-    ELEVENLABS_MODEL(
-        prefKey = "elevenlabs_model",
-        title = "Model ElevenLabs",
-        isSecret = false,
-        placeholder = "eleven_flash_v2_5",
-        helper = "Kosongkan untuk memakai eleven_flash_v2_5 (cepat & mendukung Bahasa Indonesia). Bisa juga eleven_multilingual_v2.",
-        emptyLabel = "Bawaan (eleven_flash_v2_5)"
-    ),
-    ELEVENLABS_BASE_URL(
-        prefKey = "elevenlabs_base_url",
-        title = "Base URL ElevenLabs",
-        isSecret = false,
-        placeholder = "https://api.elevenlabs.io/v1",
-        helper = "Kosongkan untuk memakai endpoint bawaan ElevenLabs.",
-        emptyLabel = "Bawaan (ElevenLabs)"
     )
+}
+
+enum class TtsFieldKind(
+    val keySuffix: String,
+    val title: String,
+    val isSecret: Boolean
+) {
+    API_KEY(keySuffix = "api_key", title = "API Key", isSecret = true),
+    VOICE_ID(keySuffix = "voice_id", title = "Voice ID", isSecret = false),
+    MODEL(keySuffix = "model", title = "Model", isSecret = false),
+    BASE_URL(keySuffix = "base_url", title = "Base URL", isSecret = false),
+    LANGUAGE(keySuffix = "language", title = "Bahasa TTS", isSecret = false)
+}
+
+interface TtsPrefsStorage {
+    fun getString(key: String): String?
+    fun putString(key: String, value: String?)
+}
+
+private class SharedPrefsTtsStorage(
+    private val prefs: SharedPreferences
+) : TtsPrefsStorage {
+    override fun getString(key: String): String? = prefs.getString(key, null)
+
+    override fun putString(key: String, value: String?) {
+        val editor = prefs.edit()
+        if (value == null) editor.remove(key) else editor.putString(key, value)
+        editor.apply()
+    }
+}
+
+data class TtsProviderSnapshot(
+    val providerId: TtsProviderId,
+    val maskedApiKey: String = "Belum diisi",
+    val voiceId: String = "Belum diisi",
+    val model: String = "Bawaan",
+    val baseUrl: String = "Bawaan",
+    val languageCode: String = TtsLanguagePreset.INDONESIAN,
+    val isConfigured: Boolean = false
+) {
+    fun displayFor(kind: TtsFieldKind): String = when (kind) {
+        TtsFieldKind.API_KEY -> maskedApiKey
+        TtsFieldKind.VOICE_ID -> voiceId
+        TtsFieldKind.MODEL -> model
+        TtsFieldKind.BASE_URL -> baseUrl
+        TtsFieldKind.LANGUAGE -> TtsLanguagePreset.displayLabel(languageCode)
+    }
+
+    fun isFilled(kind: TtsFieldKind): Boolean = when (kind) {
+        TtsFieldKind.API_KEY -> maskedApiKey != "Belum diisi"
+        TtsFieldKind.VOICE_ID -> voiceId != "Belum diisi" && !voiceId.startsWith("Bawaan")
+        TtsFieldKind.MODEL -> !model.startsWith("Bawaan")
+        TtsFieldKind.BASE_URL -> !baseUrl.startsWith("Bawaan")
+        TtsFieldKind.LANGUAGE -> true
+    }
+}
+
+internal object TtsConfigStoreLogic {
+    private fun primaryKey(providerId: TtsProviderId, kind: TtsFieldKind): String {
+        val prefix = if (kind.isSecret) "enc" else "cfg"
+        return "${prefix}_tts_${providerId.key}_${kind.keySuffix}"
+    }
+
+    private fun legacyKeys(providerId: TtsProviderId, kind: TtsFieldKind): List<String> = when (providerId) {
+        TtsProviderId.ELEVENLABS -> when (kind) {
+            TtsFieldKind.API_KEY -> listOf("enc_elevenlabs_api_key")
+            TtsFieldKind.VOICE_ID -> listOf("cfg_elevenlabs_voice_id")
+            TtsFieldKind.MODEL -> listOf("cfg_elevenlabs_model")
+            TtsFieldKind.BASE_URL -> listOf("cfg_elevenlabs_base_url")
+            TtsFieldKind.LANGUAGE -> emptyList()
+        }
+        TtsProviderId.FISH_AUDIO -> when (kind) {
+            TtsFieldKind.API_KEY -> listOf("enc_tts_api_key", "enc_fish_audio")
+            TtsFieldKind.VOICE_ID -> listOf("cfg_tts_voice_id")
+            TtsFieldKind.MODEL -> listOf("cfg_tts_model")
+            TtsFieldKind.BASE_URL -> listOf("cfg_tts_base_url")
+            TtsFieldKind.LANGUAGE -> emptyList()
+        }
+    }
+
+    fun getField(
+        providerId: TtsProviderId,
+        kind: TtsFieldKind,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): String {
+        val keysToCheck = listOf(primaryKey(providerId, kind)) + legacyKeys(providerId, kind)
+        val raw = keysToCheck.firstNotNullOfOrNull { k ->
+            storage.getString(k)?.takeIf { it.isNotBlank() }
+        }
+        val resolved = if (raw == null) {
+            ""
+        } else if (kind.isSecret) {
+            decrypt(raw).trim()
+        } else {
+            raw.trim()
+        }
+        if (kind == TtsFieldKind.LANGUAGE) {
+            val defaultLang = TtsProviderRegistry.get(providerId).spec.defaultLanguageCode
+            return TtsLanguagePreset.normalizeCode(resolved, fallback = defaultLang)
+        }
+        return resolved
+    }
+
+    fun setField(
+        providerId: TtsProviderId,
+        kind: TtsFieldKind,
+        value: String,
+        storage: TtsPrefsStorage,
+        encrypt: (String) -> String
+    ) {
+        val clean = if (kind == TtsFieldKind.LANGUAGE) {
+            TtsLanguagePreset.normalizeCode(value, fallback = "")
+        } else {
+            value.trim()
+        }
+        val pKey = primaryKey(providerId, kind)
+        if (clean.isEmpty()) {
+            storage.putString(pKey, null)
+            legacyKeys(providerId, kind).forEach { storage.putString(it, null) }
+        } else if (kind.isSecret) {
+            val encrypted = encrypt(clean)
+            if (encrypted.isNotEmpty()) {
+                storage.putString(pKey, encrypted)
+            }
+        } else {
+            storage.putString(pKey, clean)
+        }
+    }
+
+    fun getProviderConfig(
+        providerId: TtsProviderId,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): TtsProviderConfig {
+        return TtsProviderConfig(
+            apiKey = getField(providerId, TtsFieldKind.API_KEY, storage, decrypt),
+            voiceId = getField(providerId, TtsFieldKind.VOICE_ID, storage, decrypt),
+            model = getField(providerId, TtsFieldKind.MODEL, storage, decrypt),
+            baseUrl = getField(providerId, TtsFieldKind.BASE_URL, storage, decrypt),
+            languageCode = getField(providerId, TtsFieldKind.LANGUAGE, storage, decrypt)
+        )
+    }
+
+    fun displayField(
+        providerId: TtsProviderId,
+        kind: TtsFieldKind,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): String {
+        val spec = TtsProviderRegistry.get(providerId).spec
+        val raw = getField(providerId, kind, storage, decrypt)
+        return when (kind) {
+            TtsFieldKind.API_KEY -> {
+                if (raw.isEmpty()) "Belum diisi"
+                else if (raw.length <= 4) "••••"
+                else "•••• ${raw.takeLast(4)}"
+            }
+            TtsFieldKind.VOICE_ID -> raw.ifEmpty {
+                if (spec.requiresVoiceId) "Belum diisi" else "Bawaan"
+            }
+            TtsFieldKind.MODEL -> raw.ifEmpty { "Bawaan (${spec.defaultModel})" }
+            TtsFieldKind.BASE_URL -> raw.ifEmpty { "Bawaan (${spec.displayName})" }
+            TtsFieldKind.LANGUAGE -> TtsLanguagePreset.displayLabel(raw)
+        }
+    }
+
+    fun snapshotFor(
+        providerId: TtsProviderId,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): TtsProviderSnapshot {
+        val provider = TtsProviderRegistry.get(providerId)
+        val cfg = getProviderConfig(providerId, storage, decrypt)
+        return TtsProviderSnapshot(
+            providerId = providerId,
+            maskedApiKey = displayField(providerId, TtsFieldKind.API_KEY, storage, decrypt),
+            voiceId = displayField(providerId, TtsFieldKind.VOICE_ID, storage, decrypt),
+            model = displayField(providerId, TtsFieldKind.MODEL, storage, decrypt),
+            baseUrl = displayField(providerId, TtsFieldKind.BASE_URL, storage, decrypt),
+            languageCode = cfg.languageCode,
+            isConfigured = provider.isConfigured(cfg)
+        )
+    }
 }
 
 data class AiConfigSnapshot(
@@ -139,16 +264,8 @@ data class AiConfigSnapshot(
     val llmVisionModel: String = AiConfigField.LLM_VISION_MODEL.emptyLabel,
     val llmVisionBaseUrl: String = AiConfigField.LLM_VISION_BASE_URL.emptyLabel,
     val llmVisionMaskedKey: String = AiConfigField.LLM_VISION_API_KEY.emptyLabel,
-    val ttsMaskedKey: String = AiConfigField.TTS_API_KEY.emptyLabel,
-    val ttsVoiceId: String = AiConfigField.TTS_VOICE_ID.emptyLabel,
-    val ttsModel: String = AiConfigField.TTS_MODEL.emptyLabel,
-    val ttsBaseUrl: String = AiConfigField.TTS_BASE_URL.emptyLabel,
-    val elevenLabsMaskedKey: String = AiConfigField.ELEVENLABS_API_KEY.emptyLabel,
-    val elevenLabsVoiceId: String = AiConfigField.ELEVENLABS_VOICE_ID.emptyLabel,
-    val elevenLabsModel: String = AiConfigField.ELEVENLABS_MODEL.emptyLabel,
-    val elevenLabsBaseUrl: String = AiConfigField.ELEVENLABS_BASE_URL.emptyLabel,
     val isLlmConfigured: Boolean = false,
-    val isElevenLabsConfigured: Boolean = false
+    val ttsProviders: Map<TtsProviderId, TtsProviderSnapshot> = emptyMap()
 ) {
     fun displayFor(field: AiConfigField): String = when (field) {
         AiConfigField.LLM_BASE_URL -> llmBaseUrl
@@ -157,17 +274,12 @@ data class AiConfigSnapshot(
         AiConfigField.LLM_VISION_MODEL -> llmVisionModel
         AiConfigField.LLM_VISION_BASE_URL -> llmVisionBaseUrl
         AiConfigField.LLM_VISION_API_KEY -> llmVisionMaskedKey
-        AiConfigField.TTS_API_KEY -> ttsMaskedKey
-        AiConfigField.TTS_VOICE_ID -> ttsVoiceId
-        AiConfigField.TTS_MODEL -> ttsModel
-        AiConfigField.TTS_BASE_URL -> ttsBaseUrl
-        AiConfigField.ELEVENLABS_API_KEY -> elevenLabsMaskedKey
-        AiConfigField.ELEVENLABS_VOICE_ID -> elevenLabsVoiceId
-        AiConfigField.ELEVENLABS_MODEL -> elevenLabsModel
-        AiConfigField.ELEVENLABS_BASE_URL -> elevenLabsBaseUrl
     }
 
     fun isFilled(field: AiConfigField): Boolean = displayFor(field) != field.emptyLabel
+
+    fun ttsSnapshot(providerId: TtsProviderId): TtsProviderSnapshot =
+        ttsProviders[providerId] ?: TtsProviderSnapshot(providerId = providerId)
 }
 
 object ApiKeyStore {
@@ -189,7 +301,6 @@ object ApiKeyStore {
         val p = prefs(context) ?: return ""
         return if (field.isSecret) {
             val raw = p.getString("enc_${field.prefKey}", null)
-                ?: if (field == AiConfigField.TTS_API_KEY) p.getString("enc_fish_audio", null) else null
             if (raw.isNullOrEmpty()) "" else decrypt(raw)
         } else {
             p.getString("cfg_${field.prefKey}", "")?.trim().orEmpty()
@@ -202,12 +313,7 @@ object ApiKeyStore {
         val editor = p.edit()
         if (field.isSecret) {
             val key = "enc_${field.prefKey}"
-            if (clean.isEmpty()) {
-                editor.remove(key)
-                if (field == AiConfigField.TTS_API_KEY) editor.remove("enc_fish_audio")
-            } else {
-                editor.putString(key, encrypt(clean))
-            }
+            if (clean.isEmpty()) editor.remove(key) else editor.putString(key, encrypt(clean))
         } else {
             val key = "cfg_${field.prefKey}"
             if (clean.isEmpty()) editor.remove(key) else editor.putString(key, clean)
@@ -222,6 +328,42 @@ object ApiKeyStore {
         return if (raw.length <= 4) "••••" else "•••• ${raw.takeLast(4)}"
     }
 
+    fun getTtsField(
+        providerId: TtsProviderId,
+        kind: TtsFieldKind,
+        context: Context? = appContext
+    ): String {
+        val p = prefs(context) ?: return if (kind == TtsFieldKind.LANGUAGE) {
+            TtsProviderRegistry.get(providerId).spec.defaultLanguageCode
+        } else ""
+        return TtsConfigStoreLogic.getField(providerId, kind, SharedPrefsTtsStorage(p), ::decrypt)
+    }
+
+    fun setTtsField(
+        providerId: TtsProviderId,
+        kind: TtsFieldKind,
+        value: String,
+        context: Context? = appContext
+    ) {
+        val p = prefs(context) ?: return
+        TtsConfigStoreLogic.setField(providerId, kind, value, SharedPrefsTtsStorage(p), ::encrypt)
+    }
+
+    fun getTtsProviderConfig(
+        providerId: TtsProviderId,
+        context: Context? = appContext
+    ): TtsProviderConfig {
+        val p = prefs(context) ?: return TtsProviderConfig(
+            languageCode = TtsProviderRegistry.get(providerId).spec.defaultLanguageCode
+        )
+        return TtsConfigStoreLogic.getProviderConfig(providerId, SharedPrefsTtsStorage(p), ::decrypt)
+    }
+
+    fun isTtsProviderConfigured(
+        providerId: TtsProviderId,
+        context: Context? = appContext
+    ): Boolean = TtsProviderRegistry.get(providerId).isConfigured(getTtsProviderConfig(providerId, context))
+
     fun isLlmConfigured(context: Context? = appContext): Boolean {
         val base = getValue(AiConfigField.LLM_BASE_URL, context)
         val model = getValue(AiConfigField.LLM_MODEL, context)
@@ -232,54 +374,31 @@ object ApiKeyStore {
             key.isNotBlank()
     }
 
-    fun isElevenLabsConfigured(context: Context? = appContext): Boolean {
-        val key = getValue(AiConfigField.ELEVENLABS_API_KEY, context)
-        val voiceId = getValue(AiConfigField.ELEVENLABS_VOICE_ID, context)
-        val base = getValue(AiConfigField.ELEVENLABS_BASE_URL, context)
-            .ifBlank { "https://api.elevenlabs.io/v1" }
-        return key.isNotBlank() &&
-            voiceId.isNotBlank() &&
-            (base.startsWith("http://", ignoreCase = true) ||
-                base.startsWith("https://", ignoreCase = true))
-    }
-
-    fun snapshot(context: Context? = appContext): AiConfigSnapshot = AiConfigSnapshot(
-        llmBaseUrl = displayValue(AiConfigField.LLM_BASE_URL, context),
-        llmModel = displayValue(AiConfigField.LLM_MODEL, context),
-        llmMaskedKey = displayValue(AiConfigField.LLM_API_KEY, context),
-        llmVisionModel = displayValue(AiConfigField.LLM_VISION_MODEL, context),
-        llmVisionBaseUrl = displayValue(AiConfigField.LLM_VISION_BASE_URL, context),
-        llmVisionMaskedKey = displayValue(AiConfigField.LLM_VISION_API_KEY, context),
-        ttsMaskedKey = displayValue(AiConfigField.TTS_API_KEY, context),
-        ttsVoiceId = displayValue(AiConfigField.TTS_VOICE_ID, context),
-        ttsModel = displayValue(AiConfigField.TTS_MODEL, context),
-        ttsBaseUrl = displayValue(AiConfigField.TTS_BASE_URL, context),
-        elevenLabsMaskedKey = displayValue(AiConfigField.ELEVENLABS_API_KEY, context),
-        elevenLabsVoiceId = displayValue(AiConfigField.ELEVENLABS_VOICE_ID, context),
-        elevenLabsModel = displayValue(AiConfigField.ELEVENLABS_MODEL, context),
-        elevenLabsBaseUrl = displayValue(AiConfigField.ELEVENLABS_BASE_URL, context),
-        isLlmConfigured = isLlmConfigured(context),
-        isElevenLabsConfigured = isElevenLabsConfigured(context)
-    )
-
-    fun activeHeaders(context: Context? = appContext): Map<String, String> {
-        val headers = mutableMapOf<String, String>()
-        val llmBase = getValue(AiConfigField.LLM_BASE_URL, context)
-        val llmModel = getValue(AiConfigField.LLM_MODEL, context)
-        val llmKey = getValue(AiConfigField.LLM_API_KEY, context)
-        if (llmBase.isNotBlank()) headers["X-LLM-Base"] = llmBase
-        if (llmModel.isNotBlank()) headers["X-LLM-Model"] = llmModel
-        if (llmKey.isNotBlank()) headers["X-LLM-Key"] = llmKey
-
-        val ttsKey = getValue(AiConfigField.TTS_API_KEY, context)
-        val ttsVoice = getValue(AiConfigField.TTS_VOICE_ID, context)
-        val ttsModel = getValue(AiConfigField.TTS_MODEL, context)
-        val ttsBase = getValue(AiConfigField.TTS_BASE_URL, context)
-        if (ttsKey.isNotBlank()) headers["X-TTS-Key"] = ttsKey
-        if (ttsVoice.isNotBlank()) headers["X-TTS-Voice"] = ttsVoice
-        if (ttsModel.isNotBlank()) headers["X-TTS-Model"] = ttsModel
-        if (ttsBase.isNotBlank()) headers["X-TTS-Base"] = ttsBase
-        return headers
+    fun snapshot(context: Context? = appContext): AiConfigSnapshot {
+        val p = prefs(context)
+        val ttsSnapshots = if (p != null) {
+            val storage = SharedPrefsTtsStorage(p)
+            TtsProviderRegistry.providers.associate { provider ->
+                provider.id to TtsConfigStoreLogic.snapshotFor(provider.id, storage, ::decrypt)
+            }
+        } else {
+            TtsProviderRegistry.providers.associate { provider ->
+                provider.id to TtsProviderSnapshot(
+                    providerId = provider.id,
+                    languageCode = provider.spec.defaultLanguageCode
+                )
+            }
+        }
+        return AiConfigSnapshot(
+            llmBaseUrl = displayValue(AiConfigField.LLM_BASE_URL, context),
+            llmModel = displayValue(AiConfigField.LLM_MODEL, context),
+            llmMaskedKey = displayValue(AiConfigField.LLM_API_KEY, context),
+            llmVisionModel = displayValue(AiConfigField.LLM_VISION_MODEL, context),
+            llmVisionBaseUrl = displayValue(AiConfigField.LLM_VISION_BASE_URL, context),
+            llmVisionMaskedKey = displayValue(AiConfigField.LLM_VISION_API_KEY, context),
+            isLlmConfigured = isLlmConfigured(context),
+            ttsProviders = ttsSnapshots
+        )
     }
 
     fun getCloudPassphrase(context: Context? = appContext): String {
