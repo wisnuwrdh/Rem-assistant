@@ -60,4 +60,10 @@ class ToolCallMapperSkillTest {
         assertFalse(second.append)
         assertTrue(second.refContent.contains("Target > 30%"))
     }
+
+    @Test
+    fun readOnlyToolsContainOnlySearchArchiveAndReadUrl() {
+        val names = RemToolDefinitions.READ_ONLY_TOOLS.map { it.function.name }
+        assertEquals(listOf("search_archive", "read_url"), names)
+    }
 }

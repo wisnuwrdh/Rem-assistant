@@ -53,7 +53,9 @@ data class OrchestratorSnapshot(
     val dailyOsState: DailyOsUiState,
     val deviceLocationOptIn: Boolean,
     val toolCallMode: ToolCallMode,
-    val maxTokens: Int
+    val maxTokens: Int,
+    val isStageHidden: Boolean = false,
+    val isTemporaryChat: Boolean = false
 )
 
 interface OrchestratorUiCallbacks {
@@ -68,6 +70,7 @@ interface OrchestratorUiCallbacks {
     fun showBanner(message: String)
     fun onMemoryMutated(forceRefresh: Boolean)
     fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission)
+    fun onTemporaryAssistantMessage(message: ChatMessageEntity) {}
     fun resetIdleTimer()
     fun hideIdleBubble()
 }
@@ -150,7 +153,8 @@ class RemChatOrchestrator(
         sessionId: Long,
         sourceUserMsgId: Long,
         historyOverride: List<ChatTurnDto>? = null,
-        isCallMode: Boolean = false
+        isCallMode: Boolean = false,
+        isTemporaryChat: Boolean = false
     ) {
         if (!ApiKeyStore.isLlmConfigured(appContext)) {
             callbacks.setErrorMessage("LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
@@ -168,6 +172,7 @@ class RemChatOrchestrator(
         callbacks.applyExpression("puzzle", autoRevert = false)
 
         val snap0 = callbacks.getSnapshot()
+        val isVoiceSuppressed = snap0.isMuted || (snap0.isStageHidden && !isCallMode)
         val baseRecent = historyOverride ?: buildHistoryTurns(
             chatDao.getRecentBySessionDesc(sessionId, 10).reversed()
         )
@@ -184,14 +189,14 @@ class RemChatOrchestrator(
         val activeTts = audioManager.getActiveProviderAndConfig()
         val hasCloudTts = activeTts != null
         val activeTtsLang = activeTts?.second?.languageCode ?: TtsLanguagePreset.INDONESIAN
-        val effectivePromptTtsLang = if (!snap0.isMuted && hasCloudTts) {
+        val effectivePromptTtsLang = if (!isVoiceSuppressed && hasCloudTts) {
             activeTtsLang
         } else {
             TtsLanguagePreset.INDONESIAN
         }
         val isStreamingLanguage = effectivePromptTtsLang == TtsLanguagePreset.INDONESIAN ||
             effectivePromptTtsLang == TtsLanguagePreset.AUTO
-        val streamSpeech = !snap0.isMuted && hasCloudTts && isStreamingLanguage
+        val streamSpeech = !isVoiceSuppressed && hasCloudTts && isStreamingLanguage
         val speechSplitter = if (streamSpeech) {
             CallSentenceSplitter(minFirstChunkChars = 22, minFollowupChunkChars = 110)
         } else null
@@ -212,6 +217,8 @@ class RemChatOrchestrator(
         var correctionAttempts = 0
         var effectiveMaxTokens = snap0.maxTokens
         val sessionSkillIds = linkedSetOf<String>()
+
+        val lastUserText = baseRecent.lastOrNull { it.role == "user" }?.content
 
         for (step in 0..8) {
             val snap = callbacks.getSnapshot()
@@ -237,12 +244,15 @@ class RemChatOrchestrator(
                     forbidMoreSearch = searchRound >= 3,
                     actionRetryCorrection = effectiveCorrection,
                     isCallMode = isCallMode,
-                    ttsLanguage = effectivePromptTtsLang
+                    ttsLanguage = effectivePromptTtsLang,
+                    isTemporaryReadOnly = isTemporaryChat,
+                    currentUserTextOverride = if (isTemporaryChat) lastUserText else null,
+                    temporarySkillIds = if (isTemporaryChat) sessionSkillIds.toList() else emptyList()
                 )
             )
             if (step == 0) {
                 sessionSkillIds.addAll(builtPrompt.resolvedSkillIds)
-                if (sessionId > 0L) {
+                if (!isTemporaryChat && sessionId > 0L) {
                     chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(sessionSkillIds.toList()))
                 }
             }
@@ -262,7 +272,7 @@ class RemChatOrchestrator(
                 !it.tool_calls.isNullOrEmpty() || it.role == "tool"
             }
             val activeTools = if (useNativeTools && (executedWriteRoundResult == null || hasToolHistoryInTurns)) {
-                RemToolDefinitions.ALL_TOOLS
+                if (isTemporaryChat) RemToolDefinitions.READ_ONLY_TOOLS else RemToolDefinitions.ALL_TOOLS
             } else null
 
             val preStepStatus = when {
@@ -439,7 +449,7 @@ class RemChatOrchestrator(
                             if (merged != sessionSkillIds.toList()) {
                                 sessionSkillIds.clear()
                                 sessionSkillIds.addAll(merged)
-                                if (sessionId > 0L) {
+                                if (!isTemporaryChat && sessionId > 0L) {
                                     chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(merged))
                                 }
                             }
@@ -494,11 +504,12 @@ class RemChatOrchestrator(
                 }
             }
 
-            // Jika LLM hanya memanggil tool mutasi tanpa teks jawaban akhir, eksekusi sekarang lalu minta balasan teks natural.
+            // Jika LLM hanya memanggil tool mutasi tanpa teks jawaban akhir, eksekusi sekarang lalu minta balasan teks natural (diblokir di Mode Temporary).
             val nonSearchToolCalls = doneToolCalls.filter {
                 it.function.name != "search_archive" && it.function.name != "read_url"
             }
-            if (nonSearchToolCalls.isNotEmpty() &&
+            if (!isTemporaryChat &&
+                nonSearchToolCalls.isNotEmpty() &&
                 candidateParsed.cleanText.isBlank() &&
                 executedWriteRoundResult == null &&
                 step < 6
@@ -569,7 +580,8 @@ class RemChatOrchestrator(
                 continue
             }
 
-            if (candidateParsed.choices == null &&
+            if (!isTemporaryChat &&
+                candidateParsed.choices == null &&
                 !candidateParsed.hasAnyWriteAction() &&
                 executedWriteRoundResult == null &&
                 SseTagParser.claimsActionPerformed(candidateParsed.cleanText) &&
@@ -626,7 +638,9 @@ class RemChatOrchestrator(
         val expr = parsed.expression
         val choicesJson = ChatChoicesCodec.encode(parsed.choices)
 
-        val roundDispatch = if (executedWriteRoundResult == null) {
+        val roundDispatch = if (isTemporaryChat) {
+            ActionDispatchResult()
+        } else if (executedWriteRoundResult == null) {
             val res = actionDispatcher.dispatch(
                 parsed = parsed,
                 sourceUserMsgId = sourceUserMsgId,
@@ -647,6 +661,12 @@ class RemChatOrchestrator(
         val hadWriteIntent = parsed.hasAnyWriteAction() || executedWriteRoundResult != null
 
         val finalReplyText = when {
+            isTemporaryChat && hadWriteIntent && replyText.isBlank() ->
+                "Maaf Tuan, obrolan ini sedang dalam Mode Temporary (Read-Only), jadi Rem tidak bisa mencatat atau mengubah data. Keluar ke obrolan biasa dulu jika ingin menyimpannya ya."
+            isTemporaryChat && hadWriteIntent -> {
+                callbacks.showBanner("Mode Temporary Read-Only: perubahan tidak disimpan")
+                "$replyText\n\n(Mode Temporary Read-Only: permintaan perubahan data tidak dijalankan.)"
+            }
             replyText.isBlank() && roundDispatch.executedSummaries.isNotEmpty() ->
                 "Baik Tuan, sudah Rem proses: ${roundDispatch.executedSummaries.joinToString("; ")}."
             replyText.isBlank() && roundDispatch.ambiguousHints.isNotEmpty() ->
@@ -654,15 +674,15 @@ class RemChatOrchestrator(
             replyText.isBlank() && accumulatedSearch.isNotBlank() ->
                 "Maaf Tuan, Rem sudah mengecek data lokal tetapi gagal menyusun ringkasannya. Coba ulangi pertanyaan dengan kata kunci lebih spesifik ya."
             replyText.isBlank() -> ""
-            roundDispatch.ambiguousHints.isNotEmpty() && !didMutateModuleAction -> {
+            !isTemporaryChat && roundDispatch.ambiguousHints.isNotEmpty() && !didMutateModuleAction -> {
                 callbacks.showBanner("Target ambigu — pilih item spesifik")
                 "$replyText\n\n(Catatan sistem: ${roundDispatch.ambiguousHints.joinToString("; ")})"
             }
-            hadWriteIntent && !didMutateModuleAction -> {
+            !isTemporaryChat && hadWriteIntent && !didMutateModuleAction -> {
                 callbacks.showBanner("Target aksi tidak ditemukan — belum ada perubahan")
                 "$replyText\n\n(Catatan sistem: target tidak ditemukan di database sehingga belum ada perubahan yang tersimpan.)"
             }
-            !hadWriteIntent && parsed.choices == null && SseTagParser.claimsActionPerformed(replyText) -> {
+            !isTemporaryChat && !hadWriteIntent && parsed.choices == null && SseTagParser.claimsActionPerformed(replyText) -> {
                 callbacks.showBanner("Belum tersimpan ke database — silakan ulangi perintah")
                 "$replyText\n\n(Catatan sistem: belum ada data yang tersimpan ke database karena perintah aksi belum terbaca. Coba ulangi dengan nominal atau detail yang jelas ya.)"
             }
@@ -675,17 +695,20 @@ class RemChatOrchestrator(
 
         if (finalReplyText.isNotEmpty()) {
             val replyTs = System.currentTimeMillis()
-            chatDao.insert(
-                ChatMessageEntity(
-                    sessionId = sessionId,
-                    role = "assistant",
-                    content = finalReplyText,
-                    expressionTag = expr,
-                    createdAt = replyTs,
-                    choicesJson = choicesJson
-                )
+            val assistantMsg = ChatMessageEntity(
+                sessionId = sessionId,
+                role = "assistant",
+                content = finalReplyText,
+                expressionTag = expr,
+                createdAt = replyTs,
+                choicesJson = choicesJson
             )
-            chatDao.touchSession(sessionId, replyTs)
+            if (isTemporaryChat) {
+                callbacks.onTemporaryAssistantMessage(assistantMsg)
+            } else {
+                chatDao.insert(assistantMsg)
+                chatDao.touchSession(sessionId, replyTs)
+            }
         }
 
         val lastUserMsg = baseRecent.lastOrNull { it.role == "user" }?.content.orEmpty()
@@ -713,7 +736,7 @@ class RemChatOrchestrator(
                         speechStreamStarted = true
                     }
                     audioManager.finishSpeechStream(tail, fallbackClip = null)
-                } else if (hasCloudTts && !snapEnd.isMuted) {
+                } else if (hasCloudTts && !isVoiceSuppressed) {
                     resetCallStreamForRetry()
                     val ttsTarget = finalDoneTts.ifBlank { finalSpeechStreamable }
                     val targetLang = finalDoneTtsLang.ifBlank { activeTtsLang }
@@ -739,7 +762,9 @@ class RemChatOrchestrator(
                 didOpenApp = didOpenApp,
                 isFirstTurn = isFirstTurnInSession
             )
-            if (speechStreamStarted && finalReplyText.isNotBlank()) {
+            if (isVoiceSuppressed) {
+                resetCallStreamForRetry()
+            } else if (speechStreamStarted && finalReplyText.isNotBlank()) {
                 val tail = speechSplitter?.flushTail(finalSpeechStreamable)
                 audioManager.finishSpeechStream(tail, fallbackClip = fallbackClip)
             } else {
@@ -761,14 +786,14 @@ class RemChatOrchestrator(
         callbacks.setStreamingText("")
         callbacks.setThinking(false)
 
-        if (snapEnd.autoLearnMemory && finalReplyText.isNotEmpty()) {
+        if (!isTemporaryChat && snapEnd.autoLearnMemory && finalReplyText.isNotEmpty()) {
             extractAndPersistMemories(
                 sourceMessageId = sourceUserMsgId,
                 sessionId = sessionId,
                 didMutateModuleAction = didMutateModuleAction
             )
         }
-        if (finalReplyText.isNotEmpty()) {
+        if (!isTemporaryChat && finalReplyText.isNotEmpty()) {
             compactSessionIfNeeded(sessionId = sessionId)
         }
     }

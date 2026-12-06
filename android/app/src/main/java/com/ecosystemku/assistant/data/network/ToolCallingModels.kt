@@ -238,4 +238,8 @@ object RemToolDefinitions {
             put("ref_content", stringProp("Isi referensi Markdown yang padat dan mandiri"))
         }
     )
+
+    val READ_ONLY_TOOLS: List<LlmToolDefinitionDto> = ALL_TOOLS.filter {
+        it.function.name == "search_archive" || it.function.name == "read_url"
+    }
 }
