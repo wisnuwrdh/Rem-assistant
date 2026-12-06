@@ -170,6 +170,7 @@ class RemAssistOverlayActivity : FragmentActivity() {
                     "cuci_money", "cucimoney" -> DailyOsNotificationHelper.ACTION_OPEN_CUCIMONEY
                     "ideku" -> DailyOsNotificationHelper.ACTION_OPEN_IDEKU
                     "daily_os", "dailyos" -> DailyOsNotificationHelper.ACTION_OPEN_DAILYOS
+                    "kontenku" -> DailyOsNotificationHelper.ACTION_OPEN_KONTENKU
                     else -> DailyOsNotificationHelper.ACTION_OPEN_ASISTEN
                 }
                 launchMainActivity(launchAction)

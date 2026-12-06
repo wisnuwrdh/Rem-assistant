@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -153,7 +154,8 @@ fun LinkkuScreen(
     uiState: LinkkuUiState,
     actions: LinkkuActions,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveToHookBank: ((LinkkuLinkEntity) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -756,6 +758,14 @@ fun LinkkuScreen(
                     editingLink = sheetTarget
                     bottomSheetLink = null
                     showLinkDialog = true
+                }
+                if (!sheetTarget.isPrivate && onSaveToHookBank != null) {
+                    HorizontalDivider(color = LkBorder)
+                    BottomSheetActionRow(Icons.Outlined.Campaign, "Simpan ke Bank Hook", LkText) {
+                        val target = sheetTarget
+                        bottomSheetLink = null
+                        onSaveToHookBank(target)
+                    }
                 }
                 HorizontalDivider(color = LkBorder)
                 BottomSheetActionRow(Icons.Outlined.DeleteOutline, "Hapus", LkRed) {

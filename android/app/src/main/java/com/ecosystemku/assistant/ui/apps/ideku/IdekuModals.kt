@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -64,6 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.assistant.data.local.CuciWishlistEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
 import com.ecosystemku.assistant.ui.theme.AppIdeKu
+import com.ecosystemku.assistant.ui.theme.AppKontenKu
 import com.ecosystemku.assistant.ui.theme.BorderLight
 import com.ecosystemku.assistant.ui.theme.BorderSubtle
 import com.ecosystemku.assistant.ui.theme.DominantBg
@@ -443,7 +445,8 @@ internal fun IdekuItemDetailDialog(
     onUpdatePriority: (String) -> Unit,
     onSaveMeta: (jalur: String, nextStep: String) -> Unit,
     onPerkaya: () -> Unit,
-    onBreakdown: () -> Unit
+    onBreakdown: () -> Unit,
+    onPromoteToKontenKu: (() -> Unit)? = null
 ) {
     var jalurInput by remember(item.id, item.jalur) { mutableStateOf(item.jalur) }
     var nextInput by remember(item.id, item.nextStep) { mutableStateOf(item.nextStep) }
@@ -648,6 +651,24 @@ internal fun IdekuItemDetailDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text("Breakdown", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (item.type == "Idea" && onPromoteToKontenKu != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppKontenKu.copy(alpha = 0.14f))
+                            .border(1.dp, AppKontenKu.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onPromoteToKontenKu)
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Campaign, null, tint = AppKontenKu, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Jadikan Konten di KontenKu", color = AppKontenKu, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

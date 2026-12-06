@@ -54,6 +54,7 @@ import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsScreen
 import com.ecosystemku.assistant.ui.apps.hesych.HesychScreen
 import com.ecosystemku.assistant.ui.apps.hesych.HesychViewModel
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuScreen
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuScreen
 import com.ecosystemku.assistant.ui.apps.kronik.KronikScreen
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuScreen
 import com.ecosystemku.assistant.ui.asisten.AsistenScreen
@@ -118,6 +119,7 @@ fun EcosystemKuShell(
     var showIdeku by rememberSaveable { mutableStateOf(false) }
     var showDailyOs by rememberSaveable { mutableStateOf(false) }
     var showHesych by rememberSaveable { mutableStateOf(false) }
+    var showKontenKu by rememberSaveable { mutableStateOf(false) }
     var showKnowledgeGraph by rememberSaveable { mutableStateOf(false) }
     val asistenState by asistenViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -149,17 +151,39 @@ fun EcosystemKuShell(
         val cuciMoneyActions = remember(asistenViewModel) { asistenViewModel.createCuciMoneyActions() }
         val idekuActions = remember(asistenViewModel) { asistenViewModel.createIdekuActions() }
         val dailyOsActions = remember(asistenViewModel) { asistenViewModel.createDailyOsActions() }
+        val kontenKuActions = remember(asistenViewModel) { asistenViewModel.createKontenKuActions() }
+        val wrappedKontenKuActions = remember(kontenKuActions) {
+            kontenKuActions.copy(
+                onStartHandoff = { item, evaluateMode ->
+                    showKontenKu = false
+                    selectedTab = AppTab.ASISTEN
+                    kontenKuActions.onStartHandoff(item, evaluateMode)
+                }
+            )
+        }
         val blockerInteraction = remember { MutableInteractionSource() }
         val lifecycleOwner = LocalLifecycleOwner.current
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
         val isAsistenActive = selectedTab == AppTab.ASISTEN &&
             !asistenState.isCallModeActive &&
-            !showKronik && !showLinkku && !showCuciMoney && !showIdeku && !showDailyOs && !showHesych && !showKnowledgeGraph
+            !showKronik && !showLinkku && !showCuciMoney && !showIdeku &&
+            !showDailyOs && !showHesych && !showKontenKu && !showKnowledgeGraph
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         var wasImeVisible by remember { mutableStateOf(false) }
         val toastController = remember { RemToastController() }
         var showLlmSetupAlert by remember { mutableStateOf(false) }
+
+        fun closeAllModuleOverlays() {
+            showKronik = false
+            showLinkku = false
+            showCuciMoney = false
+            showIdeku = false
+            showDailyOs = false
+            showHesych = false
+            showKontenKu = false
+            showKnowledgeGraph = false
+        }
 
         DisposableEffect(showHesych) {
             val win = (context as? Activity)?.window
@@ -222,98 +246,54 @@ fun EcosystemKuShell(
             when (pendingLaunchAction) {
                 DailyOsNotificationHelper.ACTION_KENALI_AKU -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     selectedTab = AppTab.ASISTEN
                     asistenViewModel.startKenaliAkuSession()
                 }
                 DailyOsNotificationHelper.ACTION_OPEN_CHECKIN -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     selectedTab = AppTab.ASISTEN
                     asistenViewModel.startProactiveCheckInSession()
                 }
                 DailyOsNotificationHelper.ACTION_OPEN_DAILYOS -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     showDailyOs = true
                 }
                 DailyOsNotificationHelper.ACTION_OPEN_CUCIMONEY -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showLinkku = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     showCuciMoney = true
                 }
                 DailyOsNotificationHelper.ACTION_OPEN_IDEKU -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     showIdeku = true
                 }
                 DailyOsNotificationHelper.ACTION_OPEN_KRONIK -> {
                     onConsumeLaunchAction()
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     showKronik = true
                 }
                 DailyOsNotificationHelper.ACTION_OPEN_LINKKU -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     showLinkku = true
+                }
+                DailyOsNotificationHelper.ACTION_OPEN_KONTENKU -> {
+                    onConsumeLaunchAction()
+                    closeAllModuleOverlays()
+                    showKontenKu = true
                 }
                 DailyOsNotificationHelper.ACTION_OPEN_ASISTEN -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     selectedTab = AppTab.ASISTEN
                 }
                 DailyOsNotificationHelper.ACTION_START_CALL -> {
                     onConsumeLaunchAction()
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showHesych = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     selectedTab = AppTab.ASISTEN
                     val micGranted = ContextCompat.checkSelfPermission(
                         context,
@@ -332,11 +312,12 @@ fun EcosystemKuShell(
             val msg = asistenState.kronikBannerMessage ?: return@LaunchedEffect
             asistenViewModel.dismissKronikBanner()
             when {
-                msg.startsWith("Kronik:") -> toastController.action(msg, "Lihat", onAction = { showKronik = true })
-                msg.startsWith("LinkKu:") -> toastController.action(msg, "Lihat", onAction = { showLinkku = true })
-                msg.startsWith("CuciMoney+:") -> toastController.action(msg, "Lihat", onAction = { showCuciMoney = true })
-                msg.startsWith("IdeKu:") -> toastController.action(msg, "Lihat", onAction = { showIdeku = true })
-                msg.startsWith("Daily OS:") -> toastController.action(msg, "Lihat", onAction = { showDailyOs = true })
+                msg.startsWith("Kronik:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showKronik = true })
+                msg.startsWith("LinkKu:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showLinkku = true })
+                msg.startsWith("CuciMoney+:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showCuciMoney = true })
+                msg.startsWith("IdeKu:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showIdeku = true })
+                msg.startsWith("Daily OS:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showDailyOs = true })
+                msg.startsWith("KontenKu:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showKontenKu = true })
                 com.ecosystemku.assistant.data.audio.TtsHttpHelpers.isCloudTtsErrorBanner(msg) -> {
                     toastController.warning(msg)
                 }
@@ -354,12 +335,7 @@ fun EcosystemKuShell(
                     message = err,
                     actionLabel = "Setelan",
                     onAction = {
-                        showKronik = false
-                        showLinkku = false
-                        showCuciMoney = false
-                        showIdeku = false
-                        showDailyOs = false
-                        showKnowledgeGraph = false
+                        closeAllModuleOverlays()
                         selectedTab = AppTab.SETELAN
                     }
                 )
@@ -383,43 +359,33 @@ fun EcosystemKuShell(
         LaunchedEffect(asistenState.pendingOpenApp) {
             when (asistenState.pendingOpenApp) {
                 "kronik" -> {
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
+                    closeAllModuleOverlays()
                     showKronik = true
                     asistenViewModel.consumeOpenApp()
                 }
                 "linkku" -> {
-                    showKronik = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
+                    closeAllModuleOverlays()
                     showLinkku = true
                     asistenViewModel.consumeOpenApp()
                 }
                 "cucimoney" -> {
-                    showKronik = false
-                    showLinkku = false
-                    showIdeku = false
-                    showDailyOs = false
+                    closeAllModuleOverlays()
                     showCuciMoney = true
                     asistenViewModel.consumeOpenApp()
                 }
                 "ideku" -> {
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showDailyOs = false
+                    closeAllModuleOverlays()
                     showIdeku = true
                     asistenViewModel.consumeOpenApp()
                 }
                 "dailyos" -> {
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
+                    closeAllModuleOverlays()
                     showDailyOs = true
+                    asistenViewModel.consumeOpenApp()
+                }
+                "kontenku" -> {
+                    closeAllModuleOverlays()
+                    showKontenKu = true
                     asistenViewModel.consumeOpenApp()
                 }
             }
@@ -486,12 +452,14 @@ fun EcosystemKuShell(
                                 cuciMoneyState = asistenState.cuciMoneyState,
                                 idekuState = asistenState.idekuState,
                                 dailyOsState = asistenState.dailyOsState,
+                                kontenKuState = asistenState.kontenKuState,
                                 onOpenKronik = { showKronik = true },
                                 onOpenLinkku = { showLinkku = true },
                                 onOpenCuciMoney = { showCuciMoney = true },
                                 onOpenIdeku = { showIdeku = true },
                                 onOpenDailyOs = { showDailyOs = true },
                                 onOpenHesych = { showHesych = true },
+                                onOpenKontenKu = { showKontenKu = true },
                                 onToggleCuciVisibility = cuciMoneyActions.onToggleVisibility,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -697,6 +665,7 @@ fun EcosystemKuShell(
                     uiState = asistenState.linkkuState,
                     actions = linkkuActions,
                     onClose = { showLinkku = false },
+                    onSaveToHookBank = asistenViewModel::saveLinkkuToHookBank,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -730,6 +699,7 @@ fun EcosystemKuShell(
                     uiState = asistenState.idekuState,
                     actions = idekuActions,
                     onClose = { showIdeku = false },
+                    onPromoteToKontenKu = asistenViewModel::promoteIdekuToKontenKu,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -763,6 +733,30 @@ fun EcosystemKuShell(
                 HesychScreen(
                     viewModel = hesychViewModel,
                     onClose = { showHesych = false },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        if (showKontenKu) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(14.8f)
+                    .background(DominantBg)
+                    .clickable(interactionSource = blockerInteraction, indication = null) {}
+            ) {
+                KontenKuScreen(
+                    uiState = asistenState.kontenKuState,
+                    actions = wrappedKontenKuActions,
+                    onClose = { showKontenKu = false },
+                    profileName = asistenState.profileName,
+                    voiceAutoSendEnabled = asistenState.voiceAutoSendEnabled,
+                    onToggleVoiceAutoSend = asistenViewModel::setVoiceAutoSendEnabled,
+                    onGenerateHookVariations = asistenViewModel::generateKontenHookVariations,
+                    onRepurposeContent = asistenViewModel::repurposeKontenContent,
+                    onPlanWeeklySchedule = asistenViewModel::planKontenWeeklySchedule,
+                    onSuggestPillars = asistenViewModel::suggestKontenPillars,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -826,12 +820,7 @@ fun EcosystemKuShell(
                 badgeIcon = Icons.Outlined.Settings,
                 onConfirm = {
                     showLlmSetupAlert = false
-                    showKronik = false
-                    showLinkku = false
-                    showCuciMoney = false
-                    showIdeku = false
-                    showDailyOs = false
-                    showKnowledgeGraph = false
+                    closeAllModuleOverlays()
                     selectedTab = AppTab.SETELAN
                 },
                 onDismiss = { showLlmSetupAlert = false }

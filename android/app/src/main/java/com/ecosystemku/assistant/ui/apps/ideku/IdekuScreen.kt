@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -94,7 +95,8 @@ fun IdekuScreen(
     uiState: IdekuUiState,
     actions: IdekuActions,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPromoteToKontenKu: ((IdekuIdeaEntity) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -922,7 +924,14 @@ fun IdekuScreen(
                     }
                 },
                 onPerkaya = { triggerAiModal(detailItem, isBreakdown = false) },
-                onBreakdown = { triggerAiModal(detailItem, isBreakdown = true) }
+                onBreakdown = { triggerAiModal(detailItem, isBreakdown = true) },
+                onPromoteToKontenKu = if (detailItem.type == "Idea" && onPromoteToKontenKu != null) {
+                    {
+                        val target = detailItem
+                        detailItemId = null
+                        onPromoteToKontenKu(target)
+                    }
+                } else null
             )
         }
 

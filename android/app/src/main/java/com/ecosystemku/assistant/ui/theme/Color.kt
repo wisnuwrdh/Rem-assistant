@@ -55,3 +55,5 @@ val AppLinkKu: Color
     get() = if (isEcosystemLightTheme) Color(0xFF7C3AED) else Color(0xFF8B5CF6)
 val AppHesych: Color
     get() = if (isEcosystemLightTheme) Color(0xFF059669) else Color(0xFF10B981)
+val AppKontenKu: Color
+    get() = if (isEcosystemLightTheme) Color(0xFFE11D48) else Color(0xFFF43F5E)

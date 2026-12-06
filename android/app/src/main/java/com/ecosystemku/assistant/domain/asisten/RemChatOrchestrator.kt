@@ -31,6 +31,7 @@ import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -51,6 +52,7 @@ data class OrchestratorSnapshot(
     val linkkuState: LinkkuUiState,
     val idekuState: IdekuUiState,
     val dailyOsState: DailyOsUiState,
+    val kontenKuState: KontenKuUiState = KontenKuUiState(),
     val deviceLocationOptIn: Boolean,
     val toolCallMode: ToolCallMode,
     val maxTokens: Int,
@@ -240,6 +242,7 @@ class RemChatOrchestrator(
                     cuciMoneyState = snap.cuciMoneyState,
                     idekuState = snap.idekuState,
                     dailyOsState = snap.dailyOsState,
+                    kontenKuState = snap.kontenKuState,
                     useNativeTools = useNativeTools && executedWriteRoundResult == null,
                     searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
                     forbidMoreSearch = searchRound >= 3,
@@ -440,7 +443,8 @@ class RemChatOrchestrator(
                             idekuState = snap.idekuState,
                             dailyOsState = snap.dailyOsState,
                             deviceLocationOptIn = snap.deviceLocationOptIn,
-                            onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded
+                            onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded,
+                            kontenKuState = snap.kontenKuState
                         )
                         val searchOutput = searchResult.output.take(2800)
                         if (searchResult.activatedSkillIds.isNotEmpty() &&

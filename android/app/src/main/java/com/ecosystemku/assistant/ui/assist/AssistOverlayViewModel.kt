@@ -15,6 +15,7 @@ import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
+import com.ecosystemku.assistant.data.local.ContentProfileEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.local.CuciCategoryEntity
@@ -22,6 +23,7 @@ import com.ecosystemku.assistant.data.local.CuciMemberEntity
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import com.ecosystemku.assistant.data.network.ChatSseClient
 import com.ecosystemku.assistant.data.network.LinkkuMetaClient
@@ -87,7 +89,8 @@ data class AssistOverlayUiState(
     val cuciMoneyState: CuciMoneyUiState = CuciMoneyUiState(),
     val linkkuState: LinkkuUiState = LinkkuUiState(),
     val idekuState: IdekuUiState = IdekuUiState(),
-    val dailyOsState: DailyOsUiState = DailyOsUiState()
+    val dailyOsState: DailyOsUiState = DailyOsUiState(),
+    val kontenKuState: KontenKuUiState = KontenKuUiState()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -101,6 +104,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
     private val cuciMoneyDao = db.cuciMoneyDao()
     private val idekuDao = db.idekuDao()
     private val dailyOsDao = db.dailyOsDao()
+    private val kontenKuDao = db.kontenKuDao()
     private val remReminderDao = db.remReminderDao()
     private val kgDao = db.knowledgeGraphDao()
     private val skillDao = db.skillDao()
@@ -157,7 +161,8 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         remReminderDao = remReminderDao,
         kgRepository = kgRepository,
         linkkuMetaClient = linkkuMetaClient,
-        skillReferenceRetriever = skillReferenceRetriever
+        skillReferenceRetriever = skillReferenceRetriever,
+        kontenKuDao = kontenKuDao
     )
 
     private val actionDispatcher = RemActionDispatcher(
@@ -175,7 +180,8 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         wishlistCallbacks = RemSessionStore.createWishlistCallbacks(cuciPrefs, db),
         onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
         skillRegistry = skillRegistry,
-        chatDao = chatDao
+        chatDao = chatDao,
+        kontenKuDao = kontenKuDao
     )
 
     private val chatOrchestrator = RemChatOrchestrator(
@@ -208,6 +214,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                     linkkuState = st.linkkuState,
                     idekuState = st.idekuState,
                     dailyOsState = st.dailyOsState,
+                    kontenKuState = st.kontenKuState,
                     deviceLocationOptIn = st.deviceLocationOptIn,
                     toolCallMode = st.toolCallMode,
                     maxTokens = st.maxTokensPreset.tokens,
@@ -456,6 +463,26 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                         st.copy(dailyOsState = st.dailyOsState.copy(habits = habits, todos = todos))
                     }
                 }
+        }
+
+        viewModelScope.launch {
+            combine(
+                kontenKuDao.observeProfile(),
+                kontenKuDao.observeItems(),
+                kontenKuDao.observeHooks()
+            ) { profile, items, hooks ->
+                Triple(profile ?: ContentProfileEntity(), items, hooks)
+            }.collect { (profile, items, hooks) ->
+                _uiState.update { st ->
+                    st.copy(
+                        kontenKuState = KontenKuUiState(
+                            profile = profile,
+                            items = items,
+                            hooks = hooks
+                        )
+                    )
+                }
+            }
         }
     }
 

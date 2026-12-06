@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Link
@@ -55,6 +56,8 @@ import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentStage
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.kronik.KronikHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import com.ecosystemku.assistant.ui.theme.AppCuciMoney
@@ -62,6 +65,7 @@ import com.ecosystemku.assistant.ui.theme.AppCuciMoneyLight
 import com.ecosystemku.assistant.ui.theme.AppDailyOs
 import com.ecosystemku.assistant.ui.theme.AppHesych
 import com.ecosystemku.assistant.ui.theme.AppIdeKu
+import com.ecosystemku.assistant.ui.theme.AppKontenKu
 import com.ecosystemku.assistant.ui.theme.AppKronik
 import com.ecosystemku.assistant.ui.theme.AppLinkKu
 import com.ecosystemku.assistant.ui.theme.BorderLight
@@ -92,12 +96,14 @@ fun AppsHubScreen(
     cuciMoneyState: CuciMoneyUiState = CuciMoneyUiState(),
     idekuState: IdekuUiState = IdekuUiState(),
     dailyOsState: DailyOsUiState = DailyOsUiState(),
+    kontenKuState: KontenKuUiState = KontenKuUiState(),
     onOpenKronik: () -> Unit = {},
     onOpenLinkku: () -> Unit = {},
     onOpenCuciMoney: () -> Unit = {},
     onOpenIdeku: () -> Unit = {},
     onOpenDailyOs: () -> Unit = {},
     onOpenHesych: () -> Unit = {},
+    onOpenKontenKu: () -> Unit = {},
     onToggleCuciVisibility: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -657,10 +663,108 @@ fun AppsHubScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                // Card D: KontenKu Snapshot
+                val kontenItems = kontenKuState.items
+                val readyCount = remember(kontenItems) {
+                    kontenItems.count { ContentStage.fromKey(it.status) == ContentStage.READY }
+                }
+                val scheduledCount = remember(kontenItems) {
+                    kontenItems.count { it.scheduledDate.isNotBlank() && ContentStage.fromKey(it.status) != ContentStage.PUBLISHED }
+                }
+                val nextKonten = remember(kontenItems) {
+                    kontenItems
+                        .filter { it.scheduledDate.isNotBlank() && ContentStage.fromKey(it.status) != ContentStage.PUBLISHED }
+                        .minByOrNull { it.scheduledDate }
+                        ?: kontenItems.firstOrNull()
+                }
+                val kontenHeadline = nextKonten?.title?.ifBlank { "${nextKonten.platform} · ${nextKonten.format}" }
+                    ?: "Studio & Jadwal Konten"
+                val kontenSub = when {
+                    kontenItems.isEmpty() -> "Ketuk untuk catat ide, hook, & jadwal konten"
+                    nextKonten != null && nextKonten.scheduledDate.isNotBlank() ->
+                        "Jadwal terdekat ${nextKonten.scheduledDate} · ${nextKonten.platform}"
+                    else -> "${kontenItems.size} draf · ${kontenKuState.hooks.size} hook di Bank Hook"
+                }
+
+                BentoCard(
+                    modifier = Modifier.clickable { onOpenKontenKu() },
+                    padding = 14.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AppKontenKu.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Campaign,
+                                    contentDescription = null,
+                                    tint = AppKontenKu,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = "KontenKu",
+                                fontFamily = UiSans,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(AppKontenKu.copy(alpha = 0.16f))
+                                .border(1.dp, AppKontenKu.copy(alpha = 0.32f), RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "$readyCount Siap · $scheduledCount Terjadwal",
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppKontenKu
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = kontenHeadline,
+                        fontFamily = UiSans,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = kontenSub,
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
-        // Section 2: Aplikasi EcosystemKu (4-column grid, 6 modul)
+        // Section 2: Aplikasi EcosystemKu (4-column grid, 7 modul)
         item {
             val modules = listOf(
                 AppTileData("Daily OS", Icons.Outlined.CheckCircle, AppDailyOs, AppDailyOs.copy(alpha = 0.14f), onClick = onOpenDailyOs),
@@ -668,11 +772,12 @@ fun AppsHubScreen(
                 AppTileData("Kronik", Icons.AutoMirrored.Outlined.MenuBook, AppKronik, AppKronik.copy(alpha = 0.14f), onClick = onOpenKronik),
                 AppTileData("CuciMoney+", Icons.Outlined.AccountBalanceWallet, if (isEcosystemLightTheme) AppCuciMoney else Color(0xFF4D88C2), AppCuciMoney.copy(alpha = 0.16f), onClick = onOpenCuciMoney),
                 AppTileData("LinkKu", Icons.Outlined.Link, AppLinkKu, AppLinkKu.copy(alpha = 0.14f), onClick = onOpenLinkku),
+                AppTileData("KontenKu", Icons.Outlined.Campaign, AppKontenKu, AppKontenKu.copy(alpha = 0.14f), onClick = onOpenKontenKu),
                 AppTileData("Hesych", Icons.Outlined.Lock, AppHesych, AppHesych.copy(alpha = 0.16f), onClick = onOpenHesych)
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeaderRow(title = "APLIKASI ASISTEN REM", subtitle = "6 Modul")
+                SectionHeaderRow(title = "APLIKASI ASISTEN REM", subtitle = "7 Modul")
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     modules.chunked(4).forEach { rowItems ->
