@@ -81,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -155,6 +156,7 @@ fun AsistenScreen(
     stageController: WebViewLive2DStageController,
     inputTextFlow: StateFlow<String> = MutableStateFlow(""),
     streamingTextFlow: StateFlow<String> = MutableStateFlow(""),
+    thinkingStatusFlow: StateFlow<String> = MutableStateFlow(""),
     idleBubbleTextFlow: StateFlow<String?> = MutableStateFlow(null),
     onInputChanged: (String) -> Unit,
     onSend: () -> Unit,
@@ -309,45 +311,16 @@ fun AsistenScreen(
                         .padding(start = 20.dp, bottom = 32.dp)
                 )
 
-                // Floating Status Tag ("Rem · idle / berbicara…")
-                Row(
+                // Floating Status Tag ("Rem · idle / berbicara… / status aktif")
+                StageStatusPill(
+                    isSpeaking = uiState.isSpeaking,
+                    isThinking = uiState.isThinking,
+                    currentExpression = uiState.currentExpression,
+                    thinkingStatusFlow = thinkingStatusFlow,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 20.dp, bottom = 28.dp)
-                        .clip(RoundedCornerShape(40.dp))
-                        .background(SecondarySurface.copy(alpha = 0.80f))
-                        .border(1.dp, BorderLight, RoundedCornerShape(40.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    val statusDotColor = if (uiState.isSpeaking) StatusSpeaking else StatusOnline
-                    val statusText = when {
-                        uiState.isSpeaking -> "berbicara…"
-                        uiState.isThinking -> "mengetik…"
-                        uiState.currentExpression != "none" -> uiState.currentExpression
-                        else -> "idle"
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(statusDotColor)
-                    )
-                    Text(
-                        text = "Rem",
-                        fontFamily = UiSans,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "· $statusText",
-                        fontFamily = UiSans,
-                        fontSize = 11.sp,
-                        color = TextMuted
-                    )
-                }
+                )
             }
 
             // ══════════════════════════════════════════════════════════════
@@ -646,6 +619,7 @@ fun AsistenScreen(
                     isThinking = uiState.isThinking,
                     profileName = uiState.profileName,
                     streamingTextFlow = streamingTextFlow,
+                    thinkingStatusFlow = thinkingStatusFlow,
                     onSelectChoices = onSelectChoices,
                     onDeleteMessage = onDeleteMessage,
                     onRegenerateMessage = onRegenerateMessage,
@@ -1220,11 +1194,120 @@ private fun IdleThoughtBubble(
 }
 
 @Composable
+private fun StageStatusPill(
+    isSpeaking: Boolean,
+    isThinking: Boolean,
+    currentExpression: String,
+    thinkingStatusFlow: StateFlow<String>,
+    modifier: Modifier = Modifier
+) {
+    val thinkingStatus by thinkingStatusFlow.collectAsStateWithLifecycle()
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(40.dp))
+            .background(SecondarySurface.copy(alpha = 0.80f))
+            .border(1.dp, BorderLight, RoundedCornerShape(40.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        val statusDotColor = if (isSpeaking) StatusSpeaking else StatusOnline
+        val statusText = when {
+            isSpeaking -> "berbicara…"
+            isThinking -> thinkingStatus.ifBlank { "memproses…" }
+            currentExpression != "none" -> currentExpression
+            else -> "idle"
+        }
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(statusDotColor)
+        )
+        Text(
+            text = "Rem",
+            fontFamily = UiSans,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = TextPrimary
+        )
+        Text(
+            text = "· $statusText",
+            fontFamily = UiSans,
+            fontSize = 11.sp,
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 185.dp)
+        )
+    }
+}
+
+@Composable
+private fun ThinkingStatusBubble(
+    statusText: String,
+    elapsedSeconds: Int
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.Top
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.rem_chat_avatar),
+            contentDescription = "Rem",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(34.dp)
+                .clip(CircleShape)
+                .border(1.dp, BorderLight, CircleShape)
+        )
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Row(
+            modifier = Modifier
+                .widthIn(max = 276.dp)
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 4.dp))
+                .background(ElevatedSurface)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 4.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            CircularProgressIndicator(
+                color = AccentBlue,
+                strokeWidth = 1.8.dp,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = statusText.ifBlank { "Sedang memproses…" },
+                fontFamily = UiSans,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = TextMuted,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (elapsedSeconds > 0) {
+                Text(
+                    text = "${elapsedSeconds}d",
+                    fontFamily = UiSans,
+                    fontSize = 11.5.sp,
+                    color = TextSubtle
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChatMessageList(
     messages: List<ChatMessageEntity>,
     isThinking: Boolean,
     profileName: String,
     streamingTextFlow: StateFlow<String>,
+    thinkingStatusFlow: StateFlow<String>,
     onSelectChoices: (Long, List<String>) -> Unit,
     onDeleteMessage: (Long) -> Unit,
     onRegenerateMessage: (Long) -> Unit,
@@ -1232,6 +1315,20 @@ private fun ChatMessageList(
     modifier: Modifier = Modifier
 ) {
     val streamingText by streamingTextFlow.collectAsStateWithLifecycle()
+    val thinkingStatus by thinkingStatusFlow.collectAsStateWithLifecycle()
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isThinking) {
+        if (isThinking) {
+            elapsedSeconds = 0
+            while (true) {
+                delay(1000L)
+                elapsedSeconds++
+            }
+        } else {
+            elapsedSeconds = 0
+        }
+    }
+
     val listState = rememberLazyListState()
     val totalItems = messages.size + if (streamingText.isNotEmpty() || isThinking) 1 else 0
 
@@ -1280,7 +1377,10 @@ private fun ChatMessageList(
             }
         } else if (isThinking) {
             item(key = "thinking") {
-                ChatBubbleRow(isUser = false, text = "…", profileName = profileName)
+                ThinkingStatusBubble(
+                    statusText = thinkingStatus,
+                    elapsedSeconds = elapsedSeconds
+                )
             }
         }
     }

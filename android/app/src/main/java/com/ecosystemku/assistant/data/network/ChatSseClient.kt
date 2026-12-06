@@ -51,6 +51,8 @@ private data class LlmPingRequestDto(
 )
 
 sealed interface ChatStreamEvent {
+    data object Thinking : ChatStreamEvent
+    data class PreparingTool(val toolName: String = "") : ChatStreamEvent
     data class Delta(val text: String) : ChatStreamEvent
     data class Done(
         val text: String,
@@ -60,7 +62,9 @@ sealed interface ChatStreamEvent {
     ) : ChatStreamEvent
     data class Error(
         val message: String,
-        val toolsUnsupported: Boolean = false
+        val toolsUnsupported: Boolean = false,
+        val isEmptyResponse: Boolean = false,
+        val hitTokenLimit: Boolean = false
     ) : ChatStreamEvent
 }
 
@@ -132,27 +136,7 @@ class ChatSseClient {
         tools: List<LlmToolDefinitionDto>? = null,
         toolChoice: String? = null
     ): Flow<ChatStreamEvent> = callbackFlow {
-        val sanitized = messages
-            .filter {
-                it.content.isNotBlank() ||
-                    !it.tool_calls.isNullOrEmpty() ||
-                    it.imageDataUrls.isNotEmpty()
-            }
-            .takeLast(16)
-            .map {
-                val safeRole = when (it.role) {
-                    "assistant" -> "assistant"
-                    "tool" -> "tool"
-                    else -> "user"
-                }
-                ChatTurnDto(
-                    role = safeRole,
-                    content = it.content.take(4500),
-                    tool_calls = it.tool_calls,
-                    tool_call_id = it.tool_call_id,
-                    imageDataUrls = it.imageDataUrls
-                )
-            }
+        val sanitized = trimConversationWindow(messages, maxTurns = 16)
 
         if (sanitized.isEmpty()) {
             trySend(ChatStreamEvent.Error("Tidak ada pesan valid"))
@@ -182,7 +166,7 @@ class ChatSseClient {
             model = config.model,
             messages = fullMessages,
             temperature = 0.75,
-            maxTokens = maxTokens.coerceIn(500, 4096),
+            maxTokens = maxTokens.coerceIn(500, 8192),
             stream = true,
             tools = if (hasTools) tools else null,
             toolChoice = if (hasTools) (toolChoice ?: "auto") else null,
@@ -199,6 +183,10 @@ class ChatSseClient {
         val rawFull = StringBuilder()
         val toolAccumulators = linkedMapOf<Int, ToolCallAccumulator>()
         val finished = AtomicBoolean(false)
+        val emittedThinking = AtomicBoolean(false)
+        @Volatile var lastAnnouncedTool: String? = null
+        @Volatile var lastFinishReason: String? = null
+        @Volatile var sawReasoning = false
 
         fun collectToolCalls(): List<LlmToolCallDto> {
             return synchronized(toolAccumulators) {
@@ -224,7 +212,24 @@ class ChatSseClient {
             val (text, tts, tagLang) = splitTextAndTtsTag(rawFull.toString())
             val calls = collectToolCalls()
             if (text.isBlank() && calls.isEmpty()) {
-                trySend(ChatStreamEvent.Error("Respons AI kosong"))
+                val hitLen = lastFinishReason.equals("length", ignoreCase = true)
+                val msg = when {
+                    hitLen && sawReasoning ->
+                        "Model kehabisan batas token saat berpikir sebelum menulis jawaban"
+                    hitLen ->
+                        "Respons AI terpotong karena batas max_tokens terlalu kecil"
+                    !lastFinishReason.isNullOrBlank() &&
+                        lastFinishReason!!.lowercase() !in setOf("stop", "tool_calls", "function_call") ->
+                        "Respons AI kosong ($lastFinishReason)"
+                    else -> "Respons AI kosong"
+                }
+                trySend(
+                    ChatStreamEvent.Error(
+                        message = msg,
+                        isEmptyResponse = true,
+                        hitTokenLimit = hitLen
+                    )
+                )
             } else {
                 trySend(
                     ChatStreamEvent.Done(
@@ -257,18 +262,49 @@ class ChatSseClient {
 
                 val parsedChunk = extractStreamChunk(payload)
                 if (parsedChunk != null) {
+                    if (!parsedChunk.streamError.isNullOrBlank() &&
+                        rawFull.isEmpty() &&
+                        collectToolCalls().isEmpty()
+                    ) {
+                        if (finished.compareAndSet(false, true)) {
+                            val errText = parsedChunk.streamError
+                            val toolsRejected = hasTools && isToolsUnsupportedError(payload, errText)
+                            trySend(ChatStreamEvent.Error(errText, toolsUnsupported = toolsRejected))
+                            close()
+                            eventSource.cancel()
+                        }
+                        return
+                    }
+                    if (!parsedChunk.finishReason.isNullOrBlank()) {
+                        lastFinishReason = parsedChunk.finishReason
+                    }
+                    if (parsedChunk.sawReasoning) {
+                        sawReasoning = true
+                        if (rawFull.isEmpty() && emittedThinking.compareAndSet(false, true)) {
+                            trySend(ChatStreamEvent.Thinking)
+                        }
+                    }
                     if (!parsedChunk.textDelta.isNullOrEmpty()) {
                         rawFull.append(parsedChunk.textDelta)
                         trySend(ChatStreamEvent.Delta(parsedChunk.textDelta))
                     }
                     if (parsedChunk.toolCallDeltas.isNotEmpty()) {
+                        var announcedName: String? = null
                         synchronized(toolAccumulators) {
                             parsedChunk.toolCallDeltas.forEach { d ->
                                 val acc = toolAccumulators.getOrPut(d.index) { ToolCallAccumulator(d.index) }
                                 if (!d.id.isNullOrBlank()) acc.id = d.id
                                 if (!d.nameChunk.isNullOrEmpty()) acc.name += d.nameChunk
                                 if (!d.argsChunk.isNullOrEmpty()) acc.arguments.append(d.argsChunk)
+                                val trimmedName = acc.name.trim()
+                                if (trimmedName.isNotEmpty() && trimmedName != lastAnnouncedTool) {
+                                    lastAnnouncedTool = trimmedName
+                                    announcedName = trimmedName
+                                }
                             }
+                        }
+                        if (rawFull.isEmpty() && announcedName != null) {
+                            trySend(ChatStreamEvent.PreparingTool(announcedName!!))
                         }
                     }
                 }
@@ -325,10 +361,15 @@ class ChatSseClient {
 
             override fun onClosed(eventSource: EventSource) {
                 if (!finished.get()) {
-                    if (rawFull.isNotEmpty() || collectToolCalls().isNotEmpty()) {
+                    if (rawFull.isNotBlank() || collectToolCalls().isNotEmpty()) {
                         emitDoneAndClose()
                     } else if (finished.compareAndSet(false, true)) {
-                        trySend(ChatStreamEvent.Error("Koneksi stream ditutup sebelum menerima respons"))
+                        trySend(
+                            ChatStreamEvent.Error(
+                                message = "Koneksi stream ditutup sebelum menerima respons",
+                                isEmptyResponse = true
+                            )
+                        )
                         close()
                     }
                 }
@@ -349,35 +390,58 @@ class ChatSseClient {
         val arguments: StringBuilder = StringBuilder()
     )
 
-    private data class ToolCallDelta(
+    internal data class ToolCallDelta(
         val index: Int,
         val id: String?,
         val nameChunk: String?,
         val argsChunk: String?
     )
 
-    private data class StreamChunk(
+    internal data class StreamChunk(
         val textDelta: String?,
-        val toolCallDeltas: List<ToolCallDelta>
+        val toolCallDeltas: List<ToolCallDelta>,
+        val finishReason: String? = null,
+        val sawReasoning: Boolean = false,
+        val streamError: String? = null
     )
 
-    private fun extractStreamChunk(payloadJson: String): StreamChunk? {
+    internal fun extractStreamChunk(payloadJson: String): StreamChunk? {
         return runCatching {
             val root = json.parseToJsonElement(payloadJson).jsonObject
+            if (root["error"] != null) {
+                val errMsg = DirectLlmClient.extractErrorMessage(payloadJson) ?: "AI provider error"
+                return@runCatching StreamChunk(
+                    textDelta = null,
+                    toolCallDeltas = emptyList(),
+                    streamError = errMsg
+                )
+            }
             val choices = root["choices"] as? JsonArray ?: return@runCatching null
             val first = choices.firstOrNull() as? JsonObject ?: return@runCatching null
 
-            val deltaObj = first["delta"] as? JsonObject
-            val deltaContent = (deltaObj?.get("content") as? JsonPrimitive)
+            val finishReason = (first["finish_reason"] as? JsonPrimitive)
                 ?.takeIf { it.isString }
                 ?.content
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
 
+            val deltaObj = first["delta"] as? JsonObject
             val msgObj = first["message"] as? JsonObject
-            val textDelta = if (!deltaContent.isNullOrEmpty()) {
-                deltaContent
-            } else {
-                (msgObj?.get("content") as? JsonPrimitive)?.takeIf { it.isString }?.content
-            }
+
+            val deltaContent = DirectLlmClient.extractContentText(deltaObj?.get("content"))
+            val msgContent = DirectLlmClient.extractContentText(msgObj?.get("content"))
+            val legacyText = (first["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val textDelta = deltaContent?.takeIf { it.isNotEmpty() }
+                ?: msgContent?.takeIf { it.isNotEmpty() }
+                ?: legacyText?.takeIf { it.isNotEmpty() }
+
+            val sawReasoning = listOfNotNull(
+                DirectLlmClient.extractContentText(deltaObj?.get("reasoning_content")),
+                DirectLlmClient.extractContentText(deltaObj?.get("reasoning")),
+                DirectLlmClient.extractContentText(deltaObj?.get("thinking")),
+                DirectLlmClient.extractContentText(msgObj?.get("reasoning_content")),
+                DirectLlmClient.extractContentText(msgObj?.get("reasoning"))
+            ).any { it.isNotEmpty() }
 
             val rawToolArray = (deltaObj?.get("tool_calls") as? JsonArray)
                 ?: (msgObj?.get("tool_calls") as? JsonArray)
@@ -390,10 +454,28 @@ class ChatSseClient {
                 val fnName = (fnObj?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content
                 val fnArgs = (fnObj?.get("arguments") as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ToolCallDelta(index = idx, id = id, nameChunk = fnName, argsChunk = fnArgs)
-            }.orEmpty()
+            } ?: run {
+                val legacyFn = (deltaObj?.get("function_call") as? JsonObject)
+                    ?: (msgObj?.get("function_call") as? JsonObject)
+                if (legacyFn != null) {
+                    val fnName = (legacyFn["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    val fnArgs = (legacyFn["arguments"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    listOf(ToolCallDelta(index = 0, id = null, nameChunk = fnName, argsChunk = fnArgs))
+                } else {
+                    emptyList()
+                }
+            }
 
-            if (textDelta.isNullOrEmpty() && toolDeltas.isEmpty()) null
-            else StreamChunk(textDelta = textDelta, toolCallDeltas = toolDeltas)
+            if (textDelta.isNullOrEmpty() && toolDeltas.isEmpty() && finishReason == null && !sawReasoning) {
+                null
+            } else {
+                StreamChunk(
+                    textDelta = textDelta,
+                    toolCallDeltas = toolDeltas,
+                    finishReason = finishReason,
+                    sawReasoning = sawReasoning
+                )
+            }
         }.getOrNull()
     }
 
@@ -438,6 +520,37 @@ class ChatSseClient {
         private val JA_STRIP_REGEX = Regex("""\[JA][\s\S]*?(\[/JA]|$)""", RegexOption.IGNORE_CASE)
         private val TTS_CAPTURE_REGEX = Regex("""\[TTS:([a-z0-9_-]+)]([\s\S]*?)\[/TTS]""", RegexOption.IGNORE_CASE)
         private val TTS_STRIP_REGEX = Regex("""\[TTS:[a-z0-9_-]+][\s\S]*?(\[/TTS]|$)""", RegexOption.IGNORE_CASE)
+
+        fun trimConversationWindow(messages: List<ChatTurnDto>, maxTurns: Int = 16): List<ChatTurnDto> {
+            val mapped = messages
+                .filter {
+                    it.content.isNotBlank() ||
+                        !it.tool_calls.isNullOrEmpty() ||
+                        it.imageDataUrls.isNotEmpty()
+                }
+                .takeLast(maxTurns.coerceAtLeast(1))
+                .map {
+                    val safeRole = when (it.role) {
+                        "assistant" -> "assistant"
+                        "tool" -> "tool"
+                        else -> "user"
+                    }
+                    ChatTurnDto(
+                        role = safeRole,
+                        content = it.content.take(4500),
+                        tool_calls = it.tool_calls,
+                        tool_call_id = it.tool_call_id,
+                        imageDataUrls = it.imageDataUrls
+                    )
+                }
+                .toMutableList()
+
+            // Avoid orphan tool messages at the start of the window if an assistant(tool_calls) turn was trimmed off
+            while (mapped.isNotEmpty() && mapped.first().role == "tool") {
+                mapped.removeAt(0)
+            }
+            return mapped
+        }
 
         fun splitTextAndTtsTag(full: String): Triple<String, String, String> {
             val ttsMatch = TTS_CAPTURE_REGEX.find(full)

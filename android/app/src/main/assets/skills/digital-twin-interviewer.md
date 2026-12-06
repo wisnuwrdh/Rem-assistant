@@ -1,6 +1,7 @@
 ---
 name: digital-twin-interviewer
 description: Use when running Sesi Kenali Aku or uncovering user decision rules, trade-offs, core values, and shifting habits for the Personal Knowledge Graph.
+triggers: [kenali aku, sesi kenali aku]
 modules: [kg]
 ---
 

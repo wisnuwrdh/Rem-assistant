@@ -1178,7 +1178,8 @@ class RemActionDispatcher(
                             description = act.description,
                             triggers = act.triggers,
                             modules = act.modules,
-                            body = act.instructions
+                            body = act.instructions,
+                            negativeTriggers = act.negativeTriggers
                         )
                         lastSavedSkillId = saved.id
                         if (act.refContent.isNotBlank()) {

@@ -100,6 +100,7 @@ import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -118,6 +119,7 @@ fun RemCallScreen(
     uiState: AsistenUiState,
     mouthLevelFlow: StateFlow<Float>,
     streamingTextFlow: StateFlow<String>,
+    thinkingStatusFlow: StateFlow<String> = MutableStateFlow(""),
     onSendCallMessage: (String) -> Unit,
     onToggleMicMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
@@ -135,6 +137,7 @@ fun RemCallScreen(
 
     val mouthLevel by mouthLevelFlow.collectAsStateWithLifecycle()
     val streamingText by streamingTextFlow.collectAsStateWithLifecycle()
+    val thinkingStatus by thinkingStatusFlow.collectAsStateWithLifecycle()
 
     var isLifecycleResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -168,6 +171,10 @@ fun RemCallScreen(
     val currentOnSendCallMessage by rememberUpdatedState(onSendCallMessage)
 
     // Satu instance SpeechRecognizer selama sesi telepon berlangsung (di Main thread)
+    var hasDeliveredSessionResult by remember { mutableStateOf(false) }
+    var lastSentTranscript by remember { mutableStateOf("") }
+    var lastSentAtMs by remember { mutableStateOf(0L) }
+
     DisposableEffect(speechAvailable) {
         if (!speechAvailable) {
             onDispose {}
@@ -184,6 +191,7 @@ fun RemCallScreen(
                 sr.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         if (disposed) return
+                        hasDeliveredSessionResult = false
                         isRecognizerListening = true
                         speechError = null
                     }
@@ -256,7 +264,8 @@ fun RemCallScreen(
                     }
 
                     override fun onResults(results: Bundle?) {
-                        if (disposed) return
+                        if (disposed || hasDeliveredSessionResult) return
+                        hasDeliveredSessionResult = true
                         isRecognizerListening = false
                         micRms = 0f
                         val matches = results
@@ -268,7 +277,14 @@ fun RemCallScreen(
                             .trim()
                         liveTranscript = ""
 
-                        if (spoken.isNotBlank() && currentShouldListen) {
+                        val nowMs = System.currentTimeMillis()
+                        val isRapidDuplicate = spoken.isNotBlank() &&
+                            spoken.equals(lastSentTranscript, ignoreCase = true) &&
+                            (nowMs - lastSentAtMs) < 1_500L
+
+                        if (spoken.isNotBlank() && !isRapidDuplicate && currentShouldListen) {
+                            lastSentTranscript = spoken
+                            lastSentAtMs = nowMs
                             currentOnSendCallMessage(spoken)
                         } else if (currentShouldListen) {
                             listenRetryTrigger++
@@ -302,7 +318,7 @@ fun RemCallScreen(
         }
     }
 
-    // Jeda proteksi gema (~260 ms) setelah audio Rem berhenti sebelum mikrofon menyala lagi
+    // Jeda proteksi gema (~450 ms di Speaker / ~280 ms di TWS/Headset) setelah audio Rem berhenti sebelum mikrofon menyala lagi
     LaunchedEffect(shouldListen, listenRetryTrigger, recognizer) {
         val activeSr = recognizer ?: return@LaunchedEffect
         if (!shouldListen) {
@@ -312,9 +328,11 @@ fun RemCallScreen(
             runCatching { activeSr.cancel() }
             return@LaunchedEffect
         }
-        delay(260L)
+        val echoGuardDelayMs = if (uiState.callAudioRoute == CallAudioRoute.SPEAKER) 450L else 280L
+        delay(echoGuardDelayMs)
         if (!isActive || !currentShouldListen) return@LaunchedEffect
         speechError = null
+        hasDeliveredSessionResult = false
         runCatching {
             activeSr.startListening(buildCallSpeechIntent(context))
         }.onFailure { err ->
@@ -374,7 +392,7 @@ fun RemCallScreen(
 
     val statusLabel = when (phase) {
         RemCallPhase.SPEAKING -> "Berbicara…"
-        RemCallPhase.THINKING -> "Berpikir…"
+        RemCallPhase.THINKING -> thinkingStatus.ifBlank { "Berpikir…" }
         RemCallPhase.LISTENING -> if (isRecognizerListening) "Mendengarkan…" else "Menyiapkan mikrofon…"
         RemCallPhase.MUTED -> "Mikrofon dibisukan"
         RemCallPhase.ERROR -> speechError ?: "Mikrofon bermasalah"

@@ -91,4 +91,52 @@ class SkillMarkdownParserTest {
         assertEquals("strategi-copywriting-ads", SkillMarkdownParser.slugify("Strategi Copywriting & Ads!"))
         assertEquals("skill", SkillMarkdownParser.slugify("   ---   "))
     }
+
+    @Test
+    fun parseAcceptsKeywordsAndSingularTriggerAliases() {
+        val raw = """
+            ---
+            title: Riset Pasar
+            keywords: [riset pasar, kompetitor]
+            module: ideku
+            ---
+            # Riset Pasar
+            Bandingkan 3 kompetitor.
+        """.trimIndent()
+
+        val parsed = SkillMarkdownParser.parse(raw)
+        assertEquals("Riset Pasar", parsed.name)
+        assertEquals(listOf("riset pasar", "kompetitor"), parsed.triggers)
+        assertEquals(listOf("ideku"), parsed.modules)
+    }
+
+    @Test
+    fun parseAndBuildRoundTripNegativeTriggers() {
+        val raw = """
+            ---
+            name: Strategi Konten
+            description: Optimasi artikel blog.
+            triggers: [konten, artikel]
+            negative_triggers: [berita politik, "gosip artis"]
+            modules: [ideku]
+            ---
+            # Strategi Konten
+            Fokus evergreen.
+        """.trimIndent()
+
+        val parsed = SkillMarkdownParser.parse(raw)
+        assertEquals(listOf("berita politik", "gosip artis"), parsed.negativeTriggers)
+
+        val rebuilt = SkillMarkdownParser.buildRawMarkdown(
+            slug = "strategi-konten",
+            title = parsed.name,
+            description = parsed.description,
+            triggers = parsed.triggers,
+            modules = parsed.modules,
+            body = parsed.body,
+            negativeTriggers = parsed.negativeTriggers
+        )
+        val reparsed = SkillMarkdownParser.parse(rebuilt)
+        assertEquals(listOf("berita politik", "gosip artis"), reparsed.negativeTriggers)
+    }
 }

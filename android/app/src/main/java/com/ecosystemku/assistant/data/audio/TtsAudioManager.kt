@@ -362,10 +362,12 @@ class TtsAudioManager(
                                 if (!isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                                     enqueueInMemoryAudioChunk(
                                         gen = myGen,
-                                        chunkIndex = memChunkIdx++,
+                                        chunkIndex = memChunkIdx,
                                         bytes = payload.bytes,
-                                        ext = payload.extension
+                                        ext = payload.extension,
+                                        replacePlaylist = memChunkIdx == 0
                                     )
+                                    memChunkIdx++
                                     anyAudioQueued = true
                                 }
                             }.onFailure { err ->

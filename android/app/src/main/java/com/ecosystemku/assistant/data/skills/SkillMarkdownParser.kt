@@ -9,7 +9,8 @@ data class ParsedSkillMarkdown(
     val modules: List<String>,
     val hasFrontmatter: Boolean,
     val body: String,
-    val rawMarkdown: String
+    val rawMarkdown: String,
+    val negativeTriggers: List<String> = emptyList()
 )
 
 object SkillMarkdownParser {
@@ -25,7 +26,8 @@ object SkillMarkdownParser {
                 modules = emptyList(),
                 hasFrontmatter = false,
                 body = normalized.trim(),
-                rawMarkdown = normalized
+                rawMarkdown = normalized,
+                negativeTriggers = emptyList()
             )
         }
 
@@ -38,7 +40,8 @@ object SkillMarkdownParser {
                 modules = emptyList(),
                 hasFrontmatter = false,
                 body = normalized.trim(),
-                rawMarkdown = normalized
+                rawMarkdown = normalized,
+                negativeTriggers = emptyList()
             )
         }
 
@@ -49,6 +52,7 @@ object SkillMarkdownParser {
         var name = ""
         var description = ""
         val triggers = mutableListOf<String>()
+        val negativeTriggers = mutableListOf<String>()
         val modules = mutableListOf<String>()
         var currentListKey: String? = null
 
@@ -62,6 +66,7 @@ object SkillMarkdownParser {
                 if (item.isNotEmpty()) {
                     when (currentListKey) {
                         "triggers" -> triggers.add(item)
+                        "negative_triggers" -> negativeTriggers.add(item)
                         "modules" -> modules.add(item.lowercase(Locale.ROOT))
                     }
                 }
@@ -81,14 +86,21 @@ object SkillMarkdownParser {
             when (key) {
                 "name", "title" -> if (name.isBlank()) name = unquote(rawValue)
                 "description" -> description = unquote(rawValue)
-                "triggers" -> {
+                "triggers", "trigger", "keywords" -> {
                     if (rawValue.isEmpty()) {
                         currentListKey = "triggers"
                     } else {
                         triggers.addAll(parseInlineList(rawValue))
                     }
                 }
-                "modules" -> {
+                "negative_triggers", "negative_trigger", "exclude_triggers", "exclude_trigger", "anti_triggers", "anti_trigger" -> {
+                    if (rawValue.isEmpty()) {
+                        currentListKey = "negative_triggers"
+                    } else {
+                        negativeTriggers.addAll(parseInlineList(rawValue))
+                    }
+                }
+                "modules", "module" -> {
                     if (rawValue.isEmpty()) {
                         currentListKey = "modules"
                     } else {
@@ -105,7 +117,8 @@ object SkillMarkdownParser {
             modules = modules.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             hasFrontmatter = true,
             body = body,
-            rawMarkdown = normalized
+            rawMarkdown = normalized,
+            negativeTriggers = negativeTriggers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
     }
 
@@ -117,11 +130,13 @@ object SkillMarkdownParser {
         description: String,
         triggers: List<String>,
         modules: List<String>,
-        body: String
+        body: String,
+        negativeTriggers: List<String> = emptyList()
     ): String {
         val cleanName = title.trim().ifBlank { slug.trim() }.ifBlank { "skill" }
         val cleanDesc = description.replace("\n", " ").trim()
         val cleanTriggers = triggers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanNegative = negativeTriggers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val cleanModules = modules.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.distinct()
         val cleanBody = body.replace("\r\n", "\n").trim()
 
@@ -134,6 +149,11 @@ object SkillMarkdownParser {
             if (cleanTriggers.isNotEmpty()) {
                 append("triggers: [")
                 append(cleanTriggers.joinToString(", ") { yamlScalar(it) })
+                append("]\n")
+            }
+            if (cleanNegative.isNotEmpty()) {
+                append("negative_triggers: [")
+                append(cleanNegative.joinToString(", ") { yamlScalar(it) })
                 append("]\n")
             }
             if (cleanModules.isNotEmpty()) {

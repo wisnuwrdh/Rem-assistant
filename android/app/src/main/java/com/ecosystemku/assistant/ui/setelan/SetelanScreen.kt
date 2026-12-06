@@ -263,7 +263,7 @@ fun SetelanScreen(
     onUnlinkSkillFolder: () -> Unit = {},
     onStartSkillCreator: () -> Unit = {},
     onToggleSingleSkill: (String, Boolean) -> Unit = { _, _ -> },
-    onSaveManualSkill: (String?, String, String, String, List<String>, String) -> Unit = { _, _, _, _, _, _ -> },
+    onSaveManualSkill: (String?, String, String, String, List<String>, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onForkSkillToInternal: (String) -> Unit = {},
     onDeleteInternalSkill: (String) -> Unit = {},
     onSaveInternalReference: (String, String, String) -> Unit = { _, _, _ -> },

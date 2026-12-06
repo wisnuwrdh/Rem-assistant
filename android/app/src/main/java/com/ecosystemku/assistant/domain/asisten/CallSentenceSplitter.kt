@@ -12,22 +12,33 @@ class CallSentenceSplitter(
 ) {
     private var consumedLength: Int = 0
     private var consumedPrefix: String = ""
+    private var emittedNormalizedText: String = ""
     private var hasEmittedFirst: Boolean = false
+    private var flushed: Boolean = false
 
     fun reset() {
         consumedLength = 0
         consumedPrefix = ""
+        emittedNormalizedText = ""
         hasEmittedFirst = false
+        flushed = false
     }
 
     fun appendVisible(visibleText: String): List<String> {
         if (visibleText.isEmpty()) return emptyList()
-        if (visibleText.length < consumedLength || !visibleText.startsWith(consumedPrefix)) {
-            reset()
+        flushed = false
+        var cursor = if (consumedLength == 0) {
+            0
+        } else if (visibleText.length >= consumedLength && visibleText.startsWith(consumedPrefix)) {
+            consumedLength
+        } else {
+            val aligned = realignCursor(visibleText)
+            consumedLength = aligned
+            consumedPrefix = visibleText.substring(0, aligned)
+            aligned
         }
 
         val emitted = mutableListOf<String>()
-        var cursor = consumedLength
         var idx = cursor
         var inSegTag = false
         while (idx < visibleText.length) {
@@ -62,6 +73,7 @@ class CallSentenceSplitter(
                 val candidate = visibleText.substring(cursor, idx).trim()
                 if (candidate.length >= minTarget) {
                     emitted.add(candidate)
+                    recordEmitted(candidate)
                     hasEmittedFirst = true
                     cursor = idx + 1
                     while (cursor < visibleText.length && visibleText[cursor].isWhitespace()) {
@@ -75,6 +87,7 @@ class CallSentenceSplitter(
                 val endsWithAbbrev = ch == '.' && isCommonAbbreviation(candidate)
                 if (!endsWithAbbrev && candidate.length >= minTarget) {
                     emitted.add(candidate)
+                    recordEmitted(candidate)
                     hasEmittedFirst = true
                     cursor = idx + 1
                     while (cursor < visibleText.length && visibleText[cursor].isWhitespace()) {
@@ -95,16 +108,74 @@ class CallSentenceSplitter(
     }
 
     fun flushTail(finalCleanText: String): String? {
+        if (flushed) return null
         val tail = when {
             consumedLength == 0 -> finalCleanText
             finalCleanText.startsWith(consumedPrefix) -> finalCleanText.substring(consumedLength)
-            finalCleanText.length > consumedLength -> finalCleanText.substring(consumedLength)
-            else -> ""
+            else -> finalCleanText.substring(realignCursor(finalCleanText))
         }.trim()
 
         consumedLength = finalCleanText.length
         consumedPrefix = finalCleanText
+        flushed = true
         return tail.takeIf { it.isNotEmpty() }
+    }
+
+    private fun recordEmitted(chunk: String) {
+        val norm = normalizeForAlignment(chunk)
+        if (norm.isEmpty()) return
+        emittedNormalizedText = if (emittedNormalizedText.isEmpty()) norm else "$emittedNormalizedText $norm"
+    }
+
+    private fun normalizeForAlignment(text: String): String {
+        return text
+            .replace("*", "")
+            .replace("`", "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun realignCursor(visibleText: String): Int {
+        if (emittedNormalizedText.isEmpty()) return 0
+        var p = 0
+        var v = 0
+        while (v < visibleText.length && (visibleText[v].isWhitespace() || visibleText[v] == '*' || visibleText[v] == '`')) {
+            v++
+        }
+        while (p < emittedNormalizedText.length && v < visibleText.length) {
+            val vc = visibleText[v]
+            if (vc == '*' || vc == '`') {
+                v++
+                continue
+            }
+            val pc = emittedNormalizedText[p]
+            if (pc == ' ') {
+                if (vc.isWhitespace()) {
+                    while (v < visibleText.length && visibleText[v].isWhitespace()) {
+                        v++
+                    }
+                    p++
+                } else {
+                    // Tolerate missing space around punctuation/formatting edits
+                    p++
+                }
+                continue
+            }
+            if (vc == pc) {
+                v++
+                p++
+            } else {
+                // Alignment diverged; keep monotonic progress to avoid re-speaking earlier sentences
+                return consumedLength.coerceAtMost(visibleText.length)
+            }
+        }
+        if (p == emittedNormalizedText.length) {
+            while (v < visibleText.length && (visibleText[v].isWhitespace() || visibleText[v] == '*' || visibleText[v] == '`')) {
+                v++
+            }
+            return v.coerceIn(0, visibleText.length)
+        }
+        return consumedLength.coerceAtMost(visibleText.length)
     }
 
     private fun isCommonAbbreviation(segment: String): Boolean {

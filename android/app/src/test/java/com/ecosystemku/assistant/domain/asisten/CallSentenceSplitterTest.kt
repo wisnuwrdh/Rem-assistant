@@ -51,4 +51,17 @@ class CallSentenceSplitterTest {
         assertEquals(listOf(first), splitter.appendVisible("$first $second"))
         assertEquals(second, splitter.flushTail("$first $second"))
     }
+
+    @Test
+    fun `does not re-emit already spoken sentence when markdown asterisks are stripped later`() {
+        val splitter = CallSentenceSplitter(minFirstChunkChars = 22, minFollowupChunkChars = 40)
+
+        val chunk1 = "Baik *Tuan, ini catatan pertamanya."
+        assertEquals(listOf(chunk1), splitter.appendVisible("$chunk1 Halo"))
+
+        val updatedAfterClosingStar = "Baik Tuan, ini catatan pertamanya. Halo lagi, Tuan."
+        assertEquals(emptyList<String>(), splitter.appendVisible(updatedAfterClosingStar))
+        assertEquals("Halo lagi, Tuan.", splitter.flushTail(updatedAfterClosingStar))
+        assertNull(splitter.flushTail(updatedAfterClosingStar))
+    }
 }

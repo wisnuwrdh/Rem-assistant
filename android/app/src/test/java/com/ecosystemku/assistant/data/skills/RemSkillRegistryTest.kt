@@ -212,4 +212,107 @@ class RemSkillRegistryTest {
         )
         assertTrue(cancelled.isEmpty())
     }
+
+    @Test
+    fun selectSkillsDynamicMatchesStemmedTriggersSlugAndGreetingContinuation() {
+        val seoSkill = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "seo",
+            title = "SEO Artikel",
+            description = "Optimasi kata kunci artikel blog.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.INTERNAL,
+            enabled = true,
+            triggersJson = """["buat copywriting","review konten"]"""
+        )
+
+        val stemmedTriggerHit = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Tolong buatkan copywriting untuk landing page produk baru",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(seoSkill)
+        )
+        assertEquals(listOf("seo"), stemmedTriggerHit.map { it.id })
+
+        val greetingWithSkill = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Halo Rem, pakai skill seo dong",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(seoSkill)
+        )
+        assertEquals(listOf("seo"), greetingWithSkill.map { it.id })
+
+        val greetingContinuation = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Halo Rem, lanjut yang tadi",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf("seo"),
+            candidates = listOf(seoSkill)
+        )
+        assertEquals(listOf("seo"), greetingContinuation.map { it.id })
+    }
+
+    @Test
+    fun selectSkillsDynamicBlocksMatchedAndStickySkillsWhenNegativeTriggerHits() {
+        val copySkill = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "copywriting",
+            title = "Copywriting",
+            description = "Menulis iklan produk digital.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.INTERNAL,
+            enabled = true,
+            triggersJson = """["copywriting","iklan"]""",
+            rawMarkdown = """
+                ---
+                name: Copywriting
+                triggers: [copywriting, iklan]
+                negative_triggers: [politik, judi]
+                ---
+                # Copywriting
+                Fokus ke manfaat produk.
+            """.trimIndent()
+        )
+
+        val blocked = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Buatkan copywriting iklan kampanye politik ini",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf("copywriting"),
+            candidates = listOf(copySkill)
+        )
+        assertTrue(blocked.isEmpty())
+    }
+
+    @Test
+    fun allocateSkillBodiesReallocatesUnusedBudgetBeforeTruncating() {
+        val shortSkill = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "short-skill",
+            title = "Short Skill",
+            body = "Aturan pendek.",
+            modulesJson = "[]"
+        )
+        val mediumBody = "Baris instruksi.\n".repeat(100).trim() // ~1700 chars (> 1300 half-share, < 2600 - short)
+        val mediumSkill = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "medium-skill",
+            title = "Medium Skill",
+            body = mediumBody,
+            modulesJson = "[]"
+        )
+
+        val allocated = RemSkillSelector.allocateSkillBodies(
+            chosen = listOf(shortSkill, mediumSkill),
+            maxTotalChars = 2600
+        )
+        assertEquals(2, allocated.size)
+        assertEquals("Aturan pendek.", allocated[0].body)
+        assertEquals(mediumBody, allocated[1].body)
+
+        val hugeBody = (1..200).joinToString("\n") { "Aturan baris ke-$it yang cukup panjang." }
+        val hugeSkill = mediumSkill.copy(id = "huge-skill", body = hugeBody)
+        val truncated = RemSkillSelector.allocateSkillBodies(
+            chosen = listOf(hugeSkill),
+            maxTotalChars = 1000
+        )
+        assertEquals(1, truncated.size)
+        assertTrue(truncated[0].body.contains("[SEARCH:skills|skill=huge-skill]"))
+    }
 }

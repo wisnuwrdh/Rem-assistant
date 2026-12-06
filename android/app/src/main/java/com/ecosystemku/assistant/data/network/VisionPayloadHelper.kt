@@ -57,6 +57,8 @@ object VisionPayloadHelper {
                                             }
                                         }
                                     )
+                                } else if (turn.role == "assistant" && !turn.tool_calls.isNullOrEmpty() && turn.content.isBlank()) {
+                                    put("content", kotlinx.serialization.json.JsonNull)
                                 } else {
                                     put("content", JsonPrimitive(turn.content))
                                 }

@@ -16,6 +16,7 @@ import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
 import com.ecosystemku.assistant.data.skills.ActiveRemSkill
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
 import com.ecosystemku.assistant.data.skills.RetrievedReferenceChunk
+import com.ecosystemku.assistant.data.skills.SkillCatalogEntry
 import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
@@ -87,6 +88,11 @@ class RemPromptBuilder(
         )
         val isKenaliAku = activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
         val sessionActiveSkillIds = SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
+        val skillCatalog = if (req.skillsEnabled && !isKenaliAku) {
+            skillRegistry.getEnabledSkillCatalog()
+        } else {
+            emptyList()
+        }
         val activeSkills = if (req.skillsEnabled) {
             skillRegistry.resolveSkillsForTurn(
                 userMessage = currentUserText,
@@ -99,6 +105,7 @@ class RemPromptBuilder(
         } else {
             emptyList()
         }
+        val activeSkillRefFiles = skillCatalog.associate { it.id to it.referenceFiles }
         val preRetrievedChunks = if (req.skillsEnabled && activeSkills.isNotEmpty() && skillReferenceRetriever != null) {
             skillReferenceRetriever.retrieveTopChunks(
                 query = currentUserText,
@@ -162,8 +169,11 @@ class RemPromptBuilder(
                     append("\n- Tetap tulis teks utama dalam bahasa Indonesia, lalu ikuti instruksi tag suara [TTS:$normLang]...[/TTS] untuk audio panggilan.")
                 }
             }
+            if (skillCatalog.isNotEmpty()) {
+                append(assembleInstalledSkillCatalogSection(skillCatalog))
+            }
             if (activeSkills.isNotEmpty()) {
-                append(assembleStaticSkillSection(activeSkills))
+                append(assembleStaticSkillSection(activeSkills, activeSkillRefFiles))
             }
             append("\n\n## Konteks Waktu Saat Ini\n")
             append("Waktu lokal perangkat: $dayNameId, ${nowZdt.dayOfMonth} $monthNameId ${nowZdt.year}, pukul $timeFormatted ($timeOfDayId)")
@@ -758,11 +768,45 @@ class RemPromptBuilder(
             return useSelective to combined
         }
 
-        fun assembleStaticSkillSection(activeSkills: List<ActiveRemSkill>): String {
+        fun assembleInstalledSkillCatalogSection(catalog: List<SkillCatalogEntry>): String {
+            if (catalog.isEmpty()) return ""
+            return buildString {
+                append("\n\n## Daftar Keahlian Terpasang (Skills)\n")
+                append("Rem mengingat keahlian berikut yang aktif terpasang. Jika Tuan menyebut topik/pemicu atau menanyakan daftar skill/referensi, gunakan panduan yang sesuai atau panggil [SEARCH:skills|skill=id_skill;q=kata_kunci] (atau `search_archive` scope `skills`) untuk membaca instruksi/referensi lengkapnya:\n")
+                var budget = 2200
+                for (entry in catalog.take(25)) {
+                    val trigPart = if (entry.triggers.isNotEmpty()) {
+                        " | pemicu: ${entry.triggers.take(5).joinToString(", ")}"
+                    } else ""
+                    val negPart = if (entry.negativeTriggers.isNotEmpty()) {
+                        " | kecuali: ${entry.negativeTriggers.take(3).joinToString(", ")}"
+                    } else ""
+                    val refPart = if (entry.referenceFiles.isNotEmpty()) {
+                        " | ref: ${entry.referenceFiles.take(5).joinToString(", ")}"
+                    } else ""
+                    val descPart = if (entry.description.isNotBlank()) {
+                        " — ${entry.description.take(90)}"
+                    } else ""
+                    val line = "- [id=${entry.id}] ${entry.title}$trigPart$negPart$refPart$descPart\n"
+                    if (budget - line.length < 0 && length > 200) break
+                    append(line)
+                    budget -= line.length
+                }
+            }
+        }
+
+        fun assembleStaticSkillSection(
+            activeSkills: List<ActiveRemSkill>,
+            referenceFilesBySkill: Map<String, List<String>> = emptyMap()
+        ): String {
             if (activeSkills.isEmpty()) return ""
             return buildString {
                 activeSkills.forEach { skill ->
                     append("\n\n## Panduan Keahlian Aktif (${skill.title})\n")
+                    val refFiles = referenceFilesBySkill[skill.id].orEmpty()
+                    if (refFiles.isNotEmpty()) {
+                        append("File referensi terpasang untuk skill ini: ${refFiles.joinToString(", ")}\n")
+                    }
                     append(skill.body)
                     append("\n")
                 }
@@ -872,7 +916,7 @@ Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands
             [DAILYOS:DEL_TODO|id_atau_kata_kunci]
             Jika Tuan meminta mengarsipkan atau menghapus habit, sisipkan [DAILYOS:ARCHIVE_HABIT|id_atau_kata_kunci] atau [DAILYOS:DEL_HABIT|id_atau_kata_kunci].
             ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori, Otak Digital, Skill/Referensi, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
-            Jika menggunakan mode tag teks untuk menyimpan/memperbarui skill atau menambah referensi, gunakan blok `[SKILL_SAVE]{"action":"create_skill|update_skill|append_reference|replace_reference","slug":"...","title":"...","description":"...","triggers":["..."],"modules":["..."],"instructions":"...","ref_filename":"...","ref_title":"...","ref_content":"..."}[/SKILL_SAVE]` sebelum `[EXPR:...]`.
+            Jika menggunakan mode tag teks untuk menyimpan/memperbarui skill atau menambah referensi, gunakan blok `[SKILL_SAVE]{"action":"create_skill|update_skill|append_reference|replace_reference","slug":"...","title":"...","description":"...","triggers":["..."],"negative_triggers":["..."],"modules":["..."],"instructions":"...","ref_filename":"...","ref_title":"...","ref_content":"..."}[/SKILL_SAVE]` sebelum `[EXPR:...]`.
             Aturan [OPEN:app] (KETAT): JANGAN pernah menyisipkan [OPEN:kronik], [OPEN:linkku], [OPEN:cucimoney], [OPEN:ideku], atau [OPEN:dailyos] saat Tuan hanya membahas, membaca, bertanya isi, menganalisis, atau mencatat data via chat. Sisipkan [OPEN:nama_app] sebelum [EXPR:...] HANYA jika Tuan secara eksplisit menyuruh membuka atau berpindah ke layar aplikasi tersebut (contoh: "buka Kronik", "bukain CuciMoney+", "pindah ke Daily OS").
 
             ## Fungsi Perangkat Android

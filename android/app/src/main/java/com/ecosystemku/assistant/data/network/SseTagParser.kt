@@ -290,6 +290,7 @@ object SseTagParser {
             val title: String,
             val description: String = "",
             val triggers: List<String> = emptyList(),
+            val negativeTriggers: List<String> = emptyList(),
             val modules: List<String> = emptyList(),
             val instructions: String,
             val isUpdate: Boolean = false,
@@ -523,6 +524,9 @@ object SseTagParser {
                     title = resolvedTitle,
                     description = str("description"),
                     triggers = strList("triggers"),
+                    negativeTriggers = strList("negative_triggers")
+                        .ifEmpty { strList("exclude_triggers") }
+                        .ifEmpty { strList("anti_triggers") },
                     modules = strList("modules"),
                     instructions = instructions,
                     isUpdate = action == "update_skill",

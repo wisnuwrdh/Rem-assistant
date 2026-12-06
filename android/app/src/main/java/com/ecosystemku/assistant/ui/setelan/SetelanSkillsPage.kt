@@ -92,7 +92,7 @@ fun SetelanSkillsDialogsHost(
     onConfirmImportAsNewSkill: (MarkdownImportCandidate) -> Unit,
     onConfirmImportReferenceToSkill: (skillId: String, candidate: MarkdownImportCandidate) -> Unit,
     onDismissCreateManual: () -> Unit,
-    onSaveSkill: (slug: String?, title: String, description: String, triggersRaw: String, modules: List<String>, body: String) -> Unit,
+    onSaveSkill: (slug: String?, title: String, description: String, triggersRaw: String, modules: List<String>, body: String, negativeTriggersRaw: String) -> Unit,
     onDismissEditingSkill: () -> Unit,
     onForkSkillToInternal: (String) -> Unit,
     onDeleteInternalSkill: (String) -> Unit,
@@ -135,8 +135,8 @@ fun SetelanSkillsDialogsHost(
         SkillEditorDialog(
             existingSkill = null,
             references = emptyList(),
-            onSaveSkill = { slug, title, desc, triggers, modules, body ->
-                onSaveSkill(slug, title, desc, triggers, modules, body)
+            onSaveSkill = { slug, title, desc, triggers, modules, body, negTriggers ->
+                onSaveSkill(slug, title, desc, triggers, modules, body, negTriggers)
                 onDismissCreateManual()
             },
             onForkToInternal = {},
@@ -154,8 +154,8 @@ fun SetelanSkillsDialogsHost(
         SkillEditorDialog(
             existingSkill = freshSkill,
             references = refs,
-            onSaveSkill = { slug, title, desc, triggers, modules, body ->
-                onSaveSkill(slug, title, desc, triggers, modules, body)
+            onSaveSkill = { slug, title, desc, triggers, modules, body, negTriggers ->
+                onSaveSkill(slug, title, desc, triggers, modules, body, negTriggers)
                 onDismissEditingSkill()
             },
             onForkToInternal = {
@@ -568,7 +568,7 @@ private fun ImportReferenceTargetDialog(
 private fun SkillEditorDialog(
     existingSkill: SkillUiItem?,
     references: List<SkillReferenceFileUiItem>,
-    onSaveSkill: (slug: String?, title: String, description: String, triggersRaw: String, modules: List<String>, body: String) -> Unit,
+    onSaveSkill: (slug: String?, title: String, description: String, triggersRaw: String, modules: List<String>, body: String, negativeTriggersRaw: String) -> Unit,
     onForkToInternal: () -> Unit,
     onDeleteSkill: () -> Unit,
     onSaveReference: (fileName: String, content: String) -> Unit,
@@ -582,6 +582,9 @@ private fun SkillEditorDialog(
     var descInput by remember(existingSkill?.id) { mutableStateOf(existingSkill?.description ?: "") }
     var triggersInput by remember(existingSkill?.id) {
         mutableStateOf(existingSkill?.triggers?.joinToString(", ") ?: "")
+    }
+    var negativeTriggersInput by remember(existingSkill?.id) {
+        mutableStateOf(existingSkill?.negativeTriggers?.joinToString(", ") ?: "")
     }
     var selectedModules by remember(existingSkill?.id) {
         mutableStateOf(existingSkill?.modules?.toSet() ?: emptySet())
@@ -719,6 +722,14 @@ private fun SkillEditorDialog(
                         readOnly = !isEditableSkill,
                         singleLine = true
                     )
+                    SkillFieldInput(
+                        label = "Kata Pengecualian (opsional, pisah koma)",
+                        value = negativeTriggersInput,
+                        onValueChange = { if (isEditableSkill) negativeTriggersInput = it },
+                        placeholder = "berita saham, catat saja, obrolan santai",
+                        readOnly = !isEditableSkill,
+                        singleLine = true
+                    )
 
                     Text(
                         text = "Modul Terkait (modul lain dipangkas saat skill aktif)",
@@ -765,6 +776,18 @@ private fun SkillEditorDialog(
                         readOnly = !isEditableSkill,
                         singleLine = false,
                         minHeightDp = 150
+                    )
+                    val trimmedBodyLen = bodyInput.trim().length
+                    val sizeHint = when {
+                        trimmedBodyLen > 2600 -> "$trimmedBodyLen / 2600 kar • Melebihi batas prompt, bagian bawah akan terpotong. Pindahkan materi detail ke tab Referensi."
+                        trimmedBodyLen > 1300 -> "$trimmedBodyLen / 2600 kar • Ringkas jika aktif sendirian; bisa terpotong bila 2 skill aktif sekaligus. Detail panjang sebaiknya taruh di tab Referensi."
+                        else -> "$trimmedBodyLen / 2600 kar • Ukuran ideal (materi panjang bisa ditaruh di tab Referensi)."
+                    }
+                    Text(
+                        text = sizeHint,
+                        fontFamily = UiSans,
+                        fontSize = 10.5.sp,
+                        color = if (trimmedBodyLen > 2600) SemanticDanger else TextSubtle
                     )
                 } else {
                     Row(
@@ -882,7 +905,8 @@ private fun SkillEditorDialog(
                                         descInput.trim(),
                                         triggersInput,
                                         selectedModules.toList(),
-                                        bodyInput.trim()
+                                        bodyInput.trim(),
+                                        negativeTriggersInput.trim()
                                     )
                                 }
                             }

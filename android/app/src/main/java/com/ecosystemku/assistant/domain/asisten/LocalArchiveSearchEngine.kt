@@ -31,6 +31,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
+data class ArchiveSearchResult(
+    val output: String,
+    val activatedSkillIds: List<String> = emptyList()
+)
+
 class LocalArchiveSearchEngine(
     private val appContext: Context,
     private val kronikDao: KronikDao,
@@ -52,12 +57,34 @@ class LocalArchiveSearchEngine(
         deviceLocationOptIn: Boolean,
         onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit
     ): String {
+        return searchWithMeta(
+            scope = scope,
+            rawQuery = rawQuery,
+            cuciMoneyState = cuciMoneyState,
+            linkkuState = linkkuState,
+            idekuState = idekuState,
+            dailyOsState = dailyOsState,
+            deviceLocationOptIn = deviceLocationOptIn,
+            onDevicePermissionNeeded = onDevicePermissionNeeded
+        ).output
+    }
+
+    suspend fun searchWithMeta(
+        scope: String,
+        rawQuery: String,
+        cuciMoneyState: CuciMoneyUiState,
+        linkkuState: LinkkuUiState,
+        idekuState: IdekuUiState,
+        dailyOsState: DailyOsUiState,
+        deviceLocationOptIn: Boolean,
+        onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit
+    ): ArchiveSearchResult {
         if (scope == "url") {
             val summary = linkkuMetaClient.fetchReadableSummary(rawQuery)
             if (summary.error != null) {
-                return "Gagal membaca URL (${summary.url}): ${summary.error}"
+                return ArchiveSearchResult("Gagal membaca URL (${summary.url}): ${summary.error}")
             }
-            return buildString {
+            val urlText = buildString {
                 append("Ringkasan Halaman Web (${summary.url}):\n")
                 if (summary.title.isNotBlank()) {
                     append("Judul: ").append(summary.title).append("\n")
@@ -71,8 +98,10 @@ class LocalArchiveSearchEngine(
                     append("(Tidak ada teks artikel utama yang berhasil diekstrak dari halaman ini.)")
                 }
             }.trim()
+            return ArchiveSearchResult(urlText)
         }
 
+        val activatedSkillIds = linkedSetOf<String>()
         val q = rawQuery.trim().lowercase()
         val expandedTokens = IndonesianQueryExpander.expandTokens(rawQuery)
         val ftsMatch = IndonesianQueryExpander.buildFts4MatchQuery(rawQuery)
@@ -421,30 +450,53 @@ class LocalArchiveSearchEngine(
         if (scope == "skills" || scope == "all") {
             val retriever = skillReferenceRetriever
             if (retriever != null) {
-                val (targetSkill, queryText) = parseSkillSearchFilter(rawQuery)
-                val effectiveQuery = queryText.ifBlank { rawQuery }
-                val skillHits = retriever.searchAllEnabledChunks(
+                val (targetSkill, queryText, isStructured) = parseSkillSearchFilter(rawQuery)
+                val effectiveQuery = if (isStructured) queryText else rawQuery.trim()
+                val bundle = retriever.searchSkillsAndReferences(
                     query = effectiveQuery,
                     targetSkillId = targetSkill,
+                    maxSkills = if (scope == "skills") 8 else 3,
                     maxChunks = if (scope == "skills") 6 else 3,
                     maxTotalChars = if (scope == "skills") 2400 else 1000
                 )
-                if (skillHits.isNotEmpty()) {
-                    out.append("Referensi Keahlian (${skillHits.size} potongan cocok):\n")
-                    skillHits.forEach { hit ->
+                val isSpecificLookup = !targetSkill.isNullOrBlank() || !SkillReferenceRetriever.isListAllQuery(effectiveQuery)
+                if (isSpecificLookup && scope == "skills") {
+                    val targetedIds = (bundle.skills.map { it.id } + bundle.chunks.map { it.skillId }).distinct()
+                    activatedSkillIds.addAll(targetedIds.take(2))
+                } else if (isSpecificLookup && scope == "all" && bundle.skills.size == 1) {
+                    activatedSkillIds.add(bundle.skills.first().id)
+                }
+                if (bundle.skills.isNotEmpty()) {
+                    out.append("Keahlian Terpasang (${bundle.skills.size} cocok):\n")
+                    bundle.skills.forEach { sk ->
+                        val trigPart = if (sk.triggers.isNotEmpty()) " | Pemicu: ${sk.triggers.joinToString(", ")}" else ""
+                        val refPart = if (sk.referenceFiles.isNotEmpty()) " | Ref: ${sk.referenceFiles.joinToString(", ")}" else ""
+                        val descPart = if (sk.description.isNotBlank()) " — ${sk.description}" else ""
+                        out.append("- [id=${sk.id}] ${sk.title}$trigPart$refPart$descPart\n")
+                        if (sk.bodySnippet.isNotBlank()) {
+                            out.append("  Instruksi: ${sk.bodySnippet.replace("\n", "\n  ")}\n")
+                        }
+                    }
+                }
+                if (bundle.chunks.isNotEmpty()) {
+                    out.append("Referensi Keahlian (${bundle.chunks.size} potongan cocok):\n")
+                    bundle.chunks.forEach { hit ->
                         out.append("- [${hit.skillTitle} | ${hit.fileName} | ${hit.sectionTitle}] ${hit.content}\n")
                     }
                 }
             }
         }
 
-        val resultStr = out.toString().trim()
-        return resultStr.ifBlank {
+        val resultStr = out.toString().trim().ifBlank {
             "Tidak ditemukan data yang cocok di arsip $scope untuk kata kunci \"$rawQuery\"."
         }
+        return ArchiveSearchResult(
+            output = resultStr,
+            activatedSkillIds = activatedSkillIds.toList()
+        )
     }
 
-    private fun parseSkillSearchFilter(rawQuery: String): Pair<String?, String> {
+    private fun parseSkillSearchFilter(rawQuery: String): Triple<String?, String, Boolean> {
         val parts = rawQuery.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         var skill: String? = null
         var q = ""
@@ -466,6 +518,6 @@ class LocalArchiveSearchEngine(
                 }
             }
         }
-        return if (structured) skill to q else null to rawQuery.trim()
+        return if (structured) Triple(skill, q, true) else Triple(null, rawQuery.trim(), false)
     }
 }

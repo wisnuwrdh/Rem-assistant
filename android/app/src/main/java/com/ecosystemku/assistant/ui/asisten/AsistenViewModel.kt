@@ -295,6 +295,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val _streamingText = MutableStateFlow("")
     val streamingText: StateFlow<String> = _streamingText.asStateFlow()
 
+    private val _thinkingStatus = MutableStateFlow("")
+    val thinkingStatus: StateFlow<String> = _thinkingStatus.asStateFlow()
+
     private val _idleBubbleText = MutableStateFlow<String?>(null)
     val idleBubbleText: StateFlow<String?> = _idleBubbleText.asStateFlow()
 
@@ -402,6 +405,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             override fun setThinking(thinking: Boolean) {
                 _uiState.update { it.copy(isThinking = thinking) }
+            }
+            override fun setThinkingStatus(status: String) {
+                _thinkingStatus.value = status
             }
             override fun setStreamingText(text: String) {
                 _streamingText.value = text
@@ -811,6 +817,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 val uiSkills = skillsList.map { s ->
                     val sActive = chunksBySkill[s.id].orEmpty()
                     val fileNames = sActive.map { it.fileName }.distinct()
+                    val parsedNeg = if (s.rawMarkdown.isNotBlank()) {
+                        SkillMarkdownParser.parse(s.rawMarkdown, fallbackSlug = s.id).negativeTriggers
+                    } else emptyList()
                     SkillUiItem(
                         id = s.id,
                         title = s.title,
@@ -819,6 +828,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                         enabled = s.enabled,
                         isExclusive = s.isExclusive,
                         triggers = SkillJsonListCodec.decode(s.triggersJson),
+                        negativeTriggers = parsedNeg,
                         modules = SkillJsonListCodec.decode(s.modulesJson),
                         rawMarkdown = s.rawMarkdown,
                         body = s.body,
@@ -1723,10 +1733,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         description: String,
         triggersRaw: String,
         modules: List<String>,
-        body: String
+        body: String,
+        negativeTriggersRaw: String = ""
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val triggers = triggersRaw.split(',')
+            val triggers = triggersRaw.split(',', ';', '\n')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val negativeTriggers = negativeTriggersRaw.split(',', ';', '\n')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
             val saved = skillRegistry.saveInternalSkill(
@@ -1735,7 +1749,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 description = description,
                 triggers = triggers,
                 modules = modules,
-                body = body
+                body = body,
+                negativeTriggers = negativeTriggers
             )
             showBannerMessage("Skill '${saved.title}' disimpan")
         }
@@ -1833,7 +1848,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 description = p.description,
                 triggers = p.triggers,
                 modules = p.modules,
-                body = p.body
+                body = p.body,
+                negativeTriggers = p.negativeTriggers
             )
             showBannerMessage("Skill '${saved.title}' diimpor & siap dipakai")
         }
@@ -3996,7 +4012,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun sendCallMessage(spokenText: String) {
-        if (!_uiState.value.isCallModeActive) return
+        val st = _uiState.value
+        if (!st.isCallModeActive || st.isThinking || st.isSpeaking || st.isCallAudioBusy) return
         sendMessageInternal(overrideText = spokenText, isCallMode = true)
     }
 
@@ -4066,6 +4083,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         streamJob = null
         audioManager.stop()
+        _thinkingStatus.value = ""
         _streamingText.value = ""
         _uiState.update { state ->
             state.copy(
@@ -4111,43 +4129,53 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        _thinkingStatus.value = "Menyusun konteks & keahlian..."
+        _uiState.update { it.copy(isThinking = true, errorMessage = null) }
+
         streamJob?.cancel()
         streamJob = viewModelScope.launch {
-            val nowTs = System.currentTimeMillis()
-            var sid = _activeSessionId.value
-            if (sid <= 0L || chatDao.getSessionById(sid) == null) {
-                sid = createSessionWithGreeting()
-                asistenPrefs.edit().putLong("asisten_current_session_id", sid).apply()
-                _activeSessionId.value = sid
-                _uiState.update { it.copy(currentSessionId = sid) }
-            }
-            val userMsgId = chatDao.insert(
-                ChatMessageEntity(
-                    sessionId = sid,
-                    role = "user",
-                    content = text,
-                    createdAt = nowTs,
-                    attachmentsJson = ChatAttachmentsCodec.encode(attachments)
-                )
-            )
-            val session = chatDao.getSessionById(sid)
-            if (session != null && session.title == "Obrolan Baru") {
-                val cleanTitle = text.replace('\n', ' ').trim()
-                val autoTitle = when {
-                    cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
-                    cleanTitle.isNotBlank() -> cleanTitle
-                    attachments.isNotEmpty() -> "Lampiran Gambar"
-                    else -> "Obrolan"
+            try {
+                val nowTs = System.currentTimeMillis()
+                var sid = _activeSessionId.value
+                if (sid <= 0L || chatDao.getSessionById(sid) == null) {
+                    sid = createSessionWithGreeting()
+                    asistenPrefs.edit().putLong("asisten_current_session_id", sid).apply()
+                    _activeSessionId.value = sid
+                    _uiState.update { it.copy(currentSessionId = sid) }
                 }
-                chatDao.updateSession(sid, autoTitle, nowTs)
-            } else {
-                chatDao.touchSession(sid, nowTs)
+                val userMsgId = chatDao.insert(
+                    ChatMessageEntity(
+                        sessionId = sid,
+                        role = "user",
+                        content = text,
+                        createdAt = nowTs,
+                        attachmentsJson = ChatAttachmentsCodec.encode(attachments)
+                    )
+                )
+                val session = chatDao.getSessionById(sid)
+                if (session != null && session.title == "Obrolan Baru") {
+                    val cleanTitle = text.replace('\n', ' ').trim()
+                    val autoTitle = when {
+                        cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
+                        cleanTitle.isNotBlank() -> cleanTitle
+                        attachments.isNotEmpty() -> "Lampiran Gambar"
+                        else -> "Obrolan"
+                    }
+                    chatDao.updateSession(sid, autoTitle, nowTs)
+                } else {
+                    chatDao.touchSession(sid, nowTs)
+                }
+                streamAssistantReply(
+                    sessionId = sid,
+                    sourceUserMsgId = userMsgId,
+                    isCallMode = isCallMode
+                )
+            } finally {
+                if (streamJob == coroutineContext[Job] && _uiState.value.isThinking) {
+                    _thinkingStatus.value = ""
+                    _uiState.update { it.copy(isThinking = false) }
+                }
             }
-            streamAssistantReply(
-                sessionId = sid,
-                sourceUserMsgId = userMsgId,
-                isCallMode = isCallMode
-            )
         }
     }
 

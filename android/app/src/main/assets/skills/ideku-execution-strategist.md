@@ -1,6 +1,7 @@
 ---
 name: ideku-execution-strategist
 description: Use when evaluating new ideas, decluttering IdeKu backlogs, deciding Proses vs Parkir, or breaking an active idea into its smallest next step.
+triggers: [ideku menumpuk, ideku numpuk, ide menumpuk, ide numpuk, kebanyakan ide, terlalu banyak ide, fokus ke mana, fokus kemana, proyek mana dulu, bingung mulai dari mana, punya ide baru, kepikiran ide, next step, langkah pertama, proses vs parkir, parkir ide]
 modules: [ideku, dailyos, kg]
 ---
 

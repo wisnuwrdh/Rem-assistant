@@ -8,6 +8,7 @@ data class SkillUiItem(
     val enabled: Boolean,
     val isExclusive: Boolean,
     val triggers: List<String>,
+    val negativeTriggers: List<String> = emptyList(),
     val modules: List<String>,
     val rawMarkdown: String,
     val body: String,

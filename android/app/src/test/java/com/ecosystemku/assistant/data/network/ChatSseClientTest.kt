@@ -1,0 +1,87 @@
+package com.ecosystemku.assistant.data.network
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatSseClientTest {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun trimConversationWindowDropsLeadingOrphanToolTurns() {
+        val turns = listOf(
+            ChatTurnDto(role = "user", content = "pesan 1"),
+            ChatTurnDto(
+                role = "assistant",
+                content = "",
+                tool_calls = listOf(
+                    LlmToolCallDto(
+                        id = "call_1",
+                        function = LlmToolCallFunctionDto("search_archive", """{"scope":"skills"}""")
+                    )
+                )
+            ),
+            ChatTurnDto(role = "tool", content = "hasil search", tool_call_id = "call_1"),
+            ChatTurnDto(role = "assistant", content = "jawaban 1"),
+            ChatTurnDto(role = "user", content = "pesan 2")
+        )
+
+        val trimmed = ChatSseClient.trimConversationWindow(turns, maxTurns = 3)
+        assertEquals(2, trimmed.size)
+        assertEquals("assistant", trimmed[0].role)
+        assertEquals("jawaban 1", trimmed[0].content)
+        assertEquals("user", trimmed[1].role)
+    }
+
+    @Test
+    fun extractStreamChunkHandlesSseErrorsArrayContentAndReasoningLength() {
+        val client = ChatSseClient()
+
+        val errChunk = client.extractStreamChunk("""{"error":{"message":"Context limit exceeded"}}""")
+        assertNotNull(errChunk)
+        assertEquals("Context limit exceeded", errChunk?.streamError)
+
+        val arrayChunk = client.extractStreamChunk(
+            """{"choices":[{"delta":{"content":[{"type":"text","text":"Halo "},{"type":"text","text":"Tuan"}]},"finish_reason":null}]}"""
+        )
+        assertEquals("Halo Tuan", arrayChunk?.textDelta)
+
+        val reasoningLengthChunk = client.extractStreamChunk(
+            """{"choices":[{"delta":{"reasoning_content":"sedang berpikir..."},"finish_reason":"length"}]}"""
+        )
+        assertNotNull(reasoningLengthChunk)
+        assertTrue(reasoningLengthChunk?.sawReasoning == true)
+        assertEquals("length", reasoningLengthChunk?.finishReason)
+    }
+
+    @Test
+    fun directLlmAndVisionPayloadHandleArrayContentAndNullAssistantToolContent() {
+        val raw = """{"choices":[{"message":{"content":[{"type":"text","text":"Hasil akhir."}]}}]}"""
+        assertEquals("Hasil akhir.", DirectLlmClient.extractCompletionContent(raw))
+
+        val payload = VisionPayloadHelper.buildChatRequestJson(
+            model = "gpt-4o-mini",
+            messages = listOf(
+                ChatTurnDto(
+                    role = "assistant",
+                    content = "",
+                    tool_calls = listOf(
+                        LlmToolCallDto(
+                            id = "call_skill",
+                            function = LlmToolCallFunctionDto("manage_skill", "{}")
+                        )
+                    )
+                )
+            ),
+            json = json
+        )
+        val msgObj = json.parseToJsonElement(payload).jsonObject["messages"]!!.jsonArray[0].jsonObject
+        assertEquals(JsonNull, msgObj["content"])
+    }
+}

@@ -59,6 +59,7 @@ data class OrchestratorSnapshot(
 interface OrchestratorUiCallbacks {
     fun getSnapshot(): OrchestratorSnapshot
     fun setThinking(thinking: Boolean)
+    fun setThinkingStatus(status: String)
     fun setStreamingText(text: String)
     fun setErrorMessage(message: String?)
     fun setPendingOpenApp(app: String?)
@@ -162,6 +163,7 @@ class RemChatOrchestrator(
 
         callbacks.setStreamingText("")
         callbacks.setErrorMessage(null)
+        callbacks.setThinkingStatus("Menyusun konteks & keahlian...")
         callbacks.setThinking(true)
         callbacks.applyExpression("puzzle", autoRevert = false)
 
@@ -204,9 +206,20 @@ class RemChatOrchestrator(
         }
 
         var executedWriteRoundResult: ActionDispatchResult? = null
+        var writeToolSummaryForPrompt: String? = null
+        var searchRound = 0
+        var recoveryAttempts = 0
+        var correctionAttempts = 0
+        var effectiveMaxTokens = snap0.maxTokens
+        val sessionSkillIds = linkedSetOf<String>()
 
-        for (round in 0..3) {
+        for (step in 0..8) {
             val snap = callbacks.getSnapshot()
+            val effectiveCorrection = listOfNotNull(
+                writeToolSummaryForPrompt,
+                actionRetryCorrection
+            ).joinToString("\n\n").takeIf { it.isNotBlank() }
+
             val builtPrompt = promptBuilder.buildPersonalizedPromptWithMeta(
                 PromptBuildRequest(
                     sessionId = sessionId,
@@ -221,14 +234,17 @@ class RemChatOrchestrator(
                     dailyOsState = snap.dailyOsState,
                     useNativeTools = useNativeTools && executedWriteRoundResult == null,
                     searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
-                    forbidMoreSearch = round >= 3,
-                    actionRetryCorrection = actionRetryCorrection,
+                    forbidMoreSearch = searchRound >= 3,
+                    actionRetryCorrection = effectiveCorrection,
                     isCallMode = isCallMode,
                     ttsLanguage = effectivePromptTtsLang
                 )
             )
-            if (round == 0 && sessionId > 0L) {
-                chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(builtPrompt.resolvedSkillIds))
+            if (step == 0) {
+                sessionSkillIds.addAll(builtPrompt.resolvedSkillIds)
+                if (sessionId > 0L) {
+                    chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(sessionSkillIds.toList()))
+                }
             }
             val personalizedPrompt = builtPrompt.systemPrompt
 
@@ -239,26 +255,47 @@ class RemChatOrchestrator(
             var doneToolCalls: List<LlmToolCallDto> = emptyList()
             var streamErr: String? = null
             var toolsRejected = false
+            var isEmptyResponseErr = false
+            var hitTokenLimitErr = false
 
-            val activeTools = if (useNativeTools && executedWriteRoundResult == null) {
+            val hasToolHistoryInTurns = conversationTurns.any {
+                !it.tool_calls.isNullOrEmpty() || it.role == "tool"
+            }
+            val activeTools = if (useNativeTools && (executedWriteRoundResult == null || hasToolHistoryInTurns)) {
                 RemToolDefinitions.ALL_TOOLS
             } else null
+
+            val preStepStatus = when {
+                recoveryAttempts > 0 -> "Mencoba ulang koneksi..."
+                correctionAttempts > 0 -> "Menyempurnakan jawaban..."
+                executedWriteRoundResult != null -> "Menyusun konfirmasi aksi..."
+                searchRound > 0 -> "Membaca hasil arsip & menyusun jawaban..."
+                else -> "Menunggu respons Rem..."
+            }
+            callbacks.setThinkingStatus(preStepStatus)
 
             sseClient.streamChat(
                 messages = conversationTurns,
                 systemPrompt = personalizedPrompt,
                 currentExpression = snap.currentExpression,
                 ttsLanguage = effectivePromptTtsLang,
-                maxTokens = snap.maxTokens,
+                maxTokens = effectiveMaxTokens,
                 tools = activeTools,
                 toolChoice = if (activeTools != null) "auto" else null
             ).collect { event ->
                 when (event) {
+                    is ChatStreamEvent.Thinking -> {
+                        callbacks.setThinkingStatus("Rem sedang berpikir...")
+                    }
+                    is ChatStreamEvent.PreparingTool -> {
+                        callbacks.setThinkingStatus(toolPreparingLabel(event.toolName))
+                    }
                     is ChatStreamEvent.Delta -> {
                         rawAcc.append(event.text)
                         val rawSoFar = rawAcc.toString()
                         val visible = SseTagParser.visibleTextDuringStream(rawSoFar)
                         if (visible.isNotEmpty()) {
+                            callbacks.setThinkingStatus("")
                             callbacks.setStreamingText(visible)
                         }
                         if (speechSplitter != null) {
@@ -284,6 +321,8 @@ class RemChatOrchestrator(
                     is ChatStreamEvent.Error -> {
                         streamErr = event.message
                         toolsRejected = event.toolsUnsupported
+                        isEmptyResponseErr = event.isEmptyResponse
+                        hitTokenLimitErr = event.hitTokenLimit
                     }
                 }
             }
@@ -292,18 +331,69 @@ class RemChatOrchestrator(
                 if (toolsRejected && snap.toolCallMode == ToolCallMode.AUTO && useNativeTools) {
                     markToolsUnsupported(forVision = hasVisionInputs)
                     useNativeTools = false
+                    conversationTurns.clear()
+                    conversationTurns.addAll(baseRecent)
                     resetCallStreamForRetry()
                     callbacks.setStreamingText("")
+                    callbacks.setThinkingStatus("Beralih ke mode kompatibel...")
                     continue
                 }
-                resetCallStreamForRetry()
-                if (callbacks.getSnapshot().currentExpression == "puzzle") {
-                    callbacks.applyExpression("none", autoRevert = false)
+                if (hitTokenLimitErr && effectiveMaxTokens < 4096 && recoveryAttempts < 2) {
+                    recoveryAttempts++
+                    effectiveMaxTokens = 4096
+                    resetCallStreamForRetry()
+                    callbacks.setStreamingText("")
+                    callbacks.setThinkingStatus("Menambah batas token & mencoba ulang...")
+                    continue
                 }
-                callbacks.setStreamingText("")
-                callbacks.setThinking(false)
-                callbacks.setErrorMessage("Gagal menghubungi server: $streamErr")
-                return
+                if ((isEmptyResponseErr || hitTokenLimitErr) && recoveryAttempts < 2) {
+                    recoveryAttempts++
+                    if (useNativeTools) {
+                        useNativeTools = false
+                        conversationTurns.clear()
+                        conversationTurns.addAll(baseRecent)
+                        effectiveMaxTokens = maxOf(effectiveMaxTokens, 2400)
+                        resetCallStreamForRetry()
+                        callbacks.setStreamingText("")
+                        callbacks.setThinkingStatus("Mencoba ulang tanpa tool native...")
+                        continue
+                    }
+                    if (!hasVisionInputs) {
+                        callbacks.setThinkingStatus("Mencoba ulang lewat jalur cadangan...")
+                        val ttsRule = ChatSseClient.buildTtsLanguageRule(effectivePromptTtsLang)
+                        val fallbackSys = if (ttsRule.isNotEmpty()) personalizedPrompt + ttsRule else personalizedPrompt
+                        val fallbackTurns = buildList {
+                            add(ChatTurnDto(role = "system", content = fallbackSys))
+                            addAll(ChatSseClient.trimConversationWindow(conversationTurns, maxTurns = 16))
+                        }
+                        val directRes = DirectLlmClient.complete(
+                            httpClient = sseClient.httpClient,
+                            messages = fallbackTurns,
+                            temperature = 0.7,
+                            maxTokens = maxOf(effectiveMaxTokens, 2400)
+                        )
+                        val directText = directRes.getOrNull()?.trim().orEmpty()
+                        if (directText.isNotEmpty()) {
+                            val (splitText, splitTts, splitLang) = ChatSseClient.splitTextAndTtsTag(directText)
+                            finalDoneText = splitText
+                            roundDoneTts = splitTts
+                            roundDoneTtsLang = splitLang
+                            doneToolCalls = emptyList()
+                            streamErr = null
+                        }
+                    }
+                }
+                if (streamErr != null) {
+                    resetCallStreamForRetry()
+                    if (callbacks.getSnapshot().currentExpression == "puzzle") {
+                        callbacks.applyExpression("none", autoRevert = false)
+                    }
+                    callbacks.setThinkingStatus("")
+                    callbacks.setStreamingText("")
+                    callbacks.setThinking(false)
+                    callbacks.setErrorMessage("Gagal menghubungi server: $streamErr")
+                    return
+                }
             }
 
             val fallbackRaw = SseTagParser.visibleTextDuringStream(rawAcc.toString())
@@ -312,65 +402,96 @@ class RemChatOrchestrator(
             val candidateParsed = ToolCallMapper.mergeIntoParsedFinal(textParsed, mappedTools)
 
             val searchActs = candidateParsed.searchActions
-            if (searchActs.isNotEmpty() && round < 3) {
-                resetCallStreamForRetry()
-                val firstAct = searchActs.first()
-                val queryLabel = if (firstAct.query.isNotBlank()) ": ${firstAct.query}" else ""
-                val statusLabel = if (firstAct.scope == "url") {
-                    "Membaca halaman URL..."
-                } else {
-                    "Mencari arsip ${firstAct.scope}$queryLabel..."
-                }
-                callbacks.setStreamingText(statusLabel)
-                if (!isCallMode) {
-                    audioManager.playBundledAssetClip("ack_2.mp3")
-                }
+            if (searchActs.isNotEmpty()) {
+                if (searchRound < 3) {
+                    searchRound++
+                    resetCallStreamForRetry()
+                    val firstAct = searchActs.first()
+                    val queryLabel = if (firstAct.query.isNotBlank()) ": ${firstAct.query}" else ""
+                    val statusLabel = if (firstAct.scope == "url") {
+                        "Membaca halaman URL..."
+                    } else {
+                        "Mencari arsip ${firstAct.scope}$queryLabel..."
+                    }
+                    callbacks.setStreamingText("")
+                    callbacks.setThinkingStatus(statusLabel)
+                    if (!isCallMode) {
+                        audioManager.playBundledAssetClip("ack_2.mp3")
+                    }
 
-                val searchResultsForCalls = mutableListOf<String>()
-                searchActs.forEach { searchAct ->
-                    val searchOutput = searchEngine.search(
-                        scope = searchAct.scope,
-                        rawQuery = searchAct.query,
-                        cuciMoneyState = snap.cuciMoneyState,
-                        linkkuState = snap.linkkuState,
-                        idekuState = snap.idekuState,
-                        dailyOsState = snap.dailyOsState,
-                        deviceLocationOptIn = snap.deviceLocationOptIn,
-                        onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded
-                    )
-                    accumulatedSearch.append("### Pencarian [${searchAct.scope} | \"${searchAct.query}\"]\n")
-                    accumulatedSearch.append(searchOutput).append("\n\n")
-                    searchResultsForCalls.add(searchOutput)
-                }
-
-                val searchToolCalls = doneToolCalls.filter {
-                    it.function.name == "search_archive" || it.function.name == "read_url"
-                }
-                if (searchToolCalls.isNotEmpty()) {
-                    conversationTurns.add(
-                        ChatTurnDto(
-                            role = "assistant",
-                            content = finalDoneText,
-                            tool_calls = searchToolCalls
+                    val searchResultsForCalls = mutableListOf<String>()
+                    searchActs.forEach { searchAct ->
+                        val searchResult = searchEngine.searchWithMeta(
+                            scope = searchAct.scope,
+                            rawQuery = searchAct.query,
+                            cuciMoneyState = snap.cuciMoneyState,
+                            linkkuState = snap.linkkuState,
+                            idekuState = snap.idekuState,
+                            dailyOsState = snap.dailyOsState,
+                            deviceLocationOptIn = snap.deviceLocationOptIn,
+                            onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded
                         )
-                    )
-                    searchToolCalls.forEachIndexed { idx, tc ->
-                        val resStr = searchResultsForCalls.getOrElse(idx) {
-                            searchResultsForCalls.lastOrNull().orEmpty()
+                        val searchOutput = searchResult.output.take(2800)
+                        if (searchResult.activatedSkillIds.isNotEmpty() &&
+                            com.ecosystemku.assistant.data.skills.RemSkillSelector.SKILL_DIGITAL_TWIN !in sessionSkillIds
+                        ) {
+                            val merged = (searchResult.activatedSkillIds + sessionSkillIds).distinct().take(2)
+                            if (merged != sessionSkillIds.toList()) {
+                                sessionSkillIds.clear()
+                                sessionSkillIds.addAll(merged)
+                                if (sessionId > 0L) {
+                                    chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(merged))
+                                }
+                            }
                         }
+                        val section = "### Pencarian [${searchAct.scope} | \"${searchAct.query}\"]\n$searchOutput\n\n"
+                        if (accumulatedSearch.length + section.length > 6500) {
+                            val trimmedPrev = accumulatedSearch.toString().takeLast(2500)
+                            accumulatedSearch.setLength(0)
+                            accumulatedSearch.append(trimmedPrev)
+                        }
+                        accumulatedSearch.append(section)
+                        searchResultsForCalls.add(searchOutput)
+                    }
+
+                    val searchToolCalls = doneToolCalls.filter {
+                        it.function.name == "search_archive" || it.function.name == "read_url"
+                    }
+                    if (searchToolCalls.isNotEmpty() && useNativeTools) {
                         conversationTurns.add(
                             ChatTurnDto(
-                                role = "tool",
-                                content = resStr,
-                                tool_call_id = tc.id
+                                role = "assistant",
+                                content = finalDoneText,
+                                tool_calls = searchToolCalls
                             )
                         )
+                        searchToolCalls.forEachIndexed { idx, tc ->
+                            val resStr = searchResultsForCalls.getOrElse(idx) {
+                                searchResultsForCalls.lastOrNull().orEmpty()
+                            }
+                            conversationTurns.add(
+                                ChatTurnDto(
+                                    role = "tool",
+                                    content = resStr,
+                                    tool_call_id = tc.id
+                                )
+                            )
+                        }
                     }
-                }
 
-                actionRetryCorrection = null
-                callbacks.setStreamingText("")
-                continue
+                    actionRetryCorrection = null
+                    callbacks.setStreamingText("")
+                    continue
+                } else if (candidateParsed.cleanText.isBlank() && recoveryAttempts < 2) {
+                    recoveryAttempts++
+                    useNativeTools = false
+                    conversationTurns.clear()
+                    conversationTurns.addAll(baseRecent)
+                    resetCallStreamForRetry()
+                    callbacks.setStreamingText("")
+                    callbacks.setThinkingStatus("Merangkum hasil pencarian...")
+                    continue
+                }
             }
 
             // Jika LLM hanya memanggil tool mutasi tanpa teks jawaban akhir, eksekusi sekarang lalu minta balasan teks natural.
@@ -380,8 +501,10 @@ class RemChatOrchestrator(
             if (nonSearchToolCalls.isNotEmpty() &&
                 candidateParsed.cleanText.isBlank() &&
                 executedWriteRoundResult == null &&
-                round < 3
+                step < 6
             ) {
+                callbacks.setStreamingText("")
+                callbacks.setThinkingStatus("Menjalankan aksi ke database...")
                 val dispatchRes = actionDispatcher.dispatch(
                     parsed = candidateParsed,
                     sourceUserMsgId = sourceUserMsgId,
@@ -407,21 +530,24 @@ class RemChatOrchestrator(
                         append("Target tidak ditemukan di database sehingga belum ada perubahan.")
                     }
                 }
-                conversationTurns.add(
-                    ChatTurnDto(
-                        role = "assistant",
-                        content = "",
-                        tool_calls = nonSearchToolCalls
-                    )
-                )
-                nonSearchToolCalls.forEach { tc ->
+                writeToolSummaryForPrompt = "Hasil eksekusi aksi barusan: $toolSummaryText. JANGAN panggil tool lagi; langsung sampaikan jawaban akhir yang natural untuk Tuan."
+                if (useNativeTools) {
                     conversationTurns.add(
                         ChatTurnDto(
-                            role = "tool",
-                            content = toolSummaryText,
-                            tool_call_id = tc.id
+                            role = "assistant",
+                            content = "",
+                            tool_calls = nonSearchToolCalls
                         )
                     )
+                    nonSearchToolCalls.forEach { tc ->
+                        conversationTurns.add(
+                            ChatTurnDto(
+                                role = "tool",
+                                content = "$toolSummaryText\n(Aksi selesai. Jangan panggil tool lagi; langsung balas Tuan dalam teks.)",
+                                tool_call_id = tc.id
+                            )
+                        )
+                    }
                 }
                 callbacks.setStreamingText("")
                 continue
@@ -431,12 +557,15 @@ class RemChatOrchestrator(
                 !candidateParsed.hasAnyWriteAction() &&
                 executedWriteRoundResult == null &&
                 SseTagParser.claimsPendingSearch(candidateParsed.cleanText) &&
-                round < 3
+                correctionAttempts < 2 &&
+                searchRound < 3
             ) {
+                correctionAttempts++
                 resetCallStreamForRetry()
                 actionRetryCorrection =
                     "KOREKSI WAJIB: Jawabanmu hanya bilang 'bentar/cari dulu' tanpa memanggil pencarian arsip. JANGAN menulis basa-basi menunggu. Jika butuh mencari data, langsung panggil tool `search_archive` atau keluarkan tag [SEARCH:...]; jika data sudah ada di Hasil Pencarian Arsip Lokal di atas, langsung jawab lengkap."
                 callbacks.setStreamingText("")
+                callbacks.setThinkingStatus("Meminta pencarian arsip langsung...")
                 continue
             }
 
@@ -444,12 +573,33 @@ class RemChatOrchestrator(
                 !candidateParsed.hasAnyWriteAction() &&
                 executedWriteRoundResult == null &&
                 SseTagParser.claimsActionPerformed(candidateParsed.cleanText) &&
-                round < 3
+                correctionAttempts < 2
             ) {
+                correctionAttempts++
                 resetCallStreamForRetry()
                 actionRetryCorrection =
                     "KOREKSI WAJIB: Jawabanmu sebelumnya mengklaim sudah mencatat/menyimpan/mengubah data, tetapi TIDAK memanggil tool maupun menyertakan tag aksi tersembunyi yang valid. Tanpa tool/tag tersebut, database TIDAK berubah. Jika data sudah cukup, ulangi jawabanmu sekarang DENGAN memanggil tool atau tag aksi yang benar; jika masih kurang detail, tanyakan klarifikasi tanpa mengaku sudah mencatat."
                 callbacks.setStreamingText("")
+                callbacks.setThinkingStatus("Memastikan aksi tersimpan ke database...")
+                continue
+            }
+
+            if (candidateParsed.cleanText.isBlank() &&
+                !candidateParsed.hasAnyWriteAction() &&
+                correctionAttempts < 2 &&
+                step < 6
+            ) {
+                correctionAttempts++
+                resetCallStreamForRetry()
+                if (useNativeTools) {
+                    useNativeTools = false
+                    conversationTurns.clear()
+                    conversationTurns.addAll(baseRecent)
+                }
+                actionRetryCorrection =
+                    "KOREKSI WAJIB: Jawabanmu sebelumnya kosong (hanya tag tersembunyi/tool tanpa teks). Sekarang WAJIB tulis balasan teks bahasa Indonesia yang jelas untuk Tuan."
+                callbacks.setStreamingText("")
+                callbacks.setThinkingStatus("Menyusun ulang balasan...")
                 continue
             }
 
@@ -462,8 +612,13 @@ class RemChatOrchestrator(
 
         val parsed = parsedResult ?: run {
             resetCallStreamForRetry()
+            if (callbacks.getSnapshot().currentExpression == "puzzle") {
+                callbacks.applyExpression("none", autoRevert = false)
+            }
+            callbacks.setThinkingStatus("")
             callbacks.setStreamingText("")
             callbacks.setThinking(false)
+            callbacks.setErrorMessage("Gagal menghubungi server: Respons AI kosong")
             return
         }
         val snapEnd = callbacks.getSnapshot()
@@ -492,6 +647,12 @@ class RemChatOrchestrator(
         val hadWriteIntent = parsed.hasAnyWriteAction() || executedWriteRoundResult != null
 
         val finalReplyText = when {
+            replyText.isBlank() && roundDispatch.executedSummaries.isNotEmpty() ->
+                "Baik Tuan, sudah Rem proses: ${roundDispatch.executedSummaries.joinToString("; ")}."
+            replyText.isBlank() && roundDispatch.ambiguousHints.isNotEmpty() ->
+                "Tuan, ada beberapa item yang cocok: ${roundDispatch.ambiguousHints.joinToString("; ")}. Yang mana yang dimaksud?"
+            replyText.isBlank() && accumulatedSearch.isNotBlank() ->
+                "Maaf Tuan, Rem sudah mengecek data lokal tetapi gagal menyusun ringkasannya. Coba ulangi pertanyaan dengan kata kunci lebih spesifik ya."
             replyText.isBlank() -> ""
             roundDispatch.ambiguousHints.isNotEmpty() && !didMutateModuleAction -> {
                 callbacks.showBanner("Target ambigu — pilih item spesifik")
@@ -539,9 +700,6 @@ class RemChatOrchestrator(
         } else if (callbacks.getSnapshot().currentExpression == "puzzle") {
             callbacks.applyExpression("none", autoRevert = false)
         }
-
-        callbacks.setStreamingText("")
-        callbacks.setThinking(false)
 
         val finalSpeechStreamable = SseTagParser.extractSpeechStreamText(finalSpeechSource)
             .ifBlank { finalReplyText }
@@ -598,6 +756,10 @@ class RemChatOrchestrator(
                 }
             }
         }
+
+        callbacks.setThinkingStatus("")
+        callbacks.setStreamingText("")
+        callbacks.setThinking(false)
 
         if (snapEnd.autoLearnMemory && finalReplyText.isNotEmpty()) {
             extractAndPersistMemories(
@@ -775,6 +937,22 @@ class RemChatOrchestrator(
             "puzzle", "doubt" -> "chat_puzzle_1.mp3"
             "shame" -> "chat_shame_1.mp3"
             else -> if ((System.currentTimeMillis() and 1L) == 0L) "chat_smile_1.mp3" else "chat_smile_2.mp3"
+        }
+    }
+
+    private fun toolPreparingLabel(toolName: String): String {
+        return when (toolName.trim().lowercase(Locale.ROOT)) {
+            "search_archive" -> "Menyiapkan pencarian arsip..."
+            "read_url" -> "Menyiapkan pembacaan URL..."
+            "manage_skill" -> "Menyusun skill & referensi..."
+            "manage_cucimoney" -> "Menyiapkan aksi CuciMoney+..."
+            "manage_dailyos" -> "Menyiapkan aksi Daily OS..."
+            "manage_kronik" -> "Menyiapkan catatan Kronik..."
+            "manage_ideku" -> "Menyiapkan aksi IdeKu..."
+            "manage_linkku" -> "Menyiapkan bookmark LinkKu..."
+            "manage_memory_kg" -> "Memperbarui memori & Otak Digital..."
+            "device_action" -> "Menyiapkan aksi perangkat..."
+            else -> "Menyiapkan aksi..."
         }
     }
 }

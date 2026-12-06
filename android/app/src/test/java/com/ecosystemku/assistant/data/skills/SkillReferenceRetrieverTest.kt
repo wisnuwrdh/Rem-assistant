@@ -117,4 +117,69 @@ class SkillReferenceRetrieverTest {
         assertTrue(ranked.first().content.contains("Versi internal terbaru"))
         assertFalse(ranked.any { it.content.contains("Versi eksternal lama") })
     }
+
+    @Test
+    fun rankChunksWithBlankQueryReturnsUpToMaxChunksInFileAndChunkOrder() {
+        val chunks = listOf(
+            SkillReferenceChunkEntity(
+                id = 1,
+                skillId = "copywriting",
+                fileName = "b-cta.md",
+                sourceOrigin = SkillReferenceOrigin.INTERNAL,
+                sectionTitle = "CTA",
+                chunkIndex = 0,
+                content = "Isi CTA.",
+                charCount = 8,
+                fileHash = "h1",
+                fileModifiedAt = 100L
+            ),
+            SkillReferenceChunkEntity(
+                id = 2,
+                skillId = "copywriting",
+                fileName = "a-hooks.md",
+                sourceOrigin = SkillReferenceOrigin.INTERNAL,
+                sectionTitle = "Hooks",
+                chunkIndex = 1,
+                content = "Hook kedua.",
+                charCount = 11,
+                fileHash = "h2",
+                fileModifiedAt = 100L
+            ),
+            SkillReferenceChunkEntity(
+                id = 3,
+                skillId = "copywriting",
+                fileName = "a-hooks.md",
+                sourceOrigin = SkillReferenceOrigin.INTERNAL,
+                sectionTitle = "Hooks",
+                chunkIndex = 0,
+                content = "Hook pertama.",
+                charCount = 13,
+                fileHash = "h2",
+                fileModifiedAt = 100L
+            )
+        )
+
+        val ranked = SkillReferenceRetriever.rankChunks(
+            query = "",
+            candidates = chunks,
+            skillTitles = mapOf("copywriting" to "Copywriting"),
+            maxChunks = 3,
+            maxTotalChars = 1800
+        )
+
+        assertEquals(3, ranked.size)
+        assertEquals("a-hooks.md", ranked[0].fileName)
+        assertEquals("Hook pertama.", ranked[0].content)
+        assertEquals("Hook kedua.", ranked[1].content)
+        assertEquals("b-cta.md", ranked[2].fileName)
+    }
+
+    @Test
+    fun isListAllQueryDistinguishesCatalogListingFromTargetedLookup() {
+        assertTrue(SkillReferenceRetriever.isListAllQuery(""))
+        assertTrue(SkillReferenceRetriever.isListAllQuery("all"))
+        assertTrue(SkillReferenceRetriever.isListAllQuery("daftar"))
+        assertFalse(SkillReferenceRetriever.isListAllQuery("copywriting hook"))
+        assertFalse(SkillReferenceRetriever.isListAllQuery("strategi margin"))
+    }
 }

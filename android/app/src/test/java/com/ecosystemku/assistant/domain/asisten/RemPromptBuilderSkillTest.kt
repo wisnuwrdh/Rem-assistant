@@ -69,4 +69,49 @@ class RemPromptBuilderSkillTest {
         assertTrue(assembled.contains("Hook Formula > Curiosity Gap"))
         assertTrue(assembled.contains("Buka dengan pertanyaan tak terduga."))
     }
+
+    @Test
+    fun assembleInstalledSkillCatalogAndActiveRefFilesExposeInstalledSkills() {
+        val catalog = listOf(
+            com.ecosystemku.assistant.data.skills.SkillCatalogEntry(
+                id = "copywriting",
+                title = "Copywriting",
+                description = "Menulis copy jualan dan headline.",
+                triggers = listOf("copywriting", "headline"),
+                modules = listOf("ideku"),
+                referenceFiles = listOf("hooks.md", "cta.md")
+            )
+        )
+        val catalogSection = RemPromptBuilder.assembleInstalledSkillCatalogSection(catalog)
+        assertTrue(catalogSection.contains("Daftar Keahlian Terpasang"))
+        assertTrue(catalogSection.contains("[id=copywriting] Copywriting"))
+        assertTrue(catalogSection.contains("pemicu: copywriting, headline"))
+        assertTrue(catalogSection.contains("ref: hooks.md, cta.md"))
+
+        val skill = ActiveRemSkill(
+            id = "copywriting",
+            title = "Copywriting",
+            body = "## Aturan\nFokus ke pain point.",
+            modules = listOf("ideku")
+        )
+        val staticSection = RemPromptBuilder.assembleStaticSkillSection(
+            activeSkills = listOf(skill),
+            referenceFilesBySkill = mapOf("copywriting" to listOf("hooks.md", "cta.md"))
+        )
+        assertTrue(staticSection.contains("File referensi terpasang untuk skill ini: hooks.md, cta.md"))
+
+        val withNegative = listOf(
+            com.ecosystemku.assistant.data.skills.SkillCatalogEntry(
+                id = "copywriting",
+                title = "Copywriting",
+                description = "Menulis copy jualan.",
+                triggers = listOf("copywriting"),
+                negativeTriggers = listOf("politik"),
+                modules = listOf("ideku"),
+                referenceFiles = emptyList()
+            )
+        )
+        val negCatalog = RemPromptBuilder.assembleInstalledSkillCatalogSection(withNegative)
+        assertTrue(negCatalog.contains("kecuali: politik"))
+    }
 }

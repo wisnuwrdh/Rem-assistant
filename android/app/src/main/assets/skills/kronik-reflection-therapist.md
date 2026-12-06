@@ -1,6 +1,7 @@
 ---
 name: kronik-reflection-therapist
 description: Use when discussing Kronik journal entries, emotional triggers, mood patterns, self-criticism, or running structured CBT-style self-reflection.
+triggers: [overthinking, nyalahin diri, salahin diri, menyalahkan diri, merasa gagal, gagal total, gak kompeten, tidak kompeten, burnout, lelah mental, capek mental, pemicu emosi, refleksi diri, refleksi emosi, curhat, kepikiran, stres, stress, tertekan, cemas, frustrasi, kecewa berat, down banget, sedih banget]
 modules: [kronik, kg]
 ---
 

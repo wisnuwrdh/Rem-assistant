@@ -1,10 +1,14 @@
 package com.ecosystemku.assistant.data.skills
 
 import com.ecosystemku.assistant.data.local.SkillDao
+import com.ecosystemku.assistant.data.local.SkillEntity
+import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.SkillReferenceChunkEntity
 import com.ecosystemku.assistant.data.local.SkillReferenceOrigin
+import com.ecosystemku.assistant.data.local.SkillSourceType
 import com.ecosystemku.assistant.data.search.HybridSearchScorer
 import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
+import java.util.Locale
 
 data class RetrievedReferenceChunk(
     val skillId: String,
@@ -13,6 +17,20 @@ data class RetrievedReferenceChunk(
     val sectionTitle: String,
     val content: String,
     val score: Float
+)
+
+data class RetrievedSkillMatch(
+    val id: String,
+    val title: String,
+    val description: String,
+    val triggers: List<String>,
+    val referenceFiles: List<String>,
+    val bodySnippet: String
+)
+
+data class SkillSearchBundle(
+    val skills: List<RetrievedSkillMatch> = emptyList(),
+    val chunks: List<RetrievedReferenceChunk> = emptyList()
 )
 
 class SkillReferenceRetriever(
@@ -35,10 +53,13 @@ class SkillReferenceRetriever(
                 .filter { it.skillId in skillIds }
         } else emptyList()
 
-        val pool = if (ftsHits.size >= maxChunks) {
+        val pool = if (skillIds.size <= 3) {
+            val allForActive = skillDao.getChunksForSkills(skillIds).take(200)
+            (ftsHits + allForActive).distinctBy { it.id }
+        } else if (ftsHits.size >= maxChunks * 3) {
             ftsHits
         } else {
-            val fallback = skillDao.getChunksForSkills(skillIds).take(60)
+            val fallback = skillDao.getChunksForSkills(skillIds).take(120)
             (ftsHits + fallback).distinctBy { it.id }
         }
 
@@ -59,11 +80,7 @@ class SkillReferenceRetriever(
         maxTotalChars: Int = 2600
     ): List<RetrievedReferenceChunk> {
         val enabledSkills = skillDao.getEnabledSkills().filter { !it.isExclusive }
-        val targetSkills = if (!targetSkillId.isNullOrBlank()) {
-            enabledSkills.filter { it.id.equals(targetSkillId, ignoreCase = true) || it.title.contains(targetSkillId, ignoreCase = true) }
-        } else {
-            enabledSkills
-        }
+        val targetSkills = filterTargetSkills(enabledSkills, targetSkillId)
         if (targetSkills.isEmpty()) return emptyList()
 
         val activeList = targetSkills.map {
@@ -81,7 +98,109 @@ class SkillReferenceRetriever(
         )
     }
 
+    suspend fun searchSkillsAndReferences(
+        query: String,
+        targetSkillId: String? = null,
+        maxSkills: Int = 6,
+        maxChunks: Int = 6,
+        maxTotalChars: Int = 2600
+    ): SkillSearchBundle {
+        val enabledSkills = skillDao.getEnabledSkills().filter { !it.isExclusive }
+        val candidateSkills = filterTargetSkills(enabledSkills, targetSkillId)
+        if (candidateSkills.isEmpty()) return SkillSearchBundle()
+
+        val candidateIds = candidateSkills.map { it.id }
+        val activeAllChunks = resolveActiveChunksWithoutShadowed(skillDao.getChunksForSkills(candidateIds))
+        val refFilesBySkill = activeAllChunks.groupBy { it.skillId }
+            .mapValues { (_, list) -> list.map { it.fileName }.distinct().sorted() }
+
+        val qTrim = query.trim()
+        val isListAllQuery = isListAllQuery(qTrim)
+
+        val matchedSkills = if (isListAllQuery || !targetSkillId.isNullOrBlank()) {
+            candidateSkills
+                .sortedWith(
+                    compareBy<SkillEntity> { it.sourceType == SkillSourceType.BUILTIN }
+                        .thenBy { it.title.lowercase(Locale.ROOT) }
+                )
+                .take(maxSkills)
+        } else {
+            candidateSkills.mapNotNull { s ->
+                val triggers = SkillJsonListCodec.decode(s.triggersJson)
+                val sc = HybridSearchScorer.scoreDocument(
+                    rawQuery = qTrim,
+                    title = "${s.title} ${s.id.replace('-', ' ')} ${triggers.joinToString(" ")}",
+                    body = "${s.description}\n${s.body}",
+                    timestampMs = 0L,
+                    nowMs = 0L,
+                    avgBodyLenTokens = 90f
+                )
+                if (sc > 0.12f) s to sc else null
+            }
+                .sortedByDescending { it.second }
+                .take(maxSkills)
+                .map { it.first }
+        }
+
+        val chunkTargets = (if (matchedSkills.isNotEmpty() && !isListAllQuery) matchedSkills else candidateSkills)
+            .map { ActiveRemSkill(id = it.id, title = it.title, body = it.body) }
+        val chunkBudget = if (matchedSkills.isNotEmpty()) (maxTotalChars - 700).coerceAtLeast(1000) else maxTotalChars
+        val chunks = retrieveTopChunks(
+            query = if (isListAllQuery) "" else qTrim,
+            activeSkills = chunkTargets,
+            maxChunks = maxChunks,
+            maxTotalChars = chunkBudget
+        )
+
+        val bodyCap = when {
+            !targetSkillId.isNullOrBlank() && matchedSkills.size <= 1 -> 2600
+            matchedSkills.size <= 1 -> 1400
+            else -> 320
+        }
+        val skillMatches = matchedSkills.map { s ->
+            val cleanBody = s.body.trim()
+            val snippet = if (cleanBody.length <= bodyCap) {
+                cleanBody
+            } else {
+                val nlIdx = cleanBody.lastIndexOf('\n', startIndex = bodyCap.coerceAtMost(cleanBody.length - 1))
+                val cutAt = if (nlIdx >= bodyCap / 2) nlIdx else bodyCap
+                cleanBody.take(cutAt).trimEnd() + "..."
+            }
+            RetrievedSkillMatch(
+                id = s.id,
+                title = s.title,
+                description = s.description,
+                triggers = SkillJsonListCodec.decode(s.triggersJson),
+                referenceFiles = refFilesBySkill[s.id].orEmpty(),
+                bodySnippet = snippet
+            )
+        }
+
+        return SkillSearchBundle(skills = skillMatches, chunks = chunks)
+    }
+
+    private fun filterTargetSkills(
+        enabledSkills: List<SkillEntity>,
+        targetSkillId: String?
+    ): List<SkillEntity> {
+        val raw = targetSkillId?.trim().orEmpty()
+        if (raw.isEmpty()) return enabledSkills
+        val slugged = SkillMarkdownParser.slugify(raw)
+        return enabledSkills.filter {
+            it.id.equals(raw, ignoreCase = true) ||
+                it.id.equals(slugged, ignoreCase = true) ||
+                it.title.contains(raw, ignoreCase = true)
+        }
+    }
+
     companion object {
+        fun isListAllQuery(query: String): Boolean {
+            val qTrim = query.trim()
+            val qLower = qTrim.lowercase(Locale.ROOT)
+            return qTrim.isBlank() ||
+                qLower in setOf("all", "semua", "daftar", "list", "skill", "skills", "keahlian", "terpasang", "referensi")
+        }
+
         fun resolveActiveChunksWithoutShadowed(
             candidates: List<SkillReferenceChunkEntity>
         ): List<SkillReferenceChunkEntity> {
@@ -123,10 +242,22 @@ class SkillReferenceRetriever(
                     baseScore + (secHits * 0.45f)
                 }
                 chunk to score
-            }.sortedWith(compareByDescending<Pair<SkillReferenceChunkEntity, Float>> { it.second }.thenBy { it.first.chunkIndex })
+            }.sortedWith(
+                if (expandedTokens.isEmpty()) {
+                    compareBy<Pair<SkillReferenceChunkEntity, Float>> { it.first.fileName }
+                        .thenBy { it.first.chunkIndex }
+                } else {
+                    compareByDescending<Pair<SkillReferenceChunkEntity, Float>> { it.second }
+                        .thenBy { it.first.chunkIndex }
+                }
+            )
 
-            val relevant = scored.filter { it.second > 0.12f }.ifEmpty {
-                scored.take(minOf(2, maxChunks))
+            val relevant = if (expandedTokens.isEmpty()) {
+                scored.take(maxChunks)
+            } else {
+                scored.filter { it.second > 0.12f }.ifEmpty {
+                    scored.take(minOf(2, maxChunks))
+                }
             }
 
             val selected = mutableListOf<RetrievedReferenceChunk>()

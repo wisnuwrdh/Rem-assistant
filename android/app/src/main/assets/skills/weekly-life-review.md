@@ -1,6 +1,7 @@
 ---
 name: weekly-life-review
 description: Use when conducting a weekly life review or cross-module synthesis across Daily OS, CuciMoney+, Kronik, IdeKu, and the Knowledge Graph.
+triggers: [review mingguan, review minggu ini, evaluasi mingguan, evaluasi minggu ini, rekap mingguan, rekap minggu ini, rangkum minggu ini, weekly review, life review, lintas modul, semua modul]
 modules: [kronik, linkku, cuci, ideku, dailyos, kg]
 ---
 

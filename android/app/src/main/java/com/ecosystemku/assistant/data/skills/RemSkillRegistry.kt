@@ -18,6 +18,16 @@ data class ActiveRemSkill(
     val modules: List<String> = emptyList()
 )
 
+data class SkillCatalogEntry(
+    val id: String,
+    val title: String,
+    val description: String,
+    val triggers: List<String>,
+    val negativeTriggers: List<String> = emptyList(),
+    val modules: List<String>,
+    val referenceFiles: List<String>
+)
+
 object RemSkillSelector {
     const val SKILL_DIGITAL_TWIN = "digital-twin-interviewer"
     const val SKILL_WEEKLY_REVIEW = "weekly-life-review"
@@ -133,10 +143,39 @@ object RemSkillSelector {
         RegexOption.IGNORE_CASE
     )
 
-    private val CASUAL_GREETING_OR_DEVICE_REGEX = Regex(
-        """^(selamat (pagi|siang|sore|malam)|halo|hai|hi|makasih|terima kasih|thanks|oke makasih|pasang alarm|set alarm|pasang timer)\b""",
+    private val DEVICE_COMMAND_REGEX = Regex(
+        """^(pasang alarm|set alarm|pasang timer|set timer|pasang pengingat)\b""",
         RegexOption.IGNORE_CASE
     )
+
+    private val GREETING_START_REGEX = Regex(
+        """^(selamat (pagi|siang|sore|malam)|halo|hai|hi|makasih|terima kasih|thanks|oke makasih)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val CONTINUATION_OR_SKILL_HINT_REGEX = Regex(
+        """\b(skill|keahlian|referensi|lanjut|lanjutkan|teruskan|pakai|gunakan|ingat|inget|cek|buat|bikin|buatin|tolong|bantu)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun isCasualOrDeviceTurn(text: String): Boolean {
+        if (DEVICE_COMMAND_REGEX.containsMatchIn(text)) return true
+        if (!GREETING_START_REGEX.containsMatchIn(text)) return false
+        val wordCount = text.split(Regex("\\s+")).count { it.isNotBlank() }
+        return wordCount <= 7 && !CONTINUATION_OR_SKILL_HINT_REGEX.containsMatchIn(text)
+    }
+
+    private fun normalizeSpaces(raw: String): String {
+        return raw.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\s]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun containsWholePhrase(normalizedHaystack: String, normalizedPhrase: String): Boolean {
+        if (normalizedPhrase.isBlank()) return false
+        return (" $normalizedHaystack ").contains(" $normalizedPhrase ")
+    }
 
     fun titleFor(skillId: String): String = SKILL_TITLES[skillId] ?: skillId
 
@@ -205,9 +244,28 @@ object RemSkillSelector {
         if (activePool.isEmpty()) return emptyList()
 
         val text = userMessage.trim().lowercase(Locale.ROOT)
+        val textNorm = normalizeSpaces(text)
+        val queryTokens = IndonesianQueryExpander.extractQueryTokens(text)
+        val queryTokenSet = queryTokens.toSet()
+        val queryCanon = IndonesianQueryExpander.semanticTokens(text)
+        val mentionsSkillContext = textNorm.contains("skill") ||
+            textNorm.contains("keahlian") ||
+            textNorm.contains("referensi")
+
+        val eligiblePool = activePool.filterNot { skill ->
+            matchesNegativeTrigger(
+                text = text,
+                textNorm = textNorm,
+                queryTokenSet = queryTokenSet,
+                queryCanon = queryCanon,
+                negativeTriggers = extractNegativeTriggers(skill)
+            )
+        }
+        if (eligiblePool.isEmpty()) return emptyList()
+
         if (text.isEmpty()) {
             if (sessionTitle?.equals("Buat Skill Baru", ignoreCase = true) == true) {
-                return listOfNotNull(activePool.firstOrNull { it.id == SKILL_ARCHITECT })
+                return listOfNotNull(eligiblePool.firstOrNull { it.id == SKILL_ARCHITECT })
             }
             return emptyList()
         }
@@ -216,10 +274,10 @@ object RemSkillSelector {
         val hasStickyArchitect = SKILL_ARCHITECT in sessionActiveSkillIds
         val explicitStrongOverride = WEEKLY_REVIEW_PHRASES.any { text.contains(it) } ||
             text.startsWith("catat ") ||
-            CASUAL_GREETING_OR_DEVICE_REGEX.containsMatchIn(text)
+            isCasualOrDeviceTurn(text)
 
         if (hasStickyArchitect && !isCancelOrTopicReset && !explicitStrongOverride) {
-            val arch = activePool.firstOrNull { it.id == SKILL_ARCHITECT }
+            val arch = eligiblePool.firstOrNull { it.id == SKILL_ARCHITECT }
             if (arch != null) return listOf(arch)
         }
 
@@ -227,50 +285,101 @@ object RemSkillSelector {
             return emptyList()
         }
 
-        val queryTokens = IndonesianQueryExpander.extractQueryTokens(text)
-        val queryCanon = IndonesianQueryExpander.semanticTokens(text)
-
-        val scored = activePool.mapNotNull { skill ->
+        val scored = eligiblePool.mapNotNull { skill ->
             var score = 0f
-
-            if (skill.id == SKILL_ARCHITECT && matchesSkillArchitect(text, sessionTitle)) {
-                score = maxOf(score, 100f)
-            }
-            if (skill.id == SKILL_WEEKLY_REVIEW && WEEKLY_REVIEW_PHRASES.any { text.contains(it) }) {
-                score = maxOf(score, 85f)
-            }
-            if (skill.id == SKILL_FINANCIAL_ADVISOR && matchesFinancialAdvice(text)) {
-                score = maxOf(score, 80f)
-            }
-            if (skill.id == SKILL_KRONIK_THERAPIST && matchesKronikReflection(text)) {
-                score = maxOf(score, 80f)
-            }
-            if (skill.id == SKILL_IDEKU_STRATEGIST && matchesIdekuStrategy(text)) {
-                score = maxOf(score, 80f)
-            }
 
             val triggers = SkillJsonListCodec.decode(skill.triggersJson)
                 .map { it.lowercase(Locale.ROOT) }
                 .filter { it.isNotBlank() }
+            val hasConfiguredTriggers = triggers.isNotEmpty()
+
             if (triggers.isNotEmpty()) {
-                val hits = triggers.filter { text.contains(it) }
-                if (hits.isNotEmpty()) {
-                    val maxLen = hits.maxOf { it.length }
-                    score = maxOf(score, 55f + (hits.size * 15f) + (maxLen * 0.2f))
+                val exactHits = triggers.filter { trig ->
+                    val trigNorm = normalizeSpaces(trig)
+                    text.contains(trig) || (trigNorm.length >= 2 && containsWholePhrase(textNorm, trigNorm))
+                }
+                if (exactHits.isNotEmpty()) {
+                    val maxLen = exactHits.maxOf { it.length }
+                    score = maxOf(score, 55f + (exactHits.size * 15f) + (maxLen * 0.2f))
+                } else {
+                    val stemTriggerHits = triggers.count { trig ->
+                        val trigTokens = IndonesianQueryExpander.extractQueryTokens(trig)
+                        val trigCanon = IndonesianQueryExpander.semanticTokens(trig)
+                        when {
+                            trigCanon.size == 1 -> {
+                                val c = trigCanon.first()
+                                c in queryCanon || trigTokens.any { it in queryTokenSet }
+                            }
+                            trigCanon.size >= 2 -> {
+                                val matched = trigCanon.count { it in queryCanon }
+                                matched == trigCanon.size || (matched >= 2 && matched * 3 >= trigCanon.size * 2)
+                            }
+                            trigTokens.isNotEmpty() -> trigTokens.all { it in queryTokenSet }
+                            else -> false
+                        }
+                    }
+                    if (stemTriggerHits > 0) {
+                        score = maxOf(score, 46f + (stemTriggerHits * 12f))
+                    }
                 }
             }
 
-            // Fallback matching against title + description when no trigger/heuristic matched
+            // Built-in contextual/compound rules (fallback penuh jika triggers frontmatter belum ada;
+            // atau untuk pola pasangan kata kontekstual & prioritas cross-module/skill-architect)
+            when (skill.id) {
+                SKILL_ARCHITECT -> {
+                    if (matchesSkillArchitect(text, sessionTitle, includePhraseList = !hasConfiguredTriggers) ||
+                        score > 0f && text.contains("skill")
+                    ) {
+                        score = maxOf(score, 95f)
+                    }
+                }
+                SKILL_WEEKLY_REVIEW -> {
+                    if (score > 0f || (!hasConfiguredTriggers && WEEKLY_REVIEW_PHRASES.any { text.contains(it) })) {
+                        score = maxOf(score, 78f)
+                    }
+                }
+                SKILL_FINANCIAL_ADVISOR -> {
+                    if (matchesFinancialAdvice(text, includePhraseList = !hasConfiguredTriggers)) {
+                        score = maxOf(score, 64f)
+                    }
+                }
+                SKILL_KRONIK_THERAPIST -> {
+                    if (matchesKronikReflection(text, includePhraseList = !hasConfiguredTriggers)) {
+                        score = maxOf(score, 64f)
+                    }
+                }
+                SKILL_IDEKU_STRATEGIST -> {
+                    if (matchesIdekuStrategy(text, includePhraseList = !hasConfiguredTriggers)) {
+                        score = maxOf(score, 64f)
+                    }
+                }
+            }
+
+            // Explicit mention of custom skill slug or title (e.g., "pakai skill seo" or "ingat skill copywriting-jualan")
+            if (skill.id !in BUILTIN_IDS) {
+                val slugNorm = normalizeSpaces(skill.id.replace('-', ' '))
+                val titleNorm = normalizeSpaces(skill.title)
+                if ((slugNorm.length >= 3 && containsWholePhrase(textNorm, slugNorm)) ||
+                    (titleNorm.length >= 3 && containsWholePhrase(textNorm, titleNorm))
+                ) {
+                    score = maxOf(score, if (mentionsSkillContext) 75f else 58f)
+                }
+            }
+
+            // Fallback matching against title + slug + description + triggers when no trigger/heuristic matched
             if (score == 0f && skill.id !in BUILTIN_IDS) {
-                val descText = "${skill.title} ${skill.description}".lowercase(Locale.ROOT)
+                val slugWords = skill.id.replace('-', ' ')
+                val descText = "${skill.title} $slugWords ${skill.description} ${triggers.joinToString(" ")}".lowercase(Locale.ROOT)
                 val descCanon = IndonesianQueryExpander.semanticTokens(descText)
-                val titleTokens = IndonesianQueryExpander.extractQueryTokens(skill.title)
+                val titleTokens = IndonesianQueryExpander.extractQueryTokens("${skill.title} $slugWords")
                 val canonHits = queryCanon.count { it in descCanon }
                 val exactTitleHit = queryTokens.any { tok ->
-                    tok.length >= 5 && titleTokens.any { it == tok || it.contains(tok) }
+                    (tok.length >= 5 && titleTokens.any { it == tok || it.contains(tok) }) ||
+                        (tok.length >= 3 && tok in titleTokens && (mentionsSkillContext || canonHits >= 2))
                 }
                 if (canonHits >= 2 || exactTitleHit) {
-                    score = 28f + (canonHits * 8f) + if (exactTitleHit) 12f else 0f
+                    score = 28f + (canonHits * 8f) + if (exactTitleHit) 14f else 0f
                 }
             }
 
@@ -282,8 +391,8 @@ object RemSkillSelector {
         }
 
         // Sticky continuity for brief follow-up turns inside a session
-        if (sessionActiveSkillIds.isNotEmpty() && !CASUAL_GREETING_OR_DEVICE_REGEX.containsMatchIn(text)) {
-            val byId = activePool.associateBy { it.id }
+        if (sessionActiveSkillIds.isNotEmpty() && !isCasualOrDeviceTurn(text)) {
+            val byId = eligiblePool.associateBy { it.id }
             val sticky = sessionActiveSkillIds.mapNotNull { byId[it] }.take(maxSkills)
             if (sticky.isNotEmpty()) return sticky
         }
@@ -291,15 +400,101 @@ object RemSkillSelector {
         return emptyList()
     }
 
-    private fun matchesSkillArchitect(text: String, sessionTitle: String?): Boolean {
+    fun extractNegativeTriggers(skill: SkillEntity): List<String> {
+        if (skill.rawMarkdown.isBlank()) return emptyList()
+        return SkillMarkdownParser.parse(skill.rawMarkdown, fallbackSlug = skill.id).negativeTriggers
+    }
+
+    private fun matchesNegativeTrigger(
+        text: String,
+        textNorm: String,
+        queryTokenSet: Set<String>,
+        queryCanon: Set<String>,
+        negativeTriggers: List<String>
+    ): Boolean {
+        if (negativeTriggers.isEmpty() || text.isEmpty()) return false
+        return negativeTriggers.any { rawNeg ->
+            val neg = rawNeg.trim().lowercase(Locale.ROOT)
+            if (neg.isEmpty()) return@any false
+            val negNorm = normalizeSpaces(neg)
+            if (text.contains(neg) || (negNorm.length >= 2 && containsWholePhrase(textNorm, negNorm))) {
+                return@any true
+            }
+            val negTokens = IndonesianQueryExpander.extractQueryTokens(neg)
+            val negCanon = IndonesianQueryExpander.semanticTokens(neg)
+            when {
+                negCanon.size == 1 -> {
+                    val c = negCanon.first()
+                    c in queryCanon || negTokens.any { it in queryTokenSet }
+                }
+                negCanon.size >= 2 -> negCanon.all { it in queryCanon }
+                negTokens.isNotEmpty() -> negTokens.all { it in queryTokenSet }
+                else -> false
+            }
+        }
+    }
+
+    fun allocateSkillBodies(
+        chosen: List<SkillEntity>,
+        maxTotalChars: Int = 2600
+    ): List<ActiveRemSkill> {
+        val candidates = chosen.mapNotNull { entity ->
+            val clean = entity.body.trim().ifBlank { return@mapNotNull null }
+            entity to clean
+        }
+        if (candidates.isEmpty() || maxTotalChars <= 0) return emptyList()
+
+        // Water-filling: skill yang pendek tidak membuang jatah karakter skill lain yang lebih panjang.
+        val sortedAsc = candidates.sortedBy { it.second.length }
+        var remainingBudget = maxTotalChars
+        var remainingCount = sortedAsc.size
+        val capById = HashMap<String, Int>(sortedAsc.size)
+        for ((entity, body) in sortedAsc) {
+            val fairShare = (remainingBudget / remainingCount).coerceAtLeast(1)
+            val alloc = minOf(body.length, fairShare)
+            capById[entity.id] = alloc
+            remainingBudget -= alloc
+            remainingCount--
+        }
+
+        return candidates.map { (entity, body) ->
+            val cap = capById[entity.id] ?: body.length
+            val trimmedBody = if (body.length <= cap) {
+                body
+            } else {
+                val safeLimit = cap.coerceAtLeast(1)
+                val nlIdx = body.lastIndexOf('\n', startIndex = safeLimit.coerceAtMost(body.length - 1))
+                val spaceIdx = body.lastIndexOf(' ', startIndex = safeLimit.coerceAtMost(body.length - 1))
+                val cutAt = when {
+                    nlIdx >= safeLimit / 2 -> nlIdx
+                    spaceIdx >= safeLimit / 2 -> spaceIdx
+                    else -> safeLimit
+                }
+                body.take(cutAt).trimEnd() +
+                    "\n... (instruksi dipotong karena panjang; panggil [SEARCH:skills|skill=${entity.id}] atau pindahkan detail ke references/*.md)"
+            }
+            ActiveRemSkill(
+                id = entity.id,
+                title = entity.title,
+                body = trimmedBody,
+                modules = SkillJsonListCodec.decode(entity.modulesJson)
+            )
+        }
+    }
+
+    private fun matchesSkillArchitect(
+        text: String,
+        sessionTitle: String?,
+        includePhraseList: Boolean = true
+    ): Boolean {
         if (sessionTitle?.equals("Buat Skill Baru", ignoreCase = true) == true) return true
-        if (ARCHITECT_PHRASES.any { text.contains(it) }) return true
+        if (includePhraseList && ARCHITECT_PHRASES.any { text.contains(it) }) return true
         val mentionsSkill = text.contains("skill") || text.contains("keahlian")
         return mentionsSkill && hasAny(text, "buat", "bikin", "tambah", "simpan", "rangkum", "sarikan", "perbarui", "update", "catat")
     }
 
-    private fun matchesFinancialAdvice(text: String): Boolean {
-        if (FINANCIAL_PHRASES.any { text.contains(it) }) return true
+    private fun matchesFinancialAdvice(text: String, includePhraseList: Boolean = true): Boolean {
+        if (includePhraseList && FINANCIAL_PHRASES.any { text.contains(it) }) return true
 
         val asksWishlistDecision = text.contains("wishlist") && hasAny(
             text,
@@ -312,19 +507,20 @@ object RemSkillSelector {
         return asksBudgetAnalysis
     }
 
-    private fun matchesKronikReflection(text: String): Boolean {
-        if (REFLECTION_PHRASES.any { text.contains(it) }) return true
+    private fun matchesKronikReflection(text: String, includePhraseList: Boolean = true): Boolean {
+        if (includePhraseList && REFLECTION_PHRASES.any { text.contains(it) }) return true
 
         val mentionsJournal = text.contains("kronik") || text.contains("jurnal")
         if (mentionsJournal && hasAny(text, "refleksi", "mood", "emosi", "pola", "baca ulang", "evaluasi", "sedih", "stres", "stress", "berat", "tertekan")) {
             return true
         }
 
-        return hasAny(text, "stres", "stress", "tertekan", "cemas", "frustrasi", "kecewa berat", "down banget", "sedih banget")
+        return includePhraseList &&
+            hasAny(text, "stres", "stress", "tertekan", "cemas", "frustrasi", "kecewa berat", "down banget", "sedih banget")
     }
 
-    private fun matchesIdekuStrategy(text: String): Boolean {
-        if (IDEKU_PHRASES.any { text.contains(it) }) return true
+    private fun matchesIdekuStrategy(text: String, includePhraseList: Boolean = true): Boolean {
+        if (includePhraseList && IDEKU_PHRASES.any { text.contains(it) }) return true
 
         val mentionsIde = text.contains("ideku") || Regex("""\bide\b""").containsMatchIn(text) || text.contains("proyek")
         return mentionsIde && hasAny(
@@ -517,17 +713,41 @@ class RemSkillRegistry(
         )
         if (chosen.isEmpty()) return emptyList()
 
-        val perSkillBudget = if (chosen.size <= 1) maxTotalChars else (maxTotalChars / chosen.size).coerceAtLeast(600)
-        return chosen.mapNotNull { entity ->
-            val body = entity.body.trim().ifBlank { return@mapNotNull null }
-            val trimmedBody = if (body.length <= perSkillBudget) body else body.take(perSkillBudget).trimEnd() + "\n..."
-            ActiveRemSkill(
-                id = entity.id,
-                title = entity.title,
-                body = trimmedBody,
-                modules = SkillJsonListCodec.decode(entity.modulesJson)
+        return RemSkillSelector.allocateSkillBodies(chosen = chosen, maxTotalChars = maxTotalChars)
+    }
+
+    suspend fun getEnabledSkillCatalog(): List<SkillCatalogEntry> {
+        ensureBuiltinsSeeded()
+        val enabledSkills = skillDao.getEnabledSkills().filter { !it.isExclusive }
+        if (enabledSkills.isEmpty()) return emptyList()
+        val activeChunks = SkillReferenceRetriever.resolveActiveChunksWithoutShadowed(skillDao.getAllChunks())
+        val refsBySkill = activeChunks.groupBy { it.skillId }
+            .mapValues { (_, list) -> list.map { it.fileName }.distinct().sorted() }
+        return enabledSkills
+            .sortedWith(
+                compareBy<SkillEntity> { it.sourceType == SkillSourceType.BUILTIN }
+                    .thenBy { it.title.lowercase(Locale.ROOT) }
             )
-        }
+            .map { entity ->
+                SkillCatalogEntry(
+                    id = entity.id,
+                    title = entity.title,
+                    description = entity.description,
+                    triggers = SkillJsonListCodec.decode(entity.triggersJson),
+                    negativeTriggers = RemSkillSelector.extractNegativeTriggers(entity),
+                    modules = SkillJsonListCodec.decode(entity.modulesJson),
+                    referenceFiles = refsBySkill[entity.id].orEmpty()
+                )
+            }
+    }
+
+    suspend fun getReferenceFileNames(skillIds: List<String>): Map<String, List<String>> {
+        if (skillIds.isEmpty()) return emptyMap()
+        val active = SkillReferenceRetriever.resolveActiveChunksWithoutShadowed(
+            skillDao.getChunksForSkills(skillIds.distinct())
+        )
+        return active.groupBy { it.skillId }
+            .mapValues { (_, list) -> list.map { it.fileName }.distinct().sorted() }
     }
 
     suspend fun saveInternalSkill(
@@ -536,7 +756,8 @@ class RemSkillRegistry(
         description: String,
         triggers: List<String>,
         modules: List<String>,
-        body: String
+        body: String,
+        negativeTriggers: List<String> = emptyList()
     ): SkillEntity {
         ensureBuiltinsSeeded()
         val allSkills = skillDao.getAllSkills().associateBy { it.id }
@@ -559,7 +780,8 @@ class RemSkillRegistry(
             description = description,
             triggers = triggers,
             modules = modules,
-            body = body
+            body = body,
+            negativeTriggers = negativeTriggers
         )
         val parsed = SkillMarkdownParser.parse(rawMarkdown, fallbackSlug = finalSlug)
         fileStore.writeSkillMarkdown(finalSlug, rawMarkdown)
@@ -595,7 +817,8 @@ class RemSkillRegistry(
             description = src.description,
             triggers = SkillJsonListCodec.decode(src.triggersJson),
             modules = SkillJsonListCodec.decode(src.modulesJson),
-            body = src.body
+            body = src.body,
+            negativeTriggers = RemSkillSelector.extractNegativeTriggers(src)
         )
         // Copy active reference files (preferring internal over shadowed external)
         val srcChunks = SkillReferenceRetriever.resolveActiveChunksWithoutShadowed(

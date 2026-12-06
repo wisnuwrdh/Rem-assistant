@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -127,15 +128,39 @@ object DirectLlmClient {
         }
     }
 
+    fun extractContentText(element: JsonElement?): String? {
+        return when (element) {
+            is JsonPrimitive -> element.takeIf { it.isString }?.content
+            is JsonArray -> {
+                val joined = element.mapNotNull { item ->
+                    when (item) {
+                        is JsonPrimitive -> item.takeIf { it.isString }?.content
+                        is JsonObject -> {
+                            val type = (item["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                            if (type.isBlank() || type == "text" || type == "output_text") {
+                                (item["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                                    ?: (item["content"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                            } else null
+                        }
+                        else -> null
+                    }
+                }.joinToString("")
+                joined.takeIf { it.isNotEmpty() }
+            }
+            else -> null
+        }
+    }
+
     fun extractCompletionContent(rawJson: String): String {
         if (rawJson.isBlank()) return ""
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
             val choices = root["choices"] as? JsonArray ?: return@runCatching ""
             val first = choices.firstOrNull() as? JsonObject ?: return@runCatching ""
-            val message = first["message"] as? JsonObject ?: return@runCatching ""
-            val content = message["content"] as? JsonPrimitive
-            if (content != null && content.isString) content.content.trim() else ""
+            val message = first["message"] as? JsonObject
+            val msgText = extractContentText(message?.get("content"))
+                ?: (first["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            msgText?.trim().orEmpty()
         }.getOrDefault("")
     }
 
