@@ -1,9 +1,6 @@
 package com.ecosystemku.assistant.data.backup
 
 import android.content.Context
-import com.ecosystemku.assistant.data.audio.SupertonicModelManager
-import com.ecosystemku.assistant.data.audio.SupertonicTuningConfig
-import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.hesych.HesychBackupCodec
 import com.ecosystemku.assistant.data.hesych.HesychBackupCodec.toEntity
 import com.ecosystemku.assistant.data.kg.KgBackupWrapperDto
@@ -113,17 +110,6 @@ private data class AsistenBackupWrapperDto(
     val memories: List<AsistenBackupMemoryDto> = emptyList(),
     val summaries: List<AsistenBackupSummaryDto> = emptyList(),
     val memoryProfileJson: String? = null
-)
-
-@Serializable
-private data class SupertonicVoiceBackupDto(
-    val ttsEngineMode: String = TtsEngineMode.AUTO.key,
-    val selectedVoice: String = "F1",
-    val steps: Int = SupertonicTuningConfig.DEFAULT_STEPS,
-    val speed: Float = SupertonicTuningConfig.DEFAULT_SPEED,
-    val pitch: Float = SupertonicTuningConfig.DEFAULT_PITCH,
-    val blendVoice: String? = null,
-    val blendRatio: Float = 0f
 )
 
 sealed interface EcosystemZipImportResult {
@@ -263,21 +249,6 @@ class EcosystemBackupRepository(private val appContext: Context) {
             meta = hesychDao.getAllMeta()
         )
 
-        val supertonicManager = SupertonicModelManager(appContext)
-        val supTuning = supertonicManager.getTuning()
-        val supBackupJson = DailyOsHelpers.json.encodeToString(
-            SupertonicVoiceBackupDto(
-                ttsEngineMode = asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key)
-                    ?: TtsEngineMode.AUTO.key,
-                selectedVoice = supertonicManager.getSelectedVoice(),
-                steps = supTuning.steps,
-                speed = supTuning.speed,
-                pitch = supTuning.pitch,
-                blendVoice = supTuning.blendVoice,
-                blendRatio = supTuning.blendRatio
-            )
-        )
-        val customVoiceStyles = supertonicManager.listCustomVoiceStyleFiles()
         val skillFileStore = SkillFileStore(appContext)
         val skillFilesMap = SkillBackupCodec.packSkillFiles(skillFileStore)
         val skillsMetaJson = SkillBackupCodec.encodeMeta(
@@ -296,7 +267,6 @@ class EcosystemBackupRepository(private val appContext: Context) {
             "asisten.json" to asistenJson,
             "knowledge_graph.json" to kgJson,
             "hesych.json" to hesychJson,
-            "supertonic_voice.json" to supBackupJson,
             "skills_meta.json" to skillsMetaJson
         )
 
@@ -316,13 +286,6 @@ class EcosystemBackupRepository(private val appContext: Context) {
                 if (file.exists() && file.length() > 0L) {
                     zos.putNextEntry(ZipEntry("assistant/attachments/${file.name}"))
                     zos.write(file.readBytes())
-                    zos.closeEntry()
-                }
-            }
-            customVoiceStyles.forEach { styleFile ->
-                if (styleFile.exists() && styleFile.length() > 0L) {
-                    zos.putNextEntry(ZipEntry("assistant/supertonic_styles/${styleFile.name}"))
-                    zos.write(styleFile.readBytes())
                     zos.closeEntry()
                 }
             }
@@ -348,7 +311,6 @@ class EcosystemBackupRepository(private val appContext: Context) {
         runCatching {
             val files = mutableMapOf<String, String>()
             val attachmentBytes = mutableMapOf<String, ByteArray>()
-            val customStyleBytes = mutableMapOf<String, ByteArray>()
             val skillEntryBytes = mutableMapOf<String, ByteArray>()
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entry = zis.nextEntry
@@ -361,10 +323,7 @@ class EcosystemBackupRepository(private val appContext: Context) {
                                 attachmentBytes[attName] = zis.readBytes()
                             }
                         } else if (normalized.startsWith("assistant/supertonic_styles/")) {
-                            val styleName = File(normalized).name
-                            if (styleName.endsWith(".json", ignoreCase = true)) {
-                                customStyleBytes[styleName] = zis.readBytes()
-                            }
+                            // Abaikan berkas style Supertonic dari backup versi lama.
                         } else if (normalized.startsWith(SkillBackupCodec.SKILL_ZIP_PREFIX)) {
                             skillEntryBytes[normalized] = zis.readBytes()
                         } else {
@@ -766,36 +725,6 @@ class EcosystemBackupRepository(private val appContext: Context) {
                             if (freshHist.isNotEmpty()) hesychDao.insertHistoryAll(freshHist)
                             restoredModules++
                         }
-                    }
-                }
-            }
-
-            if (customStyleBytes.isNotEmpty() || files["supertonic_voice.json"] != null) {
-                val supertonicManager = SupertonicModelManager(appContext)
-                customStyleBytes.forEach { (styleName, bytes) ->
-                    runCatching {
-                        supertonicManager.saveCustomVoiceStyleBytes(styleName, bytes, overwrite = replaceAll)
-                    }
-                }
-                files["supertonic_voice.json"]?.let { raw ->
-                    runCatching {
-                        val dto = DailyOsHelpers.json.decodeFromString<SupertonicVoiceBackupDto>(raw)
-                        if (replaceAll || !asistenPrefs.contains("asisten_tts_engine_mode")) {
-                            val mode = TtsEngineMode.fromKey(dto.ttsEngineMode)
-                            asistenPrefs.edit().putString("asisten_tts_engine_mode", mode.key).apply()
-                        }
-                        if (dto.selectedVoice.isNotBlank()) {
-                            supertonicManager.setSelectedVoice(dto.selectedVoice)
-                        }
-                        supertonicManager.setTuning(
-                            SupertonicTuningConfig(
-                                steps = dto.steps,
-                                speed = dto.speed,
-                                pitch = dto.pitch,
-                                blendVoice = dto.blendVoice,
-                                blendRatio = dto.blendRatio
-                            )
-                        )
                     }
                 }
             }

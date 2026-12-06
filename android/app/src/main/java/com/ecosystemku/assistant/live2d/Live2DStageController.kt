@@ -46,8 +46,7 @@ class WebViewLive2DStageController(
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
-     * Lepas dan hancurkan WebView Live2D sementara (mis. saat masuk Call Mode)
-     * agar memori WebGL (~150-300 MB) bebas untuk session ONNX Supertonic 3.
+     * Lepas dan hancurkan instance WebView Live2D saat pembersihan lifecycle eksplisit.
      */
     fun destroyWebView() {
         val old = webView ?: return
