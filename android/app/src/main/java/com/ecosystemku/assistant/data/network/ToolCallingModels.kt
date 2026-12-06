@@ -99,11 +99,11 @@ object RemToolDefinitions {
     val ALL_TOOLS: List<LlmToolDefinitionDto> = listOf(
         tool(
             name = "search_archive",
-            description = "Cari arsip lokal atau info perangkat secara on-demand (transaksi CuciMoney, jurnal Kronik, ide/wishlist IdeKu, bookmark LinkKu publik, habit/todo Daily OS, relasi Otak Digital/KG, referensi keahlian/skill, obrolan lama, atau status perangkat battery/calendar/location/reminders).",
+            description = "Cari arsip lokal atau info perangkat secara on-demand (transaksi CuciMoney, jurnal Kronik, ide/wishlist IdeKu, bookmark LinkKu publik, habit/todo Daily OS, relasi Otak Digital/KG, referensi keahlian/skill, obrolan lama, atau status perangkat battery/calendar/location/reminders/apps).",
             required = listOf("scope")
         ) {
             put("scope", stringProp("Scope pencarian", listOf("kronik", "linkku", "cuci", "ideku", "dailyos", "kg", "skills", "device", "chat", "all")))
-            put("query", stringProp("Kata kunci atau filter terstruktur (mis. book=Personal;from=2026-07;to=2026-11;dir=in, type=Idea;status=Belum, skill=copywriting;q=headline, battery, calendar YYYY-MM-DD, location, reminders)"))
+            put("query", stringProp("Kata kunci atau filter terstruktur (mis. book=Personal;from=2026-07;to=2026-11;dir=in, type=Idea;status=Belum, skill=copywriting;q=headline, battery, calendar YYYY-MM-DD, location, reminders, apps [nama])"))
         },
         tool(
             name = "read_url",

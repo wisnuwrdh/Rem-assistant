@@ -72,7 +72,6 @@ interface OrchestratorUiCallbacks {
     fun onMemoryMutated(forceRefresh: Boolean)
     fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission)
     fun onTemporaryAssistantMessage(message: ChatMessageEntity) {}
-    fun onExternalLaunchDispatched() {}
     fun resetIdleTimer()
     fun hideIdleBubble()
 }
@@ -522,13 +521,23 @@ class RemChatOrchestrator(
                     parsed = candidateParsed,
                     sourceUserMsgId = sourceUserMsgId,
                     cuciState = snap.cuciMoneyState,
-                    sessionId = sessionId
+                    sessionId = sessionId,
+                    deferExternalLaunches = true
                 )
                 executedWriteRoundResult = dispatchRes
                 if (dispatchRes.didMutateMemory) {
                     callbacks.onMemoryMutated(true)
                 }
                 dispatchRes.bannerMessage?.let(callbacks::showBanner)
+
+                if (dispatchRes.didLaunchExternalIntent) {
+                    parsedResult = candidateParsed
+                    finalDoneTts = roundDoneTts
+                    finalDoneTtsLang = roundDoneTtsLang
+                    finalSpeechSource = finalDoneText.ifBlank { rawAcc.toString() }
+                    callbacks.setStreamingText("")
+                    break
+                }
 
                 val toolSummaryText = buildString {
                     if (dispatchRes.executedSummaries.isNotEmpty()) {
@@ -647,7 +656,8 @@ class RemChatOrchestrator(
                 parsed = parsed,
                 sourceUserMsgId = sourceUserMsgId,
                 cuciState = snapEnd.cuciMoneyState,
-                sessionId = sessionId
+                sessionId = sessionId,
+                deferExternalLaunches = true
             )
             if (res.didMutateMemory) {
                 callbacks.onMemoryMutated(true)
@@ -732,7 +742,9 @@ class RemChatOrchestrator(
         if (roundDispatch.didLaunchExternalIntent) {
             resetCallStreamForRetry()
             audioManager.stop()
-            callbacks.onExternalLaunchDispatched()
+            if (roundDispatch.externalLaunchEvents.isNotEmpty()) {
+                actionDispatcher.emitDeviceEvents(roundDispatch.externalLaunchEvents)
+            }
         } else if (isCallMode) {
             if (finalReplyText.isNotBlank()) {
                 if (streamSpeech) {

@@ -955,8 +955,8 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             - Batalkan pengingat lokal Rem: [DEVICE:DEL_REMINDER|id_atau_kata_kunci]
             - Pasang timer / Pomodoro (mis. 25m atau 1500s): [DEVICE:TIMER|durasi_seperti_25m_atau_90s|label_opsional]
             - Tambah acara ke aplikasi Kalender: [DEVICE:CAL_ADD|judul|YYYY-MM-DD|HH:mm_mulai|HH:mm_selesai_opsional|lokasi_opsional|catatan_opsional]
-            - Buka aplikasi lain yang terpasang di HP (mis. YouTube, WhatsApp, WA Business, Instagram; berbeda dengan [OPEN:...] yang hanya untuk modul internal Rem): [DEVICE:OPEN_APP|nama_aplikasi]
-            - Buka halaman Setelan sistem Android (wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan): [DEVICE:OPEN_SETTINGS|bagian_setelan]
+            - Buka aplikasi lain yang terpasang di HP (mis. YouTube, WhatsApp, WA Business, Instagram; berbeda dengan [OPEN:...] yang hanya untuk modul internal Rem; taruh tag di awal balasan dengan konfirmasi singkat 1 kalimat): [DEVICE:OPEN_APP|nama_aplikasi]
+            - Buka halaman Setelan sistem Android (wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan, tanggal; taruh tag di awal balasan dengan konfirmasi singkat): [DEVICE:OPEN_SETTINGS|bagian_setelan]
             - Buka tautan URL http/https di browser: [DEVICE:OPEN_URL|https://...]
             - Bagikan teks lewat menu Share Android: [DEVICE:SHARE|teks]
             Rem juga bisa membaca jadwal kalender perangkat, status baterai, lokasi perkiraan, daftar pengingat aktif, dan daftar aplikasi terpasang lewat [SEARCH:device|...].

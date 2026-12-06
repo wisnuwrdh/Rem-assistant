@@ -3916,8 +3916,23 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (!inCall) {
                 audioManager.stop()
             }
-        } else if (isAsistenTabActive && !inCall && !_uiState.value.isStageHidden) {
-            resetIdleTimer()
+        } else {
+            if (isAsistenTabActive && !inCall && !_uiState.value.isStageHidden) {
+                resetIdleTimer()
+            }
+            if (!_uiState.value.isTemporaryChat && !_uiState.value.isThinking) {
+                viewModelScope.launch {
+                    val resolved = RemSessionStore.resolveOrCreateActiveSessionId(
+                        asistenPrefs = asistenPrefs,
+                        chatDao = chatDao,
+                        profileName = _uiState.value.profileName
+                    )
+                    if (!_uiState.value.isTemporaryChat && resolved != _activeSessionId.value) {
+                        _activeSessionId.value = resolved
+                        _uiState.update { it.copy(currentSessionId = resolved) }
+                    }
+                }
+            }
         }
     }
 

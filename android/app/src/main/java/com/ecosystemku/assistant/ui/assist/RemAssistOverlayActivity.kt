@@ -161,17 +161,12 @@ class RemAssistOverlayActivity : FragmentActivity() {
                 }
             }
 
-            LaunchedEffect(viewModel) {
-                viewModel.dismissEvent.collect {
-                    finish()
-                }
-            }
-
             LaunchedEffect(uiState.pendingOpenApp) {
                 val targetApp = uiState.pendingOpenApp ?: return@LaunchedEffect
                 viewModel.consumeOpenApp()
                 val launchAction = when (targetApp) {
                     "kronik" -> DailyOsNotificationHelper.ACTION_OPEN_KRONIK
+                    "linkku" -> DailyOsNotificationHelper.ACTION_OPEN_LINKKU
                     "cuci_money", "cucimoney" -> DailyOsNotificationHelper.ACTION_OPEN_CUCIMONEY
                     "ideku" -> DailyOsNotificationHelper.ACTION_OPEN_IDEKU
                     "daily_os", "dailyos" -> DailyOsNotificationHelper.ACTION_OPEN_DAILYOS
@@ -198,6 +193,7 @@ class RemAssistOverlayActivity : FragmentActivity() {
                     onCollapseCard = viewModel::collapseResponseCard,
                     onOpenFullRem = { launchMainActivity(DailyOsNotificationHelper.ACTION_OPEN_ASISTEN) },
                     onStartCall = { launchMainActivity(DailyOsNotificationHelper.ACTION_START_CALL) },
+                    onStopAudio = viewModel::stopAudio,
                     onBannerMessage = viewModel::showBannerMessage,
                     onDismiss = {
                         viewModel.stopAudioAndStream()
@@ -206,6 +202,13 @@ class RemAssistOverlayActivity : FragmentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.resetOverlayTurnForFreshInvoke()
+        viewModel.reloadPrefs()
     }
 
     override fun onResume() {
@@ -257,12 +260,14 @@ private fun AssistOverlaySheet(
     onCollapseCard: () -> Unit,
     onOpenFullRem: () -> Unit,
     onStartCall: () -> Unit,
+    onStopAudio: () -> Unit,
     onBannerMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var showPlusMenu by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
+    var pendingMicAction by remember { mutableStateOf("voice") }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
@@ -313,6 +318,8 @@ private fun AssistOverlaySheet(
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Bicara dengan Rem...")
             }
             speechLauncher.launch(intent)
+        }.onFailure {
+            onBannerMessage("Pengenalan suara tidak tersedia di perangkat ini")
         }
     }
 
@@ -320,7 +327,9 @@ private fun AssistOverlaySheet(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (pendingMicAction == "call") {
+                onStartCall()
+            } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
                 showVoiceDialog = true
             } else {
                 launchSystemSpeechFallback()
@@ -640,12 +649,13 @@ private fun AssistOverlaySheet(
                     Box {
                         IconButton(
                             onClick = { showPlusMenu = true },
+                            enabled = !uiState.isThinking,
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "Tambah lampiran atau obrolan baru",
-                                tint = TextMuted,
+                                tint = if (uiState.isThinking) TextSubtle else TextMuted,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -660,9 +670,13 @@ private fun AssistOverlaySheet(
                                 },
                                 onClick = {
                                     showPlusMenu = false
-                                    galleryLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    runCatching {
+                                        galleryLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }.onFailure {
+                                        onBannerMessage("Galeri tidak dapat dibuka di perangkat ini")
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -672,10 +686,17 @@ private fun AssistOverlaySheet(
                                 },
                                 onClick = {
                                     showPlusMenu = false
-                                    val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
-                                    pendingCameraUri = uri
-                                    pendingCameraFile = file
-                                    cameraLauncher.launch(uri)
+                                    runCatching {
+                                        val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
+                                        pendingCameraUri = uri
+                                        pendingCameraFile = file
+                                        cameraLauncher.launch(uri)
+                                    }.onFailure {
+                                        pendingCameraUri = null
+                                        runCatching { pendingCameraFile?.delete() }
+                                        pendingCameraFile = null
+                                        onBannerMessage("Kamera tidak dapat dibuka di perangkat ini")
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -729,6 +750,8 @@ private fun AssistOverlaySheet(
 
                     IconButton(
                         onClick = {
+                            onStopAudio()
+                            pendingMicAction = "voice"
                             val granted = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
@@ -754,7 +777,19 @@ private fun AssistOverlaySheet(
                     }
 
                     IconButton(
-                        onClick = onStartCall,
+                        onClick = {
+                            onStopAudio()
+                            pendingMicAction = "call"
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                onStartCall()
+                            } else {
+                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
@@ -874,6 +909,7 @@ private fun OverlayMessageItem(
                                     shape = RoundedCornerShape(50),
                                     color = if (picked) AccentBlue.copy(alpha = 0.18f) else ElevatedSurface,
                                     modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
                                         .border(
                                             1.dp,
                                             if (picked) AccentBlue else BorderLight,
@@ -897,7 +933,9 @@ private fun OverlayMessageItem(
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = AccentBlue,
-                                modifier = Modifier.clickable { onSelectChoices(selectedList.toList()) }
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onSelectChoices(selectedList.toList()) }
                             ) {
                                 Text(
                                     text = "Kirim Pilihan (${selectedList.size})",
@@ -920,6 +958,7 @@ private fun OverlayMessageItem(
                                 shape = RoundedCornerShape(50),
                                 color = ElevatedSurface,
                                 modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
                                     .border(1.dp, BorderLight, RoundedCornerShape(50))
                                     .clickable { onSelectChoices(listOf(item)) }
                             ) {
@@ -951,6 +990,7 @@ private fun OverlayQuickChip(
         color = if (highlighted) AccentBlue.copy(alpha = 0.2f) else SecondarySurface,
         shadowElevation = 4.dp,
         modifier = Modifier
+            .clip(RoundedCornerShape(50))
             .border(
                 1.dp,
                 if (highlighted) AccentBlue else BorderLight,

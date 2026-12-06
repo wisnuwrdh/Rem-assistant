@@ -153,8 +153,8 @@ object AndroidDeviceBridge {
                     lbl == term || pkg == term -> if (isPrimary) 100 else 80
                     lbl.startsWith(term) -> if (isPrimary) 80 else 70
                     term in lblWords -> if (isPrimary) 65 else 55
-                    lbl.contains(term) -> if (isPrimary) 45 else 35
-                    pkg.endsWith(".$term") -> 40
+                    term.length >= 4 && pkg.endsWith(".$term") -> 50
+                    term.length >= 4 && lbl.contains(term) -> if (isPrimary) 45 else 35
                     else -> 0
                 }
                 if (score > bestScore) bestScore = score
@@ -169,8 +169,7 @@ object AndroidDeviceBridge {
             topScore >= 95 && scored.count { it.second >= 95 } == 1 -> TargetResolution.Found(scored.first().first)
             topTier.size == 1 -> TargetResolution.Found(topTier.first())
             topTier.size > 1 -> TargetResolution.Ambiguous(topTier.take(6))
-            scored.size == 1 -> TargetResolution.Found(scored.first().first)
-            else -> TargetResolution.Ambiguous(scored.take(5).map { it.first })
+            else -> TargetResolution.NotFound
         }
     }
 
@@ -178,7 +177,7 @@ object AndroidDeviceBridge {
         val apps = queryLaunchableApps(context)
         if (apps.isEmpty()) return "Tidak ada aplikasi launcher lain yang terdeteksi."
         val clean = query.trim()
-            .replace(Regex("""^(?:apps|aplikasi)\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:daftar\s+|list\s+|cari\s+|semua\s+)?(?:apps|aplikasi)\s*""", RegexOption.IGNORE_CASE), "")
             .trim()
             .lowercase(Locale.ROOT)
         val filtered = if (clean.isBlank()) {
@@ -221,23 +220,29 @@ object AndroidDeviceBridge {
         return when {
             q.contains("wifi") || q.contains("wi-fi") || q.contains("internet") || q.contains("jaringan") ->
                 Settings.ACTION_WIFI_SETTINGS
-            q.contains("bluetooth") || q.contains("bt") || q.contains("tws") ->
+            q.contains("bluetooth") || Regex("""\bbt\b""").containsMatchIn(q) || Regex("""\btws\b""").containsMatchIn(q) ->
                 Settings.ACTION_BLUETOOTH_SETTINGS
             q.contains("lokasi") || q.contains("location") || q.contains("gps") ->
                 Settings.ACTION_LOCATION_SOURCE_SETTINGS
             q.contains("baterai") || q.contains("battery") || q.contains("daya") ->
                 Settings.ACTION_BATTERY_SAVER_SETTINGS
+            q.contains("asisten") || q.contains("assistant") || q.contains("suara default") || q.contains("voice") ->
+                Settings.ACTION_VOICE_INPUT_SETTINGS
             q.contains("suara") || q.contains("sound") || q.contains("audio") || q.contains("volume") ->
                 Settings.ACTION_SOUND_SETTINGS
             q.contains("tampilan") || q.contains("layar") || q.contains("display") || q.contains("kecerahan") ->
                 Settings.ACTION_DISPLAY_SETTINGS
             q.contains("notifikasi") || q.contains("notification") ->
-                Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+                } else {
+                    Settings.ACTION_APPLICATION_SETTINGS
+                }
             q.contains("penyimpanan") || q.contains("storage") || q.contains("memori") ->
                 Settings.ACTION_INTERNAL_STORAGE_SETTINGS
-            q.contains("asisten") || q.contains("assistant") || q.contains("voice") || q.contains("suara default") ->
-                Settings.ACTION_VOICE_INPUT_SETTINGS
-            q.contains("aplikasi") || q.contains("apps") || q.contains("app") ->
+            q.contains("tanggal") || q.contains("date") || q.contains("waktu") || q.contains("jam") ->
+                Settings.ACTION_DATE_SETTINGS
+            q.contains("aplikasi") || q.contains("apps") || Regex("""\bapp\b""").containsMatchIn(q) ->
                 Settings.ACTION_APPLICATION_SETTINGS
             q.contains("keamanan") || q.contains("security") || q.contains("sidik jari") || q.contains("biometrik") ->
                 Settings.ACTION_SECURITY_SETTINGS

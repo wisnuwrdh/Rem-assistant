@@ -49,6 +49,7 @@ object DailyOsNotificationHelper {
     const val ACTION_OPEN_IDEKU = "open_ideku"
     const val ACTION_OPEN_KRONIK = "open_kronik"
     const val ACTION_OPEN_CHECKIN = "open_checkin"
+    const val ACTION_OPEN_LINKKU = "open_linkku"
     const val ACTION_START_CALL = "start_call"
     const val ACTION_OPEN_ASISTEN = "open_asisten"
 

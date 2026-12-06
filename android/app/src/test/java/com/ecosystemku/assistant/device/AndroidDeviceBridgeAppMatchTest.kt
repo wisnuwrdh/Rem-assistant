@@ -42,6 +42,16 @@ class AndroidDeviceBridgeAppMatchTest {
     fun missingAppReturnsNotFound() {
         val res = AndroidDeviceBridge.matchInstalledApps(sampleApps, "AplikasiFiktif")
         assertTrue(res is TargetResolution.NotFound)
+
+        val unrelatedApps = listOf(
+            InstalledAppInfo("org.thoughtcrime.securesms", "Signal"),
+            InstalledAppInfo("com.figma.mirror", "Figma"),
+            InstalledAppInfo("org.python.app", "Python"),
+            InstalledAppInfo("com.example.pinjaman", "Pinjaman Cepat")
+        )
+        assertTrue(AndroidDeviceBridge.matchInstalledApps(unrelatedApps, "ig") is TargetResolution.NotFound)
+        assertTrue(AndroidDeviceBridge.matchInstalledApps(unrelatedApps, "yt") is TargetResolution.NotFound)
+        assertTrue(AndroidDeviceBridge.matchInstalledApps(unrelatedApps, "jam") is TargetResolution.NotFound)
     }
 
     @Test
@@ -49,6 +59,9 @@ class AndroidDeviceBridgeAppMatchTest {
         assertEquals(Settings.ACTION_WIFI_SETTINGS, AndroidDeviceBridge.resolveSystemSettingsAction("wifi"))
         assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, AndroidDeviceBridge.resolveSystemSettingsAction("bluetooth"))
         assertEquals(Settings.ACTION_VOICE_INPUT_SETTINGS, AndroidDeviceBridge.resolveSystemSettingsAction("asisten"))
+        assertEquals(Settings.ACTION_VOICE_INPUT_SETTINGS, AndroidDeviceBridge.resolveSystemSettingsAction("suara default"))
+        assertEquals(Settings.ACTION_BATTERY_SAVER_SETTINGS, AndroidDeviceBridge.resolveSystemSettingsAction("baterai"))
+        assertEquals(Settings.ACTION_DATE_SETTINGS, AndroidDeviceBridge.resolveSystemSettingsAction("tanggal"))
         assertEquals(Settings.ACTION_SETTINGS, AndroidDeviceBridge.resolveSystemSettingsAction("sesuatu_umum"))
     }
 

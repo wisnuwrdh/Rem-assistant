@@ -133,9 +133,6 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
     private val _deviceEvents = MutableSharedFlow<DeviceActionEvent>(extraBufferCapacity = 8)
     val deviceEvents: SharedFlow<DeviceActionEvent> = _deviceEvents.asSharedFlow()
 
-    private val _dismissEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-    val dismissEvent: SharedFlow<Unit> = _dismissEvent.asSharedFlow()
-
     private val _activeSessionId = MutableStateFlow(0L)
     private var streamJob: Job? = null
     private var memoryProfileJob: Job? = null
@@ -252,7 +249,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
             }
 
             override fun onMemoryMutated(forceRefresh: Boolean) {
-                refreshMemoryProfile()
+                refreshMemoryProfile(force = forceRefresh)
             }
 
             override fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission) {
@@ -264,14 +261,12 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
             override fun resetIdleTimer() = Unit
 
             override fun hideIdleBubble() = Unit
-
-            override fun onExternalLaunchDispatched() {
-                _dismissEvent.tryEmit(Unit)
-            }
         }
     )
 
     init {
+        ApiKeyStore.init(application)
+        audioManager.onTtsError = { msg -> showBannerMessage(TtsAudioManager.formatErrorBanner(msg)) }
         reloadPrefs()
         startObservers()
     }
@@ -331,6 +326,19 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                     lastAccByBook = lastAccMap
                 )
             )
+        }
+        if (!_uiState.value.isThinking && _activeSessionId.value > 0L) {
+            viewModelScope.launch {
+                val resolved = RemSessionStore.resolveOrCreateActiveSessionId(
+                    asistenPrefs = asistenPrefs,
+                    chatDao = chatDao,
+                    profileName = profileName
+                )
+                if (resolved != _activeSessionId.value) {
+                    _activeSessionId.value = resolved
+                    _uiState.update { it.copy(currentSessionId = resolved) }
+                }
+            }
         }
     }
 
@@ -451,10 +459,11 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    private fun refreshMemoryProfile() {
+    private fun refreshMemoryProfile(force: Boolean = false) {
         memoryProfileJob?.cancel()
         memoryProfileJob = viewModelScope.launch {
-            val allMemories = userMemoryDao.getAll()
+            if (!force && _uiState.value.memoryProfile.manuallyEdited) return@launch
+            val allMemories = userMemoryDao.getActiveMemories()
             val allSummaries = userMemoryDao.getLatestSummaries(3)
             if (allMemories.isEmpty() && allSummaries.isEmpty()) return@launch
             if (!ApiKeyStore.isLlmConfigured(getApplication())) return@launch
@@ -557,9 +566,36 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    fun resetOverlayTurnForFreshInvoke() {
+        _uiState.update {
+            it.copy(
+                overlayStartUserMsgId = null,
+                showRecentPreview = false,
+                errorMessage = null,
+                bannerMessage = null
+            )
+        }
+    }
+
+    fun stopAudio() {
+        audioManager.stop()
+    }
+
     fun startNewSession() {
         if (_uiState.value.isThinking) cancelGeneration()
         viewModelScope.launch {
+            val curId = _activeSessionId.value
+            val curMsgs = if (curId > 0L) chatDao.getBySessionAsc(curId) else emptyList()
+            if (curId > 0L && curMsgs.none { it.role == "user" }) {
+                _uiState.update {
+                    it.copy(
+                        overlayStartUserMsgId = null,
+                        showRecentPreview = false,
+                        bannerMessage = "Sudah di obrolan baru"
+                    )
+                }
+                return@launch
+            }
             val newId = RemSessionStore.createSessionWithGreeting(
                 chatDao = chatDao,
                 profileName = _uiState.value.profileName

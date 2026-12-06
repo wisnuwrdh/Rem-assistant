@@ -56,7 +56,8 @@ data class ActionDispatchResult(
     val didLaunchExternalIntent: Boolean = false,
     val bannerMessage: String? = null,
     val executedSummaries: List<String> = emptyList(),
-    val ambiguousHints: List<String> = emptyList()
+    val ambiguousHints: List<String> = emptyList(),
+    val externalLaunchEvents: List<DeviceActionEvent> = emptyList()
 )
 
 interface ActionWishlistCallbacks {
@@ -84,6 +85,10 @@ class RemActionDispatcher(
     private val skillRegistry: RemSkillRegistry? = null,
     private val chatDao: ChatDao? = null
 ) {
+    fun emitDeviceEvents(events: List<DeviceActionEvent>) {
+        events.forEach(onDeviceEvent)
+    }
+
     suspend fun deprecateMemoryByKeyOrQuery(query: String): Int {
         val raw = query.trim().lowercase()
         if (raw.isEmpty()) return 0
@@ -103,7 +108,8 @@ class RemActionDispatcher(
         parsed: SseTagParser.ParsedFinal,
         sourceUserMsgId: Long,
         cuciState: CuciMoneyUiState,
-        sessionId: Long = 0L
+        sessionId: Long = 0L,
+        deferExternalLaunches: Boolean = false
     ): ActionDispatchResult {
         var didMutateModuleAction = false
         var didRealizeWishlist = false
@@ -111,6 +117,7 @@ class RemActionDispatcher(
         var lastBanner: String? = null
         val executedSummaries = mutableListOf<String>()
         val ambiguousHints = mutableListOf<String>()
+        val deferredExternalEvents = mutableListOf<DeviceActionEvent>()
 
         if (parsed.memoryActions.isNotEmpty()) {
             var memChanged = false
@@ -1085,29 +1092,33 @@ class RemActionDispatcher(
         if (parsed.deviceActions.isNotEmpty()) {
             val zone = ZoneId.systemDefault()
             val deviceLabels = mutableListOf<String>()
+            fun emitExternal(ev: DeviceActionEvent) {
+                didLaunchExternalIntent = true
+                if (deferExternalLaunches) {
+                    deferredExternalEvents.add(ev)
+                } else {
+                    onDeviceEvent(ev)
+                }
+            }
             parsed.deviceActions.forEach { act ->
                 when (act) {
                     is SseTagParser.DeviceChatAction.OpenUrl -> {
-                        onDeviceEvent(DeviceActionEvent.OpenUrl(act.url))
+                        emitExternal(DeviceActionEvent.OpenUrl(act.url))
                         deviceLabels.add("Buka URL")
-                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.ShareText -> {
-                        onDeviceEvent(DeviceActionEvent.ShareText(act.text))
+                        emitExternal(DeviceActionEvent.ShareText(act.text))
                         deviceLabels.add("Bagikan teks")
-                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.SetAlarm -> {
-                        onDeviceEvent(DeviceActionEvent.SetAlarm(act.hour, act.minute, act.label))
+                        emitExternal(DeviceActionEvent.SetAlarm(act.hour, act.minute, act.label))
                         deviceLabels.add(String.format(Locale.US, "Alarm %02d:%02d", act.hour, act.minute))
-                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.SetTimer -> {
-                        onDeviceEvent(DeviceActionEvent.SetTimer(act.seconds, act.label))
+                        emitExternal(DeviceActionEvent.SetTimer(act.seconds, act.label))
                         val mins = act.seconds / 60
                         val lbl = if (mins > 0 && act.seconds % 60 == 0) "${mins}m" else "${act.seconds}d"
                         deviceLabels.add("Timer $lbl")
-                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.SetReminder -> {
                         val parsedDate = runCatching { LocalDate.parse(act.dateStr) }
@@ -1158,7 +1169,7 @@ class RemActionDispatcher(
                         }
                         val startMs = startLdt.atZone(zone).toInstant().toEpochMilli()
                         val endMs = endLdt.atZone(zone).toInstant().toEpochMilli().coerceAtLeast(startMs + 1_800_000L)
-                        onDeviceEvent(
+                        emitExternal(
                             DeviceActionEvent.AddCalendarEvent(
                                 title = act.title,
                                 startMs = startMs,
@@ -1168,14 +1179,12 @@ class RemActionDispatcher(
                             )
                         )
                         deviceLabels.add("Kalender: ${act.title}")
-                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.OpenApp -> {
                         when (val res = AndroidDeviceBridge.resolveInstalledApp(appContext, act.appQuery)) {
                             is TargetResolution.Found -> {
-                                onDeviceEvent(DeviceActionEvent.OpenAppPackage(res.item.packageName, res.item.label))
+                                emitExternal(DeviceActionEvent.OpenAppPackage(res.item.packageName, res.item.label))
                                 deviceLabels.add("Buka ${res.item.label}")
-                                didLaunchExternalIntent = true
                             }
                             is TargetResolution.Ambiguous -> {
                                 val opts = res.candidates.take(5).joinToString("; ") { it.label }
@@ -1185,9 +1194,8 @@ class RemActionDispatcher(
                         }
                     }
                     is SseTagParser.DeviceChatAction.OpenSettings -> {
-                        onDeviceEvent(DeviceActionEvent.OpenSystemSettings(act.target))
+                        emitExternal(DeviceActionEvent.OpenSystemSettings(act.target))
                         deviceLabels.add("Buka Setelan (${act.target})")
-                        didLaunchExternalIntent = true
                     }
                 }
             }
@@ -1265,7 +1273,8 @@ class RemActionDispatcher(
             didLaunchExternalIntent = didLaunchExternalIntent,
             bannerMessage = lastBanner,
             executedSummaries = executedSummaries,
-            ambiguousHints = ambiguousHints
+            ambiguousHints = ambiguousHints,
+            externalLaunchEvents = deferredExternalEvents
         )
     }
 
