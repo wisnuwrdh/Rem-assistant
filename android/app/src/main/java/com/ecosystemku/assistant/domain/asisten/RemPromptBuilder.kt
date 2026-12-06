@@ -45,7 +45,8 @@ data class PromptBuildRequest(
     val searchContextOverride: String? = null,
     val forbidMoreSearch: Boolean = false,
     val actionRetryCorrection: String? = null,
-    val isCallMode: Boolean = false
+    val isCallMode: Boolean = false,
+    val ttsLanguage: String = "id"
 )
 
 data class BuiltPromptResult(
@@ -156,6 +157,10 @@ class RemPromptBuilder(
             }
             if (req.isCallMode) {
                 append(CALL_MODE_ADDENDUM)
+                val normLang = req.ttsLanguage.trim().lowercase()
+                if (normLang.isNotEmpty() && normLang != "id" && normLang != "auto") {
+                    append("\n- Tetap tulis teks utama dalam bahasa Indonesia, lalu ikuti instruksi tag suara [TTS:$normLang]...[/TTS] untuk audio panggilan.")
+                }
             }
             if (activeSkills.isNotEmpty()) {
                 append(assembleStaticSkillSection(activeSkills))

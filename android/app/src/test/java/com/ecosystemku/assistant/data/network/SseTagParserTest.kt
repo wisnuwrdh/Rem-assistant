@@ -353,4 +353,86 @@ class SseTagParserTest {
         assertTrue(chunks.all { it.length <= 240 })
         assertTrue(chunks.last().endsWith("Selesai."))
     }
+
+    @Test
+    fun ttsSegTagsKeepInnerTextVisibleAndHideIncompleteBracketsDuringStream() {
+        assertEquals(
+            "Bilang Could you pass the salt? ya.",
+            SseTagParser.visibleTextDuringStream("Bilang [TTS_SEG:en]Could you pass the salt?[/TTS_SEG] ya.")
+        )
+        assertEquals(
+            "Bilang",
+            SseTagParser.visibleTextDuringStream("Bilang [TTS_SEG:en")
+        )
+        assertEquals(
+            "Bilang Could you",
+            SseTagParser.visibleTextDuringStream("Bilang [TTS_SEG:en]Could you[/TTS_")
+        )
+        val parsed = SseTagParser.parseFinal(
+            "Artinya sopan: [TTS_SEG:en]Could you pass the salt?[/TTS_SEG] [EXPR:smile]"
+        )
+        assertEquals("Artinya sopan: Could you pass the salt?", parsed.cleanText)
+        assertEquals("smile", parsed.expression)
+    }
+
+    @Test
+    fun extractSpeechSegmentsSplitsMixedIndonesianAndTargetLanguageSpans() {
+        val segments = SseTagParser.extractSpeechSegments(
+            raw = "Artinya sopan: [TTS_SEG:en]Could you pass the salt?[/TTS_SEG] Coba ulangi. [TTS_SEG:ja]おはようございます[/TTS_SEG]",
+            defaultLanguage = "id"
+        )
+        assertEquals(4, segments.size)
+        assertEquals("Artinya sopan:", segments[0].text)
+        assertEquals("id", segments[0].languageCode)
+        assertEquals("Could you pass the salt?", segments[1].text)
+        assertEquals("en", segments[1].languageCode)
+        assertEquals("Coba ulangi.", segments[2].text)
+        assertEquals("id", segments[2].languageCode)
+        assertEquals("おはようございます", segments[3].text)
+        assertEquals("ja", segments[3].languageCode)
+    }
+
+    @Test
+    fun callSentenceSplitterDoesNotSplitInsideOpenTtsSegSpan() {
+        val splitter = com.ecosystemku.assistant.domain.asisten.CallSentenceSplitter(
+            minFirstChunkChars = 15,
+            minFollowupChunkChars = 20
+        )
+        val firstPass = splitter.appendVisible(
+            "Coba bilang [TTS_SEG:en]Hello! How are you?[/TTS_SEG] artinya halo apa kabar? "
+        )
+        assertEquals(1, firstPass.size)
+        assertTrue(firstPass.first().contains("[TTS_SEG:en]Hello! How are you?[/TTS_SEG]"))
+
+        val partialSplitter = com.ecosystemku.assistant.domain.asisten.CallSentenceSplitter(
+            minFirstChunkChars = 10,
+            minFollowupChunkChars = 20
+        )
+        val midOpen = partialSplitter.appendVisible("Bilang saja [TTS_SEG:en]Hello! ")
+        assertTrue(midOpen.isEmpty())
+    }
+
+    @Test
+    fun splitTextAndTtsTagHandlesGeneralizedTtsAndLegacyJaTags() {
+        val en = ChatSseClient.splitTextAndTtsTag("Halo Tuan. [TTS:en]Hello Master.[/TTS]")
+        assertEquals("Halo Tuan.", en.first)
+        assertEquals("Hello Master.", en.second)
+        assertEquals("en", en.third)
+
+        val ja = ChatSseClient.splitTextAndTtsTag("Halo Tuan. [JA]こんにちは[/JA]")
+        assertEquals("Halo Tuan.", ja.first)
+        assertEquals("こんにちは", ja.second)
+        assertEquals("ja", ja.third)
+
+        val idRule = ChatSseClient.buildTtsLanguageRule("id")
+        assertTrue(idRule.contains("TTS_SEG"))
+        assertFalse(idRule.contains("[JA]"))
+
+        val enRule = ChatSseClient.buildTtsLanguageRule("en")
+        assertTrue(enRule.contains("[TTS:en]"))
+        assertTrue(enRule.contains("bahasa Indonesia"))
+
+        val jaRule = ChatSseClient.buildTtsLanguageRule("ja")
+        assertTrue(jaRule.contains("[TTS:ja]"))
+    }
 }

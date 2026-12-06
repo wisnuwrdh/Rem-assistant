@@ -1,5 +1,7 @@
 package com.ecosystemku.assistant.data.network
 
+import com.ecosystemku.assistant.data.audio.SpeechSegment
+import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
 import com.ecosystemku.assistant.data.local.ChatChoicesData
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -10,6 +12,10 @@ import kotlinx.serialization.json.jsonObject
 object SseTagParser {
     private val skillJson = Json { ignoreUnknownKeys = true }
     private val JA_REGEX = Regex("""\[JA][\s\S]*?(\[/JA]|$)""", RegexOption.IGNORE_CASE)
+    private val TTS_OVERRIDE_STREAM_REGEX = Regex("""\[TTS:[a-z0-9_-]+][\s\S]*?(\[/TTS]|$)""", RegexOption.IGNORE_CASE)
+    private val TTS_SEG_OPEN_REGEX = Regex("""\[TTS_SEG:([a-z0-9_-]+)]""", RegexOption.IGNORE_CASE)
+    private val TTS_SEG_CLOSE_REGEX = Regex("""\[/TTS_SEG]""", RegexOption.IGNORE_CASE)
+    private val TTS_SEG_BLOCK_REGEX = Regex("""\[TTS_SEG:([a-z0-9_-]+)]([\s\S]*?)\[/TTS_SEG]""", RegexOption.IGNORE_CASE)
     private val SKILL_SAVE_STREAM_REGEX = Regex("""\[SKILL_SAVE][\s\S]*?(\[/SKILL_SAVE]|$)""", RegexOption.IGNORE_CASE)
     private val SKILL_SAVE_COMPLETE_REGEX = Regex("""\[SKILL_SAVE]([\s\S]*?)\[/SKILL_SAVE]""", RegexOption.IGNORE_CASE)
     private val EXPR_REGEX = Regex("""\[EXPR:([a-z]+)]""", RegexOption.IGNORE_CASE)
@@ -320,27 +326,80 @@ object SseTagParser {
             .replace(EM_DASH_MID_REGEX, ", ")
     }
 
-    fun visibleTextDuringStream(raw: String): String {
-        var v = raw
-            .replace(JA_REGEX, "")
-            .replace(SKILL_SAVE_STREAM_REGEX, "")
-            .replace(EXPR_REGEX, "")
-            .replace(OPEN_REGEX, "")
-            .replace(CHOICES_REGEX, "")
-            .replace(SEARCH_REGEX, "")
-            .replace(MEMORY_REGEX, "")
-            .replace(KG_REGEX, "")
-            .replace(KRONIK_REGEX, "")
-            .replace(LINKKU_REGEX, "")
-            .replace(CUCI_REGEX, "")
-            .replace(IDEKU_REGEX, "")
-            .replace(DAILYOS_REGEX, "")
-            .replace(DEVICE_REGEX, "")
-        val openBracket = v.lastIndexOf('[')
-        if (openBracket != -1 && !v.substring(openBracket).contains(']')) {
-            v = v.substring(0, openBracket)
+    private fun stripHiddenNonSpeechTags(raw: String): String = raw
+        .replace(JA_REGEX, "")
+        .replace(TTS_OVERRIDE_STREAM_REGEX, "")
+        .replace(SKILL_SAVE_STREAM_REGEX, "")
+        .replace(EXPR_REGEX, "")
+        .replace(OPEN_REGEX, "")
+        .replace(CHOICES_REGEX, "")
+        .replace(SEARCH_REGEX, "")
+        .replace(MEMORY_REGEX, "")
+        .replace(KG_REGEX, "")
+        .replace(KRONIK_REGEX, "")
+        .replace(LINKKU_REGEX, "")
+        .replace(CUCI_REGEX, "")
+        .replace(IDEKU_REGEX, "")
+        .replace(DAILYOS_REGEX, "")
+        .replace(DEVICE_REGEX, "")
+
+    private fun stripTrailingUnclosedBracket(text: String): String {
+        val openBracket = text.lastIndexOf('[')
+        return if (openBracket != -1 && !text.substring(openBracket).contains(']')) {
+            text.substring(0, openBracket)
+        } else {
+            text
         }
-        return cleanChatFormatting(v)
+    }
+
+    fun visibleTextDuringStream(raw: String): String {
+        val withoutTags = stripHiddenNonSpeechTags(raw)
+            .replace(TTS_SEG_OPEN_REGEX, "")
+            .replace(TTS_SEG_CLOSE_REGEX, "")
+        val v = stripTrailingUnclosedBracket(withoutTags)
+        val cleaned = cleanChatFormatting(v)
+        return if (v.length != raw.length) cleaned.trimEnd() else cleaned
+    }
+
+    fun extractSpeechStreamText(raw: String): String {
+        val v = stripTrailingUnclosedBracket(stripHiddenNonSpeechTags(raw))
+        return cleanChatFormatting(v).trim()
+    }
+
+    fun extractSpeechSegments(raw: String, defaultLanguage: String): List<SpeechSegment> {
+        val baseLang = TtsLanguagePreset.normalizeCode(defaultLanguage)
+        val cleaned = extractSpeechStreamText(raw)
+        if (cleaned.isEmpty()) return emptyList()
+
+        val out = mutableListOf<SpeechSegment>()
+        var cursor = 0
+        for (match in TTS_SEG_BLOCK_REGEX.findAll(cleaned)) {
+            if (match.range.first > cursor) {
+                val plain = cleaned.substring(cursor, match.range.first)
+                    .replace(TTS_SEG_OPEN_REGEX, "")
+                    .replace(TTS_SEG_CLOSE_REGEX, "")
+                    .trim()
+                if (plain.isNotEmpty()) {
+                    out.add(SpeechSegment(text = plain, languageCode = baseLang))
+                }
+            }
+            val segLang = TtsLanguagePreset.normalizeCode(match.groupValues[1], fallback = baseLang)
+            val segText = match.groupValues[2].trim()
+            if (segText.isNotEmpty()) {
+                out.add(SpeechSegment(text = segText, languageCode = segLang))
+            }
+            cursor = match.range.last + 1
+        }
+        if (cursor < cleaned.length) {
+            val tail = cleaned.substring(cursor)
+                .replace(TTS_SEG_OPEN_REGEX, "")
+                .replace(TTS_SEG_CLOSE_REGEX, "")
+                .trim()
+            if (tail.isNotEmpty()) {
+                out.add(SpeechSegment(text = tail, languageCode = baseLang))
+            }
+        }
+        return out
     }
 
     data class ParsedFinal(
@@ -415,21 +474,9 @@ object SseTagParser {
         }.toList()
 
         val clean = cleanChatFormatting(
-            rawText
-                .replace(JA_REGEX, "")
-                .replace(SKILL_SAVE_STREAM_REGEX, "")
-                .replace(EXPR_REGEX, "")
-                .replace(OPEN_REGEX, "")
-                .replace(CHOICES_REGEX, "")
-                .replace(SEARCH_REGEX, "")
-                .replace(MEMORY_REGEX, "")
-                .replace(KG_REGEX, "")
-                .replace(KRONIK_REGEX, "")
-                .replace(LINKKU_REGEX, "")
-                .replace(CUCI_REGEX, "")
-                .replace(IDEKU_REGEX, "")
-                .replace(DAILYOS_REGEX, "")
-                .replace(DEVICE_REGEX, "")
+            stripHiddenNonSpeechTags(rawText)
+                .replace(TTS_SEG_OPEN_REGEX, "")
+                .replace(TTS_SEG_CLOSE_REGEX, "")
         ).trim()
 
         return ParsedFinal(

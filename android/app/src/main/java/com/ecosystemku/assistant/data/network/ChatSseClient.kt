@@ -1,5 +1,6 @@
 package com.ecosystemku.assistant.data.network
 
+import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,7 @@ sealed interface ChatStreamEvent {
     data class Done(
         val text: String,
         val tts: String,
+        val ttsLanguage: String = "",
         val toolCalls: List<LlmToolCallDto> = emptyList()
     ) : ChatStreamEvent
     data class Error(
@@ -125,7 +127,7 @@ class ChatSseClient {
         messages: List<ChatTurnDto>,
         systemPrompt: String,
         @Suppress("unused") currentExpression: String,
-        includeJapaneseTts: Boolean = true,
+        ttsLanguage: String = TtsLanguagePreset.INDONESIAN,
         maxTokens: Int = 1800,
         tools: List<LlmToolDefinitionDto>? = null,
         toolChoice: String? = null
@@ -168,7 +170,8 @@ class ChatSseClient {
             return@callbackFlow
         }
 
-        val effectiveSystem = if (includeJapaneseTts) systemPrompt + JA_RULE else systemPrompt
+        val ttsRule = buildTtsLanguageRule(ttsLanguage)
+        val effectiveSystem = if (ttsRule.isNotEmpty()) systemPrompt + ttsRule else systemPrompt
         val fullMessages = buildList {
             add(ChatTurnDto(role = "system", content = effectiveSystem))
             addAll(sanitized)
@@ -218,12 +221,19 @@ class ChatSseClient {
 
         fun emitDoneAndClose() {
             if (!finished.compareAndSet(false, true)) return
-            val (text, tts) = splitTextAndJapanese(rawFull.toString())
+            val (text, tts, tagLang) = splitTextAndTtsTag(rawFull.toString())
             val calls = collectToolCalls()
             if (text.isBlank() && calls.isEmpty()) {
                 trySend(ChatStreamEvent.Error("Respons AI kosong"))
             } else {
-                trySend(ChatStreamEvent.Done(text = text, tts = tts, toolCalls = calls))
+                trySend(
+                    ChatStreamEvent.Done(
+                        text = text,
+                        tts = tts,
+                        ttsLanguage = tagLang,
+                        toolCalls = calls
+                    )
+                )
             }
             close()
         }
@@ -423,23 +433,48 @@ class ChatSseClient {
         return mentionsTools && mentionsUnsupported
     }
 
-    private fun splitTextAndJapanese(full: String): Pair<String, String> {
-        val m = JA_CAPTURE_REGEX.find(full)
-        val tts = m?.groupValues?.getOrNull(1)?.trim().orEmpty()
-        val text = full.replace(JA_STRIP_REGEX, "").trim()
-        return text to tts
-    }
-
     companion object {
         private val JA_CAPTURE_REGEX = Regex("""\[JA]([\s\S]*?)\[/JA]""", RegexOption.IGNORE_CASE)
         private val JA_STRIP_REGEX = Regex("""\[JA][\s\S]*?(\[/JA]|$)""", RegexOption.IGNORE_CASE)
+        private val TTS_CAPTURE_REGEX = Regex("""\[TTS:([a-z0-9_-]+)]([\s\S]*?)\[/TTS]""", RegexOption.IGNORE_CASE)
+        private val TTS_STRIP_REGEX = Regex("""\[TTS:[a-z0-9_-]+][\s\S]*?(\[/TTS]|$)""", RegexOption.IGNORE_CASE)
 
-        private const val JA_RULE = """
+        fun splitTextAndTtsTag(full: String): Triple<String, String, String> {
+            val ttsMatch = TTS_CAPTURE_REGEX.find(full)
+            if (ttsMatch != null) {
+                val lang = TtsLanguagePreset.normalizeCode(ttsMatch.groupValues[1], "")
+                val tts = ttsMatch.groupValues[2].trim()
+                val text = full.replace(TTS_STRIP_REGEX, "").replace(JA_STRIP_REGEX, "").trim()
+                return Triple(text, tts, lang)
+            }
+            val jaMatch = JA_CAPTURE_REGEX.find(full)
+            val jaTts = jaMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val text = full.replace(JA_STRIP_REGEX, "").replace(TTS_STRIP_REGEX, "").trim()
+            return Triple(text, jaTts, if (jaTts.isNotEmpty()) TtsLanguagePreset.JAPANESE else "")
+        }
 
-ATURAN WAJIB (format output):
-1. Tulis jawabanmu dalam bahasa Indonesia seperti biasa.
-2. Di baris paling akhir, tambahkan terjemahan Jepang natural bergaya sopan dari jawaban itu, dibungkus [JA]...[/JA].
-3. Terjemahan Jepang tanpa romaji, tanpa markdown, tanpa emoji.
-Contoh: Halo, Tuan. Ada yang bisa Rem bantu? [JA]こんにちは、ご主人様。何かお手伝いできることはありますか？[/JA]"""
+        fun buildTtsLanguageRule(ttsLanguage: String): String {
+            val lang = TtsLanguagePreset.normalizeCode(ttsLanguage)
+            if (lang == TtsLanguagePreset.INDONESIAN || lang == TtsLanguagePreset.AUTO) {
+                return """
+
+ATURAN SUARA DWIBAHASA (TTS Tutor):
+1. Tulis seluruh penjelasanmu dalam bahasa Indonesia seperti biasa.
+2. Saat kamu mencontohkan, menerjemahkan, atau melafalkan kata/frasa/kalimat dalam bahasa asing (misalnya bahasa Inggris atau Jepang), bungkus HANYA bagian bahasa asing tersebut dengan [TTS_SEG:kode_bahasa]...[/TTS_SEG], contoh: Untuk meminta garam dengan sopan, Tuan bisa bilang "[TTS_SEG:en]Could you pass the salt, please?[/TTS_SEG]".
+3. Teks di dalam [TTS_SEG:...] tetap tampil normal untuk dibaca pengguna; jangan membungkus kata serapan umum, cukup contoh ujaran bahasa asing yang perlu dilafalkan native."""
+            }
+
+            val langDesc = when (lang) {
+                TtsLanguagePreset.JAPANESE -> "bahasa Jepang natural bergaya sopan (memanggil pengguna \"ご主人様\")"
+                TtsLanguagePreset.ENGLISH -> "bahasa Inggris natural yang hangat dan sopan"
+                else -> "bahasa target berkode '$lang' yang natural dan sopan"
+            }
+            return """
+
+ATURAN WAJIB (format output & suara TTS '$lang'):
+1. Tulis jawabanmu yang terlihat oleh pengguna dalam bahasa Indonesia seperti biasa.
+2. Di baris paling akhir (setelah tag [EXPR:...]), tambahkan versi lisan terjemahan jawaban tersebut dalam $langDesc, dibungkus [TTS:$lang]...[/TTS].
+3. Isi [TTS:$lang]...[/TTS] harus bersih tanpa markdown, tanpa romaji/transliterasi tambahan, dan tanpa emoji."""
+        }
     }
 }
