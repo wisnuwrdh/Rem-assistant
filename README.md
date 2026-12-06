@@ -100,6 +100,7 @@ Sebelum memanggil LLM, klien menyusun konteks nyata secara adaptif dengan budget
   * `single`: tap satu chip langsung mengirim pilihan sebagai pesan balasan (mis. pilih buku *Personal*/*Bisnis*, pilih kategori CuciMoney+, pilih wishlist, atau konfirmasi).
   * `multi`: daftar centang multi-opsi dengan tombol **Kirim**.
 * **Input Suara Custom Rem (`RemVoiceInputDialog`) & Mode Telepon Rem (`RemCallScreen`):** Pengenalan suara berbasis Android `SpeechRecognizer` (`id-ID`) dengan dialog custom ber-avatar Rem, animasi ring RMS real-time, toggle opsional **"Kirim otomatis setelah jeda"**, serta tombol aksi dinamis **`Call` / `Send` / `Stop`** di `ChatInputCapsule` untuk masuk ke **Mode Telepon Rem (*Hands-Free Call Mode*)** ala panggilan WhatsApp (tampilan avatar statis + glow pulse RMS, timer durasi, tombol *Mute Mic*, tombol rute output pintar **TWS / BT · Headset · Speaker · Earpiece** via `CallAudioRouter` yang otomatis memprioritaskan TWS/headset & memantau sambungan Bluetooth secara langsung, *Barge-in* untuk menyela, jeda proteksi gema ~260 ms, dan pemutaran Cloud TTS secara *streaming* per kalimat via `CallSentenceSplitter` sambil menjaga WebView Live2D tetap utuh di latar belakang tanpa reload).
+* **Asisten Digital Default & Overlay (`RemAssistOverlayActivity`):** Terdaftar sebagai layanan asisten sistem (`RemVoiceInteractionService` / `ACTION_ASSIST`) agar Rem dapat dipanggil dari atas aplikasi lain melalui *gesture* tahan tombol Home maupun **Quick Settings Tile ("Tanya Rem", `RemAssistTileService`)**, lengkap dengan kapsul tanya cepat, suara TTS otomatis mengikuti setelan mute, chip **Terbaru** / **Obrolan Baru** / **Buka Rem**, serta peluncur aplikasi & setelan perangkat dengan penutupan overlay otomatis (*auto-dismiss*).
 
 ---
 
@@ -135,11 +136,12 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 
 | Tag | Fungsi & Keterangan |
 | --- | --- |
-| `[SEARCH:scope\|kata_kunci]` | Pencarian on-demand 2-tahap ke arsip lokal & info perangkat (`kronik`, `linkku`, `cuci`, `ideku`, `dailyos`, `kg`, `device`, `chat`, `all`); scope `cuci` mendukung filter terstruktur `book=...;month=...;from=...;to=...;cat=...;acc=...;dir=...;q=...`; scope `ideku` mendukung filter `type=Idea\|Wishlist;status=...;pri=...;cat=...;q=...` atau query natural (mis. `Idea Belum`); scope `device` mendukung `battery`, `calendar [YYYY-MM-DD]`, `location`, `reminders`; scope `kg` mencari simpul & relasi Otak Digital |
+| `[SEARCH:scope\|kata_kunci]` | Pencarian on-demand 2-tahap ke arsip lokal & info perangkat (`kronik`, `linkku`, `cuci`, `ideku`, `dailyos`, `kg`, `device`, `chat`, `all`); scope `cuci` mendukung filter terstruktur `book=...;month=...;from=...;to=...;cat=...;acc=...;dir=...;q=...`; scope `ideku` mendukung filter `type=Idea\|Wishlist;status=...;pri=...;cat=...;q=...` atau query natural (mis. `Idea Belum`); scope `device` mendukung `battery`, `calendar [YYYY-MM-DD]`, `location`, `reminders`, `apps [filter]`; scope `kg` mencari simpul & relasi Otak Digital |
 | `[CHOICES:single\|Opsi 1\|Opsi 2]` | Menampilkan chip pilihan tunggal di bawah pesan Rem (tap langsung kirim) |
 | `[CHOICES:multi\|Opsi 1\|Opsi 2]` | Menampilkan daftar checkbox pilihan ganda + tombol **Kirim** |
 | `[MEMORY:SET\|kategori\|fact_key\|nilai]` | Menyimpan atau memperbarui fakta memori personal dari obrolan |
 | `[MEMORY:DEL\|fact_key_atau_kata_kunci]` | Menandai fakta memori personal sebagai usang (`deprecated`) tanpa menghapus riwayat |
+| `[MEMORY:SUMMARIZE]` | Menyusun ulang dan memperbarui halaman Ringkasan Memori naratif secara langsung dari obrolan (alias: `RINGKAS`, `PROFILE`, `REFRESH_PROFILE`) |
 | `[KG:UPDATE\|target\|label\|ringkasan\|tipe\|alasan]` | Memperbarui label, ringkasan, atau tipe simpul aktif di Otak Digital (alias: `EDIT`, `UBAH`) |
 | `[KG:ARCHIVE\|target\|alasan]` | Menandai simpul Otak Digital usang (`deprecated`) tanpa menghapus riwayat (alias: `ARSIP`, `USANG`) |
 | `[KG:MERGE\|sumber\|tujuan\|alasan]` | Menggabungkan simpul duplikat ke simpul tujuan dan memindahkan sinapsisnya (alias: `GABUNG`) |
@@ -151,6 +153,8 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 | `[DEVICE:TIMER\|durasi\|label]` | Memasang timer sistem / Pomodoro (`25m`, `90s`, `1h`) lewat `AlarmClock.ACTION_SET_TIMER` (alias: `SET_TIMER`, `POMODORO`) |
 | `[DEVICE:CAL_ADD\|judul\|tgl\|mulai\|selesai\|lokasi\|catatan]` | Membuka form tambah jadwal kalender perangkat lewat `Intent.ACTION_INSERT` (`CalendarContract`, alias: `CALENDAR_ADD`, `ADD_EVENT`) |
 | `[DEVICE:OPEN_URL\|https://...]` | Membuka URL `http`/`https` di browser perangkat (alias: `URL`, `BROWSE`) |
+| `[DEVICE:OPEN_APP\|nama_aplikasi]` | Meluncurkan aplikasi Android terpasang lewat pencocokan launcher & alias (`wa`, `yt`, `ig`, dll.) dengan anti-ambiguitas (alias: `LAUNCH_APP`, `BUKA_APP`) |
+| `[DEVICE:OPEN_SETTINGS\|bagian]` | Membuka halaman Setelan sistem Android (`wifi`, `bluetooth`, `display`, `sound`, `battery`, `storage`, `assistant`, `apps`, `security`, `date`, `general`) (alias: `SETTINGS`, `BUKA_SETELAN`) |
 | `[DEVICE:SHARE\|teks]` | Membuka Android Share Sheet (`Intent.ACTION_SEND`) (alias: `SHARE_TEXT`, `BAGIKAN`) |
 | `[KRONIK:ADD\|judul\|isi\|mood]` | Menambah entri jurnal baru ke Kronik |
 | `[KRONIK:EDIT\|id_atau_query\|judul\|isi\|mood\|tgl]` | Mengubah judul, isi, mood (`-` untuk hapus mood), atau tanggal entri Kronik yang ada (alias: `UPDATE`, `FIX`) |
@@ -208,7 +212,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 ### 6. Setelan, Otak Digital, & Backup Ecosystem ZIP v3 (`SetelanScreen.kt`, `KnowledgeGraphScreen.kt`, `SimilarityBenchmark.kt`)
 * **Profil & Konfigurasi AI:** Nama panggilan pengguna, input & uji koneksi LLM, serta kartu terpadu **Suara Rem (Cloud TTS)** untuk memilih mode (`Otomatis`, `ElevenLabs`, `Fish Audio`, `Klip Bawaan`) dan mengatur **API Key**, **Voice ID**, **Model**, **Base URL**, **Bahasa TTS** (`Auto`, `id`, `ja`, `en`, + kode kustom), serta **Test Suara** per provider secara terpisah (kunci API disimpan terenkripsi AES-256-GCM di `ApiKeyStore`).
 * **Manajemen Memori & Otak Digital:** Lihat, tambah/ubah/tandai usang `user_memories` (lengkap dengan badge `USANG`), aktifkan/matikan *auto-learn memory* serta toggle **Pertanyaan Refleksi Ringan** (`kgMicroQuestionsEnabled`), edit/tambah/hapus bagian pada **Ringkasan Memori** naratif (dilindungi `manuallyEdited`), serta buka peta jaringan interaktif **Otak Digital (`KnowledgeGraphScreen`)** untuk menjelajah simpul/relasi, memulai **Sesi Kenali Aku**, menambah/mengedit/menghapus simpul & koneksi, memvalidasi simpul secara manual (**Benar** / **Salah** / **Sudah Berubah** + `MENGGANTIKAN`), memadatkan riwayat usang (`>90 hari`, menjaga `SELF` & `NILAI`), menjalankan **Uji Kemiripan (25 Skenario)** (`SimilarityBenchmark`: cek cakupan offline 0-token maupun uji LLM + Graph lintas 5 domain), atau mengekspor skema portabel **Digital Twin JSON (`rem-digital-twin-kg-v1`)**. Tampilan graph dioptimasi untuk skala 500–1.000 simpul lewat batas render terfilter (maks 120 simpul), perhitungan layout di `Dispatchers.Default`, cache pengukuran label `TextLayoutResult`, dan lookup tetangga `O(1)`.
-* **Notifikasi & Akses Perangkat:** Pengaturan jadwal harian Daily OS, **Notifikasi Proaktif Lintas Modul** (`ProactiveCheckWorker` + `ProactiveEvaluator` 0-token setiap 4 jam dengan kontrol kategori Keuangan/Habit/Kronik/IdeKu, *Quiet Hours*, batas 2 notif/hari, tombol uji *"Cek Proaktif"*, dan `BootReceiver` pasca-restart) + izin runtime **Baca Kalender (`READ_CALENDAR`)** dan toggle opt-in **Lokasi Perkiraan (`ACCESS_COARSE_LOCATION`)**.
+* **Notifikasi & Akses Perangkat:** Pengaturan jadwal harian Daily OS, **Notifikasi Proaktif Lintas Modul** (`ProactiveCheckWorker` + `ProactiveEvaluator` 0-token setiap 4 jam dengan kontrol kategori Keuangan/Habit/Kronik/IdeKu, *Quiet Hours*, batas 2 notif/hari, tombol uji *"Cek Proaktif"*, dan `BootReceiver` pasca-restart), izin runtime **Baca Kalender (`READ_CALENDAR`)**, toggle opt-in **Lokasi Perkiraan (`ACCESS_COARSE_LOCATION`)**, serta pintasan **Asisten Digital Default** ke Setelan sistem.
 * **Tampilan & Stage:** Mode tema (`system` / `light` / `dark`), pemilihan gambar **Wallpaper Rem** dari galeri + slider *dim* latar belakang, dan reset stage.
 * **Export / Import ZIP v3 (`EcosystemBackupRepository`):** Ekspor seluruh data (chat sessions, memori, `knowledge_graph.json`, `assistant/skills/`, `skills_meta.json`, Daily OS, CuciMoney+, IdeKu, Kronik, LinkKu) ke satu arsip `.zip` dan impor kembali dengan mode **Merge** atau **Replace** (termasuk dialog dekripsi PIN untuk tautan privat LinkKu).
 * **Cloud Backup (Google Drive `appDataFolder`):** Sinkronisasi manual maupun auto-backup terjadwal (`CloudBackupWorker` via `WorkManager`: Mati / Harian / Mingguan, opsi *Wi-Fi only*) ke ruang tersembunyi Google Drive pribadi, lengkap dengan enkripsi opsional passphrase **PBKDF2 + AES-256-GCM (`REMC1`)** (`CloudBackupCrypto`). *(Memerlukan OAuth 2.0 Android Client ID di Google Cloud Console dengan SHA-1 `rem-assistant.jks`.)*
@@ -264,6 +268,7 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 │           ├── assets/skills/         # 6 skill markdown bawaan (digital-twin-interviewer, cucimoney, kronik, ideku, weekly-life-review, rem-skill-architect)
 │           └── java/com/ecosystemku/assistant/
 │               ├── EcosystemKuApp.kt & MainActivity.kt & CrashActivity.kt
+│               ├── assist/            # RemVoiceInteractionService, RemVoiceInteractionSessionService, RemVoiceInteractionSession, & RemAssistTileService
 │               ├── data/audio/        # TtsAudioManager, CallAudioRouter, TtsProvider, ElevenLabsTtsProvider, FishAudioTtsProvider, TtsProviderRegistry, TtsEngineMode, IndonesianTtsNormalizer, & InMemoryWavDataSource (Cloud TTS + ExoPlayer)
 │               ├── data/backup/       # EcosystemBackupRepository & SkillBackupCodec (ZIP v3 export/import + assistant/attachments/ + assistant/skills/ + skills_meta.json + knowledge_graph.json + hesych.json)
 │               ├── data/cloud/        # CloudBackupCrypto, GoogleDriveBackupClient, & CloudBackupWorker
@@ -273,12 +278,13 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 │               ├── data/network/      # ChatSseClient, VisionPayloadHelper, ToolCallingModels, ToolCallMapper, DirectLlmClient, MemoryClient, SseTagParser, & *Client modul
 │               ├── data/search/       # IndonesianQueryExpander (stemming & sinonim) & HybridSearchScorer (BM25-inspired + recency)
 │               ├── data/skills/       # RemSkillRegistry, SkillMarkdownParser, MarkdownReferenceChunker, SkillFileStore, SkillReferenceRetriever, & ExternalSkillSyncManager
-│               ├── device/            # AndroidDeviceBridge (Alarm, Timer, Calendar, URL, Share, Battery, Location)
-│               ├── domain/asisten/    # RemChatOrchestrator, RemPromptBuilder, CallSentenceSplitter, LocalArchiveSearchEngine, & RemActionDispatcher
+│               ├── device/            # AndroidDeviceBridge (Alarm, Timer, Calendar, URL, Installed App Launcher, System Settings, Share, Battery, Location)
+│               ├── domain/asisten/    # RemChatOrchestrator, RemPromptBuilder, RemSessionStore, CallSentenceSplitter, LocalArchiveSearchEngine, & RemActionDispatcher
 │               ├── live2d/            # Live2DStageController (JS <-> Kotlin bridge)
 │               ├── notifications/     # DailyOsNotificationHelper, ProactiveEvaluator, ProactiveCheckWorker, & BootReceiver
 │               └── ui/
 │                   ├── asisten/       # AsistenScreen, RemCallScreen, RemVoiceInputDialog, & AsistenViewModel
+│                   ├── assist/        # RemAssistOverlayActivity, AssistOverlaySheet, & AssistOverlayViewModel
 │                   ├── apps/          # AppsHubScreen + cucimoney/, dailyos/, hesych/, ideku/, kronik/, linkku/
 │                   ├── kg/            # KnowledgeGraphScreen (Canvas peta Otak Digital, validasi, uji kemiripan, Digital Twin)
 │                   ├── navigation/    # BottomNavBar (Asisten, Apps, Setelan)
