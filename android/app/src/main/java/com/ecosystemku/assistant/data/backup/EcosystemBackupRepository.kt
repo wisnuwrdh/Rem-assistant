@@ -60,6 +60,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 private data class EcosystemManifestDto(
@@ -143,12 +144,17 @@ object KontenKuBackupCodec {
         return json.encodeToString(wrapper)
     }
 
-    fun decodeKontenKuBackup(rawJson: String): KontenKuBackupWrapperDto {
-        if (rawJson.isBlank()) return KontenKuBackupWrapperDto()
+    fun decodeKontenKuBackupOrNull(rawJson: String): KontenKuBackupWrapperDto? {
+        if (rawJson.isBlank()) return null
         return runCatching {
-            json.decodeFromString<KontenKuBackupWrapperDto>(rawJson)
-        }.getOrDefault(KontenKuBackupWrapperDto())
+            val element = json.parseToJsonElement(rawJson)
+            if (element !is JsonObject) return null
+            json.decodeFromJsonElement(KontenKuBackupWrapperDto.serializer(), element)
+        }.getOrNull()
     }
+
+    fun decodeKontenKuBackup(rawJson: String): KontenKuBackupWrapperDto =
+        decodeKontenKuBackupOrNull(rawJson) ?: KontenKuBackupWrapperDto()
 
     suspend fun restoreToDao(
         dao: KontenKuDao,
@@ -972,10 +978,11 @@ class EcosystemBackupRepository(private val appContext: Context) {
             }
 
             files["kontenku.json"]?.let { raw ->
-                runCatching {
-                    val wrapper = KontenKuBackupCodec.decodeKontenKuBackup(raw)
-                    KontenKuBackupCodec.restoreToDao(kontenKuDao, wrapper, replaceAll = replaceAll)
-                    restoredModules++
+                KontenKuBackupCodec.decodeKontenKuBackupOrNull(raw)?.let { wrapper ->
+                    runCatching {
+                        KontenKuBackupCodec.restoreToDao(kontenKuDao, wrapper, replaceAll = replaceAll)
+                        restoredModules++
+                    }
                 }
             }
 

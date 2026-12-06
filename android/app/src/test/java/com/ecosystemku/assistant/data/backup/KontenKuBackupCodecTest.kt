@@ -179,6 +179,34 @@ class KontenKuBackupCodecTest {
     }
 
     @Test
+    fun decodeKontenKuBackupOrNullRejectsBlankCorruptedNullAndNonObjectJson() {
+        assertNull(KontenKuBackupCodec.decodeKontenKuBackupOrNull(""))
+        assertNull(KontenKuBackupCodec.decodeKontenKuBackupOrNull("   \n\t "))
+        assertNull(KontenKuBackupCodec.decodeKontenKuBackupOrNull("null"))
+        assertNull(KontenKuBackupCodec.decodeKontenKuBackupOrNull("[]"))
+        assertNull(KontenKuBackupCodec.decodeKontenKuBackupOrNull("123"))
+        assertNull(KontenKuBackupCodec.decodeKontenKuBackupOrNull("{broken-json"))
+        assertNull(KontenKuBackupCodec.decodeKontenKuBackupOrNull("""{"items":[{"title":"unclosed"""))
+
+        val emptyObject = KontenKuBackupCodec.decodeKontenKuBackupOrNull("{}")
+        assertNotNull(emptyObject)
+        assertEquals(1, emptyObject?.version)
+        assertTrue(emptyObject?.items?.isEmpty() == true)
+
+        val validEncoded = KontenKuBackupCodec.encodeKontenKuBackup(
+            profile = ContentProfileEntity(id = 1L, audienceSummary = "Kreator"),
+            items = listOf(ContentItemEntity(id = 1L, title = "Konten Valid", createdAt = 100L)),
+            hooks = listOf(ContentHookEntity(id = 1L, hookText = "Hook Valid", createdAt = 100L))
+        )
+        val validDecoded = KontenKuBackupCodec.decodeKontenKuBackupOrNull(validEncoded)
+        assertNotNull(validDecoded)
+        assertEquals("Kreator", validDecoded?.profile?.audienceSummary)
+        assertEquals(1, validDecoded?.items?.size)
+        assertEquals("Konten Valid", validDecoded?.items?.first()?.title)
+        assertEquals(1, validDecoded?.hooks?.size)
+    }
+
+    @Test
     fun restoreToDaoReplaceClearsExistingDataAndPreservesParentContentId() = runBlocking {
         val dao = FakeKontenKuDao()
         dao.upsertProfile(ContentProfileEntity(id = 1L, audienceSummary = "Profil Lama"))
