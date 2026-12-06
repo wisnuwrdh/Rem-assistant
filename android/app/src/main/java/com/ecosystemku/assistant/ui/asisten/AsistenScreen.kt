@@ -229,14 +229,12 @@ fun AsistenScreen(
                     }
                 }
 
-                // Kanvas Live2D Offline (dilepas sementara saat Call Mode aktif untuk hemat RAM)
-                if (!uiState.isCallModeActive) {
-                    key(uiState.stageGeneration) {
-                        AndroidView(
-                            factory = { ctx -> stageController.createWebView(ctx) },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                // Kanvas Live2D Offline (tetap terpasang di bawah overlay Mode Telepon tanpa reload ulang)
+                key(uiState.stageGeneration) {
+                    AndroidView(
+                        factory = { ctx -> stageController.createWebView(ctx) },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
 
                 // Loading indikator sebelum model siap

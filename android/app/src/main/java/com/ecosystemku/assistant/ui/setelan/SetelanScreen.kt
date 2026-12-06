@@ -131,15 +131,17 @@ import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
 import com.ecosystemku.assistant.ui.components.RemTimePickerDialog
 import com.ecosystemku.assistant.BuildConfig
-import com.ecosystemku.assistant.data.audio.SupertonicModelStatus
-import com.ecosystemku.assistant.data.audio.SupertonicTuningConfig
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
+import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
+import com.ecosystemku.assistant.data.audio.TtsProviderId
+import com.ecosystemku.assistant.data.audio.TtsProviderRegistry
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
 import com.ecosystemku.assistant.data.cloud.CloudAuthResult
 import com.ecosystemku.assistant.data.cloud.CloudBackupUiState
 import com.ecosystemku.assistant.data.cloud.CloudRestoreFetchResult
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
+import com.ecosystemku.assistant.data.local.TtsFieldKind
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
@@ -194,10 +196,10 @@ fun SetelanScreen(
     toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
-    supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
-    isImportingSupertonic: Boolean = false,
-    isTestingSupertonic: Boolean = false,
-    isTestingElevenLabs: Boolean = false,
+    inspectedTtsProvider: TtsProviderId = TtsProviderId.ELEVENLABS,
+    isTestingTts: Boolean = false,
+    ttsStatusOk: Boolean = false,
+    ttsStatusMessage: String? = null,
     notifHabitEnabled: Boolean = true,
     notifTodoEnabled: Boolean = true,
     notifHabitTime: String = "07:00",
@@ -240,14 +242,10 @@ fun SetelanScreen(
     onSetToolCallMode: (ToolCallMode) -> Unit = {},
     onSetMaxTokensPreset: (MaxTokensPreset) -> Unit = {},
     onSetTtsEngineMode: (TtsEngineMode) -> Unit = {},
-    onImportSupertonicZip: (Uri) -> Unit = {},
-    onImportSupertonicFolder: (Uri) -> Unit = {},
-    onImportSupertonicStyle: (Uri) -> Unit = {},
-    onDeleteSupertonicModel: () -> Unit = {},
-    onSetSupertonicVoice: (String) -> Unit = {},
-    onUpdateSupertonicTuning: (SupertonicTuningConfig) -> Unit = {},
-    onTestSupertonicVoice: () -> Unit = {},
-    onTestElevenLabsVoice: () -> Unit = {},
+    onSelectInspectedTtsProvider: (TtsProviderId) -> Unit = {},
+    onGetTtsFieldValue: (TtsProviderId, TtsFieldKind) -> String = { _, _ -> "" },
+    onSaveTtsFieldValue: (TtsProviderId, TtsFieldKind, String) -> Unit = { _, _, _ -> },
+    onTestCloudTtsVoice: (TtsProviderId) -> Unit = {},
     onSetNotifHabitEnabled: (Boolean) -> Unit = {},
     onSetNotifTodoEnabled: (Boolean) -> Unit = {},
     onSetNotifTimes: (String, String) -> Unit = { _, _ -> },
@@ -319,24 +317,6 @@ fun SetelanScreen(
         if (uri != null) onPickStageWallpaper(uri)
     }
 
-    val supertonicZipLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) onImportSupertonicZip(uri)
-    }
-
-    val supertonicFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? ->
-        if (uri != null) onImportSupertonicFolder(uri)
-    }
-
-    val supertonicStyleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) onImportSupertonicStyle(uri)
-    }
-
     var pendingImportTargetSkillId by remember { mutableStateOf<String?>(null) }
     var pendingImportCandidate by remember { mutableStateOf<MarkdownImportCandidate?>(null) }
     var editingSkillTarget by remember { mutableStateOf<SkillUiItem?>(null) }
@@ -401,6 +381,8 @@ fun SetelanScreen(
     var editingAiField by remember { mutableStateOf<AiConfigField?>(null) }
     var aiFieldInput by remember { mutableStateOf("") }
     var revealKeyInput by remember { mutableStateOf(false) }
+    var editingTtsField by remember { mutableStateOf<Pair<TtsProviderId, TtsFieldKind>?>(null) }
+    var ttsFieldInput by remember { mutableStateOf("") }
 
     var showImportModeDialog by remember { mutableStateOf(false) }
     var importReplaceMode by remember { mutableStateOf(false) }
@@ -563,6 +545,46 @@ fun SetelanScreen(
                 editingAiField = null
             },
             onDismiss = { editingAiField = null }
+        )
+    }
+
+    editingTtsField?.let { (providerId, kind) ->
+        val spec = TtsProviderRegistry.get(providerId).spec
+        val placeholder = when (kind) {
+            TtsFieldKind.API_KEY -> spec.apiKeyPlaceholder
+            TtsFieldKind.VOICE_ID -> spec.voiceIdPlaceholder
+            TtsFieldKind.MODEL -> spec.modelPlaceholder
+            TtsFieldKind.BASE_URL -> spec.baseUrlPlaceholder
+            TtsFieldKind.LANGUAGE -> "id, ja, en, ko, zh, atau auto"
+        }
+        val helper = when (kind) {
+            TtsFieldKind.API_KEY -> spec.apiKeyHelper
+            TtsFieldKind.VOICE_ID -> spec.voiceIdHelper
+            TtsFieldKind.MODEL -> spec.modelHelper
+            TtsFieldKind.BASE_URL -> spec.baseUrlHelper
+            TtsFieldKind.LANGUAGE -> "Masukkan kode bahasa ISO-639-1 / BCP-47 (mis. id, ja, en, ko, zh) atau 'auto' untuk campuran."
+        }
+        RemInputDialog(
+            subtitle = "${kind.title} (${spec.displayName})",
+            value = ttsFieldInput,
+            onValueChange = { ttsFieldInput = it },
+            placeholder = placeholder,
+            helperText = helper,
+            isSecret = kind.isSecret,
+            confirmText = "Simpan",
+            dismissText = "Batal",
+            destructiveActionText = if (kind != TtsFieldKind.LANGUAGE && ttsFieldInput.isNotBlank()) "Hapus" else null,
+            onDestructiveAction = if (kind != TtsFieldKind.LANGUAGE && ttsFieldInput.isNotBlank()) {
+                {
+                    onSaveTtsFieldValue(providerId, kind, "")
+                    editingTtsField = null
+                }
+            } else null,
+            onConfirm = {
+                onSaveTtsFieldValue(providerId, kind, ttsFieldInput)
+                editingTtsField = null
+            },
+            onDismiss = { editingTtsField = null }
         )
     }
 
@@ -1662,7 +1684,7 @@ fun SetelanScreen(
                         HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
                         Text(
-                            text = "Suara Rem (Text-to-Speech)",
+                            text = "Suara Rem (Cloud TTS)",
                             fontFamily = UiSans,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1671,7 +1693,7 @@ fun SetelanScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Engine Suara Aktif",
+                                text = "Mode / Provider Suara",
                                 fontFamily = UiSans,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1713,249 +1735,146 @@ fun SetelanScreen(
                             )
                         }
 
-                        var confirmDeleteSupertonic by remember { mutableStateOf(false) }
-                        if (confirmDeleteSupertonic) {
-                            RemAlertDialog(
-                                title = "Hapus Model Supertonic 3?",
-                                description = "File model ONNX dan preset suara lokal akan dihapus dari penyimpanan aplikasi. Anda bisa mengimpornya kembali kapan saja.",
-                                confirmText = "Hapus",
-                                dismissText = "Batal",
-                                tone = RemAlertTone.DANGER,
-                                onConfirm = {
-                                    confirmDeleteSupertonic = false
-                                    onDeleteSupertonicModel()
-                                },
-                                onDismiss = { confirmDeleteSupertonic = false }
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ElevatedSurface)
-                                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        if (ttsEngineMode == TtsEngineMode.CLIPS_ONLY) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ElevatedSurface)
+                                    .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                                    .padding(10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Mode Klip Bawaan aktif: Rem hanya memutar 43 klip suara karakter pendek (.mp3) bawaan tanpa memanggil API TTS cloud.",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    color = TextMuted
+                                )
+                            }
+                        } else {
+                            val activeProviderId = when (ttsEngineMode) {
+                                TtsEngineMode.ELEVENLABS -> TtsProviderId.ELEVENLABS
+                                TtsEngineMode.FISH_AUDIO -> TtsProviderId.FISH_AUDIO
+                                else -> inspectedTtsProvider
+                            }
+                            val activeProvider = TtsProviderRegistry.get(activeProviderId)
+                            val spec = activeProvider.spec
+                            val providerSnap = aiConfig.ttsSnapshot(activeProviderId)
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ElevatedSurface)
+                                    .border(
+                                        1.dp,
+                                        if (providerSnap.isConfigured) SemanticSuccess.copy(alpha = 0.35f) else BorderSubtle,
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (ttsEngineMode == TtsEngineMode.AUTO) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "Konfigurasi Provider (Mode Otomatis)",
+                                            fontFamily = UiSans,
+                                            fontSize = 10.5.sp,
+                                            color = TextSubtle
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            TtsProviderRegistry.providers.forEach { p ->
+                                                val selected = activeProviderId == p.id
+                                                val ready = aiConfig.ttsSnapshot(p.id).isConfigured
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(if (selected) AccentBlue.copy(alpha = 0.2f) else SecondarySurface)
+                                                        .border(
+                                                            1.dp,
+                                                            if (selected) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                            RoundedCornerShape(8.dp)
+                                                        )
+                                                        .clickable { onSelectInspectedTtsProvider(p.id) }
+                                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(if (ready) SemanticSuccess else TextSubtle)
+                                                    )
+                                                    Text(
+                                                        text = p.spec.displayName,
+                                                        fontFamily = UiSans,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (selected) AccentBlue else TextMuted
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = "Supertonic 3 ONNX (Lokal)",
+                                        text = "${spec.displayName} Cloud",
                                         fontFamily = UiSans,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = TextPrimary
                                     )
-                                    Text(
-                                        text = "Model diimpor eksternal (tidak dibundel di APK).",
-                                        fontFamily = UiSans,
-                                        fontSize = 10.5.sp,
-                                        color = TextSubtle
-                                    )
-                                }
-                                val stColor = when {
-                                    isImportingSupertonic -> SemanticWarning
-                                    supertonicStatus.isInstalled -> SemanticSuccess
-                                    else -> TextMuted
-                                }
-                                val stText = when {
-                                    isImportingSupertonic -> "Mengimpor…"
-                                    supertonicStatus.isInstalled -> {
-                                        val mb = supertonicStatus.totalSizeBytes / (1024.0 * 1024.0)
-                                        "Siap · ${String.format(Locale.US, "%.1f", mb)} MB"
-                                    }
-                                    else -> "Belum ada"
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(stColor.copy(alpha = 0.12f))
-                                        .border(1.dp, stColor.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = stText,
-                                        fontFamily = UiSans,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = stColor
-                                    )
-                                }
-                            }
-
-                            if (!supertonicStatus.isInstalled && supertonicStatus.totalSizeBytes > 0L && supertonicStatus.missingFiles.isNotEmpty()) {
-                                Text(
-                                    text = "Berkas kurang: ${supertonicStatus.missingFiles.joinToString(", ")}",
-                                    fontFamily = UiSans,
-                                    fontSize = 10.5.sp,
-                                    color = SemanticWarning
-                                )
-                            }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(AccentBlue.copy(alpha = 0.14f))
-                                        .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                        .clickable(enabled = !isImportingSupertonic) {
-                                            supertonicZipLauncher.launch(
-                                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
-                                            )
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (isImportingSupertonic) "Memproses…" else "Import ZIP",
-                                        fontFamily = UiSans,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = AccentBlue
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(SecondarySurface)
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                                        .clickable(enabled = !isImportingSupertonic) {
-                                            supertonicFolderLauncher.launch(null)
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "Import Folder",
-                                        fontFamily = UiSans,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
-                                    )
-                                }
-                                if (supertonicStatus.isInstalled) {
+                                    val badgeColor = if (providerSnap.isConfigured) SemanticSuccess else SemanticWarning
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(SecondarySurface)
-                                            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                                            .clickable(enabled = !isImportingSupertonic) {
-                                                supertonicStyleLauncher.launch(arrayOf("application/json", "text/json", "*/*"))
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(badgeColor.copy(alpha = 0.14f))
+                                            .border(1.dp, badgeColor.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = "Import Style (.json)",
+                                            text = if (providerSnap.isConfigured) "Siap · Chat & Call" else "Belum Lengkap",
                                             fontFamily = UiSans,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = TextPrimary
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = badgeColor
                                         )
                                     }
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(AccentBlue.copy(alpha = 0.14f))
-                                        .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                        .clickable(enabled = !isTestingSupertonic && !isImportingSupertonic) {
-                                            onTestSupertonicVoice()
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
-                                        contentDescription = null,
-                                        tint = AccentBlue,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = if (isTestingSupertonic) "Menguji…" else "Test Suara",
-                                        fontFamily = UiSans,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = AccentBlue
-                                    )
-                                }
-                                if (supertonicStatus.isInstalled || supertonicStatus.totalSizeBytes > 0L) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(SemanticDanger.copy(alpha = 0.12f))
-                                            .border(1.dp, SemanticDanger.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
-                                            .clickable(enabled = !isImportingSupertonic) {
-                                                confirmDeleteSupertonic = true
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(
+                                        TtsFieldKind.API_KEY,
+                                        TtsFieldKind.VOICE_ID,
+                                        TtsFieldKind.MODEL,
+                                        TtsFieldKind.BASE_URL
+                                    ).forEach { kind ->
+                                        AiConfigRow(
+                                            label = "${kind.title} ${spec.displayName}",
+                                            displayValue = providerSnap.displayFor(kind),
+                                            filled = providerSnap.isFilled(kind),
+                                            isSecret = kind.isSecret,
+                                            onClick = {
+                                                ttsFieldInput = onGetTtsFieldValue(activeProviderId, kind)
+                                                editingTtsField = activeProviderId to kind
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Hapus Model",
-                                            fontFamily = UiSans,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = SemanticDanger
                                         )
                                     }
                                 }
-                            }
 
-                            if (supertonicStatus.isInstalled && supertonicStatus.availableVoices.isNotEmpty()) {
-                                val tuning = supertonicStatus.tuning
-                                var draftSpeed by remember(tuning.speed) { mutableStateOf(tuning.speed) }
-                                var draftPitch by remember(tuning.pitch) { mutableStateOf(tuning.pitch) }
-                                var draftSteps by remember(tuning.steps) { mutableStateOf(tuning.steps) }
-                                var draftBlendRatio by remember(tuning.blendRatio) { mutableStateOf(tuning.blendRatio) }
-
-                                Text(
-                                    text = "Preset Suara (${supertonicStatus.selectedVoice})",
-                                    fontFamily = UiSans,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = TextMuted
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    supertonicStatus.availableVoices.forEach { voice ->
-                                        val active = supertonicStatus.selectedVoice == voice
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (active) AccentBlue.copy(alpha = 0.2f) else SecondarySurface)
-                                                .border(
-                                                    1.dp,
-                                                    if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
-                                                    RoundedCornerShape(8.dp)
-                                                )
-                                                .clickable { onSetSupertonicVoice(voice) }
-                                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = voice,
-                                                fontFamily = UiSans,
-                                                fontSize = 11.sp,
-                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (active) AccentBlue else TextMuted
-                                            )
-                                        }
-                                    }
-                                }
-
-                                val blendCandidates = supertonicStatus.availableVoices.filter {
-                                    !it.equals(supertonicStatus.selectedVoice, ignoreCase = true)
-                                }
-                                if (blendCandidates.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "Campur Suara Kedua (Opsional)",
+                                        text = "Bahasa TTS (${TtsLanguagePreset.displayLabel(providerSnap.languageCode)})",
                                         fontFamily = UiSans,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
@@ -1965,31 +1884,8 @@ fun SetelanScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        val offActive = tuning.blendVoice == null
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (offActive) AccentBlue.copy(alpha = 0.2f) else SecondarySurface)
-                                                .border(
-                                                    1.dp,
-                                                    if (offActive) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
-                                                    RoundedCornerShape(8.dp)
-                                                )
-                                                .clickable {
-                                                    onUpdateSupertonicTuning(tuning.copy(blendVoice = null, blendRatio = 0f))
-                                                }
-                                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = "Mati",
-                                                fontFamily = UiSans,
-                                                fontSize = 11.sp,
-                                                fontWeight = if (offActive) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (offActive) AccentBlue else TextMuted
-                                            )
-                                        }
-                                        blendCandidates.forEach { candidate ->
-                                            val active = tuning.blendVoice == candidate
+                                        TtsLanguagePreset.QUICK_OPTIONS.forEach { (code, label) ->
+                                            val active = providerSnap.languageCode.equals(code, ignoreCase = true)
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
@@ -2000,299 +1896,101 @@ fun SetelanScreen(
                                                         RoundedCornerShape(8.dp)
                                                     )
                                                     .clickable {
-                                                        val nextRatio = if (tuning.blendRatio > 0.05f) tuning.blendRatio else 0.35f
-                                                        onUpdateSupertonicTuning(
-                                                            tuning.copy(blendVoice = candidate, blendRatio = nextRatio)
-                                                        )
+                                                        onSaveTtsFieldValue(activeProviderId, TtsFieldKind.LANGUAGE, code)
                                                     }
                                                     .padding(horizontal = 9.dp, vertical = 4.dp)
                                             ) {
                                                 Text(
-                                                    text = "+ $candidate",
+                                                    text = label,
                                                     fontFamily = UiSans,
-                                                    fontSize = 11.sp,
+                                                    fontSize = 10.5.sp,
                                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                                     color = if (active) AccentBlue else TextMuted
                                                 )
                                             }
                                         }
-                                    }
-                                    if (tuning.blendVoice != null) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(
-                                                    text = "Rasio Campuran (${tuning.blendVoice})",
-                                                    fontFamily = UiSans,
-                                                    fontSize = 11.sp,
-                                                    color = TextMuted
+                                        val isCustomLang = !TtsLanguagePreset.isQuickOption(providerSnap.languageCode)
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isCustomLang) AccentBlue.copy(alpha = 0.2f) else SecondarySurface)
+                                                .border(
+                                                    1.dp,
+                                                    if (isCustomLang) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                    RoundedCornerShape(8.dp)
                                                 )
-                                                Text(
-                                                    text = "${(draftBlendRatio * 100).roundToInt()}%",
-                                                    fontFamily = UiSans,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = AccentBlue
-                                                )
-                                            }
-                                            Slider(
-                                                value = draftBlendRatio.coerceIn(0f, SupertonicTuningConfig.MAX_BLEND_RATIO),
-                                                onValueChange = { draftBlendRatio = it },
-                                                onValueChangeFinished = {
-                                                    onUpdateSupertonicTuning(tuning.copy(blendRatio = draftBlendRatio))
-                                                },
-                                                valueRange = 0.05f..SupertonicTuningConfig.MAX_BLEND_RATIO,
-                                                colors = SliderDefaults.colors(
-                                                    thumbColor = AccentBlue,
-                                                    activeTrackColor = AccentBlue,
-                                                    inactiveTrackColor = SecondarySurface
-                                                )
+                                                .clickable {
+                                                    ttsFieldInput = providerSnap.languageCode
+                                                    editingTtsField = activeProviderId to TtsFieldKind.LANGUAGE
+                                                }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isCustomLang) "Kustom: ${providerSnap.languageCode}" else "Kustom…",
+                                                fontFamily = UiSans,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = if (isCustomLang) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isCustomLang) AccentBlue else TextMuted
                                             )
                                         }
                                     }
-                                }
-
-                                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
                                     Text(
-                                        text = "Tuning Karakter Suara",
-                                        fontFamily = UiSans,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextMuted
-                                    )
-                                    val isDefaultTuning = tuning == SupertonicTuningConfig()
-                                    if (!isDefaultTuning) {
-                                        Text(
-                                            text = "Reset Default",
-                                            fontFamily = UiSans,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = AccentBlue,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .clickable { onUpdateSupertonicTuning(SupertonicTuningConfig()) }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Kecepatan Bicara", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
-                                        Text(
-                                            text = String.format(Locale.US, "%.2fx", draftSpeed),
-                                            fontFamily = UiSans,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = AccentBlue
-                                        )
-                                    }
-                                    Slider(
-                                        value = draftSpeed.coerceIn(0.75f, 1.25f),
-                                        onValueChange = { draftSpeed = it },
-                                        onValueChangeFinished = {
-                                            onUpdateSupertonicTuning(tuning.copy(speed = draftSpeed))
-                                        },
-                                        valueRange = 0.75f..1.25f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = AccentBlue,
-                                            activeTrackColor = AccentBlue,
-                                            inactiveTrackColor = SecondarySurface
-                                        )
-                                    )
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Nada / Pitch", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
-                                        Text(
-                                            text = String.format(Locale.US, "%.2fx", draftPitch),
-                                            fontFamily = UiSans,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = AccentBlue
-                                        )
-                                    }
-                                    Slider(
-                                        value = draftPitch.coerceIn(0.88f, 1.16f),
-                                        onValueChange = { draftPitch = it },
-                                        onValueChangeFinished = {
-                                            onUpdateSupertonicTuning(tuning.copy(pitch = draftPitch))
-                                        },
-                                        valueRange = 0.88f..1.16f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = AccentBlue,
-                                            activeTrackColor = AccentBlue,
-                                            inactiveTrackColor = SecondarySurface
-                                        )
-                                    )
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Kehalusan (Steps)", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
-                                        Text(
-                                            text = "$draftSteps step",
-                                            fontFamily = UiSans,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = AccentBlue
-                                        )
-                                    }
-                                    Slider(
-                                        value = draftSteps.toFloat().coerceIn(4f, 12f),
-                                        onValueChange = { draftSteps = it.roundToInt().coerceIn(4, 12) },
-                                        onValueChangeFinished = {
-                                            onUpdateSupertonicTuning(tuning.copy(steps = draftSteps))
-                                        },
-                                        valueRange = 4f..12f,
-                                        steps = 7,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = AccentBlue,
-                                            activeTrackColor = AccentBlue,
-                                            inactiveTrackColor = SecondarySurface
-                                        )
-                                    )
-                                    Text(
-                                        text = "Lebih tinggi = lebih halus dan tidak robotik, sedikit lebih lama.",
+                                        text = "Teks chat tetap bahasa Indonesia. Pilih 'id'/'auto' untuk mode tutor dwibahasa, atau pilih bahasa target agar Rem berbicara dalam bahasa tersebut.",
                                         fontFamily = UiSans,
                                         fontSize = 10.sp,
                                         color = TextSubtle
                                     )
                                 }
-                            }
-                        }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(ElevatedSurface)
-                                .border(
-                                    1.dp,
-                                    if (aiConfig.isElevenLabsConfigured) SemanticSuccess.copy(alpha = 0.35f) else BorderSubtle,
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "ElevenLabs Cloud (Indonesia)",
-                                    fontFamily = UiSans,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextPrimary
-                                )
-                                val elBadgeColor = if (aiConfig.isElevenLabsConfigured) SemanticSuccess else SemanticWarning
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(elBadgeColor.copy(alpha = 0.14f))
-                                        .border(1.dp, elBadgeColor.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = if (aiConfig.isElevenLabsConfigured) "Siap · Chat & Call" else "Belum Lengkap",
-                                        fontFamily = UiSans,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = elBadgeColor
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Dipakai langsung di Chat dan Mode Call dalam bahasa Indonesia tanpa menghasilkan teks [JA].",
-                                fontFamily = UiSans,
-                                fontSize = 10.5.sp,
-                                color = TextSubtle
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(
-                                    AiConfigField.ELEVENLABS_API_KEY,
-                                    AiConfigField.ELEVENLABS_VOICE_ID,
-                                    AiConfigField.ELEVENLABS_MODEL,
-                                    AiConfigField.ELEVENLABS_BASE_URL
-                                ).forEach { field ->
-                                    AiConfigRow(
-                                        label = field.title,
-                                        displayValue = aiConfig.displayFor(field),
-                                        filled = aiConfig.isFilled(field),
-                                        isSecret = field.isSecret,
-                                        onClick = { openFieldEditor(field) }
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(AccentBlue.copy(alpha = 0.14f))
-                                    .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                    .clickable(enabled = !isTestingElevenLabs) {
-                                        onTestElevenLabsVoice()
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(AccentBlue.copy(alpha = 0.14f))
+                                            .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                            .clickable(enabled = !isTestingTts) {
+                                                onTestCloudTtsVoice(activeProviderId)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                                            contentDescription = null,
+                                            tint = AccentBlue,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (isTestingTts) "Menguji…" else "Test Suara",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = AccentBlue
+                                        )
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
-                                    contentDescription = null,
-                                    tint = AccentBlue,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = if (isTestingElevenLabs) "Menguji ElevenLabs…" else "Test Suara ElevenLabs",
-                                    fontFamily = UiSans,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AccentBlue
-                                )
-                            }
-                        }
 
-                        Text(
-                            text = "Fish Audio Cloud (Opsional)",
-                            fontFamily = UiSans,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextMuted
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(
-                                AiConfigField.TTS_API_KEY,
-                                AiConfigField.TTS_VOICE_ID,
-                                AiConfigField.TTS_MODEL,
-                                AiConfigField.TTS_BASE_URL
-                            ).forEach { field ->
-                                AiConfigRow(
-                                    label = field.title,
-                                    displayValue = aiConfig.displayFor(field),
-                                    filled = aiConfig.isFilled(field),
-                                    isSecret = field.isSecret,
-                                    onClick = { openFieldEditor(field) }
-                                )
+                                    if (!ttsStatusMessage.isNullOrBlank()) {
+                                        val msgColor = when {
+                                            isTestingTts -> SemanticWarning
+                                            ttsStatusOk -> SemanticSuccess
+                                            else -> SemanticDanger
+                                        }
+                                        Text(
+                                            text = ttsStatusMessage,
+                                            fontFamily = UiSans,
+                                            fontSize = 10.5.sp,
+                                            color = msgColor,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                             }
                         }
 

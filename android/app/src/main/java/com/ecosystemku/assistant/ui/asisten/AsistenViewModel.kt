@@ -11,10 +11,11 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
-import com.ecosystemku.assistant.data.audio.SupertonicModelStatus
-import com.ecosystemku.assistant.data.audio.SupertonicTuningConfig
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
+import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
+import com.ecosystemku.assistant.data.audio.TtsProviderId
+import com.ecosystemku.assistant.data.local.TtsFieldKind
 import com.ecosystemku.assistant.data.backup.EcosystemBackupRepository
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
 import com.ecosystemku.assistant.data.cloud.CloudAuthResult
@@ -225,10 +226,10 @@ data class AsistenUiState(
     val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
-    val supertonicStatus: SupertonicModelStatus = SupertonicModelStatus(),
-    val isImportingSupertonic: Boolean = false,
-    val isTestingSupertonic: Boolean = false,
-    val isTestingElevenLabs: Boolean = false,
+    val inspectedTtsProvider: TtsProviderId = TtsProviderId.ELEVENLABS,
+    val isTestingTts: Boolean = false,
+    val ttsStatusOk: Boolean = false,
+    val ttsStatusMessage: String? = null,
     val voiceAutoSendEnabled: Boolean = false,
     val pendingAttachments: List<String> = emptyList(),
     val isCallModeActive: Boolean = false,
@@ -236,7 +237,7 @@ data class AsistenUiState(
     val isCallSpeakerOn: Boolean = true,
     val callAudioRoute: CallAudioRoute = CallAudioRoute.SPEAKER,
     val isCallAudioBusy: Boolean = false,
-    val callEngineLabel: String = "Android TTS · Lokal",
+    val callEngineLabel: String = "Klip Bawaan",
     val pendingOpenApp: String? = null,
     val errorMessage: String? = null
 )
@@ -478,6 +479,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         com.ecosystemku.assistant.data.local.ApiKeyStore.init(application)
+        audioManager.onTtsError = { msg -> showBannerMessage(msg) }
         refreshAsistenPrefsIntoState()
         startObservers()
     }
@@ -534,10 +536,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
-        audioManager.prewarmPreferredEngineAsync()
-        val supertonicStatus = audioManager.getSupertonicStatus()
+        val callLabel = audioManager.getCallEngineLabel()
         applyStageWallpaperToController(validWallpaper, wallpaperDim)
         _uiState.update {
+            val nextInspected = when (ttsMode) {
+                TtsEngineMode.ELEVENLABS -> TtsProviderId.ELEVENLABS
+                TtsEngineMode.FISH_AUDIO -> TtsProviderId.FISH_AUDIO
+                else -> it.inspectedTtsProvider
+            }
             it.copy(
                 profileName = profileName,
                 isMuted = muted,
@@ -585,7 +591,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 toolCallMode = toolMode,
                 maxTokensPreset = maxTok,
                 ttsEngineMode = ttsMode,
-                supertonicStatus = supertonicStatus,
+                inspectedTtsProvider = nextInspected,
+                callEngineLabel = callLabel,
                 voiceAutoSendEnabled = voiceAutoSend,
                 memoryProfile = memProfile,
                 stageFraction = frac,
@@ -1400,8 +1407,50 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setTtsEngineMode(mode: TtsEngineMode) {
         asistenPrefs.edit().putString("asisten_tts_engine_mode", mode.key).apply()
         audioManager.setEngineMode(mode)
-        audioManager.prewarmPreferredEngineAsync()
-        _uiState.update { it.copy(ttsEngineMode = mode) }
+        _uiState.update {
+            val nextInspected = when (mode) {
+                TtsEngineMode.ELEVENLABS -> TtsProviderId.ELEVENLABS
+                TtsEngineMode.FISH_AUDIO -> TtsProviderId.FISH_AUDIO
+                else -> it.inspectedTtsProvider
+            }
+            it.copy(
+                ttsEngineMode = mode,
+                inspectedTtsProvider = nextInspected,
+                callEngineLabel = audioManager.getCallEngineLabel(),
+                ttsStatusMessage = null
+            )
+        }
+    }
+
+    fun selectInspectedTtsProvider(providerId: TtsProviderId) {
+        _uiState.update {
+            it.copy(
+                inspectedTtsProvider = providerId,
+                ttsStatusMessage = null
+            )
+        }
+    }
+
+    fun getTtsFieldValue(providerId: TtsProviderId, kind: TtsFieldKind): String =
+        ApiKeyStore.getTtsField(providerId, kind, getApplication())
+
+    fun saveTtsFieldValue(providerId: TtsProviderId, kind: TtsFieldKind, value: String) {
+        val app = getApplication<Application>()
+        ApiKeyStore.setTtsField(providerId, kind, value, app)
+        refreshAsistenPrefsIntoState()
+        _uiState.update { it.copy(ttsStatusMessage = null) }
+        val providerLabel = providerId.label
+        val label = if (kind.isSecret) {
+            "${kind.title} $providerLabel disimpan di Android Keystore"
+        } else if (kind == TtsFieldKind.LANGUAGE) {
+            val norm = TtsLanguagePreset.normalizeCode(value, providerId.let {
+                com.ecosystemku.assistant.data.audio.TtsProviderRegistry.get(it).spec.defaultLanguageCode
+            })
+            "Bahasa TTS $providerLabel diatur ke ${TtsLanguagePreset.displayLabel(norm)}"
+        } else {
+            "${kind.title} $providerLabel diperbarui"
+        }
+        showBannerMessage(label)
     }
 
     fun setVoiceAutoSendEnabled(enabled: Boolean) {
@@ -1409,140 +1458,47 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(voiceAutoSendEnabled = enabled) }
     }
 
-    fun setSupertonicVoice(voice: String) {
-        audioManager.setSupertonicVoice(voice)
-        _uiState.update { it.copy(supertonicStatus = audioManager.getSupertonicStatus()) }
-    }
-
-    fun setSupertonicTuning(tuning: SupertonicTuningConfig) {
-        val status = audioManager.setSupertonicTuning(tuning)
-        _uiState.update { it.copy(supertonicStatus = status) }
-    }
-
-    fun importSupertonicStyleFile(uri: Uri) {
-        if (_uiState.value.isImportingSupertonic) return
-        _uiState.update { it.copy(isImportingSupertonic = true) }
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            val displayName = withContext(Dispatchers.IO) {
-                runCatching {
-                    app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { cursor ->
-                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-                        }
-                }.getOrNull()
-            }
-            val res = audioManager.importSupertonicStyleFile(uri, displayName)
-            res.onSuccess { status ->
-                _uiState.update {
-                    it.copy(
-                        isImportingSupertonic = false,
-                        supertonicStatus = status
-                    )
-                }
-                showBannerMessage("Style suara \"${status.selectedVoice}\" berhasil ditambahkan")
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isImportingSupertonic = false,
-                        supertonicStatus = audioManager.getSupertonicStatus(),
-                        errorMessage = err.message ?: "Gagal mengimpor file style (.json)"
-                    )
-                }
-            }
+    fun testCloudTtsVoice(providerId: TtsProviderId) {
+        if (_uiState.value.isTestingTts) return
+        _uiState.update {
+            it.copy(
+                isTestingTts = true,
+                ttsStatusOk = false,
+                ttsStatusMessage = "Menguji ${providerId.label}…"
+            )
         }
-    }
-
-    fun testSupertonicVoice() {
-        if (_uiState.value.isTestingSupertonic) return
-        _uiState.update { it.copy(isTestingSupertonic = true) }
         viewModelScope.launch {
             try {
-                val name = _uiState.value.profileName.trim()
-                val sample = if (name.isNotBlank()) {
-                    "Halo Tuan $name, bagaimana perasaan Tuan hari ini? Rem selalu siap membantu Tuan."
-                } else {
-                    "Halo Tuan, bagaimana perasaan Tuan hari ini? Rem selalu siap membantu Tuan."
-                }
-                val ok = audioManager.playSupertonicTestSample(sample)
-                if (!ok) {
-                    showBannerMessage("Gagal memutar suara uji. Pastikan model Supertonic atau TTS perangkat siap.")
-                }
-            } finally {
-                _uiState.update { it.copy(isTestingSupertonic = false) }
-            }
-        }
-    }
-
-    fun testElevenLabsVoice() {
-        if (_uiState.value.isTestingElevenLabs) return
-        if (!ApiKeyStore.isElevenLabsConfigured(getApplication<Application>())) {
-            showBannerMessage("Isi ElevenLabs API Key dan Voice ID terlebih dahulu.")
-            return
-        }
-        _uiState.update { it.copy(isTestingElevenLabs = true) }
-        viewModelScope.launch {
-            try {
-                val name = _uiState.value.profileName.trim()
-                val sample = if (name.isNotBlank()) {
-                    "Halo Tuan $name, suara ElevenLabs Rem aktif dalam bahasa Indonesia dan siap menemani."
-                } else {
-                    "Halo Tuan, suara ElevenLabs Rem aktif dalam bahasa Indonesia dan siap menemani."
-                }
-                audioManager.playElevenLabsTestSample(sample).onFailure { err ->
-                    showBannerMessage(
-                        err.message?.takeIf { it.isNotBlank() }
-                            ?: "Gagal memutar ElevenLabs. Periksa API Key, Voice ID, Model, atau koneksi internet."
-                    )
-                }
-            } finally {
-                _uiState.update { it.copy(isTestingElevenLabs = false) }
-            }
-        }
-    }
-
-    fun importSupertonicZip(uri: Uri) {
-        launchSupertonicImport { audioManager.importSupertonicZip(uri) }
-    }
-
-    fun importSupertonicFolder(treeUri: Uri) {
-        launchSupertonicImport { audioManager.importSupertonicFolder(treeUri) }
-    }
-
-    private fun launchSupertonicImport(block: suspend () -> Result<SupertonicModelStatus>) {
-        if (_uiState.value.isImportingSupertonic) return
-        _uiState.update { it.copy(isImportingSupertonic = true) }
-        viewModelScope.launch {
-            val result = block()
-            result.onSuccess { status ->
-                _uiState.update {
-                    it.copy(
-                        isImportingSupertonic = false,
-                        supertonicStatus = status
-                    )
-                }
-                val sizeMb = status.totalSizeBytes / (1024.0 * 1024.0)
-                showBannerMessage(
-                    "Model Supertonic 3 terpasang (${status.availableVoices.size} suara, ${String.format(Locale.US, "%.1f", sizeMb)} MB)"
+                val res = audioManager.playTestSample(
+                    providerId = providerId,
+                    profileName = _uiState.value.profileName
                 )
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isImportingSupertonic = false,
-                        supertonicStatus = audioManager.getSupertonicStatus(),
-                        errorMessage = err.message ?: "Gagal mengimpor model Supertonic 3"
+                res.onSuccess {
+                    val langLabel = TtsLanguagePreset.displayLabel(
+                        ApiKeyStore.getTtsField(providerId, TtsFieldKind.LANGUAGE, getApplication())
                     )
+                    val msg = "${providerId.label} aktif ($langLabel)"
+                    _uiState.update {
+                        it.copy(
+                            ttsStatusOk = true,
+                            ttsStatusMessage = msg
+                        )
+                    }
+                    showBannerMessage(msg)
+                }.onFailure { err ->
+                    val errMsg = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Gagal memutar ${providerId.label}. Periksa API Key, Voice ID, Model, atau koneksi internet."
+                    _uiState.update {
+                        it.copy(
+                            ttsStatusOk = false,
+                            ttsStatusMessage = errMsg
+                        )
+                    }
+                    showBannerMessage(errMsg)
                 }
+            } finally {
+                _uiState.update { it.copy(isTestingTts = false) }
             }
-        }
-    }
-
-    fun deleteSupertonicModel() {
-        viewModelScope.launch {
-            val status = audioManager.deleteSupertonicModel()
-            _uiState.update { it.copy(supertonicStatus = status) }
-            showBannerMessage("Model lokal Supertonic 3 dihapus")
         }
     }
 
@@ -3946,7 +3902,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             hideIdleBubble()
             if (!inCall) {
                 audioManager.stop()
-                audioManager.onAppBackground()
             }
         } else if (isAsistenTabActive && !inCall) {
             resetIdleTimer()
@@ -3969,7 +3924,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
         } else if (isForeground && !inCall) {
             resetIdleTimer()
-            audioManager.prewarmPreferredEngineAsync()
         }
     }
 
@@ -3986,8 +3940,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         idleTimerJob = null
         hideIdleBubble()
 
-        // Tukar-memori: lepas & hancurkan WebView Live2D (~150-300 MB) sebelum prewarm Supertonic 3
-        stageController.destroyWebView()
+        stageController.setActive(false)
         audioManager.enterCallMode(preferSpeakerWhenNoExternal = true)
         val initialRoute = audioManager.callAudioRoute.value
         _uiState.update {
@@ -3997,8 +3950,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 callAudioRoute = initialRoute,
                 isCallSpeakerOn = initialRoute == CallAudioRoute.SPEAKER,
                 isCallAudioBusy = false,
-                isModelReady = false,
-                modelError = null,
                 callEngineLabel = audioManager.getCallEngineLabel()
             )
         }
@@ -4015,12 +3966,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 isCallModeActive = false,
                 isCallMicMuted = false,
-                isCallAudioBusy = false,
-                isModelReady = false,
-                modelError = null,
-                stageGeneration = it.stageGeneration + 1
+                isCallAudioBusy = false
             )
         }
+        stageController.setActive(isForeground && isAsistenTabActive)
         resetIdleTimer()
     }
 
