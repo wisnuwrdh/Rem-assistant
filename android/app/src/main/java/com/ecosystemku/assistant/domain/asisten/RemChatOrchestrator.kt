@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
+import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
 import com.ecosystemku.assistant.data.kg.BehavioralSignalSync
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
-import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatDao
@@ -176,20 +176,20 @@ class RemChatOrchestrator(
         var actionRetryCorrection: String? = null
         var parsedResult: SseTagParser.ParsedFinal? = null
         var finalDoneTts = ""
+        var finalDoneTtsLang = ""
+        var finalSpeechSource = ""
         var useNativeTools = shouldUseNativeTools(snap0.toolCallMode, forVision = hasVisionInputs)
-        val hasElevenLabs = ApiKeyStore.isElevenLabsConfigured(appContext)
-        val usesElevenLabs = snap0.ttsEngineMode == TtsEngineMode.ELEVENLABS ||
-            (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasElevenLabs)
-        val hasFishKey = ApiKeyStore.getValue(AiConfigField.TTS_API_KEY, appContext).isNotBlank()
-        val usesFishAudio = !usesElevenLabs && (
-            snap0.ttsEngineMode == TtsEngineMode.FISH_AUDIO ||
-                (snap0.ttsEngineMode == TtsEngineMode.AUTO && hasFishKey)
-            )
-        val includeJapaneseTts = !isCallMode && !snap0.isMuted && usesFishAudio
-        val streamSpeech = !snap0.isMuted && !usesFishAudio && snap0.ttsEngineMode != TtsEngineMode.CLIPS_ONLY
-        if (streamSpeech && !usesElevenLabs) {
-            audioManager.prewarmSupertonicAsync()
+        val activeTts = audioManager.getActiveProviderAndConfig()
+        val hasCloudTts = activeTts != null
+        val activeTtsLang = activeTts?.second?.languageCode ?: TtsLanguagePreset.INDONESIAN
+        val effectivePromptTtsLang = if (!snap0.isMuted && hasCloudTts) {
+            activeTtsLang
+        } else {
+            TtsLanguagePreset.INDONESIAN
         }
+        val isStreamingLanguage = effectivePromptTtsLang == TtsLanguagePreset.INDONESIAN ||
+            effectivePromptTtsLang == TtsLanguagePreset.AUTO
+        val streamSpeech = !snap0.isMuted && hasCloudTts && isStreamingLanguage
         val speechSplitter = if (streamSpeech) {
             CallSentenceSplitter(minFirstChunkChars = 22, minFollowupChunkChars = 110)
         } else null
@@ -223,7 +223,8 @@ class RemChatOrchestrator(
                     searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
                     forbidMoreSearch = round >= 3,
                     actionRetryCorrection = actionRetryCorrection,
-                    isCallMode = isCallMode
+                    isCallMode = isCallMode,
+                    ttsLanguage = effectivePromptTtsLang
                 )
             )
             if (round == 0 && sessionId > 0L) {
@@ -234,6 +235,7 @@ class RemChatOrchestrator(
             val rawAcc = StringBuilder()
             var finalDoneText = ""
             var roundDoneTts = ""
+            var roundDoneTtsLang = ""
             var doneToolCalls: List<LlmToolCallDto> = emptyList()
             var streamErr: String? = null
             var toolsRejected = false
@@ -246,7 +248,7 @@ class RemChatOrchestrator(
                 messages = conversationTurns,
                 systemPrompt = personalizedPrompt,
                 currentExpression = snap.currentExpression,
-                includeJapaneseTts = includeJapaneseTts,
+                ttsLanguage = effectivePromptTtsLang,
                 maxTokens = snap.maxTokens,
                 tools = activeTools,
                 toolChoice = if (activeTools != null) "auto" else null
@@ -254,11 +256,15 @@ class RemChatOrchestrator(
                 when (event) {
                     is ChatStreamEvent.Delta -> {
                         rawAcc.append(event.text)
-                        val visible = SseTagParser.visibleTextDuringStream(rawAcc.toString())
+                        val rawSoFar = rawAcc.toString()
+                        val visible = SseTagParser.visibleTextDuringStream(rawSoFar)
                         if (visible.isNotEmpty()) {
                             callbacks.setStreamingText(visible)
-                            if (speechSplitter != null) {
-                                val sentences = speechSplitter.appendVisible(visible)
+                        }
+                        if (speechSplitter != null) {
+                            val speechStreamable = SseTagParser.extractSpeechStreamText(rawSoFar)
+                            if (speechStreamable.isNotEmpty()) {
+                                val sentences = speechSplitter.appendVisible(speechStreamable)
                                 if (sentences.isNotEmpty()) {
                                     if (!speechStreamStarted) {
                                         audioManager.startSpeechStream(inCall = isCallMode)
@@ -272,6 +278,7 @@ class RemChatOrchestrator(
                     is ChatStreamEvent.Done -> {
                         finalDoneText = event.text
                         roundDoneTts = event.tts
+                        roundDoneTtsLang = event.ttsLanguage
                         doneToolCalls = event.toolCalls
                     }
                     is ChatStreamEvent.Error -> {
@@ -448,6 +455,8 @@ class RemChatOrchestrator(
 
             parsedResult = candidateParsed
             finalDoneTts = roundDoneTts
+            finalDoneTtsLang = roundDoneTtsLang
+            finalSpeechSource = finalDoneText.ifBlank { rawAcc.toString() }
             break
         }
 
@@ -534,14 +543,31 @@ class RemChatOrchestrator(
         callbacks.setStreamingText("")
         callbacks.setThinking(false)
 
+        val finalSpeechStreamable = SseTagParser.extractSpeechStreamText(finalSpeechSource)
+            .ifBlank { finalReplyText }
+
         if (isCallMode) {
             if (finalReplyText.isNotBlank()) {
-                val tail = speechSplitter?.flushTail(finalReplyText) ?: finalReplyText
-                if (!speechStreamStarted) {
-                    audioManager.startSpeechStream(inCall = true)
-                    speechStreamStarted = true
+                if (streamSpeech) {
+                    val tail = speechSplitter?.flushTail(finalSpeechStreamable) ?: finalSpeechStreamable
+                    if (!speechStreamStarted) {
+                        audioManager.startSpeechStream(inCall = true)
+                        speechStreamStarted = true
+                    }
+                    audioManager.finishSpeechStream(tail, fallbackClip = null)
+                } else if (hasCloudTts && !snapEnd.isMuted) {
+                    resetCallStreamForRetry()
+                    val ttsTarget = finalDoneTts.ifBlank { finalSpeechStreamable }
+                    val targetLang = finalDoneTtsLang.ifBlank { activeTtsLang }
+                    audioManager.playTts(
+                        text = ttsTarget,
+                        targetLanguage = targetLang,
+                        needsTranslation = finalDoneTts.isBlank() && !isStreamingLanguage,
+                        fallbackClip = null
+                    )
+                } else {
+                    resetCallStreamForRetry()
                 }
-                audioManager.finishSpeechStream(tail, fallbackClip = null)
             } else {
                 resetCallStreamForRetry()
             }
@@ -556,15 +582,17 @@ class RemChatOrchestrator(
                 isFirstTurn = isFirstTurnInSession
             )
             if (speechStreamStarted && finalReplyText.isNotBlank()) {
-                val tail = speechSplitter?.flushTail(finalReplyText)
+                val tail = speechSplitter?.flushTail(finalSpeechStreamable)
                 audioManager.finishSpeechStream(tail, fallbackClip = fallbackClip)
             } else {
                 resetCallStreamForRetry()
-                val ttsTarget = finalDoneTts.ifBlank { finalReplyText }
+                val ttsTarget = finalDoneTts.ifBlank { finalSpeechStreamable }
+                val targetLang = finalDoneTtsLang.ifBlank { activeTtsLang }
                 if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
                     audioManager.playTts(
                         text = ttsTarget,
-                        isJapanese = finalDoneTts.isNotBlank(),
+                        targetLanguage = targetLang,
+                        needsTranslation = finalDoneTts.isBlank() && !isStreamingLanguage,
                         fallbackClip = fallbackClip
                     )
                 }
