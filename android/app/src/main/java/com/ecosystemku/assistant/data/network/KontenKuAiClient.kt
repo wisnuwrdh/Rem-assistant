@@ -327,10 +327,7 @@ PROFIL KONTEN KREATOR:
     }
 
     companion object {
-        private val json = Json {
-            ignoreUnknownKeys = true
-            isLenient = true
-        }
+        private val json = Json { ignoreUnknownKeys = true }
 
         fun parseHookVariationsJson(raw: String): Result<List<HookVariationOption>> {
             val elem = parseJsonElement(raw)
@@ -448,7 +445,7 @@ PROFIL KONTEN KREATOR:
                     is JsonObject -> entry.stringField("name", "pillar", "title")
                     else -> null
                 }?.takeIf { it.isNotBlank() }
-            }.distinct()
+            }.distinctBy { it.lowercase() }
 
             if (pillars.isEmpty()) {
                 return Result.failure(IllegalStateException("Saran pilar dari AI kosong."))

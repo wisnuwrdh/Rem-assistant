@@ -181,16 +181,22 @@ class KontenKuAiClientTest {
 
         val stringIdAndTrailingBrackets = """
             Berikut [rencana]:
-            [{"itemId":"10","scheduledDate":"2026-12-09","reason":"Pas tengah minggu"}]
+            [{"itemId":"10","scheduledDate":"2026-12-09","reason":"Pas tengah minggu"},{"itemId":11,"scheduledDate":"2026-12-10","reason":"Lanjut di tengah minggu"}]
             Catatan: [sesuaikan jam posting]
         """.trimIndent()
         val parsed = KontenKuAiClient.parseSchedulePlanJson(
             raw = stringIdAndTrailingBrackets,
-            validItemIds = setOf(10L),
+            validItemIds = setOf(10L, 11L),
             weekStartDate = "2026-12-07"
         )
         assertTrue(parsed.isSuccess)
-        assertEquals(listOf(PlannedScheduleSuggestion(10L, "2026-12-09", "Pas tengah minggu")), parsed.getOrThrow())
+        assertEquals(
+            listOf(
+                PlannedScheduleSuggestion(10L, "2026-12-09", "Pas tengah minggu"),
+                PlannedScheduleSuggestion(11L, "2026-12-10", "Lanjut di tengah minggu")
+            ),
+            parsed.getOrThrow()
+        )
     }
 
     @Test
@@ -201,7 +207,7 @@ class KontenKuAiClientTest {
             [
               " Edukasi Finansial ",
               "Studi Kasus",
-              "Edukasi Finansial",
+              "edukasi finansial",
               "",
               "   ",
               "Behind The Scenes"
@@ -215,6 +221,11 @@ class KontenKuAiClientTest {
             listOf("Edukasi Finansial", "Studi Kasus", "Behind The Scenes"),
             result.getOrThrow()
         )
+
+        val bracketedProse = """Berikut [saran]: ["Pilar A", "Pilar B"]"""
+        val bracketedRes = KontenKuAiClient.parsePillarsJson(bracketedProse)
+        assertTrue(bracketedRes.isSuccess)
+        assertEquals(listOf("Pilar A", "Pilar B"), bracketedRes.getOrThrow())
 
         val wrapped = """{"pillars":["Tips Praktis","Cerita Founder"]}"""
         val wrappedRes = KontenKuAiClient.parsePillarsJson(wrapped)
