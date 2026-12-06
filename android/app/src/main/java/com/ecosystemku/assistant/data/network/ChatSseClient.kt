@@ -31,6 +31,7 @@ import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @Serializable
 data class ChatTurnDto(
@@ -184,9 +185,9 @@ class ChatSseClient {
         val toolAccumulators = linkedMapOf<Int, ToolCallAccumulator>()
         val finished = AtomicBoolean(false)
         val emittedThinking = AtomicBoolean(false)
-        @Volatile var lastAnnouncedTool: String? = null
-        @Volatile var lastFinishReason: String? = null
-        @Volatile var sawReasoning = false
+        val lastAnnouncedTool = AtomicReference<String?>(null)
+        val lastFinishReason = AtomicReference<String?>(null)
+        val sawReasoning = AtomicBoolean(false)
 
         fun collectToolCalls(): List<LlmToolCallDto> {
             return synchronized(toolAccumulators) {
@@ -212,15 +213,16 @@ class ChatSseClient {
             val (text, tts, tagLang) = splitTextAndTtsTag(rawFull.toString())
             val calls = collectToolCalls()
             if (text.isBlank() && calls.isEmpty()) {
-                val hitLen = lastFinishReason.equals("length", ignoreCase = true)
+                val reason = lastFinishReason.get()
+                val hitLen = reason.equals("length", ignoreCase = true)
                 val msg = when {
-                    hitLen && sawReasoning ->
+                    hitLen && sawReasoning.get() ->
                         "Model kehabisan batas token saat berpikir sebelum menulis jawaban"
                     hitLen ->
                         "Respons AI terpotong karena batas max_tokens terlalu kecil"
-                    !lastFinishReason.isNullOrBlank() &&
-                        lastFinishReason!!.lowercase() !in setOf("stop", "tool_calls", "function_call") ->
-                        "Respons AI kosong ($lastFinishReason)"
+                    !reason.isNullOrBlank() &&
+                        reason.lowercase() !in setOf("stop", "tool_calls", "function_call") ->
+                        "Respons AI kosong ($reason)"
                     else -> "Respons AI kosong"
                 }
                 trySend(
@@ -276,10 +278,10 @@ class ChatSseClient {
                         return
                     }
                     if (!parsedChunk.finishReason.isNullOrBlank()) {
-                        lastFinishReason = parsedChunk.finishReason
+                        lastFinishReason.set(parsedChunk.finishReason)
                     }
                     if (parsedChunk.sawReasoning) {
-                        sawReasoning = true
+                        sawReasoning.set(true)
                         if (rawFull.isEmpty() && emittedThinking.compareAndSet(false, true)) {
                             trySend(ChatStreamEvent.Thinking)
                         }
@@ -297,8 +299,8 @@ class ChatSseClient {
                                 if (!d.nameChunk.isNullOrEmpty()) acc.name += d.nameChunk
                                 if (!d.argsChunk.isNullOrEmpty()) acc.arguments.append(d.argsChunk)
                                 val trimmedName = acc.name.trim()
-                                if (trimmedName.isNotEmpty() && trimmedName != lastAnnouncedTool) {
-                                    lastAnnouncedTool = trimmedName
+                                if (trimmedName.isNotEmpty() && trimmedName != lastAnnouncedTool.get()) {
+                                    lastAnnouncedTool.set(trimmedName)
                                     announcedName = trimmedName
                                 }
                             }
