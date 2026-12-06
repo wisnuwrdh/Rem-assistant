@@ -1,0 +1,713 @@
+package com.ecosystemku.assistant.ui.assist
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.ecosystemku.assistant.data.audio.TtsAudioManager
+import com.ecosystemku.assistant.data.audio.TtsEngineMode
+import com.ecosystemku.assistant.data.kg.BehavioralSignalSync
+import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
+import com.ecosystemku.assistant.data.local.ApiKeyStore
+import com.ecosystemku.assistant.data.local.AssistantDatabase
+import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
+import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
+import com.ecosystemku.assistant.data.local.ChatChoicesCodec
+import com.ecosystemku.assistant.data.local.ChatMessageEntity
+import com.ecosystemku.assistant.data.local.CuciAccountEntity
+import com.ecosystemku.assistant.data.local.CuciBookEntity
+import com.ecosystemku.assistant.data.local.CuciCategoryEntity
+import com.ecosystemku.assistant.data.local.CuciMemberEntity
+import com.ecosystemku.assistant.data.local.CuciMoneyUiState
+import com.ecosystemku.assistant.data.local.DailyOsUiState
+import com.ecosystemku.assistant.data.local.IdekuUiState
+import com.ecosystemku.assistant.data.local.LinkkuUiState
+import com.ecosystemku.assistant.data.network.ChatSseClient
+import com.ecosystemku.assistant.data.network.LinkkuMetaClient
+import com.ecosystemku.assistant.data.network.MaxTokensPreset
+import com.ecosystemku.assistant.data.network.MemoryClient
+import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.data.network.ToolCallMode
+import com.ecosystemku.assistant.data.skills.RemSkillRegistry
+import com.ecosystemku.assistant.data.skills.SkillFileStore
+import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
+import com.ecosystemku.assistant.device.DeviceActionEvent
+import com.ecosystemku.assistant.domain.asisten.LocalArchiveSearchEngine
+import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
+import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
+import com.ecosystemku.assistant.domain.asisten.RemActionDispatcher
+import com.ecosystemku.assistant.domain.asisten.RemChatOrchestrator
+import com.ecosystemku.assistant.domain.asisten.RemPromptBuilder
+import com.ecosystemku.assistant.domain.asisten.RemSessionStore
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
+import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+
+data class AssistOverlayUiState(
+    val profileName: String = "Mahfud",
+    val themeMode: String = "dark",
+    val isMuted: Boolean = false,
+    val isVoiceClipMuted: Boolean = false,
+    val voiceAutoSendEnabled: Boolean = false,
+    val autoLearnMemory: Boolean = true,
+    val kgMicroQuestionsEnabled: Boolean = true,
+    val skillsEnabled: Boolean = true,
+    val deviceLocationOptIn: Boolean = false,
+    val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
+    val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
+    val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
+    val memoryProfile: MemoryProfileData = MemoryProfileData(),
+    val currentSessionId: Long = 0L,
+    val sessionMessages: List<ChatMessageEntity> = emptyList(),
+    val overlayStartUserMsgId: Long? = null,
+    val showRecentPreview: Boolean = false,
+    val pendingAttachments: List<String> = emptyList(),
+    val isThinking: Boolean = false,
+    val isSpeaking: Boolean = false,
+    val isLearningMemory: Boolean = false,
+    val pendingOpenApp: String? = null,
+    val errorMessage: String? = null,
+    val bannerMessage: String? = null,
+    val totalKronikCount: Int = 0,
+    val cuciMoneyState: CuciMoneyUiState = CuciMoneyUiState(),
+    val linkkuState: LinkkuUiState = LinkkuUiState(),
+    val idekuState: IdekuUiState = IdekuUiState(),
+    val dailyOsState: DailyOsUiState = DailyOsUiState()
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AssistOverlayViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val db = AssistantDatabase.getInstance(application)
+    private val chatDao = db.chatDao()
+    private val userMemoryDao = db.userMemoryDao()
+    private val kronikDao = db.kronikDao()
+    private val linkkuDao = db.linkkuDao()
+    private val cuciMoneyDao = db.cuciMoneyDao()
+    private val idekuDao = db.idekuDao()
+    private val dailyOsDao = db.dailyOsDao()
+    private val remReminderDao = db.remReminderDao()
+    private val kgDao = db.knowledgeGraphDao()
+    private val skillDao = db.skillDao()
+    private val kgRepository = KnowledgeGraphRepository(kgDao)
+    private val behavioralSignalSync = BehavioralSignalSync(db, kgRepository)
+
+    private val asistenPrefs = application.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
+    private val cuciPrefs = application.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
+    private val skillFileStore = SkillFileStore(application)
+    private val skillRegistry = RemSkillRegistry(application, skillDao, skillFileStore)
+    private val skillReferenceRetriever = SkillReferenceRetriever(skillDao)
+
+    private val sseClient = ChatSseClient()
+    private val memoryClient = MemoryClient(sseClient.httpClient)
+    private val linkkuMetaClient = LinkkuMetaClient(sseClient.httpClient)
+    private val audioManager = TtsAudioManager(application, sseClient.httpClient)
+
+    private val _uiState = MutableStateFlow(AssistOverlayUiState())
+    val uiState: StateFlow<AssistOverlayUiState> = _uiState.asStateFlow()
+
+    private val _inputText = MutableStateFlow("")
+    val inputText: StateFlow<String> = _inputText.asStateFlow()
+
+    private val _streamingText = MutableStateFlow("")
+    val streamingText: StateFlow<String> = _streamingText.asStateFlow()
+
+    private val _thinkingStatus = MutableStateFlow("")
+    val thinkingStatus: StateFlow<String> = _thinkingStatus.asStateFlow()
+
+    private val _deviceEvents = MutableSharedFlow<DeviceActionEvent>(extraBufferCapacity = 8)
+    val deviceEvents: SharedFlow<DeviceActionEvent> = _deviceEvents.asSharedFlow()
+
+    private val _dismissEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val dismissEvent: SharedFlow<Unit> = _dismissEvent.asSharedFlow()
+
+    private val _activeSessionId = MutableStateFlow(0L)
+    private var streamJob: Job? = null
+    private var memoryProfileJob: Job? = null
+
+    private val promptBuilder = RemPromptBuilder(
+        chatDao = chatDao,
+        userMemoryDao = userMemoryDao,
+        kgRepository = kgRepository,
+        kronikDao = kronikDao,
+        linkkuDao = linkkuDao,
+        remReminderDao = remReminderDao,
+        skillRegistry = skillRegistry,
+        skillReferenceRetriever = skillReferenceRetriever
+    )
+
+    private val searchEngine = LocalArchiveSearchEngine(
+        appContext = application,
+        kronikDao = kronikDao,
+        idekuDao = idekuDao,
+        chatDao = chatDao,
+        userMemoryDao = userMemoryDao,
+        remReminderDao = remReminderDao,
+        kgRepository = kgRepository,
+        linkkuMetaClient = linkkuMetaClient,
+        skillReferenceRetriever = skillReferenceRetriever
+    )
+
+    private val actionDispatcher = RemActionDispatcher(
+        appContext = application,
+        backgroundScope = viewModelScope,
+        userMemoryDao = userMemoryDao,
+        kgRepository = kgRepository,
+        kronikDao = kronikDao,
+        linkkuDao = linkkuDao,
+        linkkuMetaClient = linkkuMetaClient,
+        cuciMoneyDao = cuciMoneyDao,
+        idekuDao = idekuDao,
+        dailyOsDao = dailyOsDao,
+        remReminderDao = remReminderDao,
+        wishlistCallbacks = RemSessionStore.createWishlistCallbacks(cuciPrefs, db),
+        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
+        skillRegistry = skillRegistry,
+        chatDao = chatDao
+    )
+
+    private val chatOrchestrator = RemChatOrchestrator(
+        appContext = application,
+        scope = viewModelScope,
+        asistenPrefs = asistenPrefs,
+        chatDao = chatDao,
+        userMemoryDao = userMemoryDao,
+        kgRepository = kgRepository,
+        behavioralSignalSync = behavioralSignalSync,
+        sseClient = sseClient,
+        memoryClient = memoryClient,
+        audioManager = audioManager,
+        promptBuilder = promptBuilder,
+        searchEngine = searchEngine,
+        actionDispatcher = actionDispatcher,
+        callbacks = object : OrchestratorUiCallbacks {
+            override fun getSnapshot(): OrchestratorSnapshot {
+                val st = _uiState.value
+                return OrchestratorSnapshot(
+                    profileName = st.profileName,
+                    memoryProfile = st.memoryProfile,
+                    isMuted = st.isMuted,
+                    autoLearnMemory = st.autoLearnMemory,
+                    kgMicroQuestionsEnabled = st.kgMicroQuestionsEnabled,
+                    skillsEnabled = st.skillsEnabled,
+                    currentExpression = "none",
+                    totalKronikCount = st.totalKronikCount,
+                    cuciMoneyState = st.cuciMoneyState,
+                    linkkuState = st.linkkuState,
+                    idekuState = st.idekuState,
+                    dailyOsState = st.dailyOsState,
+                    deviceLocationOptIn = st.deviceLocationOptIn,
+                    toolCallMode = st.toolCallMode,
+                    maxTokens = st.maxTokensPreset.tokens,
+                    ttsEngineMode = st.ttsEngineMode,
+                    isStageHidden = true,
+                    suppressChatAudio = false,
+                    isTemporaryChat = false
+                )
+            }
+
+            override fun setThinking(thinking: Boolean) {
+                _uiState.update { it.copy(isThinking = thinking) }
+            }
+
+            override fun setThinkingStatus(status: String) {
+                _thinkingStatus.value = status
+            }
+
+            override fun setStreamingText(text: String) {
+                _streamingText.value = text
+            }
+
+            override fun setErrorMessage(message: String?) {
+                _uiState.update { it.copy(errorMessage = message) }
+            }
+
+            override fun setPendingOpenApp(app: String?) {
+                _uiState.update { it.copy(pendingOpenApp = app) }
+            }
+
+            override fun setLearningMemory(learning: Boolean) {
+                _uiState.update { it.copy(isLearningMemory = learning) }
+            }
+
+            override fun applyExpression(name: String, autoRevert: Boolean) = Unit
+
+            override fun showBanner(message: String) {
+                showBannerMessage(message)
+            }
+
+            override fun onMemoryMutated(forceRefresh: Boolean) {
+                refreshMemoryProfile()
+            }
+
+            override fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission) {
+                _deviceEvents.tryEmit(event)
+            }
+
+            override fun onTemporaryAssistantMessage(message: ChatMessageEntity) = Unit
+
+            override fun resetIdleTimer() = Unit
+
+            override fun hideIdleBubble() = Unit
+
+            override fun onExternalLaunchDispatched() {
+                _dismissEvent.tryEmit(Unit)
+            }
+        }
+    )
+
+    init {
+        reloadPrefs()
+        startObservers()
+    }
+
+    fun reloadPrefs() {
+        val profileName = asistenPrefs.getString("asisten_profile_name", "Mahfud")
+            ?.trim()
+            ?.ifBlank { "Mahfud" }
+            ?: "Mahfud"
+        val muted = asistenPrefs.getBoolean("asisten_muted", false)
+        val clipMuted = asistenPrefs.getBoolean("asisten_voice_clip_muted", false)
+        val themeMode = asistenPrefs.getString("asisten_theme_mode", "dark") ?: "dark"
+        val autoLearn = asistenPrefs.getBoolean("asisten_auto_learn", true)
+        val kgMicro = asistenPrefs.getBoolean("asisten_kg_micro_questions", true)
+        val skillsOn = asistenPrefs.getBoolean("asisten_skills_enabled", true)
+        val locOptIn = asistenPrefs.getBoolean("asisten_device_location_opt_in", false)
+        val voiceAutoSend = asistenPrefs.getBoolean("asisten_voice_auto_send", false)
+        val toolMode = ToolCallMode.fromKey(asistenPrefs.getString("asisten_tool_call_mode", ToolCallMode.AUTO.key))
+        val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
+        val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
+        val rawMemProfile = asistenPrefs.getString("asisten_memory_profile_json", null)
+        val memProfile = if (!rawMemProfile.isNullOrBlank()) {
+            runCatching { DailyOsHelpers.json.decodeFromString<MemoryProfileData>(rawMemProfile) }
+                .getOrDefault(MemoryProfileData())
+        } else {
+            MemoryProfileData()
+        }
+        val bookId = cuciPrefs.getLong("cm_book_id", 1L)
+        val lastAccRaw = cuciPrefs.getString("cm_last_acc", "{}").orEmpty()
+        val lastAccMap = runCatching {
+            CuciMoneyHelpers.json.decodeFromString<Map<Long, Long>>(lastAccRaw)
+        }.getOrDefault(emptyMap())
+
+        audioManager.setTtsMuted(muted)
+        audioManager.setClipMuted(clipMuted)
+        audioManager.setEngineMode(ttsMode)
+        // Overlay tidak punya Live2D stage, namun audio tetap aktif mengikuti setelan Mute.
+        audioManager.setChatAudioSuppressed(false)
+
+        _uiState.update { state ->
+            state.copy(
+                profileName = profileName,
+                themeMode = themeMode,
+                isMuted = muted,
+                isVoiceClipMuted = clipMuted,
+                voiceAutoSendEnabled = voiceAutoSend,
+                autoLearnMemory = autoLearn,
+                kgMicroQuestionsEnabled = kgMicro,
+                skillsEnabled = skillsOn,
+                deviceLocationOptIn = locOptIn,
+                toolCallMode = toolMode,
+                maxTokensPreset = maxTok,
+                ttsEngineMode = ttsMode,
+                memoryProfile = memProfile,
+                cuciMoneyState = state.cuciMoneyState.copy(
+                    currentBookId = bookId,
+                    lastAccByBook = lastAccMap
+                )
+            )
+        }
+    }
+
+    private fun startObservers() {
+        viewModelScope.launch {
+            val activeId = RemSessionStore.resolveOrCreateActiveSessionId(
+                asistenPrefs = asistenPrefs,
+                chatDao = chatDao,
+                profileName = _uiState.value.profileName
+            )
+            _activeSessionId.value = activeId
+            _uiState.update { it.copy(currentSessionId = activeId) }
+
+            launch {
+                _activeSessionId.flatMapLatest { sid ->
+                    if (sid <= 0L) flowOf(emptyList())
+                    else chatDao.observeRecentBySession(sid, 40)
+                }.collect { msgs ->
+                    _uiState.update { it.copy(sessionMessages = msgs) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            audioManager.isSpeaking.collect { speaking ->
+                _uiState.update { it.copy(isSpeaking = speaking) }
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            skillRegistry.ensureBuiltinsSeeded()
+            skillRegistry.syncInternalFilesToDb()
+        }
+
+        viewModelScope.launch {
+            kronikDao.observeVisibleEntries().collect { list ->
+                _uiState.update { it.copy(totalKronikCount = list.size) }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                linkkuDao.observeAllLinks(),
+                linkkuDao.observeCategories()
+            ) { links, cats -> links to cats }
+                .collect { (links, cats) ->
+                    _uiState.update { st ->
+                        st.copy(linkkuState = st.linkkuState.copy(links = links, categories = cats))
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            val primaryFlow = combine(
+                cuciMoneyDao.observeBooks(),
+                cuciMoneyDao.observeAccounts(),
+                cuciMoneyDao.observeCategories(),
+                cuciMoneyDao.observeMembers()
+            ) { books, accounts, categories, members ->
+                listOf(books, accounts, categories, members)
+            }
+            val secondaryFlow = combine(
+                cuciMoneyDao.observeTransactions(),
+                cuciMoneyDao.observeMasterBudgets(),
+                cuciMoneyDao.observeWishlists()
+            ) { trxs, budgets, wishlists ->
+                Triple(trxs, budgets, wishlists)
+            }
+            combine(primaryFlow, secondaryFlow) { p, s -> p to s }
+                .collect { (p, s) ->
+                    @Suppress("UNCHECKED_CAST")
+                    val books = p[0] as List<CuciBookEntity>
+                    @Suppress("UNCHECKED_CAST")
+                    val accounts = p[1] as List<CuciAccountEntity>
+                    @Suppress("UNCHECKED_CAST")
+                    val categories = p[2] as List<CuciCategoryEntity>
+                    @Suppress("UNCHECKED_CAST")
+                    val members = p[3] as List<CuciMemberEntity>
+                    _uiState.update { st ->
+                        val activeBookId = if (books.any { it.id == st.cuciMoneyState.currentBookId }) {
+                            st.cuciMoneyState.currentBookId
+                        } else {
+                            books.firstOrNull()?.id ?: 1L
+                        }
+                        st.copy(
+                            cuciMoneyState = st.cuciMoneyState.copy(
+                                books = books,
+                                accounts = accounts,
+                                categories = categories,
+                                members = members,
+                                transactions = s.first,
+                                masterBudgets = s.second,
+                                wishlists = s.third,
+                                currentBookId = activeBookId
+                            ),
+                            idekuState = st.idekuState.copy(wishlists = s.third)
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            idekuDao.observeAll().collect { items ->
+                _uiState.update { st -> st.copy(idekuState = st.idekuState.copy(ideas = items)) }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                dailyOsDao.observeHabits(),
+                dailyOsDao.observeTodos()
+            ) { habits, todos -> habits to todos }
+                .collect { (habits, todos) ->
+                    _uiState.update { st ->
+                        st.copy(dailyOsState = st.dailyOsState.copy(habits = habits, todos = todos))
+                    }
+                }
+        }
+    }
+
+    private fun refreshMemoryProfile() {
+        memoryProfileJob?.cancel()
+        memoryProfileJob = viewModelScope.launch {
+            val allMemories = userMemoryDao.getAll()
+            val allSummaries = userMemoryDao.getLatestSummaries(3)
+            if (allMemories.isEmpty() && allSummaries.isEmpty()) return@launch
+            if (!ApiKeyStore.isLlmConfigured(getApplication())) return@launch
+            val res = memoryClient.synthesizeProfileSummaryResult(allMemories, allSummaries)
+            res.onSuccess { synthesized ->
+                val encoded = DailyOsHelpers.json.encodeToString(synthesized)
+                asistenPrefs.edit().putString("asisten_memory_profile_json", encoded).apply()
+                _uiState.update { it.copy(memoryProfile = synthesized) }
+            }
+        }
+    }
+
+    fun onInputChanged(value: String) {
+        _inputText.value = value
+    }
+
+    fun toggleVoiceAutoSend(enabled: Boolean) {
+        asistenPrefs.edit().putBoolean("asisten_voice_auto_send", enabled).apply()
+        _uiState.update { it.copy(voiceAutoSendEnabled = enabled) }
+    }
+
+    fun toggleRecentPreview() {
+        _uiState.update {
+            if (it.overlayStartUserMsgId != null) {
+                it.copy(
+                    overlayStartUserMsgId = null,
+                    showRecentPreview = true
+                )
+            } else {
+                it.copy(showRecentPreview = !it.showRecentPreview)
+            }
+        }
+    }
+
+    fun collapseResponseCard() {
+        _uiState.update {
+            it.copy(
+                overlayStartUserMsgId = null,
+                showRecentPreview = false,
+                errorMessage = null,
+                bannerMessage = null
+            )
+        }
+    }
+
+    fun showBannerMessage(message: String) {
+        _uiState.update { it.copy(bannerMessage = message) }
+    }
+
+    fun dismissBanner() {
+        _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    fun dismissError() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun consumeOpenApp() {
+        _uiState.update { it.copy(pendingOpenApp = null) }
+    }
+
+    fun addPendingImageUris(uris: List<Uri>) {
+        if (uris.isEmpty() || _uiState.value.isThinking) return
+        val remaining = (ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE - _uiState.value.pendingAttachments.size)
+            .coerceAtLeast(0)
+        if (remaining <= 0) {
+            showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+            return
+        }
+        val toProcess = uris.take(remaining)
+        viewModelScope.launch {
+            val saved = toProcess.mapNotNull { uri ->
+                ChatAttachmentStorage.compressAndSaveFromUri(getApplication(), uri)
+            }
+            if (saved.isNotEmpty()) {
+                _uiState.update { st ->
+                    val merged = (st.pendingAttachments + saved)
+                        .distinct()
+                        .take(ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE)
+                    st.copy(pendingAttachments = merged)
+                }
+            } else {
+                showBannerMessage("Gagal memproses gambar")
+            }
+        }
+    }
+
+    fun removePendingAttachment(filename: String) {
+        if (_uiState.value.isThinking) return
+        _uiState.update { st ->
+            st.copy(pendingAttachments = st.pendingAttachments.filterNot { it == filename })
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val referenced = chatDao.getAll()
+                .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+                .toSet()
+            if (filename !in referenced) {
+                ChatAttachmentStorage.deleteFiles(getApplication(), listOf(filename))
+            }
+        }
+    }
+
+    fun startNewSession() {
+        if (_uiState.value.isThinking) cancelGeneration()
+        viewModelScope.launch {
+            val newId = RemSessionStore.createSessionWithGreeting(
+                chatDao = chatDao,
+                profileName = _uiState.value.profileName
+            )
+            asistenPrefs.edit().putLong(RemSessionStore.PREF_ACTIVE_SESSION_ID, newId).apply()
+            _activeSessionId.value = newId
+            _uiState.update {
+                it.copy(
+                    currentSessionId = newId,
+                    overlayStartUserMsgId = null,
+                    showRecentPreview = false,
+                    bannerMessage = "Obrolan baru siap, ${_uiState.value.profileName}"
+                )
+            }
+        }
+    }
+
+    fun sendMessage() {
+        sendMessageInternal(overrideText = null)
+    }
+
+    fun selectMessageChoices(messageId: Long, selectedItems: List<String>) {
+        val cleaned = selectedItems.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty() || _uiState.value.isThinking) return
+        val target = _uiState.value.sessionMessages.firstOrNull { it.id == messageId } ?: return
+        val existingChoices = ChatChoicesCodec.decode(target.choicesJson) ?: return
+        if (existingChoices.selected.isNotEmpty()) return
+        val updatedChoices = existingChoices.copy(selected = cleaned)
+        val encoded = ChatChoicesCodec.encode(updatedChoices)
+        viewModelScope.launch {
+            chatDao.updateChoicesJson(messageId, encoded)
+            sendMessageInternal(overrideText = cleaned.joinToString(", "))
+        }
+    }
+
+    private fun sendMessageInternal(overrideText: String?) {
+        val isFromInput = overrideText == null
+        val text = (overrideText ?: _inputText.value).trim()
+        val attachments = if (isFromInput) _uiState.value.pendingAttachments else emptyList()
+        if ((text.isEmpty() && attachments.isEmpty()) || _uiState.value.isThinking) return
+        if (!ApiKeyStore.isLlmConfigured(getApplication())) {
+            _uiState.update {
+                it.copy(errorMessage = "LLM belum diatur. Buka Rem lalu isi Base URL, Model, & API Key di Setelan.")
+            }
+            return
+        }
+
+        if (isFromInput) {
+            _inputText.value = ""
+            if (attachments.isNotEmpty()) {
+                _uiState.update { it.copy(pendingAttachments = emptyList()) }
+            }
+        }
+
+        _thinkingStatus.value = "Menyusun konteks..."
+        _streamingText.value = ""
+        _uiState.update { it.copy(isThinking = true, errorMessage = null, bannerMessage = null) }
+
+        streamJob?.cancel()
+        streamJob = viewModelScope.launch {
+            try {
+                var sid = _activeSessionId.value
+                if (sid <= 0L || chatDao.getSessionById(sid) == null) {
+                    sid = RemSessionStore.createSessionWithGreeting(
+                        chatDao = chatDao,
+                        profileName = _uiState.value.profileName
+                    )
+                    asistenPrefs.edit().putLong(RemSessionStore.PREF_ACTIVE_SESSION_ID, sid).apply()
+                    _activeSessionId.value = sid
+                    _uiState.update { it.copy(currentSessionId = sid) }
+                }
+
+                val nowTs = System.currentTimeMillis()
+                val userMsgId = chatDao.insert(
+                    ChatMessageEntity(
+                        sessionId = sid,
+                        role = "user",
+                        content = text,
+                        createdAt = nowTs,
+                        attachmentsJson = ChatAttachmentsCodec.encode(attachments)
+                    )
+                )
+                _uiState.update { st ->
+                    st.copy(
+                        overlayStartUserMsgId = st.overlayStartUserMsgId ?: userMsgId,
+                        showRecentPreview = false
+                    )
+                }
+
+                val session = chatDao.getSessionById(sid)
+                if (session != null && session.title == "Obrolan Baru") {
+                    val cleanTitle = text.replace('\n', ' ').trim()
+                    val autoTitle = when {
+                        cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
+                        cleanTitle.isNotBlank() -> cleanTitle
+                        attachments.isNotEmpty() -> "Lampiran Gambar"
+                        else -> "Obrolan"
+                    }
+                    chatDao.updateSession(sid, autoTitle, nowTs)
+                } else {
+                    chatDao.touchSession(sid, nowTs)
+                }
+
+                chatOrchestrator.streamReply(
+                    sessionId = sid,
+                    sourceUserMsgId = userMsgId,
+                    isCallMode = false,
+                    isTemporaryChat = false
+                )
+            } finally {
+                if (streamJob == coroutineContext[Job] && _uiState.value.isThinking) {
+                    _thinkingStatus.value = ""
+                    _uiState.update { it.copy(isThinking = false) }
+                }
+            }
+        }
+    }
+
+    fun cancelGeneration() {
+        val job = streamJob
+        if (job != null && job.isActive) {
+            job.cancel()
+        }
+        streamJob = null
+        audioManager.stop()
+        _thinkingStatus.value = ""
+        _streamingText.value = ""
+        _uiState.update {
+            it.copy(isThinking = false, isLearningMemory = false)
+        }
+    }
+
+    fun stopAudioAndStream() {
+        val job = streamJob
+        if (job != null && job.isActive) {
+            job.cancel()
+        }
+        streamJob = null
+        audioManager.stop()
+        _thinkingStatus.value = ""
+        _streamingText.value = ""
+        _uiState.update {
+            it.copy(isThinking = false, isLearningMemory = false)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        audioManager.release()
+    }
+}
