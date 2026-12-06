@@ -266,6 +266,27 @@ fun EcosystemKuShell(
                     showKnowledgeGraph = false
                     showKronik = true
                 }
+                DailyOsNotificationHelper.ACTION_OPEN_ASISTEN -> {
+                    onConsumeLaunchAction()
+                    showKronik = false
+                    showLinkku = false
+                    showCuciMoney = false
+                    showIdeku = false
+                    showDailyOs = false
+                    showKnowledgeGraph = false
+                    selectedTab = AppTab.ASISTEN
+                }
+                DailyOsNotificationHelper.ACTION_START_CALL -> {
+                    onConsumeLaunchAction()
+                    showKronik = false
+                    showLinkku = false
+                    showCuciMoney = false
+                    showIdeku = false
+                    showDailyOs = false
+                    showKnowledgeGraph = false
+                    selectedTab = AppTab.ASISTEN
+                    asistenViewModel.startCallMode()
+                }
             }
         }
 

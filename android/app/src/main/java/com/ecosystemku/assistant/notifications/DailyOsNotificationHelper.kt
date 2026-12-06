@@ -20,8 +20,6 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
-import android.view.View
-import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -30,11 +28,8 @@ import com.ecosystemku.assistant.R
 import com.ecosystemku.assistant.data.local.AssistantDatabase
 import com.ecosystemku.assistant.data.local.DailyOsHabitEntity
 import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
-import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,6 +49,8 @@ object DailyOsNotificationHelper {
     const val ACTION_OPEN_IDEKU = "open_ideku"
     const val ACTION_OPEN_KRONIK = "open_kronik"
     const val ACTION_OPEN_CHECKIN = "open_checkin"
+    const val ACTION_START_CALL = "start_call"
+    const val ACTION_OPEN_ASISTEN = "open_asisten"
 
     internal const val ACTION_SNOOZE_15M = "com.ecosystemku.assistant.ACTION_NOTIF_SNOOZE_15M"
     internal const val ACTION_MARK_DONE = "com.ecosystemku.assistant.ACTION_NOTIF_MARK_DONE"
@@ -149,7 +146,6 @@ object DailyOsNotificationHelper {
         ensureChannel(context)
 
         val formattedTitle = title.replace("•", "·")
-        val timeLabel = SimpleDateFormat("HH.mm", Locale.getDefault()).format(Date())
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -164,72 +160,63 @@ object DailyOsNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val snoozeIntent = Intent(context, DailyOsAlarmReceiver::class.java).apply {
-            action = ACTION_SNOOZE_15M
-            putExtra("notif_id", notificationId)
-            putExtra("reminder_id", reminderId)
-            putExtra("title", formattedTitle)
-            putExtra("body", body)
-            if (!launchAction.isNullOrBlank()) {
-                putExtra(EXTRA_LAUNCH_ACTION, launchAction)
-            }
-        }
-        val snoozePending = PendingIntent.getBroadcast(
-            context,
-            notificationId * 10 + 1,
-            snoozeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val doneIntent = Intent(context, DailyOsAlarmReceiver::class.java).apply {
-            action = ACTION_MARK_DONE
-            putExtra("notif_id", notificationId)
-            putExtra("reminder_id", reminderId)
-        }
-        val donePending = PendingIntent.getBroadcast(
-            context,
-            notificationId * 10 + 2,
-            doneIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val avatarBmp = getOrBuildRemAvatarBitmap(context)
 
-        val compactViews = RemoteViews(context.packageName, R.layout.notif_rem_compact).apply {
-            setTextViewText(R.id.notif_title, formattedTitle)
-            setTextViewText(R.id.notif_time, timeLabel)
-            setTextViewText(R.id.notif_body, body)
-            if (avatarBmp != null) {
-                setImageViewBitmap(R.id.notif_avatar, avatarBmp)
-            }
-        }
-
-        val expandedViews = RemoteViews(context.packageName, R.layout.notif_rem_expanded).apply {
-            setTextViewText(R.id.notif_title, formattedTitle)
-            setTextViewText(R.id.notif_time, timeLabel)
-            setTextViewText(R.id.notif_body, body)
-            if (avatarBmp != null) {
-                setImageViewBitmap(R.id.notif_avatar, avatarBmp)
-            }
-            if (showActionButtons) {
-                setViewVisibility(R.id.notif_actions_row, View.VISIBLE)
-                setOnClickPendingIntent(R.id.btn_snooze, snoozePending)
-                setOnClickPendingIntent(R.id.btn_done, donePending)
-            } else {
-                setViewVisibility(R.id.notif_actions_row, View.GONE)
-            }
-        }
-
-        val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+        val builder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notif_rem)
+            .setColor(0xFF5B9CF6.toInt())
             .setContentTitle(formattedTitle)
             .setContentText(body)
-            .setCustomContentView(compactViews)
-            .setCustomBigContentView(expandedViews)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(formattedTitle)
+                    .bigText(body)
+            )
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(contentPending)
-            .build()
+
+        if (avatarBmp != null) {
+            builder.setLargeIcon(avatarBmp)
+        }
+
+        if (showActionButtons) {
+            val snoozeIntent = Intent(context, DailyOsAlarmReceiver::class.java).apply {
+                action = ACTION_SNOOZE_15M
+                putExtra("notif_id", notificationId)
+                putExtra("reminder_id", reminderId)
+                putExtra("title", formattedTitle)
+                putExtra("body", body)
+                if (!launchAction.isNullOrBlank()) {
+                    putExtra(EXTRA_LAUNCH_ACTION, launchAction)
+                }
+            }
+            val snoozePending = PendingIntent.getBroadcast(
+                context,
+                notificationId * 10 + 1,
+                snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val doneIntent = Intent(context, DailyOsAlarmReceiver::class.java).apply {
+                action = ACTION_MARK_DONE
+                putExtra("notif_id", notificationId)
+                putExtra("reminder_id", reminderId)
+            }
+            val donePending = PendingIntent.getBroadcast(
+                context,
+                notificationId * 10 + 2,
+                doneIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            builder
+                .addAction(0, "Tunda 15m", snoozePending)
+                .addAction(0, "Selesai", donePending)
+        }
+
+        val notification = builder.build()
 
         return runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
@@ -479,8 +466,7 @@ object DailyOsNotificationHelper {
         cachedAvatarBitmap?.let { if (!it.isRecycled) return it }
         return runCatching {
             val sizePx = 168
-            val ringStroke = 7f
-            val innerGap = 4f
+            val ringStroke = 5f
             val source = BitmapFactory.decodeResource(context.resources, R.drawable.rem_chat_avatar)
                 ?: return@runCatching null
 
@@ -488,25 +474,8 @@ object DailyOsNotificationHelper {
             val canvas = Canvas(out)
             val center = sizePx / 2f
 
-            // Outer #5B9CF6 gradient ring
-            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    0f, 0f, sizePx.toFloat(), sizePx.toFloat(),
-                    intArrayOf(0xFF80B6FF.toInt(), 0xFF5B9CF6.toInt(), 0xFF4079CE.toInt()),
-                    null,
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawCircle(center, center, center - 2f, ringPaint)
-
-            // Cutout inner dark border matching #1A1917 card
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF1A1917.toInt()
-            }
-            canvas.drawCircle(center, center, center - 2f - ringStroke, bgPaint)
-
             // Cropped circular avatar
-            val avatarRadius = center - 2f - ringStroke - innerGap
+            val avatarRadius = center - ringStroke
             val avatarSize = (avatarRadius * 2f).toInt().coerceAtLeast(1)
             val cropped = Bitmap.createBitmap(avatarSize, avatarSize, Bitmap.Config.ARGB_8888)
             val cropCanvas = Canvas(cropped)
@@ -522,6 +491,20 @@ object DailyOsNotificationHelper {
             cropCanvas.drawBitmap(source, srcRect, dstRect, maskPaint)
 
             canvas.drawBitmap(cropped, center - avatarRadius, center - avatarRadius, null)
+
+            // Crisp #5B9CF6 gradient rim without hardcoded background cutout
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = ringStroke
+                shader = LinearGradient(
+                    0f, 0f, sizePx.toFloat(), sizePx.toFloat(),
+                    intArrayOf(0xFF80B6FF.toInt(), 0xFF5B9CF6.toInt(), 0xFF4079CE.toInt()),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(center, center, center - ringStroke / 2f, ringPaint)
+
             cachedAvatarBitmap = out
             out
         }.getOrNull()
