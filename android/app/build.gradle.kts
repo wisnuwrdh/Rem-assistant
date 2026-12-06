@@ -108,7 +108,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.biometric)
     implementation(libs.bcprov)
-    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
 }

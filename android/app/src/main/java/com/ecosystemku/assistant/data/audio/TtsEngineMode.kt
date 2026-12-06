@@ -1,5 +1,7 @@
 package com.ecosystemku.assistant.data.audio
 
+import java.util.Locale
+
 enum class TtsEngineMode(
     val key: String,
     val label: String,
@@ -8,78 +10,83 @@ enum class TtsEngineMode(
     AUTO(
         key = "auto",
         label = "Otomatis",
-        description = "Urutan: ElevenLabs (jika API Key & Voice ID terisi) → Fish Audio (jika API Key terisi) → Supertonic 3 lokal → Android TTS (id-ID) → klip bawaan."
+        description = "Memakai provider Cloud TTS yang siap (prioritas: ElevenLabs → Fish Audio), lalu klip bawaan Rem sebagai cadangan."
     ),
     ELEVENLABS(
         key = "elevenlabs",
         label = "ElevenLabs",
-        description = "Suara natural ElevenLabs berbahasa Indonesia (Chat & Mode Call) dengan API Key & Voice ID."
-    ),
-    SUPERTONIC_LOCAL(
-        key = "supertonic",
-        label = "Supertonic 3 Lokal",
-        description = "Suara neural 44.1kHz offline & gratis berbahasa Indonesia (perlu impor model ZIP/folder eksternal)."
-    ),
-    ANDROID_LOCAL(
-        key = "android_tts",
-        label = "Android TTS (id-ID)",
-        description = "Mesin TextToSpeech bawaan perangkat berbahasa Indonesia, 100% gratis & offline tanpa unduhan tambahan."
+        description = "Suara natural ElevenLabs Cloud untuk Chat & Mode Telepon dengan dukungan multi-bahasa."
     ),
     FISH_AUDIO(
         key = "fish_audio",
         label = "Fish Audio",
-        description = "Suara online Fish Audio berbahasa Jepang ([JA]...[/JA]) dengan API Key."
+        description = "Suara Fish Audio Cloud untuk Chat & Mode Telepon dengan dukungan multi-bahasa."
     ),
     CLIPS_ONLY(
         key = "clips_only",
         label = "Klip Bawaan",
-        description = "Hanya memutar klip suara karakter pendek (.mp3) bawaan."
+        description = "Hanya memutar klip suara karakter pendek (.mp3) bawaan Rem tanpa TTS cloud."
     );
 
     companion object {
         fun fromKey(raw: String?): TtsEngineMode {
-            return entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+            val clean = raw?.trim().orEmpty()
+            if (clean.equals("supertonic", ignoreCase = true) ||
+                clean.equals("android_tts", ignoreCase = true)
+            ) {
+                return AUTO
+            }
+            return entries.firstOrNull { it.key.equals(clean, ignoreCase = true) } ?: AUTO
         }
     }
 }
 
-data class SupertonicTuningConfig(
-    val steps: Int = DEFAULT_STEPS,
-    val speed: Float = DEFAULT_SPEED,
-    val pitch: Float = DEFAULT_PITCH,
-    val blendVoice: String? = null,
-    val blendRatio: Float = 0f
+enum class TtsProviderId(
+    val key: String,
+    val label: String
 ) {
-    fun clamped(): SupertonicTuningConfig = copy(
-        steps = steps.coerceIn(MIN_STEPS, MAX_STEPS),
-        speed = speed.coerceIn(MIN_SPEED, MAX_SPEED),
-        pitch = pitch.coerceIn(MIN_PITCH, MAX_PITCH),
-        blendVoice = blendVoice?.trim()?.takeIf { it.isNotEmpty() },
-        blendRatio = if (blendVoice.isNullOrBlank()) 0f else blendRatio.coerceIn(0f, MAX_BLEND_RATIO)
-    )
+    ELEVENLABS(key = "elevenlabs", label = "ElevenLabs"),
+    FISH_AUDIO(key = "fish_audio", label = "Fish Audio");
 
     companion object {
-        const val MIN_STEPS = 2
-        const val MAX_STEPS = 12
-        const val DEFAULT_STEPS = 8
-        const val MIN_SPEED = 0.70f
-        const val MAX_SPEED = 1.40f
-        const val DEFAULT_SPEED = 0.96f
-        const val MIN_PITCH = 0.85f
-        const val MAX_PITCH = 1.20f
-        const val DEFAULT_PITCH = 1.00f
-        const val MAX_BLEND_RATIO = 0.80f
+        fun fromKey(raw: String?): TtsProviderId? =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) }
     }
 }
 
-data class SupertonicModelStatus(
-    val isInstalled: Boolean = false,
-    val availableVoices: List<String> = emptyList(),
-    val selectedVoice: String = "F1",
-    val totalSizeBytes: Long = 0L,
-    val missingFiles: List<String> = emptyList(),
-    val tuning: SupertonicTuningConfig = SupertonicTuningConfig()
+data class SpeechSegment(
+    val text: String,
+    val languageCode: String
 )
+
+object TtsLanguagePreset {
+    const val AUTO = "auto"
+    const val INDONESIAN = "id"
+    const val JAPANESE = "ja"
+    const val ENGLISH = "en"
+
+    val QUICK_OPTIONS: List<Pair<String, String>> = listOf(
+        AUTO to "Auto (Campuran)",
+        INDONESIAN to "Indonesia (id)",
+        JAPANESE to "Jepang (ja)",
+        ENGLISH to "Inggris (en)"
+    )
+
+    fun normalizeCode(raw: String?, fallback: String = INDONESIAN): String {
+        val clean = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return clean.ifBlank { fallback }
+    }
+
+    fun isQuickOption(code: String): Boolean {
+        val norm = normalizeCode(code, "")
+        return QUICK_OPTIONS.any { it.first == norm }
+    }
+
+    fun displayLabel(code: String): String {
+        val norm = normalizeCode(code)
+        return QUICK_OPTIONS.firstOrNull { it.first == norm }?.second ?: "Kustom ($norm)"
+    }
+}
 
 object IndonesianTtsNormalizer {
     private val BOLD_REGEX = Regex("""\*\*(.*?)\*\*""")
@@ -114,6 +121,28 @@ object IndonesianTtsNormalizer {
         "", "januari", "februari", "maret", "april", "mei", "juni",
         "juli", "agustus", "september", "oktober", "november", "desember"
     )
+
+    fun stripMarkdown(raw: String): String = raw
+        .replace(BOLD_REGEX, "$1")
+        .replace(ITALIC_REGEX, "$1")
+        .replace(UNDER_REGEX, "$1")
+        .replace(CODE_REGEX, "$1")
+        .replace(HEADING_REGEX, "")
+        .replace(BULLET_REGEX, ". ")
+        .replace("—", ", ")
+        .replace("–", ", ")
+        .replace(NEWLINE_REGEX, " ")
+        .replace(MULTI_SPACE_REGEX, " ")
+        .trim()
+
+    fun normalizeForLanguage(raw: String, languageCode: String): String {
+        val lang = TtsLanguagePreset.normalizeCode(languageCode)
+        return if (lang == TtsLanguagePreset.INDONESIAN) {
+            normalize(raw)
+        } else {
+            stripMarkdown(raw)
+        }
+    }
 
     fun normalize(raw: String): String {
         var text = raw
