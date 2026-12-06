@@ -143,6 +143,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -154,13 +155,43 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+
+sealed interface StageDragOutcome {
+    data object HideStage : StageDragOutcome
+    data class Resize(val clampedFraction: Float) : StageDragOutcome
+}
+
+object AsistenSessionModeHelpers {
+    const val AUTO_HIDE_THRESHOLD = 0.22f
+    const val MIN_STAGE_FRACTION = 0.35f
+    const val MAX_STAGE_FRACTION = 0.70f
+
+    fun computeStageDragOutcome(currentFraction: Float, deltaFraction: Float): StageDragOutcome {
+        val rawNext = currentFraction + deltaFraction
+        return if (rawNext < AUTO_HIDE_THRESHOLD) {
+            StageDragOutcome.HideStage
+        } else {
+            StageDragOutcome.Resize(rawNext.coerceIn(MIN_STAGE_FRACTION, MAX_STAGE_FRACTION))
+        }
+    }
+
+    fun buildTemporaryGreetingMessage(id: Long = -1L): ChatMessageEntity =
+        ChatMessageEntity(
+            id = id,
+            sessionId = 0L,
+            role = "assistant",
+            content = "Mode Obrolan Temporary aktif (Read-Only). Riwayat obrolan & memori tidak akan disimpan, Tuan."
+        )
+}
 
 data class AsistenUiState(
     val profileName: String = "Mahfud",
@@ -185,6 +216,7 @@ data class AsistenUiState(
     val proactiveQuietEnd: String = "07:00",
     val chatSessions: List<ChatSessionEntity> = emptyList(),
     val currentSessionId: Long = 0L,
+    val isTemporaryChat: Boolean = false,
     val messages: List<ChatMessageEntity> = emptyList(),
     val isThinking: Boolean = false,
     val isSpeaking: Boolean = false,
@@ -195,6 +227,7 @@ data class AsistenUiState(
     val stageWallpaperDim: Float = 0.35f,
     val currentExpression: String = "none",
     val stageFraction: Float = 0.56f,
+    val isStageHidden: Boolean = false,
     val isChatOpen: Boolean = true,
     val memories: List<UserMemoryEntity> = emptyList(),
     val summaries: List<ConversationSummaryEntity> = emptyList(),
@@ -288,6 +321,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     val deviceEvents: SharedFlow<DeviceActionEvent> = _deviceEvents.asSharedFlow()
 
     private val _activeSessionId = MutableStateFlow(0L)
+    private val _temporaryMessages = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
+    private val nextTempMsgId = AtomicLong(-1L)
+    private var lastRegularSessionId: Long = 0L
 
     private val _inputText = MutableStateFlow("")
     val inputText: StateFlow<String> = _inputText.asStateFlow()
@@ -400,7 +436,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     deviceLocationOptIn = st.deviceLocationOptIn,
                     toolCallMode = st.toolCallMode,
                     maxTokens = st.maxTokensPreset.tokens,
-                    ttsEngineMode = st.ttsEngineMode
+                    ttsEngineMode = st.ttsEngineMode,
+                    isStageHidden = st.isStageHidden,
+                    isTemporaryChat = st.isTemporaryChat
                 )
             }
             override fun setThinking(thinking: Boolean) {
@@ -432,6 +470,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             override fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission) {
                 _deviceEvents.tryEmit(event)
+            }
+            override fun onTemporaryAssistantMessage(message: ChatMessageEntity) {
+                val withLocalId = message.copy(id = nextTempMsgId.getAndDecrement())
+                _temporaryMessages.update { it + withLocalId }
             }
             override fun resetIdleTimer() {
                 this@AsistenViewModel.resetIdleTimer()
@@ -519,6 +561,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
         val voiceAutoSend = asistenPrefs.getBoolean("asisten_voice_auto_send", false)
         val frac = asistenPrefs.getFloat("asisten_stage_fraction", 0.56f).coerceIn(0.35f, 0.70f)
+        val stageHidden = asistenPrefs.getBoolean("asisten_stage_hidden", false)
         val rawWallpaper = asistenPrefs.getString("asisten_wallpaper_file", null)?.trim()?.takeIf { it.isNotEmpty() }
         val validWallpaper = rawWallpaper?.takeIf { File(File(app.filesDir, "stage_wallpaper"), it).exists() }
         val wallpaperDim = asistenPrefs.getFloat("asisten_wallpaper_dim", 0.35f).coerceIn(0f, 0.8f)
@@ -542,6 +585,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
+        audioManager.setChatAudioSuppressed(stageHidden)
         val callLabel = audioManager.getCallEngineLabel()
         applyStageWallpaperToController(validWallpaper, wallpaperDim)
         _uiState.update {
@@ -602,10 +646,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 voiceAutoSendEnabled = voiceAutoSend,
                 memoryProfile = memProfile,
                 stageFraction = frac,
+                isStageHidden = stageHidden,
                 stageWallpaperFile = validWallpaper,
                 stageWallpaperDim = wallpaperDim
             )
         }
+        syncStageActive()
         val habitTime = dailyOsPrefs.getString("do_notif_habit", "07:00") ?: "07:00"
         val todoTime = dailyOsPrefs.getString("do_notif_todo", "15:00") ?: "15:00"
         DailyOsNotificationHelper.syncSchedules(
@@ -702,12 +748,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
-            _activeSessionId
-                .flatMapLatest { sid ->
+            combine(
+                _activeSessionId.flatMapLatest { sid ->
                     if (sid <= 0L) flowOf(emptyList())
                     else chatDao.observeRecentBySession(sid, 150)
-                }
-                .collect { list ->
+                },
+                _temporaryMessages,
+                _uiState.map { it.isTemporaryChat }.distinctUntilChanged()
+            ) { dbMsgs, tempMsgs, isTemp ->
+                isTemp to (if (isTemp) tempMsgs else dbMsgs)
+            }.collect { (isTemp, list) ->
+                if (!isTemp) {
                     val sid = _activeSessionId.value
                     if (sid > 0L && list.isEmpty()) {
                         chatDao.insert(
@@ -717,10 +768,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                                 sessionId = sid
                             )
                         )
-                    } else {
-                        _uiState.update { it.copy(messages = list) }
+                        return@collect
                     }
                 }
+                _uiState.update { it.copy(messages = list) }
+            }
         }
 
         // Pisahkan isSpeaking agar _uiState hanya update saat status bicara berubah
@@ -985,12 +1037,50 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onStageDragDelta(deltaFraction: Float) {
-        if (!_uiState.value.isChatOpen) return
-        val next = (_uiState.value.stageFraction + deltaFraction).coerceIn(0.35f, 0.70f)
-        asistenPrefs.edit().putFloat("asisten_stage_fraction", next).apply()
-        _uiState.update {
-            it.copy(stageFraction = next)
+        if (!_uiState.value.isChatOpen || _uiState.value.isStageHidden) return
+        when (val outcome = AsistenSessionModeHelpers.computeStageDragOutcome(_uiState.value.stageFraction, deltaFraction)) {
+            is StageDragOutcome.HideStage -> setStageHidden(true)
+            is StageDragOutcome.Resize -> {
+                asistenPrefs.edit().putFloat("asisten_stage_fraction", outcome.clampedFraction).apply()
+                _uiState.update {
+                    it.copy(stageFraction = outcome.clampedFraction)
+                }
+            }
         }
+    }
+
+    private fun syncStageActive() {
+        val st = _uiState.value
+        stageController.setActive(
+            isForeground && isAsistenTabActive && !st.isCallModeActive && !st.isStageHidden
+        )
+    }
+
+    fun setStageHidden(hidden: Boolean) {
+        if (_uiState.value.isStageHidden == hidden) return
+        asistenPrefs.edit().putBoolean("asisten_stage_hidden", hidden).apply()
+        audioManager.setChatAudioSuppressed(hidden)
+        _uiState.update { it.copy(isStageHidden = hidden) }
+        syncStageActive()
+        if (hidden) {
+            if (!_uiState.value.isCallModeActive) {
+                audioManager.stop()
+            }
+            idleTimerJob?.cancel()
+            idleTimerJob = null
+            hideIdleBubble()
+            showBannerMessage("Panggung Rem disembunyikan — mode chat fokus aktif")
+        } else {
+            if (_uiState.value.modelError == "renderer_gone") {
+                retryModel()
+            }
+            resetIdleTimer()
+            showBannerMessage("Panggung Rem ditampilkan kembali")
+        }
+    }
+
+    fun toggleStageHidden() {
+        setStageHidden(!_uiState.value.isStageHidden)
     }
 
     fun toggleChatOpen() {
@@ -1030,22 +1120,80 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         showBannerMessage(if (next) "Voice klip bawaan Rem dimatikan" else "Voice klip bawaan Rem diaktifkan")
     }
 
+    fun startTemporaryChatSession() {
+        if (_uiState.value.isThinking) return
+        viewModelScope.launch {
+            audioManager.stop()
+            val curTempMsgs = _temporaryMessages.value
+            if (_uiState.value.isTemporaryChat && curTempMsgs.none { it.role == "user" }) {
+                showBannerMessage("Obrolan temporary sudah siap")
+                return@launch
+            }
+            if (!_uiState.value.isTemporaryChat) {
+                val curId = _activeSessionId.value
+                if (curId > 0L) {
+                    lastRegularSessionId = curId
+                }
+            } else {
+                val oldTempFiles = curTempMsgs.flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+                _temporaryMessages.value = emptyList()
+                deleteUnreferencedAttachments(oldTempFiles)
+            }
+            nextTempMsgId.set(-1L)
+            _temporaryMessages.value = listOf(
+                AsistenSessionModeHelpers.buildTemporaryGreetingMessage(nextTempMsgId.getAndDecrement())
+            )
+            _uiState.update { it.copy(isTemporaryChat = true, isChatOpen = true) }
+            showBannerMessage("Mode obrolan temporary aktif (Read-Only)")
+        }
+    }
+
+    fun exitTemporaryChatSession() {
+        cancelGeneration()
+        viewModelScope.launch {
+            audioManager.stop()
+            if (_uiState.value.isTemporaryChat) {
+                cleanupTemporaryModeState()
+            }
+            val restoreId = lastRegularSessionId.takeIf { it > 0L && chatDao.getSessionById(it) != null }
+                ?: chatDao.getAllSessions().firstOrNull()?.id
+                ?: createSessionWithGreeting()
+            asistenPrefs.edit().putLong("asisten_current_session_id", restoreId).apply()
+            _activeSessionId.value = restoreId
+            _uiState.update { it.copy(currentSessionId = restoreId, isTemporaryChat = false) }
+            showBannerMessage("Kembali ke obrolan reguler")
+        }
+    }
+
+    private suspend fun cleanupTemporaryModeState() {
+        val tempFiles = _temporaryMessages.value
+            .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+        _temporaryMessages.value = emptyList()
+        _uiState.update { it.copy(isTemporaryChat = false) }
+        deleteUnreferencedAttachments(tempFiles)
+    }
+
     fun startNewChatSession() {
         if (_uiState.value.isThinking) return
         viewModelScope.launch {
             audioManager.stop()
+            if (_uiState.value.isTemporaryChat) {
+                cleanupTemporaryModeState()
+            }
             val curId = _activeSessionId.value
             if (curId > 0L) {
                 val curMsgs = chatDao.getBySessionAsc(curId)
                 if (curMsgs.none { it.role == "user" }) {
+                    _uiState.update { it.copy(currentSessionId = curId, isTemporaryChat = false) }
                     showBannerMessage("Sesi baru sudah siap")
                     return@launch
                 }
             }
             val newId = createSessionWithGreeting()
+            lastRegularSessionId = newId
             asistenPrefs.edit().putLong("asisten_current_session_id", newId).apply()
             _activeSessionId.value = newId
-            _uiState.update { it.copy(currentSessionId = newId) }
+            _uiState.update { it.copy(currentSessionId = newId, isTemporaryChat = false) }
             showBannerMessage("Obrolan baru dimulai")
         }
     }
@@ -1055,9 +1203,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             if (chatDao.getSessionById(sessionId) == null) return@launch
             audioManager.stop()
+            if (_uiState.value.isTemporaryChat) {
+                cleanupTemporaryModeState()
+            }
+            lastRegularSessionId = sessionId
             asistenPrefs.edit().putLong("asisten_current_session_id", sessionId).apply()
             _activeSessionId.value = sessionId
-            _uiState.update { it.copy(currentSessionId = sessionId) }
+            _uiState.update { it.copy(currentSessionId = sessionId, isTemporaryChat = false) }
         }
     }
 
@@ -1072,9 +1224,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun deleteUnreferencedAttachments(filenames: Collection<String>) {
         if (filenames.isEmpty()) return
-        val remainingRefs = chatDao.getAll()
+        val dbRefs = chatDao.getAll()
             .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
-            .toSet()
+        val tempRefs = _temporaryMessages.value
+            .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+        val remainingRefs = (dbRefs + tempRefs).toSet()
         val pendingRefs = _uiState.value.pendingAttachments.toSet()
         val toDelete = filenames.filter { it !in remainingRefs && it !in pendingRefs }
         if (toDelete.isNotEmpty()) {
@@ -1096,6 +1250,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (_activeSessionId.value == sessionId) {
                 val remaining = chatDao.getAllSessions()
                 val nextId = remaining.firstOrNull()?.id ?: createSessionWithGreeting()
+                lastRegularSessionId = nextId
                 asistenPrefs.edit().putLong("asisten_current_session_id", nextId).apply()
                 _activeSessionId.value = nextId
                 _uiState.update { it.copy(currentSessionId = nextId) }
@@ -1107,6 +1262,15 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun deleteSingleMessage(messageId: Long) {
         if (_uiState.value.isThinking) return
         viewModelScope.launch {
+            if (_uiState.value.isTemporaryChat || messageId < 0L) {
+                val targetFiles = _temporaryMessages.value
+                    .firstOrNull { it.id == messageId }
+                    ?.let { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+                    .orEmpty()
+                _temporaryMessages.update { list -> list.filterNot { it.id == messageId } }
+                deleteUnreferencedAttachments(targetFiles)
+                return@launch
+            }
             val targetFiles = chatDao.getMessageById(messageId)
                 ?.let { ChatAttachmentsCodec.decode(it.attachmentsJson) }
                 .orEmpty()
@@ -1118,6 +1282,25 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun regenerateAssistantMessage(messageId: Long) {
         if (_uiState.value.isThinking) return
         viewModelScope.launch {
+            if (_uiState.value.isTemporaryChat) {
+                val tempMsgs = _temporaryMessages.value
+                val idx = tempMsgs.indexOfFirst { it.id == messageId && it.role == "assistant" }
+                if (idx < 0) return@launch
+                val prevUser = tempMsgs.take(idx).lastOrNull { it.role == "user" }
+                if (prevUser == null) {
+                    showBannerMessage("Tidak ada pesan untuk diulangi")
+                    return@launch
+                }
+                audioManager.stop()
+                _temporaryMessages.value = tempMsgs.take(idx)
+                streamAssistantReply(
+                    sessionId = 0L,
+                    sourceUserMsgId = prevUser.id,
+                    historyOverride = chatOrchestrator.buildHistoryTurns(tempMsgs.take(idx).takeLast(10)),
+                    isTemporaryChat = true
+                )
+                return@launch
+            }
             val sid = _activeSessionId.value
             if (sid <= 0L) return@launch
             val sessionMsgs = chatDao.getBySessionAsc(sid)
@@ -1142,6 +1325,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         if (_uiState.value.isThinking) return
         viewModelScope.launch {
             audioManager.stop()
+            if (_uiState.value.isTemporaryChat) {
+                val tempFiles = _temporaryMessages.value
+                    .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+                nextTempMsgId.set(-1L)
+                _temporaryMessages.value = listOf(
+                    AsistenSessionModeHelpers.buildTemporaryGreetingMessage(nextTempMsgId.getAndDecrement())
+                )
+                deleteUnreferencedAttachments(tempFiles)
+                showBannerMessage("Obrolan temporary dibersihkan")
+                return@launch
+            }
             val sid = _activeSessionId.value
             if (sid > 0L) {
                 val sessionFiles = chatDao.getBySessionAsc(sid)
@@ -1157,6 +1351,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     ChatAttachmentStorage.deleteAll(getApplication())
                 }
                 val newId = createSessionWithGreeting()
+                lastRegularSessionId = newId
                 asistenPrefs.edit().putLong("asisten_current_session_id", newId).apply()
                 _activeSessionId.value = newId
                 _uiState.update { it.copy(currentSessionId = newId) }
@@ -3912,7 +4107,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setForegroundActive(active: Boolean) {
         isForeground = active
         val inCall = _uiState.value.isCallModeActive
-        stageController.setActive(isForeground && isAsistenTabActive && !inCall)
+        syncStageActive()
         if (!active) {
             idleTimerJob?.cancel()
             idleTimerJob = null
@@ -3920,7 +4115,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (!inCall) {
                 audioManager.stop()
             }
-        } else if (isAsistenTabActive && !inCall) {
+        } else if (isAsistenTabActive && !inCall && !_uiState.value.isStageHidden) {
             resetIdleTimer()
         }
     }
@@ -3928,8 +4123,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setAsistenTabActive(active: Boolean) {
         isAsistenTabActive = active
         val inCall = _uiState.value.isCallModeActive
-        stageController.setActive(isForeground && isAsistenTabActive && !inCall)
-        if (active && !inCall && _uiState.value.modelError == "renderer_gone") {
+        syncStageActive()
+        if (active && !inCall && !_uiState.value.isStageHidden && _uiState.value.modelError == "renderer_gone") {
             retryModel()
         }
         if (!active) {
@@ -3939,7 +4134,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (!inCall) {
                 audioManager.stop()
             }
-        } else if (isForeground && !inCall) {
+        } else if (isForeground && !inCall && !_uiState.value.isStageHidden) {
             resetIdleTimer()
         }
     }
@@ -3986,7 +4181,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 isCallAudioBusy = false
             )
         }
-        stageController.setActive(isForeground && isAsistenTabActive)
+        syncStageActive()
         resetIdleTimer()
     }
 
@@ -4105,7 +4300,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val updatedChoices = existingChoices.copy(selected = cleaned)
         val encoded = ChatChoicesCodec.encode(updatedChoices)
         viewModelScope.launch {
-            chatDao.updateChoicesJson(messageId, encoded)
+            if (_uiState.value.isTemporaryChat || messageId < 0L) {
+                _temporaryMessages.update { list ->
+                    list.map { msg -> if (msg.id == messageId) msg.copy(choicesJson = encoded) else msg }
+                }
+            } else {
+                chatDao.updateChoicesJson(messageId, encoded)
+            }
             sendMessageInternal(cleaned.joinToString(", "))
         }
     }
@@ -4136,40 +4337,62 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         streamJob = viewModelScope.launch {
             try {
                 val nowTs = System.currentTimeMillis()
-                var sid = _activeSessionId.value
-                if (sid <= 0L || chatDao.getSessionById(sid) == null) {
-                    sid = createSessionWithGreeting()
-                    asistenPrefs.edit().putLong("asisten_current_session_id", sid).apply()
-                    _activeSessionId.value = sid
-                    _uiState.update { it.copy(currentSessionId = sid) }
-                }
-                val userMsgId = chatDao.insert(
-                    ChatMessageEntity(
-                        sessionId = sid,
+                if (_uiState.value.isTemporaryChat) {
+                    val userMsgId = nextTempMsgId.getAndDecrement()
+                    val userMsg = ChatMessageEntity(
+                        id = userMsgId,
+                        sessionId = 0L,
                         role = "user",
                         content = text,
                         createdAt = nowTs,
                         attachmentsJson = ChatAttachmentsCodec.encode(attachments)
                     )
-                )
-                val session = chatDao.getSessionById(sid)
-                if (session != null && session.title == "Obrolan Baru") {
-                    val cleanTitle = text.replace('\n', ' ').trim()
-                    val autoTitle = when {
-                        cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
-                        cleanTitle.isNotBlank() -> cleanTitle
-                        attachments.isNotEmpty() -> "Lampiran Gambar"
-                        else -> "Obrolan"
-                    }
-                    chatDao.updateSession(sid, autoTitle, nowTs)
+                    val updatedMsgs = _temporaryMessages.value + userMsg
+                    _temporaryMessages.value = updatedMsgs
+                    streamAssistantReply(
+                        sessionId = 0L,
+                        sourceUserMsgId = userMsgId,
+                        historyOverride = chatOrchestrator.buildHistoryTurns(updatedMsgs.takeLast(10)),
+                        isCallMode = isCallMode,
+                        isTemporaryChat = true
+                    )
                 } else {
-                    chatDao.touchSession(sid, nowTs)
+                    var sid = _activeSessionId.value
+                    if (sid <= 0L || chatDao.getSessionById(sid) == null) {
+                        sid = createSessionWithGreeting()
+                        lastRegularSessionId = sid
+                        asistenPrefs.edit().putLong("asisten_current_session_id", sid).apply()
+                        _activeSessionId.value = sid
+                        _uiState.update { it.copy(currentSessionId = sid) }
+                    }
+                    val userMsgId = chatDao.insert(
+                        ChatMessageEntity(
+                            sessionId = sid,
+                            role = "user",
+                            content = text,
+                            createdAt = nowTs,
+                            attachmentsJson = ChatAttachmentsCodec.encode(attachments)
+                        )
+                    )
+                    val session = chatDao.getSessionById(sid)
+                    if (session != null && session.title == "Obrolan Baru") {
+                        val cleanTitle = text.replace('\n', ' ').trim()
+                        val autoTitle = when {
+                            cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
+                            cleanTitle.isNotBlank() -> cleanTitle
+                            attachments.isNotEmpty() -> "Lampiran Gambar"
+                            else -> "Obrolan"
+                        }
+                        chatDao.updateSession(sid, autoTitle, nowTs)
+                    } else {
+                        chatDao.touchSession(sid, nowTs)
+                    }
+                    streamAssistantReply(
+                        sessionId = sid,
+                        sourceUserMsgId = userMsgId,
+                        isCallMode = isCallMode
+                    )
                 }
-                streamAssistantReply(
-                    sessionId = sid,
-                    sourceUserMsgId = userMsgId,
-                    isCallMode = isCallMode
-                )
             } finally {
                 if (streamJob == coroutineContext[Job] && _uiState.value.isThinking) {
                     _thinkingStatus.value = ""
@@ -4183,13 +4406,15 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         sessionId: Long,
         sourceUserMsgId: Long,
         historyOverride: List<ChatTurnDto>? = null,
-        isCallMode: Boolean = false
+        isCallMode: Boolean = false,
+        isTemporaryChat: Boolean = false
     ) {
         chatOrchestrator.streamReply(
             sessionId = sessionId,
             sourceUserMsgId = sourceUserMsgId,
             historyOverride = historyOverride,
-            isCallMode = isCallMode
+            isCallMode = isCallMode,
+            isTemporaryChat = isTemporaryChat
         )
     }
 
@@ -4211,7 +4436,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
 
     private fun showIdleBubble(line: BubbleLine, durationMs: Long = 3_500L) {
-        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) return
+        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return
         if (_uiState.value.isThinking || _uiState.value.isSpeaking) return
         audioManager.playBundledAssetClip(line.audio)
         idleBubbleJob?.cancel()
@@ -4230,15 +4455,15 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private fun resetIdleTimer() {
         idleTimerJob?.cancel()
         idleTimerJob = null
-        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) return
+        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return
         idleTimerJob = viewModelScope.launch {
             delay(30_000)
-            if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) return@launch
+            if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return@launch
             showIdleBubble(idleLines.random(), 5_000L)
             stageController.playMotion("idle")
-            while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive) {
+            while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive && !_uiState.value.isStageHidden) {
                 delay((25_000L..40_000L).random())
-                if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive) break
+                if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) break
                 showIdleBubble(idleLines.random(), 5_000L)
             }
         }
