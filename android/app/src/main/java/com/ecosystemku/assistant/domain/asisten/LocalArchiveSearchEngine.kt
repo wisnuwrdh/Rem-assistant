@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Context
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.ChatDao
+import com.ecosystemku.assistant.data.local.ContentItemEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.IdekuDao
+import com.ecosystemku.assistant.data.local.KontenKuDao
 import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.RemReminderDao
 import com.ecosystemku.assistant.data.local.UserMemoryDao
@@ -21,6 +23,7 @@ import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import java.text.SimpleDateFormat
@@ -45,7 +48,8 @@ class LocalArchiveSearchEngine(
     private val remReminderDao: RemReminderDao,
     private val kgRepository: KnowledgeGraphRepository,
     private val linkkuMetaClient: LinkkuMetaClient,
-    private val skillReferenceRetriever: SkillReferenceRetriever? = null
+    private val skillReferenceRetriever: SkillReferenceRetriever? = null,
+    private val kontenKuDao: KontenKuDao? = null
 ) {
     suspend fun search(
         scope: String,
@@ -55,7 +59,8 @@ class LocalArchiveSearchEngine(
         idekuState: IdekuUiState,
         dailyOsState: DailyOsUiState,
         deviceLocationOptIn: Boolean,
-        onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit
+        onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit,
+        kontenKuState: KontenKuUiState = KontenKuUiState()
     ): String {
         return searchWithMeta(
             scope = scope,
@@ -65,7 +70,8 @@ class LocalArchiveSearchEngine(
             idekuState = idekuState,
             dailyOsState = dailyOsState,
             deviceLocationOptIn = deviceLocationOptIn,
-            onDevicePermissionNeeded = onDevicePermissionNeeded
+            onDevicePermissionNeeded = onDevicePermissionNeeded,
+            kontenKuState = kontenKuState
         ).output
     }
 
@@ -77,7 +83,8 @@ class LocalArchiveSearchEngine(
         idekuState: IdekuUiState,
         dailyOsState: DailyOsUiState,
         deviceLocationOptIn: Boolean,
-        onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit
+        onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit,
+        kontenKuState: KontenKuUiState = KontenKuUiState()
     ): ArchiveSearchResult {
         if (scope == "url") {
             val summary = linkkuMetaClient.fetchReadableSummary(rawQuery)
@@ -353,6 +360,20 @@ class LocalArchiveSearchEngine(
             }
         }
 
+        if (scope == "konten" || scope == "all") {
+            val kontenOutput = searchKontenScope(
+                rawQuery = rawQuery,
+                kontenKuDao = kontenKuDao,
+                kontenKuState = kontenKuState,
+                itemLimit = if (scope == "konten") 15 else limitPerMod,
+                hookLimit = if (scope == "konten") 8 else limitPerMod,
+                nowMs = nowMs
+            )
+            if (kontenOutput.isNotBlank()) {
+                out.append(kontenOutput)
+            }
+        }
+
         if (scope == "chat" || scope == "all") {
             val sessMap = chatDao.getAllSessions().associateBy { it.id }
             val sdf = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
@@ -523,5 +544,134 @@ class LocalArchiveSearchEngine(
             }
         }
         return if (structured) Triple(skill, q, true) else Triple(null, rawQuery.trim(), false)
+    }
+
+    companion object {
+        suspend fun rankKontenItems(
+            rawQuery: String,
+            kontenKuDao: KontenKuDao?,
+            kontenKuState: KontenKuUiState = KontenKuUiState(),
+            limit: Int = 15,
+            nowMs: Long = System.currentTimeMillis()
+        ): List<ContentItemEntity> {
+            val ftsMatch = IndonesianQueryExpander.buildFts4MatchQuery(rawQuery)
+            val baseTokens = IndonesianQueryExpander.extractQueryTokens(rawQuery)
+            val expandedTokens = IndonesianQueryExpander.expandTokens(rawQuery)
+
+            val ftsHits = if (ftsMatch.isNotBlank() && kontenKuDao != null) {
+                runCatching { kontenKuDao.searchItemsFts(ftsMatch, limit = 50) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val daoFallback = if (ftsHits.isEmpty() && kontenKuDao != null) {
+                runCatching { kontenKuDao.getAllItemsOnce() }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val pool = (ftsHits + daoFallback + kontenKuState.items).distinctBy { item ->
+                if (item.id > 0L) "id:${item.id}" else "obj:${System.identityHashCode(item)}:${item.title}:${item.hook}"
+            }
+            if (pool.isEmpty()) return emptyList()
+
+            val ftsIds = ftsHits.mapNotNull { it.id.takeIf { id -> id > 0L } }.toSet()
+            return pool.mapNotNull { item ->
+                val titleField = "${item.title} ${item.pillar} ${item.hook}"
+                val bodyField = "${item.platform} ${item.format} ${item.status} ${item.funnel} ${item.body} ${item.cta} ${item.learningNote} ${item.actualNote} ${item.targetNote}"
+                val hayLower = "$titleField $bodyField".lowercase(Locale.ROOT)
+                val ts = maxOf(item.updatedAt, item.createdAt)
+
+                if (baseTokens.isEmpty() && expandedTokens.isEmpty()) {
+                    val recencyScore = HybridSearchScorer.recencyBoost(ts, nowMs) + 0.1f
+                    item to recencyScore
+                } else {
+                    val inFts = item.id > 0L && item.id in ftsIds
+                    val matched = inFts || expandedTokens.any { hayLower.contains(it) }
+                    if (!matched) return@mapNotNull null
+
+                    val score = HybridSearchScorer.scoreDocument(
+                        rawQuery = rawQuery,
+                        title = titleField,
+                        body = bodyField,
+                        timestampMs = ts,
+                        nowMs = nowMs
+                    )
+                    if (score > 0.05f || inFts) item to score else null
+                }
+            }
+                .sortedByDescending { it.second }
+                .take(limit)
+                .map { it.first }
+        }
+
+        suspend fun searchKontenScope(
+            rawQuery: String,
+            kontenKuDao: KontenKuDao?,
+            kontenKuState: KontenKuUiState = KontenKuUiState(),
+            itemLimit: Int = 15,
+            hookLimit: Int = 8,
+            nowMs: Long = System.currentTimeMillis()
+        ): String {
+            val rankedItems = rankKontenItems(
+                rawQuery = rawQuery,
+                kontenKuDao = kontenKuDao,
+                kontenKuState = kontenKuState,
+                limit = itemLimit,
+                nowMs = nowMs
+            )
+
+            val expandedTokens = IndonesianQueryExpander.expandTokens(rawQuery)
+            val daoHooks = if (kontenKuDao != null) {
+                runCatching { kontenKuDao.getAllHooksOnce() }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val hookPool = (daoHooks + kontenKuState.hooks).distinctBy { hook ->
+                if (hook.id > 0L) "id:${hook.id}" else "obj:${System.identityHashCode(hook)}:${hook.hookText}"
+            }
+            val rankedHooks = hookPool.mapNotNull { hook ->
+                val hayLower = "${hook.patternType} ${hook.hookText} ${hook.notes} ${hook.sourceUrl}".lowercase(Locale.ROOT)
+                if (expandedTokens.isEmpty() || expandedTokens.any { hayLower.contains(it) }) {
+                    val score = if (expandedTokens.isEmpty()) {
+                        HybridSearchScorer.recencyBoost(hook.createdAt, nowMs) + 0.1f
+                    } else {
+                        HybridSearchScorer.scoreDocument(
+                            rawQuery = rawQuery,
+                            title = "${hook.patternType} ${hook.hookText}",
+                            body = hook.notes,
+                            timestampMs = hook.createdAt,
+                            nowMs = nowMs
+                        )
+                    }
+                    hook to score
+                } else {
+                    null
+                }
+            }
+                .sortedByDescending { it.second }
+                .take(hookLimit)
+                .map { it.first }
+
+            if (rankedItems.isEmpty() && rankedHooks.isEmpty()) return ""
+
+            return buildString {
+                if (rankedItems.isNotEmpty()) {
+                    append("KontenKu (${rankedItems.size} draf cocok):\n")
+                    rankedItems.forEach { item ->
+                        val pillarPart = if (item.pillar.isNotBlank()) ", ${item.pillar}" else ""
+                        val datePart = if (item.scheduledDate.isNotBlank()) ", tgl ${item.scheduledDate}" else ""
+                        val hookPart = if (item.hook.isNotBlank()) " — Hook: ${item.hook.replace('\n', ' ').trim().take(80)}" else ""
+                        val learningPart = if (item.learningNote.isNotBlank()) " (Learning: ${item.learningNote.replace('\n', ' ').trim().take(70)})" else ""
+                        append("- [id=${item.id}] [${item.status} | ${item.platform} ${item.format} | ${item.funnel}$pillarPart$datePart] ${item.title}$hookPart$learningPart\n")
+                    }
+                }
+                if (rankedHooks.isNotEmpty()) {
+                    append("Bank Hook KontenKu (${rankedHooks.size} cocok):\n")
+                    rankedHooks.forEach { h ->
+                        val notePart = if (h.notes.isNotBlank()) " — ${h.notes.replace('\n', ' ').trim().take(60)}" else ""
+                        append("- [id=${h.id}] [${h.patternType}] ${h.hookText.replace('\n', ' ').trim().take(120)}$notePart\n")
+                    }
+                }
+            }
+        }
     }
 }

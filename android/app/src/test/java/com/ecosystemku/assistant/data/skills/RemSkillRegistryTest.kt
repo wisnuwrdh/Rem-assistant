@@ -315,4 +315,49 @@ class RemSkillRegistryTest {
         assertEquals(1, truncated.size)
         assertTrue(truncated[0].body.contains("[SEARCH:skills|skill=huge-skill]"))
     }
+
+    @Test
+    fun selectSkillIdDetectsKontenkuStrategistForHookReelsTiktokRequest() {
+        assertTrue(RemSkillSelector.SKILL_KONTENKU_STRATEGIST in RemSkillSelector.BUILTIN_IDS)
+        assertEquals("KontenKu Strategist", RemSkillSelector.titleFor(RemSkillSelector.SKILL_KONTENKU_STRATEGIST))
+
+        val id = RemSkillSelector.selectSkillId(
+            userMessage = "Rem, buatin hook reels tiktok tentang atur gaji",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false
+        )
+        assertEquals(RemSkillSelector.SKILL_KONTENKU_STRATEGIST, id)
+    }
+
+    @Test
+    fun selectSkillsDynamicSelectsKontenkuStrategistOverUnrelatedBuiltins() {
+        val kontenSkill = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_KONTENKU_STRATEGIST,
+            title = "KontenKu Strategist",
+            description = "Strategi konten, Voice-to-Script, bedah insight, dan Brand IQ.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["buatin hook","skrip reels","skrip tiktok","kontenku","bedah insight"]""",
+            modulesJson = """["kontenku","ideku","linkku","dailyos"]"""
+        )
+        val financialSkill = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_FINANCIAL_ADVISOR,
+            title = "CuciMoney Financial Advisor",
+            description = "Audit keuangan dan wishlist.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["audit keuangan","cek keuangan"]""",
+            modulesJson = """["cuci","ideku"]"""
+        )
+
+        val selected = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Rem, buatin hook reels tiktok tentang atur gaji",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(financialSkill, kontenSkill)
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST), selected.map { it.id })
+    }
 }
+

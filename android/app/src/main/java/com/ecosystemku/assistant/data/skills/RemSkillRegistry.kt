@@ -34,6 +34,7 @@ object RemSkillSelector {
     const val SKILL_FINANCIAL_ADVISOR = "cucimoney-financial-advisor"
     const val SKILL_KRONIK_THERAPIST = "kronik-reflection-therapist"
     const val SKILL_IDEKU_STRATEGIST = "ideku-execution-strategist"
+    const val SKILL_KONTENKU_STRATEGIST = "kontenku-strategist"
     const val SKILL_ARCHITECT = "rem-skill-architect"
 
     val BUILTIN_IDS = listOf(
@@ -42,6 +43,7 @@ object RemSkillSelector {
         SKILL_FINANCIAL_ADVISOR,
         SKILL_KRONIK_THERAPIST,
         SKILL_IDEKU_STRATEGIST,
+        SKILL_KONTENKU_STRATEGIST,
         SKILL_ARCHITECT
     )
 
@@ -51,6 +53,7 @@ object RemSkillSelector {
         SKILL_FINANCIAL_ADVISOR to "CuciMoney Financial Advisor",
         SKILL_KRONIK_THERAPIST to "Kronik Reflection Therapist",
         SKILL_IDEKU_STRATEGIST to "IdeKu Execution Strategist",
+        SKILL_KONTENKU_STRATEGIST to "KontenKu Strategist",
         SKILL_ARCHITECT to "Rem Skill Architect"
     )
 
@@ -123,6 +126,30 @@ object RemSkillSelector {
         "langkah pertama",
         "proses vs parkir",
         "parkir ide"
+    )
+
+    private val KONTENKU_PHRASES = listOf(
+        "buatin hook",
+        "buat hook",
+        "bikin hook",
+        "skrip reels",
+        "skrip tiktok",
+        "naskah konten",
+        "ide konten",
+        "kontenku",
+        "bank hook",
+        "pilar konten",
+        "funnel konten",
+        "tofu mofu bofu",
+        "repurpose konten",
+        "jadwal posting",
+        "jadwal konten",
+        "review konten",
+        "evaluasi konten",
+        "bedah insight",
+        "screenshot insight",
+        "brand iq",
+        "voice to script"
     )
 
     private val ARCHITECT_PHRASES = listOf(
@@ -221,6 +248,9 @@ object RemSkillSelector {
         }
         if (matchesIdekuStrategy(text)) {
             selected.add(SKILL_IDEKU_STRATEGIST)
+        }
+        if (matchesKontenkuStrategy(text)) {
+            selected.add(SKILL_KONTENKU_STRATEGIST)
         }
         return selected.distinct().take(maxSkills)
     }
@@ -351,6 +381,11 @@ object RemSkillSelector {
                 }
                 SKILL_IDEKU_STRATEGIST -> {
                     if (matchesIdekuStrategy(text, includePhraseList = !hasConfiguredTriggers)) {
+                        score = maxOf(score, 64f)
+                    }
+                }
+                SKILL_KONTENKU_STRATEGIST -> {
+                    if (matchesKontenkuStrategy(text, includePhraseList = !hasConfiguredTriggers)) {
                         score = maxOf(score, 64f)
                     }
                 }
@@ -527,6 +562,21 @@ object RemSkillSelector {
             text,
             "rapikan", "rapihin", "pilah", "fokus", "prioritas", "parkir", "validasi", "layak", "eksekusi", "pecah", "gabung"
         )
+    }
+
+    private fun matchesKontenkuStrategy(text: String, includePhraseList: Boolean = true): Boolean {
+        if (includePhraseList && KONTENKU_PHRASES.any { text.contains(it) }) return true
+
+        val mentionsContentSurface = hasAny(
+            text,
+            "konten", "kontenku", "reels", "tiktok", "shorts", "carousel", "threads", "hook", "skrip", "naskah", "cta"
+        )
+        val mentionsContentAction = hasAny(
+            text,
+            "buat", "buatin", "bikin", "tulis", "susun", "ide", "draft", "draf", "jadwal",
+            "repurpose", "turunan", "review", "evaluasi", "bedah", "insight", "posting", "upload", "pilar", "funnel"
+        )
+        return mentionsContentSurface && mentionsContentAction
     }
 
     private fun hasAny(text: String, vararg terms: String): Boolean = terms.any { text.contains(it) }

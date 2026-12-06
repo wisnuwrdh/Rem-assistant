@@ -24,6 +24,10 @@ import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuHelpers
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentFunnel
+import com.ecosystemku.assistant.ui.apps.kontenku.ContentStage
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuHelpers
+import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import java.time.Instant
 import java.time.LocalDateTime
@@ -42,6 +46,7 @@ data class PromptBuildRequest(
     val cuciMoneyState: CuciMoneyUiState,
     val idekuState: IdekuUiState,
     val dailyOsState: DailyOsUiState,
+    val kontenKuState: KontenKuUiState = KontenKuUiState(),
     val useNativeTools: Boolean = false,
     val searchContextOverride: String? = null,
     val forbidMoreSearch: Boolean = false,
@@ -71,7 +76,7 @@ class RemPromptBuilder(
     private val skillReferenceRetriever: SkillReferenceRetriever? = null
 ) {
     enum class FocusDomain {
-        KRONIK, LINKKU, CUCI, IDEKU, DAILYOS, KG, DEVICE
+        KRONIK, LINKKU, CUCI, IDEKU, DAILYOS, KONTEN, KG, DEVICE
     }
 
     suspend fun buildPersonalizedPrompt(req: PromptBuildRequest): String {
@@ -204,6 +209,7 @@ class RemPromptBuilder(
                         } else {
                             "- Jika berupa struk belanja, nota, atau bukti transfer, ekstrak nominal, judul/merchant, kategori, dan tanggal bila terlihat, lalu catat lewat `manage_cucimoney` (`action=\"add\"`) atau `[CUCI:ADD|...]` (atau tanyakan klarifikasi dengan `[CHOICES:single|...]` jika akun/nominal kurang jelas).\n" +
                                 "- Jika berupa daftar tugas, pengingat, atau screenshot jadwal, arahkan ke `manage_dailyos` (`action=\"add_todo\"`) / `[DAILYOS:TODO|...]` atau `device_action` (`action=\"cal_add\"`) / `[DEVICE:CAL_ADD|...]`.\n" +
+                                "- Jika berupa screenshot insight/analitik performa konten, bedah metriknya dalam format Keep/Stop/Iterate dan tawarkan catat pembelajaran lewat `[KONTEN:LOG_LEARNING|...]` atau `[KONTEN:LOG_REVIEW|...]`.\n" +
                                 "- Jika berupa gambar/foto/dokumen lain, jawab langsung dan natural sesuai isi gambar."
                         }
                 )
@@ -512,6 +518,25 @@ class RemPromptBuilder(
                 }
             }
 
+            // ── Modul KontenKu ───────────────────────────────────────────
+            val kontenState = req.kontenKuState
+            val hasKontenProfile = kontenState.profile.audienceSummary.isNotBlank() ||
+                kontenState.profile.brandTone.isNotBlank() ||
+                kontenState.profile.guardrails.isNotBlank() ||
+                KontenKuHelpers.decodePillars(kontenState.profile.pillarsJson).isNotEmpty() ||
+                KontenKuHelpers.decodePersonas(kontenState.profile.personasJson).isNotEmpty() ||
+                KontenKuHelpers.decodeCtas(kontenState.profile.ctaTemplatesJson).isNotEmpty()
+            if (hasKontenProfile || kontenState.items.isNotEmpty() || kontenState.hooks.isNotEmpty() || FocusDomain.KONTEN in focusedDomains) {
+                if (useSelectiveBudget && FocusDomain.KONTEN !in focusedDomains) {
+                    val readyCount = kontenState.items.count { it.status.equals(ContentStage.READY.key, ignoreCase = true) }
+                    val scriptingCount = kontenState.items.count { it.status.equals(ContentStage.SCRIPTING.key, ignoreCase = true) }
+                    val ideaCount = kontenState.items.count { it.status.equals(ContentStage.IDEA.key, ignoreCase = true) }
+                    append("\n## KontenKu (${kontenState.items.size} draf: $readyCount Siap, $scriptingCount Ditulis, $ideaCount Ide, ${kontenState.hooks.size} hook; gunakan pencarian konten jika perlu)\n")
+                } else {
+                    appendKontenKuContext(this, kontenState)
+                }
+            }
+
             // ── Pengingat Lokal Rem ──────────────────────────────────────
             val activeReminders = remReminderDao.getActive(nowMs)
             if (activeReminders.isNotEmpty()) {
@@ -539,7 +564,7 @@ class RemPromptBuilder(
             }
 
             append(
-                "\nGunakan memori, Kronik, LinkKu, CuciMoney+, IdeKu, & Daily OS di atas secara natural agar terasa mengenal Tuan, tanpa menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT — jangan menghitung ulang atau menambah dari ingatan." +
+                "\nGunakan memori, Kronik, LinkKu, CuciMoney+, IdeKu, Daily OS, & KontenKu di atas secara natural agar terasa mengenal Tuan, tanpa menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT — jangan menghitung ulang atau menambah dari ingatan." +
                     "\n\nATURAN PENTING KEUANGAN: " +
                     "1) Jika Tuan meminta ringkasan, total, analisis, atau informasi keuangan tetapi belum menyebut nama buku, tanyakan dulu buku mana yang dimaksud sambil menyertakan tag [CHOICES:single|...] berisi nama-nama buku CuciMoney+ yang tersedia, dan jangan berikan angka keuangan apa pun sebelum Tuan memilih. " +
                     "2) Jika nama buku sudah disebut, gunakan hanya bagian KEUANGAN BUKU dengan nama yang cocok persis; jangan pernah menggabungkan angka antar-buku. Jika nama buku tidak cocok atau ambigu, tanyakan klarifikasi disertai [CHOICES:single|...]. Jika Tuan sudah menyebut buku dan tujuan dengan jelas, jangan mengulang pertanyaan yang sudah terjawab. " +
@@ -690,6 +715,94 @@ class RemPromptBuilder(
         }
     }
 
+    private fun appendKontenKuContext(sb: StringBuilder, state: KontenKuUiState) {
+        val profile = state.profile
+        val pillars = KontenKuHelpers.decodePillars(profile.pillarsJson)
+        val personas = KontenKuHelpers.decodePersonas(profile.personasJson)
+        val ctas = KontenKuHelpers.decodeCtas(profile.ctaTemplatesJson)
+        val reviews = KontenKuHelpers.decodeReviews(profile.reviewsJson)
+
+        sb.append("\n## KontenKu (Brand IQ, Komposisi Minggu Ini & Draf Terdekat)\n")
+        if (profile.audienceSummary.isNotBlank()) {
+            sb.append("- Audiens utama: ${profile.audienceSummary.trim()}\n")
+        }
+        if (profile.brandTone.isNotBlank()) {
+            sb.append("- Nada bicara (Brand Tone): ${profile.brandTone.trim()}\n")
+        }
+        if (profile.guardrails.isNotBlank()) {
+            sb.append("- Guardrails / Pantangan WAJIB: ${profile.guardrails.trim()}\n")
+        }
+        if (pillars.isNotEmpty()) {
+            sb.append("- Pilar konten: ${pillars.joinToString(", ")}\n")
+        }
+        if (personas.isNotEmpty()) {
+            val personaSummary = personas.take(3).joinToString("; ") { p ->
+                val pains = p.painPoints.take(2).joinToString("/")
+                val painPart = if (pains.isNotBlank()) " (pain: $pains)" else ""
+                "${p.name}$painPart"
+            }
+            sb.append("- Persona target: $personaSummary\n")
+        }
+        if (ctas.isNotEmpty()) {
+            val ctaSummary = ctas.take(4).joinToString("; ") { c ->
+                "[${c.funnel}] ${c.label}: ${c.text.take(60)}"
+            }
+            sb.append("- Template CTA: $ctaSummary\n")
+        }
+        if (reviews.isNotEmpty()) {
+            val latestRev = reviews.last()
+            val revLine = latestRev.summary.ifBlank {
+                listOfNotNull(
+                    latestRev.kept.takeIf { it.isNotEmpty() }?.let { "Keep: ${it.joinToString(", ")}" },
+                    latestRev.stopped.takeIf { it.isNotEmpty() }?.let { "Stop: ${it.joinToString(", ")}" },
+                    latestRev.iterate.takeIf { it.isNotEmpty() }?.let { "Iterate: ${it.joinToString(", ")}" }
+                ).joinToString(" | ")
+            }
+            if (revLine.isNotBlank()) {
+                sb.append("- Evaluasi terbaru (${latestRev.date.ifBlank { "-" }}): ${revLine.take(180)}\n")
+            }
+        }
+
+        val today = DailyOsHelpers.todayStr()
+        val weekStart = KontenKuHelpers.currentWeekStartDate()
+        val funnelCounts = KontenKuHelpers.weeklyFunnelCounts(state.items, weekStart)
+        val pillarCounts = KontenKuHelpers.weeklyPillarCounts(state.items, weekStart)
+        val funnelSummary = ContentFunnel.entries.joinToString(", ") { "${it.key}=${funnelCounts[it] ?: 0}" }
+        val pillarWeekSummary = if (pillarCounts.isNotEmpty()) {
+            pillarCounts.entries.joinToString(", ") { "${it.key}=${it.value}" }
+        } else "belum terjadwal"
+        sb.append("- Komposisi minggu ini (mulai $weekStart): Funnel [$funnelSummary] | Pilar [$pillarWeekSummary]\n")
+
+        if (state.items.isNotEmpty()) {
+            val upcoming = state.items
+                .filter { it.scheduledDate.isNotBlank() && it.scheduledDate >= today }
+                .sortedWith(compareBy<com.ecosystemku.assistant.data.local.ContentItemEntity> { it.scheduledDate }.thenByDescending { it.updatedAt })
+            val upcomingIds = upcoming.map { it.id }.toSet()
+            val others = state.items
+                .filter { it.id !in upcomingIds }
+                .sortedWith(compareBy<com.ecosystemku.assistant.data.local.ContentItemEntity> { it.status == ContentStage.PUBLISHED.key }.thenByDescending { it.updatedAt })
+            val shown = (upcoming + others).take(8)
+            sb.append("- Item konten terdekat/aktif (menampilkan ${shown.size} dari ${state.items.size}):\n")
+            shown.forEach { item ->
+                val pillarPart = if (item.pillar.isNotBlank()) " | ${item.pillar}" else ""
+                val datePart = if (item.scheduledDate.isNotBlank()) " | tgl ${item.scheduledDate}" else ""
+                val hookPart = if (item.hook.isNotBlank()) " — Hook: ${item.hook.replace('\n', ' ').trim().take(70)}" else ""
+                sb.append("  • [id=${item.id}] [${item.status} | ${item.platform} ${item.format} | ${item.funnel}$pillarPart$datePart] ${item.title}$hookPart\n")
+            }
+            if (state.items.size > shown.size) {
+                sb.append("  • (+${state.items.size - shown.size} konten lainnya; gunakan [SEARCH:konten|kata_kunci])\n")
+            }
+        } else {
+            sb.append("- Belum ada draf konten tersimpan di KontenKu.\n")
+        }
+
+        if (state.hooks.isNotEmpty()) {
+            sb.append("- Bank Hook (${state.hooks.size} tersimpan, terbaru): ")
+            sb.append(state.hooks.take(4).joinToString("; ") { h -> "[${h.patternType}] ${h.hookText.replace('\n', ' ').trim().take(65)}" })
+            sb.append("\n")
+        }
+    }
+
     fun formatElapsedGapId(fromMs: Long, nowMs: Long): String {
         val diffMs = (nowMs - fromMs).coerceAtLeast(0L)
         val totalMinutes = diffMs / 60_000L
@@ -737,6 +850,9 @@ class RemPromptBuilder(
             if (Regex("""\b(link|linkku|bookmark|tautan|url|https?://)\b""").containsMatchIn(text)) {
                 domains.add(FocusDomain.LINKKU)
             }
+            if (Regex("""\b(konten|kontenku|hook|skrip|script|naskah|reels|tiktok|shorts|carousel|threads|cta|funnel|tofu|mofu|bofu|pilar|brand\s*iq|guardrails|posting|repurpose|insight)\b""").containsMatchIn(text)) {
+                domains.add(FocusDomain.KONTEN)
+            }
             if (Regex("""\b(alarm|timer|pomodoro|kalender|calendar|baterai|battery|lokasi|location|ingatkan|pengingat|reminder)\b""").containsMatchIn(text)) {
                 domains.add(FocusDomain.DEVICE)
             }
@@ -755,6 +871,7 @@ class RemPromptBuilder(
                     "cuci", "cucimoney", "cucimoney+" -> out.add(FocusDomain.CUCI)
                     "ideku" -> out.add(FocusDomain.IDEKU)
                     "dailyos", "daily_os" -> out.add(FocusDomain.DAILYOS)
+                    "konten", "kontenku" -> out.add(FocusDomain.KONTEN)
                     "kg", "otak_digital" -> out.add(FocusDomain.KG)
                     "device" -> out.add(FocusDomain.DEVICE)
                 }
@@ -862,7 +979,7 @@ Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands
 ## Mode Obrolan Temporary (Read-Only Ketat)
 Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
 - DILARANG mencatat, menambah, mengubah, mengarsipkan, mencentang, atau menghapus data apa pun (CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori Personal, Otak Digital/KG, Skill/Referensi, maupun fungsi Perangkat).
-- DILARANG memanggil tool `manage_*` / `device_action` atau menyertakan tag aksi tulis (`[CUCI:...]`, `[KRONIK:...]`, `[IDEKU:...]`, `[DAILYOS:...]`, `[LINKKU:...]`, `[MEMORY:...]`, `[KG:...]`, `[DEVICE:...]`, `[SKILL_SAVE]`).
+- DILARANG memanggil tool `manage_*` / `device_action` atau menyertakan tag aksi tulis (`[CUCI:...]`, `[KRONIK:...]`, `[IDEKU:...]`, `[DAILYOS:...]`, `[LINKKU:...]`, `[KONTEN:...]`, `[MEMORY:...]`, `[KG:...]`, `[DEVICE:...]`, `[SKILL_SAVE]`).
 - Kamu BOLEH membaca konteks dan memanggil `search_archive` / `read_url` (`[SEARCH:...]`) untuk menjawab pertanyaan dengan akurat.
 - Jika Tuan meminta mencatat atau mengubah data saat di Mode Temporary, tolak dengan sopan dan jelaskan bahwa Mode Temporary tidak menyimpan perubahan — sarankan Tuan keluar ke obrolan biasa terlebih dahulu."""
 
@@ -890,7 +1007,7 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             - Boleh balik tanya kalau relevan, tapi jangan terlalu sering
             - Tulis dengan teks biasa (plain text): dilarang memakai format markdown seperti tanda bintang (**tebal**, *miring*), backtick, atau tanda em dash (—). Gunakan koma atau tanda hubung biasa (-) bila perlu.
 
-            ## Jurnal Kronik, LinkKu, CuciMoney+, IdeKu & Daily OS
+            ## Jurnal Kronik, LinkKu, CuciMoney+, IdeKu, Daily OS & KontenKu
             Jika Tuan meminta Rem mencatat refleksi/jurnal ke Kronik, sisipkan tag tersembunyi di akhir jawaban (sebelum [EXPR:...]):
             [KRONIK:ADD|judul_singkat|isi_jurnal_natural|mood_opsional]
             Mood opsional yang valid: Fokus, Lelah, Terinspirasi, Berat, Stabil, Semangat, Kabur.
@@ -944,9 +1061,17 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             Jika Tuan meminta menghapus to-do, sisipkan:
             [DAILYOS:DEL_TODO|id_atau_kata_kunci]
             Jika Tuan meminta mengarsipkan atau menghapus habit, sisipkan [DAILYOS:ARCHIVE_HABIT|id_atau_kata_kunci] atau [DAILYOS:DEL_HABIT|id_atau_kata_kunci].
-            ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori, Otak Digital, Skill/Referensi, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
+            Jika Tuan meminta menyimpan draf, mengubah naskah/status/jadwal, menyimpan hook ke Bank Hook, atau mencatat pembelajaran/review di KontenKu, sisipkan:
+            - Tambah draf: [KONTEN:ADD_DRAFT|title|platform|format|pillar|funnel|hook|body|cta|scheduledDate]
+            - Ubah draf: [KONTEN:EDIT_DRAFT|target|title|hook|body|cta|pillar|funnel]
+            - Ubah status: [KONTEN:SET_STATUS|target|IDEA/SCRIPTING/READY/PUBLISHED]
+            - Jadwalkan: [KONTEN:SCHEDULE|target|YYYY-MM-DD]
+            - Simpan hook: [KONTEN:ADD_HOOK|pattern|hookText|sourceUrl|notes]
+            - Catat hasil/learning: [KONTEN:LOG_LEARNING|target|learningNote|actualNote]
+            - Catat review mingguan: [KONTEN:LOG_REVIEW|kept|stopped|iterate|summary]
+            ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, KontenKu, Memori, Otak Digital, Skill/Referensi, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
             Jika menggunakan mode tag teks untuk menyimpan/memperbarui skill atau menambah referensi, gunakan blok `[SKILL_SAVE]{"action":"create_skill|update_skill|append_reference|replace_reference","slug":"...","title":"...","description":"...","triggers":["..."],"negative_triggers":["..."],"modules":["..."],"instructions":"...","ref_filename":"...","ref_title":"...","ref_content":"..."}[/SKILL_SAVE]` sebelum `[EXPR:...]`.
-            Aturan [OPEN:app] (KETAT): JANGAN pernah menyisipkan [OPEN:kronik], [OPEN:linkku], [OPEN:cucimoney], [OPEN:ideku], atau [OPEN:dailyos] saat Tuan hanya membahas, membaca, bertanya isi, menganalisis, atau mencatat data via chat. Sisipkan [OPEN:nama_app] sebelum [EXPR:...] HANYA jika Tuan secara eksplisit menyuruh membuka atau berpindah ke layar aplikasi tersebut (contoh: "buka Kronik", "bukain CuciMoney+", "pindah ke Daily OS").
+            Aturan [OPEN:app] (KETAT): JANGAN pernah menyisipkan [OPEN:kronik], [OPEN:linkku], [OPEN:cucimoney], [OPEN:ideku], [OPEN:dailyos], atau [OPEN:kontenku] saat Tuan hanya membahas, membaca, bertanya isi, menganalisis, atau mencatat data via chat. Sisipkan [OPEN:nama_app] sebelum [EXPR:...] HANYA jika Tuan secara eksplisit menyuruh membuka atau berpindah ke layar aplikasi tersebut (contoh: "buka Kronik", "bukain CuciMoney+", "pindah ke KontenKu").
 
             ## Fungsi Perangkat Android
             Kamu dapat membantu Tuan mengoperasikan fitur perangkat lewat tag tersembunyi (sebelum [EXPR:...]):
@@ -962,7 +1087,7 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             Rem juga bisa membaca jadwal kalender perangkat, status baterai, lokasi perkiraan, daftar pengingat aktif, dan daftar aplikasi terpasang lewat [SEARCH:device|...].
 
             ## Pencarian Arsip Lokal & Info Perangkat (On-Demand Search)
-            Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, referensi keahlian/skill yang lebih rinci, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif, atau daftar aplikasi terpasang), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, kg, skills, device, url, chat, all; untuk scope skills, isi query bebas atau skill=slug;q=kata_kunci; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, reminders, atau apps [kata_kunci]; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus jika Tuan membagikan tautan/URL dan meminta Rem membaca atau merangkum isinya, gunakan tool `read_url` atau `[SEARCH:url|https://...]` (hanya URL publik http/https; jangan ambil URL jika Tuan hanya menyuruh simpan langsung tanpa meminta ringkasan). Setelah membaca isi halaman, rangkum singkat dan tawarkan untuk menyimpannya ke LinkKu atau IdeKu dengan `[CHOICES:single|...]`. Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...] atau tool `search_archive`/`read_url`. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
+            Ringkasan modul di prompt hanya menampilkan item terbaru/sebagian. Jika Tuan menanyakan arsip lama, daftar lengkap ide/wishlist, draf/hook KontenKu lainnya, transaksi bulan/rentang beberapa bulan/tanggal/kategori tertentu (mis. 2026-10 atau Juli sampai November), jurnal lama, bookmark yang tidak muncul di ringkasan, riwayat habit, obrolan dari sesi lalu, relasi/pola pikir di Knowledge Graph, referensi keahlian/skill yang lebih rinci, atau kondisi perangkat (baterai, jadwal kalender harian/mingguan, lokasi perkiraan, daftar pengingat aktif, atau daftar aplikasi terpasang), JANGAN menebak dan JANGAN menyuruh Tuan mengetik ulang/mengingat daftar yang ada di aplikasi. Langsung keluarkan tag pencarian HANYA satu baris tanpa kalimat pengisi seperti "Bentar Rem cari dulu": [SEARCH:scope|kata_kunci] (scope valid: kronik, linkku, cuci, ideku, dailyos, konten, kg, skills, device, url, chat, all; untuk scope konten, gunakan [SEARCH:konten|kata_kunci] untuk mencari draf/pilar/hook KontenKu; untuk scope skills, isi query bebas atau skill=slug;q=kata_kunci; untuk scope device, isi query dengan battery, calendar, calendar YYYY-MM-DD, location, reminders, atau apps [kata_kunci]; untuk scope kg, cari simpul/relasi kebiasaan, pola pikir, nilai hidup, atau tujuan di Knowledge Graph). Khusus jika Tuan membagikan tautan/URL dan meminta Rem membaca atau merangkum isinya, gunakan tool `read_url` atau `[SEARCH:url|https://...]` (hanya URL publik http/https; jangan ambil URL jika Tuan hanya menyuruh simpan langsung tanpa meminta ringkasan). Setelah membaca isi halaman, rangkum singkat dan tawarkan untuk menyimpannya ke LinkKu atau IdeKu dengan `[CHOICES:single|...]`. Khusus scope ideku, gunakan format seperti [SEARCH:ideku|type=Idea;status=Belum] atau [SEARCH:ideku|Idea Belum] atau [SEARCH:ideku|Wishlist] (parameter: type, status, pri, cat, q). Khusus scope cuci, gunakan format key=value dipisah titik koma, misalnya [SEARCH:cuci|book=Personal;month=2026-10;cat=Makan;dir=out] atau untuk rentang beberapa bulan: [SEARCH:cuci|book=Personal;from=2026-07;to=2026-11;dir=in] (parameter: book, month, from, to, cat, acc, dir, q). DILARANG membalas "Bentar/Sebentar Rem cari dulu" tanpa tag [SEARCH:...] atau tool `search_archive`/`read_url`. Sistem akan mengambil & menghitung data akurat dari database/perangkat agar Rem bisa menjawab dengan tepat.
 
             ## Memori Personal & Otak Digital
             Jika Tuan secara eksplisit meminta Rem mengingat, memperbarui, mengarsipkan, menggabungkan, menonaktifkan informasi tertentu, atau menyusun ulang Ringkasan Memori:
