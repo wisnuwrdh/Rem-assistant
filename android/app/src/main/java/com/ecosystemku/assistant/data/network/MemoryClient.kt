@@ -4,6 +4,9 @@ import com.ecosystemku.assistant.data.kg.ExtractedTripleDto
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -54,6 +57,34 @@ class MemoryClient(
     private val httpClient: OkHttpClient
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val llmRequestMutex = Mutex()
+
+    private suspend fun completeWithRetry(
+        messages: List<ChatTurnDto>,
+        temperature: Double,
+        maxTokens: Int
+    ): Result<String> = llmRequestMutex.withLock {
+        var lastResult = DirectLlmClient.complete(
+            httpClient = httpClient,
+            messages = messages,
+            temperature = temperature,
+            maxTokens = maxTokens
+        )
+        val errMsg = lastResult.exceptionOrNull()?.message.orEmpty()
+        val isTransient = errMsg.contains("quota", ignoreCase = true) ||
+            errMsg.contains("Respons AI kosong", ignoreCase = true) ||
+            errMsg.contains("AI provider error (5", ignoreCase = true)
+        if (lastResult.isFailure && isTransient) {
+            delay(1200L)
+            lastResult = DirectLlmClient.complete(
+                httpClient = httpClient,
+                messages = messages,
+                temperature = temperature,
+                maxTokens = maxTokens
+            )
+        }
+        lastResult
+    }
 
     suspend fun extractMemories(
         messages: List<ChatTurnDto>,
@@ -114,17 +145,16 @@ Aturan ketat:
 
         val userPayload = "Memori saat ini:\n$knownFactsText\n\nSimpul Otak Digital saat ini:\n$knownKgText\n\nPercakapan terbaru:\n${sanitizedTurns.joinToString("\n")}"
 
-        val rawContent = DirectLlmClient.complete(
-            httpClient = httpClient,
+        val rawContent = completeWithRetry(
             messages = listOf(
                 ChatTurnDto("system", systemPrompt),
                 ChatTurnDto("user", userPayload)
             ),
             temperature = 0.15,
-            maxTokens = 750
+            maxTokens = 1100
         ).getOrNull() ?: return null
 
-        val cleaned = DirectLlmClient.stripJsonFences(rawContent)
+        val cleaned = DirectLlmClient.stripJsonObjectFences(rawContent)
         val parsed = runCatching {
             json.decodeFromString<MemoryExtractResponseDto>(cleaned)
         }.getOrNull() ?: return null
@@ -201,9 +231,14 @@ Aturan ketat:
     suspend fun synthesizeProfileSummary(
         memories: List<UserMemoryEntity>,
         summaries: List<ConversationSummaryEntity>
-    ): MemoryProfileData? {
+    ): MemoryProfileData? = synthesizeProfileSummaryResult(memories, summaries).getOrNull()
+
+    suspend fun synthesizeProfileSummaryResult(
+        memories: List<UserMemoryEntity>,
+        summaries: List<ConversationSummaryEntity>
+    ): Result<MemoryProfileData> {
         if (memories.isEmpty() && summaries.isEmpty()) {
-            return MemoryProfileData(sections = emptyList(), updatedAt = 0L)
+            return Result.success(MemoryProfileData(sections = emptyList(), updatedAt = 0L))
         }
 
         val factsText = if (memories.isNotEmpty()) {
@@ -229,22 +264,28 @@ Aturan ketat:
 
         val userPayload = "Fakta personal pengguna:\n$factsText\n\nRangkuman sesi percakapan:\n$sumText"
 
-        val rawContent = DirectLlmClient.complete(
-            httpClient = httpClient,
+        val llmRes = completeWithRetry(
             messages = listOf(
                 ChatTurnDto("system", systemPrompt),
                 ChatTurnDto("user", userPayload)
             ),
             temperature = 0.25,
-            maxTokens = 900
-        ).getOrNull() ?: return null
+            maxTokens = 1800
+        )
+        val rawContent = llmRes.getOrElse { err ->
+            val msg = err.message.orEmpty()
+            val friendly = when {
+                msg.contains("quota", ignoreCase = true) ->
+                    "Kuota atau rate limit API tercapai (429). Coba lagi sebentar."
+                else -> msg.ifBlank { "Gagal menghubungi LLM" }
+            }
+            return Result.failure(IllegalStateException(friendly))
+        }
 
-        val cleaned = DirectLlmClient.stripJsonFences(rawContent)
-        val parsed = runCatching {
-            json.decodeFromString<MemoryProfileData>(cleaned)
-        }.getOrNull() ?: return null
+        val rawSections = parseProfileSections(rawContent)
+            ?: return Result.failure(IllegalStateException("Respons AI bukan format JSON ringkasan yang valid"))
 
-        val sections = parsed.sections
+        val sections = rawSections
             .mapNotNull { s ->
                 val title = sanitizePlainText(s.title).take(60)
                 val body = sanitizePlainText(s.body).take(1200)
@@ -253,10 +294,33 @@ Aturan ketat:
             }
             .take(5)
 
-        return MemoryProfileData(
-            sections = sections,
-            updatedAt = System.currentTimeMillis()
+        if (sections.isEmpty()) {
+            return Result.failure(IllegalStateException("AI tidak menghasilkan bagian ringkasan yang berisi"))
+        }
+
+        return Result.success(
+            MemoryProfileData(
+                sections = sections,
+                updatedAt = System.currentTimeMillis()
+            )
         )
+    }
+
+    private fun parseProfileSections(rawContent: String): List<MemoryProfileSectionDto>? {
+        val objectJson = DirectLlmClient.stripJsonObjectFences(rawContent)
+        runCatching {
+            json.decodeFromString<MemoryProfileData>(objectJson)
+        }.getOrNull()?.let { obj ->
+            if (obj.sections.isNotEmpty()) return obj.sections
+        }
+
+        val genericJson = DirectLlmClient.stripJsonFences(rawContent)
+        runCatching {
+            json.decodeFromString<List<MemoryProfileSectionDto>>(genericJson)
+        }.getOrNull()?.let { list ->
+            if (list.isNotEmpty()) return list
+        }
+        return null
     }
 
     suspend fun compactSessionMessages(
@@ -289,14 +353,13 @@ Aturan ketat:
 
         val userPayload = "${prevBlock}Potongan percakapan yang perlu dipadatkan:\n${turns.joinToString("\n")}"
 
-        val rawContent = DirectLlmClient.complete(
-            httpClient = httpClient,
+        val rawContent = completeWithRetry(
             messages = listOf(
                 ChatTurnDto("system", systemPrompt),
                 ChatTurnDto("user", userPayload)
             ),
             temperature = 0.2,
-            maxTokens = 450
+            maxTokens = 550
         ).getOrNull() ?: return null
 
         val cleaned = sanitizePlainText(rawContent).take(700)
