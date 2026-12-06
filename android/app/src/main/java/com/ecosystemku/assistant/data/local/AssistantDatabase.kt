@@ -39,9 +39,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         UserMemoryFtsEntity::class,
         SkillEntity::class,
         SkillReferenceChunkEntity::class,
-        SkillReferenceFtsEntity::class
+        SkillReferenceFtsEntity::class,
+        ContentProfileEntity::class,
+        ContentItemEntity::class,
+        ContentHookEntity::class,
+        ContentItemFtsEntity::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = false
 )
 abstract class AssistantDatabase : RoomDatabase() {
@@ -56,6 +60,7 @@ abstract class AssistantDatabase : RoomDatabase() {
     abstract fun knowledgeGraphDao(): KnowledgeGraphDao
     abstract fun hesychDao(): HesychDao
     abstract fun skillDao(): SkillDao
+    abstract fun kontenKuDao(): KontenKuDao
 
     companion object {
         @Volatile
@@ -650,6 +655,84 @@ abstract class AssistantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `content_profiles` (
+                        `id` INTEGER NOT NULL PRIMARY KEY,
+                        `audienceSummary` TEXT NOT NULL,
+                        `brandTone` TEXT NOT NULL,
+                        `guardrails` TEXT NOT NULL,
+                        `pillarsJson` TEXT NOT NULL,
+                        `personasJson` TEXT NOT NULL,
+                        `ctaTemplatesJson` TEXT NOT NULL,
+                        `reviewsJson` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `content_items` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `platform` TEXT NOT NULL,
+                        `format` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `pillar` TEXT NOT NULL,
+                        `funnel` TEXT NOT NULL,
+                        `hook` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `cta` TEXT NOT NULL,
+                        `scheduledDate` TEXT NOT NULL,
+                        `parentContentId` INTEGER,
+                        `dailyOsTodoId` TEXT,
+                        `targetNote` TEXT NOT NULL,
+                        `actualNote` TEXT NOT NULL,
+                        `learningNote` TEXT NOT NULL,
+                        `origin` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `content_hooks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `patternType` TEXT NOT NULL,
+                        `hookText` TEXT NOT NULL,
+                        `sourceUrl` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `content_items_fts` USING FTS4(" +
+                        "`title` TEXT NOT NULL, `pillar` TEXT NOT NULL, `hook` TEXT NOT NULL, `body` TEXT NOT NULL, `learningNote` TEXT NOT NULL, " +
+                        "content=`content_items`)"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_content_items_fts_BEFORE_UPDATE` " +
+                        "BEFORE UPDATE ON `content_items` BEGIN DELETE FROM `content_items_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_content_items_fts_BEFORE_DELETE` " +
+                        "BEFORE DELETE ON `content_items` BEGIN DELETE FROM `content_items_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_content_items_fts_AFTER_UPDATE` " +
+                        "AFTER UPDATE ON `content_items` BEGIN INSERT INTO `content_items_fts`(`docid`, `title`, `pillar`, `hook`, `body`, `learningNote`) VALUES (NEW.`rowid`, NEW.`title`, NEW.`pillar`, NEW.`hook`, NEW.`body`, NEW.`learningNote`); END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_content_items_fts_AFTER_INSERT` " +
+                        "AFTER INSERT ON `content_items` BEGIN INSERT INTO `content_items_fts`(`docid`, `title`, `pillar`, `hook`, `body`, `learningNote`) VALUES (NEW.`rowid`, NEW.`title`, NEW.`pillar`, NEW.`hook`, NEW.`body`, NEW.`learningNote`); END"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AssistantDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -676,7 +759,8 @@ abstract class AssistantDatabase : RoomDatabase() {
                         MIGRATION_16_17,
                         MIGRATION_17_18,
                         MIGRATION_18_19,
-                        MIGRATION_19_20
+                        MIGRATION_19_20,
+                        MIGRATION_20_21
                     )
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build()

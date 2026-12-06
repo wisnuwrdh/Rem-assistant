@@ -50,3 +50,13 @@ data class SkillReferenceFtsEntity(
     val sectionTitle: String,
     val content: String
 )
+
+@Fts4(contentEntity = ContentItemEntity::class)
+@Entity(tableName = "content_items_fts")
+data class ContentItemFtsEntity(
+    val title: String,
+    val pillar: String,
+    val hook: String,
+    val body: String,
+    val learningNote: String
+)
