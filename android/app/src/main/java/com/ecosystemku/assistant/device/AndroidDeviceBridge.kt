@@ -14,7 +14,9 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.ecosystemku.assistant.domain.asisten.TargetResolution
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -25,6 +27,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.coroutines.resume
+
+data class InstalledAppInfo(
+    val packageName: String,
+    val label: String
+)
 
 sealed interface DeviceActionEvent {
     data class OpenUrl(val url: String) : DeviceActionEvent
@@ -38,10 +45,39 @@ sealed interface DeviceActionEvent {
         val location: String,
         val description: String
     ) : DeviceActionEvent
+    data class OpenAppPackage(val packageName: String, val appLabel: String) : DeviceActionEvent
+    data class OpenSystemSettings(val target: String) : DeviceActionEvent
     data class RequestPermission(val permission: String, val reasonLabel: String) : DeviceActionEvent
 }
 
 object AndroidDeviceBridge {
+
+    private val APP_ALIASES: Map<String, List<String>> = mapOf(
+        "wa" to listOf("whatsapp", "wa"),
+        "whatsapp" to listOf("whatsapp", "wa"),
+        "yt" to listOf("youtube"),
+        "ig" to listOf("instagram"),
+        "tele" to listOf("telegram"),
+        "galeri" to listOf("galeri", "gallery", "photos", "foto"),
+        "kamera" to listOf("kamera", "camera"),
+        "kalkulator" to listOf("kalkulator", "calculator"),
+        "jam" to listOf("jam", "clock"),
+        "play store" to listOf("play store", "google play store", "google play"),
+        "playstore" to listOf("play store", "google play store", "google play"),
+        "setelan" to listOf("setelan", "pengaturan", "settings"),
+        "pengaturan" to listOf("pengaturan", "setelan", "settings")
+    )
+
+    fun isExternalLaunchEvent(event: DeviceActionEvent): Boolean = when (event) {
+        is DeviceActionEvent.OpenUrl,
+        is DeviceActionEvent.ShareText,
+        is DeviceActionEvent.SetAlarm,
+        is DeviceActionEvent.SetTimer,
+        is DeviceActionEvent.AddCalendarEvent,
+        is DeviceActionEvent.OpenAppPackage,
+        is DeviceActionEvent.OpenSystemSettings -> true
+        is DeviceActionEvent.RequestPermission -> false
+    }
 
     fun executeAction(context: Context, event: DeviceActionEvent): String? {
         return when (event) {
@@ -57,7 +93,175 @@ object AndroidDeviceBridge {
                 location = event.location,
                 description = event.description
             )
+            is DeviceActionEvent.OpenAppPackage -> openInstalledPackage(context, event.packageName, event.appLabel)
+            is DeviceActionEvent.OpenSystemSettings -> openSystemSettings(context, event.target)
             is DeviceActionEvent.RequestPermission -> null
+        }
+    }
+
+    fun queryLaunchableApps(context: Context): List<InstalledAppInfo> {
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(mainIntent, 0)
+            }
+        }.getOrDefault(emptyList())
+
+        val selfPkg = context.packageName
+        return resolved
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName?.trim().orEmpty()
+                if (pkg.isEmpty() || pkg == selfPkg) return@mapNotNull null
+                val label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
+                InstalledAppInfo(packageName = pkg, label = label)
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase(Locale.ROOT) }
+    }
+
+    fun resolveInstalledApp(context: Context, appQuery: String): TargetResolution<InstalledAppInfo> {
+        val apps = queryLaunchableApps(context)
+        return matchInstalledApps(apps, appQuery)
+    }
+
+    fun matchInstalledApps(
+        apps: List<InstalledAppInfo>,
+        rawQuery: String
+    ): TargetResolution<InstalledAppInfo> {
+        val clean = rawQuery.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty() || apps.isEmpty()) return TargetResolution.NotFound
+
+        val terms = buildList {
+            add(clean)
+            APP_ALIASES[clean]?.forEach { if (it !in this) add(it) }
+        }
+
+        val scored = apps.mapNotNull { app ->
+            val lbl = app.label.trim().lowercase(Locale.ROOT)
+            val pkg = app.packageName.trim().lowercase(Locale.ROOT)
+            val lblWords = lbl.split(Regex("""[\s._-]+""")).filter { it.isNotEmpty() }
+            var bestScore = 0
+            for (term in terms) {
+                val isPrimary = term == clean
+                val score = when {
+                    lbl == term || pkg == term -> if (isPrimary) 100 else 80
+                    lbl.startsWith(term) -> if (isPrimary) 80 else 70
+                    term in lblWords -> if (isPrimary) 65 else 55
+                    lbl.contains(term) -> if (isPrimary) 45 else 35
+                    pkg.endsWith(".$term") -> 40
+                    else -> 0
+                }
+                if (score > bestScore) bestScore = score
+            }
+            if (bestScore > 0) app to bestScore else null
+        }.sortedByDescending { it.second }
+
+        if (scored.isEmpty()) return TargetResolution.NotFound
+        val topScore = scored.first().second
+        val topTier = scored.filter { it.second >= topScore - 15 && it.second >= 45 }.map { it.first }
+        return when {
+            topScore >= 95 && scored.count { it.second >= 95 } == 1 -> TargetResolution.Found(scored.first().first)
+            topTier.size == 1 -> TargetResolution.Found(topTier.first())
+            topTier.size > 1 -> TargetResolution.Ambiguous(topTier.take(6))
+            scored.size == 1 -> TargetResolution.Found(scored.first().first)
+            else -> TargetResolution.Ambiguous(scored.take(5).map { it.first })
+        }
+    }
+
+    fun listLaunchableApps(context: Context, query: String): String {
+        val apps = queryLaunchableApps(context)
+        if (apps.isEmpty()) return "Tidak ada aplikasi launcher lain yang terdeteksi."
+        val clean = query.trim()
+            .replace(Regex("""^(?:apps|aplikasi)\s*""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .lowercase(Locale.ROOT)
+        val filtered = if (clean.isBlank()) {
+            apps
+        } else {
+            val terms = listOf(clean) + APP_ALIASES[clean].orEmpty()
+            apps.filter { app ->
+                val hay = "${app.label} ${app.packageName}".lowercase(Locale.ROOT)
+                terms.any { hay.contains(it) }
+            }
+        }
+        val list = filtered.take(25)
+        if (list.isEmpty()) {
+            return "Tidak ditemukan aplikasi terpasang yang cocok dengan \"$clean\"."
+        }
+        return buildString {
+            append("Aplikasi terpasang (${filtered.size} ditemukan, menampilkan ${list.size}):\n")
+            list.forEach { app ->
+                append("- ${app.label} (${app.packageName})\n")
+            }
+        }.trim()
+    }
+
+    fun openInstalledPackage(context: Context, packageName: String, appLabel: String = packageName): String? {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return "Aplikasi $appLabel tidak memiliki layar utama untuk dibuka"
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            null
+        } catch (_: ActivityNotFoundException) {
+            "Gagal membuka $appLabel"
+        } catch (e: Exception) {
+            e.message ?: "Gagal membuka $appLabel"
+        }
+    }
+
+    fun resolveSystemSettingsAction(target: String): String {
+        val q = target.trim().lowercase(Locale.ROOT)
+        return when {
+            q.contains("wifi") || q.contains("wi-fi") || q.contains("internet") || q.contains("jaringan") ->
+                Settings.ACTION_WIFI_SETTINGS
+            q.contains("bluetooth") || q.contains("bt") || q.contains("tws") ->
+                Settings.ACTION_BLUETOOTH_SETTINGS
+            q.contains("lokasi") || q.contains("location") || q.contains("gps") ->
+                Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            q.contains("baterai") || q.contains("battery") || q.contains("daya") ->
+                Settings.ACTION_BATTERY_SAVER_SETTINGS
+            q.contains("suara") || q.contains("sound") || q.contains("audio") || q.contains("volume") ->
+                Settings.ACTION_SOUND_SETTINGS
+            q.contains("tampilan") || q.contains("layar") || q.contains("display") || q.contains("kecerahan") ->
+                Settings.ACTION_DISPLAY_SETTINGS
+            q.contains("notifikasi") || q.contains("notification") ->
+                Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+            q.contains("penyimpanan") || q.contains("storage") || q.contains("memori") ->
+                Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            q.contains("asisten") || q.contains("assistant") || q.contains("voice") || q.contains("suara default") ->
+                Settings.ACTION_VOICE_INPUT_SETTINGS
+            q.contains("aplikasi") || q.contains("apps") || q.contains("app") ->
+                Settings.ACTION_APPLICATION_SETTINGS
+            q.contains("keamanan") || q.contains("security") || q.contains("sidik jari") || q.contains("biometrik") ->
+                Settings.ACTION_SECURITY_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+    }
+
+    fun openSystemSettings(context: Context, target: String): String? {
+        val action = resolveSystemSettingsAction(target)
+        return try {
+            val intent = Intent(action).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            null
+        } catch (_: ActivityNotFoundException) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                )
+                null
+            }.getOrElse { "Gagal membuka Pengaturan sistem" }
+        } catch (e: Exception) {
+            e.message ?: "Gagal membuka Pengaturan sistem"
         }
     }
 
