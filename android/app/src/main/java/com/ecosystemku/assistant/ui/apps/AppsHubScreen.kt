@@ -75,6 +75,7 @@ import com.ecosystemku.assistant.ui.theme.TextMuted
 import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
+import com.ecosystemku.assistant.ui.theme.isEcosystemLightTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -248,7 +249,7 @@ fun AppsHubScreen(
                                 fontFamily = UiSans,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFF7DB2E8)
+                                color = if (isEcosystemLightTheme) AppCuciMoney else Color(0xFF7DB2E8)
                             )
                         }
                     }
@@ -322,7 +323,7 @@ fun AppsHubScreen(
                                 fontFamily = UiSans,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFF4CC2B3)
+                                color = if (isEcosystemLightTheme) AppDailyOs else Color(0xFF4CC2B3)
                             )
                         }
                     }
@@ -543,7 +544,7 @@ fun AppsHubScreen(
                                     fontFamily = UiSans,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = Color(0xFFE0C16B),
+                                    color = if (isEcosystemLightTheme) AppKronik else Color(0xFFE0C16B),
                                     maxLines = 1
                                 )
                             }
@@ -630,7 +631,7 @@ fun AppsHubScreen(
                                 fontFamily = UiSans,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFFB794F6)
+                                color = if (isEcosystemLightTheme) AppLinkKu else Color(0xFFB794F6)
                             )
                         }
                     }
@@ -665,7 +666,7 @@ fun AppsHubScreen(
                 AppTileData("Daily OS", Icons.Outlined.CheckCircle, AppDailyOs, AppDailyOs.copy(alpha = 0.14f), onClick = onOpenDailyOs),
                 AppTileData("IdeKu", Icons.Outlined.Lightbulb, AppIdeKu, AppIdeKu.copy(alpha = 0.14f), onClick = onOpenIdeku),
                 AppTileData("Kronik", Icons.AutoMirrored.Outlined.MenuBook, AppKronik, AppKronik.copy(alpha = 0.14f), onClick = onOpenKronik),
-                AppTileData("CuciMoney+", Icons.Outlined.AccountBalanceWallet, Color(0xFF4D88C2), AppCuciMoney.copy(alpha = 0.16f), onClick = onOpenCuciMoney),
+                AppTileData("CuciMoney+", Icons.Outlined.AccountBalanceWallet, if (isEcosystemLightTheme) AppCuciMoney else Color(0xFF4D88C2), AppCuciMoney.copy(alpha = 0.16f), onClick = onOpenCuciMoney),
                 AppTileData("LinkKu", Icons.Outlined.Link, AppLinkKu, AppLinkKu.copy(alpha = 0.14f), onClick = onOpenLinkku),
                 AppTileData("Hesych", Icons.Outlined.Lock, AppHesych, AppHesych.copy(alpha = 0.16f), onClick = onOpenHesych)
             )

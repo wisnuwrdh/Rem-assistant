@@ -403,10 +403,14 @@ class LocalArchiveSearchEngine(
             val wantCalendar = q.contains("kalender") || q.contains("calendar") || q.contains("jadwal") || q.contains("agenda")
             val wantLocation = q.contains("lokasi") || q.contains("location") || q.contains("dimana") || q.contains("di mana")
             val wantReminders = q.contains("reminder") || q.contains("pengingat")
-            val generic = !wantBattery && !wantCalendar && !wantLocation && !wantReminders
+            val wantApps = q.contains("app") || q.contains("aplikasi")
+            val generic = !wantBattery && !wantCalendar && !wantLocation && !wantReminders && !wantApps
 
             if (wantBattery || generic) {
                 out.append(AndroidDeviceBridge.readBatteryStatus(appContext)).append("\n")
+            }
+            if (wantApps) {
+                out.append(AndroidDeviceBridge.listLaunchableApps(appContext, rawQuery)).append("\n")
             }
             if (wantReminders || generic) {
                 val active = remReminderDao.getActive(nowMs)

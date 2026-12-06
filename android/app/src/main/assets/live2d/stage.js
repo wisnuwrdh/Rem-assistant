@@ -530,6 +530,20 @@
     }
   };
 
+  window.StageAPI.setTheme = function (isLight) {
+    const light = Boolean(isLight);
+    const bgHex = light ? '#F3F5F8' : '#0F0E0C';
+    const bgCss = light
+      ? 'radial-gradient(circle at 50% 55%, rgba(51, 107, 227, 0.16) 0%, rgba(51, 107, 227, 0.05) 40%, rgba(243, 245, 248, 0) 68%), #F3F5F8'
+      : 'radial-gradient(circle at 50% 55%, rgba(91, 156, 246, 0.26) 0%, rgba(91, 156, 246, 0.09) 36%, rgba(15, 14, 12, 0) 64%), #0F0E0C';
+    document.documentElement.style.background = bgCss;
+    document.body.style.background = bgCss;
+    const dimEl = document.getElementById('stage-bg-dim');
+    if (dimEl) {
+      dimEl.style.background = bgHex;
+    }
+  };
+
   window.StageAPI.setBackground = function (url, dimAlpha) {
     const bgEl = document.getElementById('stage-bg');
     const dimEl = document.getElementById('stage-bg-dim');

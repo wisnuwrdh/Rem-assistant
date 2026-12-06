@@ -479,6 +479,9 @@ object ToolCallMapper {
                 val q = args.str("target").ifBlank { args.str("fact_key") }
                 if (q.isBlank()) null else SseTagParser.MemoryChatAction.DeleteMemory(query = q)
             }
+            "memory_summarize", "summarize", "memory_refresh" -> {
+                SseTagParser.MemoryChatAction.SummarizeProfile
+            }
             else -> null
         }
     }
@@ -566,6 +569,19 @@ object ToolCallMapper {
                     location = args.str("location"),
                     description = args.str("description")
                 )
+            }
+            "open_app", "launch_app", "buka_app" -> {
+                val appName = args.str("app_name")
+                    .ifBlank { args.str("target") }
+                    .ifBlank { args.str("title") }
+                if (appName.isBlank()) null else SseTagParser.DeviceChatAction.OpenApp(appName)
+            }
+            "open_settings", "settings", "buka_setelan" -> {
+                val target = args.str("target")
+                    .ifBlank { args.str("title") }
+                    .ifBlank { args.str("app_name") }
+                    .ifBlank { "umum" }
+                SseTagParser.DeviceChatAction.OpenSettings(target)
             }
             else -> null
         }

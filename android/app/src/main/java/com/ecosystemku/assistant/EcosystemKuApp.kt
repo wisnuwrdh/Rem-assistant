@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.os.Process
 import android.util.Log
+import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.notifications.ProactiveCheckScheduler
 import kotlin.system.exitProcess
 
@@ -11,6 +12,7 @@ class EcosystemKuApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ApiKeyStore.init(this)
         runCatching { ProactiveCheckScheduler.syncFromPrefs(this) }
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->

@@ -26,6 +26,7 @@ interface Live2DStageController {
     fun setMouthOpen(level: Float, isSpeaking: Boolean)
     fun triggerNudge()
     fun setBackground(imageUrl: String?, dimAlpha: Float)
+    fun setTheme(isLight: Boolean) {}
 }
 
 interface Live2DStageCallbacks {
@@ -43,6 +44,7 @@ class WebViewLive2DStageController(
     private var isActive = true
     private var pendingBgUrl: String? = null
     private var pendingBgDim: Float = 0.35f
+    private var pendingIsLight: Boolean = false
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -93,9 +95,9 @@ class WebViewLive2DStageController(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            // Gunakan warna solid DominantBg (#0F0E0C) agar WebGL canvas tidak hilang
+            // Gunakan warna solid DominantBg agar WebGL canvas tidak hilang
             // akibat bug compositing WebView transparan di dalam Compose AndroidView.
-            setBackgroundColor(Color.parseColor("#0F0E0C"))
+            setBackgroundColor(Color.parseColor(if (pendingIsLight) "#F3F5F8" else "#0F0E0C"))
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
@@ -133,6 +135,7 @@ class WebViewLive2DStageController(
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
+                    view.evaluateJavascript("window.StageAPI?.setTheme?.($pendingIsLight);", null)
                     val bgExpr = buildSetBackgroundScript(pendingBgUrl, pendingBgDim)
                     view.evaluateJavascript(bgExpr, null)
                     if (!isActive) view.evaluateJavascript("window.StageAPI?.pause?.();", null)
@@ -202,6 +205,15 @@ class WebViewLive2DStageController(
         pendingBgUrl = imageUrl
         pendingBgDim = clampedDim
         evalJs(buildSetBackgroundScript(imageUrl, clampedDim))
+    }
+
+    override fun setTheme(isLight: Boolean) {
+        pendingIsLight = isLight
+        val wv = webView ?: return
+        wv.post {
+            wv.setBackgroundColor(Color.parseColor(if (isLight) "#F3F5F8" else "#0F0E0C"))
+            wv.evaluateJavascript("window.StageAPI?.setTheme?.($isLight);", null)
+        }
     }
 
     private fun buildSetBackgroundScript(imageUrl: String?, dimAlpha: Float): String {

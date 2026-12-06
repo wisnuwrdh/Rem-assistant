@@ -1,7 +1,9 @@
 package com.ecosystemku.assistant
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
@@ -10,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -130,6 +133,15 @@ fun EcosystemKuShell(
             asistenViewModel.showBannerMessage("Izin $lbl ditolak di perangkat")
         }
     }
+    val callAudioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            asistenViewModel.startCallMode()
+        } else {
+            asistenViewModel.showBannerMessage("Izin mikrofon diperlukan untuk Mode Telepon")
+        }
+    }
 
     EcosystemKuTheme(themeMode = asistenState.themeMode) {
         val kronikActions = remember(asistenViewModel) { asistenViewModel.createKronikActions() }
@@ -215,6 +227,7 @@ fun EcosystemKuShell(
                     showCuciMoney = false
                     showIdeku = false
                     showDailyOs = false
+                    showHesych = false
                     showKnowledgeGraph = false
                     selectedTab = AppTab.ASISTEN
                     asistenViewModel.startKenaliAkuSession()
@@ -226,6 +239,7 @@ fun EcosystemKuShell(
                     showCuciMoney = false
                     showIdeku = false
                     showDailyOs = false
+                    showHesych = false
                     showKnowledgeGraph = false
                     selectedTab = AppTab.ASISTEN
                     asistenViewModel.startProactiveCheckInSession()
@@ -236,6 +250,7 @@ fun EcosystemKuShell(
                     showLinkku = false
                     showCuciMoney = false
                     showIdeku = false
+                    showHesych = false
                     showKnowledgeGraph = false
                     showDailyOs = true
                 }
@@ -245,6 +260,7 @@ fun EcosystemKuShell(
                     showLinkku = false
                     showIdeku = false
                     showDailyOs = false
+                    showHesych = false
                     showKnowledgeGraph = false
                     showCuciMoney = true
                 }
@@ -254,6 +270,7 @@ fun EcosystemKuShell(
                     showLinkku = false
                     showCuciMoney = false
                     showDailyOs = false
+                    showHesych = false
                     showKnowledgeGraph = false
                     showIdeku = true
                 }
@@ -263,8 +280,50 @@ fun EcosystemKuShell(
                     showCuciMoney = false
                     showIdeku = false
                     showDailyOs = false
+                    showHesych = false
                     showKnowledgeGraph = false
                     showKronik = true
+                }
+                DailyOsNotificationHelper.ACTION_OPEN_LINKKU -> {
+                    onConsumeLaunchAction()
+                    showKronik = false
+                    showCuciMoney = false
+                    showIdeku = false
+                    showDailyOs = false
+                    showHesych = false
+                    showKnowledgeGraph = false
+                    showLinkku = true
+                }
+                DailyOsNotificationHelper.ACTION_OPEN_ASISTEN -> {
+                    onConsumeLaunchAction()
+                    showKronik = false
+                    showLinkku = false
+                    showCuciMoney = false
+                    showIdeku = false
+                    showDailyOs = false
+                    showHesych = false
+                    showKnowledgeGraph = false
+                    selectedTab = AppTab.ASISTEN
+                }
+                DailyOsNotificationHelper.ACTION_START_CALL -> {
+                    onConsumeLaunchAction()
+                    showKronik = false
+                    showLinkku = false
+                    showCuciMoney = false
+                    showIdeku = false
+                    showDailyOs = false
+                    showHesych = false
+                    showKnowledgeGraph = false
+                    selectedTab = AppTab.ASISTEN
+                    val micGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (micGranted) {
+                        asistenViewModel.startCallMode()
+                    } else {
+                        callAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                 }
             }
         }

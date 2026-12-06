@@ -2541,6 +2541,47 @@ fun SetelanScreen(
                                 )
                             }
                         }
+                        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    "Asisten Digital Default",
+                                    fontFamily = UiSans,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    "Atur Rem agar muncul saat menekan tahan tombol Home",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    color = TextMuted
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ElevatedSurface)
+                                    .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        AndroidDeviceBridge.openSystemSettings(context, "assistant")
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    "Atur",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = AccentBlue
+                                )
+                            }
+                        }
                     }
                 }
             }

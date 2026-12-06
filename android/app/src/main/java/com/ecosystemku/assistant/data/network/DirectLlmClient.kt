@@ -188,21 +188,49 @@ object DirectLlmClient {
         }.getOrNull()
     }
 
+    fun stripJsonObjectFences(raw: String): String {
+        val clean = unwrapThinkAndCodeFence(raw)
+        val firstBrace = clean.indexOf('{')
+        if (firstBrace != -1) {
+            val lastBrace = clean.lastIndexOf('}')
+            if (lastBrace > firstBrace) {
+                return clean.slice(firstBrace..lastBrace)
+            }
+        }
+        return clean
+    }
+
     fun stripJsonFences(raw: String): String {
-        var clean = raw
-            .replace(Regex("""```json\s*""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""```\s*"""), "")
-            .trim()
+        val clean = unwrapThinkAndCodeFence(raw)
         val firstBracket = clean.indexOf('[')
         val firstBrace = clean.indexOf('{')
         if (firstBracket != -1 && (firstBrace == -1 || firstBracket < firstBrace)) {
             val lastBracket = clean.lastIndexOf(']')
-            if (lastBracket > firstBracket) return clean.slice(firstBracket..lastBracket)
+            if (lastBracket > firstBracket) {
+                val candidate = clean.slice(firstBracket..lastBracket)
+                if (firstBrace == -1 || runCatching { json.parseToJsonElement(candidate) }.isSuccess) {
+                    return candidate
+                }
+            }
         }
         if (firstBrace != -1) {
             val lastBrace = clean.lastIndexOf('}')
             if (lastBrace > firstBrace) return clean.slice(firstBrace..lastBrace)
         }
         return clean
+    }
+
+    private fun unwrapThinkAndCodeFence(raw: String): String {
+        val noThink = raw
+            .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val fenceMatch = Regex("""```(?:json)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE).find(noThink)
+        if (fenceMatch != null) {
+            return fenceMatch.groupValues[1].trim()
+        }
+        return noThink
+            .replace(Regex("""```json\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""```\s*"""), "")
+            .trim()
     }
 }

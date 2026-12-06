@@ -145,6 +145,7 @@ import com.ecosystemku.assistant.ui.theme.TextMuted
 import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
+import com.ecosystemku.assistant.ui.theme.isEcosystemLightTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -187,6 +188,11 @@ fun AsistenScreen(
     onStartCall: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val lightTheme = isEcosystemLightTheme
+    LaunchedEffect(lightTheme) {
+        stageController.setTheme(lightTheme)
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -361,13 +367,18 @@ fun AsistenScreen(
                 } else {
                     RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
                 }
+                val sheetTopColor = if (lightTheme) {
+                    SecondarySurface.copy(alpha = 0.98f)
+                } else {
+                    Color(0xFF201F1D).copy(alpha = 0.94f)
+                }
                 Column(
                     modifier = sheetSizeModifier
                         .clip(sheetShape)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF201F1D).copy(alpha = 0.94f),
+                                    sheetTopColor,
                                     SecondarySurface
                                 )
                             )
@@ -531,7 +542,7 @@ fun AsistenScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.MoreHoriz,
                                     contentDescription = "Opsi Obrolan",
-                                    tint = TextSubtle,
+                                    tint = TextMuted,
                                     modifier = Modifier
                                         .size(20.dp)
                                         .clickable { menuExpanded = true }
@@ -1067,12 +1078,14 @@ private fun ChatBubbleRow(
             horizontalArrangement = Arrangement.End
         ) {
             Box {
+                val userBubbleBg = if (isEcosystemLightTheme) AccentBlue.copy(alpha = 0.11f) else ElevatedSurface
+                val userBubbleBorder = if (isEcosystemLightTheme) AccentBlue.copy(alpha = 0.22f) else BorderSubtle
                 Column(
                     modifier = Modifier
                         .widthIn(max = 280.dp)
                         .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp))
-                        .background(ElevatedSurface)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp))
+                        .background(userBubbleBg)
+                        .border(1.dp, userBubbleBorder, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp))
                         .then(
                             if (allowActions) {
                                 Modifier.combinedClickable(

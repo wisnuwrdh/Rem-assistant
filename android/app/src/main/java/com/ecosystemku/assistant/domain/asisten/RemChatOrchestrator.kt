@@ -55,6 +55,7 @@ data class OrchestratorSnapshot(
     val toolCallMode: ToolCallMode,
     val maxTokens: Int,
     val isStageHidden: Boolean = false,
+    val suppressChatAudio: Boolean = isStageHidden,
     val isTemporaryChat: Boolean = false
 )
 
@@ -172,7 +173,7 @@ class RemChatOrchestrator(
         callbacks.applyExpression("puzzle", autoRevert = false)
 
         val snap0 = callbacks.getSnapshot()
-        val isVoiceSuppressed = snap0.isMuted || (snap0.isStageHidden && !isCallMode)
+        val isVoiceSuppressed = snap0.isMuted || (snap0.suppressChatAudio && !isCallMode)
         val baseRecent = historyOverride ?: buildHistoryTurns(
             chatDao.getRecentBySessionDesc(sessionId, 10).reversed()
         )
@@ -520,13 +521,23 @@ class RemChatOrchestrator(
                     parsed = candidateParsed,
                     sourceUserMsgId = sourceUserMsgId,
                     cuciState = snap.cuciMoneyState,
-                    sessionId = sessionId
+                    sessionId = sessionId,
+                    deferExternalLaunches = true
                 )
                 executedWriteRoundResult = dispatchRes
                 if (dispatchRes.didMutateMemory) {
                     callbacks.onMemoryMutated(true)
                 }
                 dispatchRes.bannerMessage?.let(callbacks::showBanner)
+
+                if (dispatchRes.didLaunchExternalIntent) {
+                    parsedResult = candidateParsed
+                    finalDoneTts = roundDoneTts
+                    finalDoneTtsLang = roundDoneTtsLang
+                    finalSpeechSource = finalDoneText.ifBlank { rawAcc.toString() }
+                    callbacks.setStreamingText("")
+                    break
+                }
 
                 val toolSummaryText = buildString {
                     if (dispatchRes.executedSummaries.isNotEmpty()) {
@@ -645,7 +656,8 @@ class RemChatOrchestrator(
                 parsed = parsed,
                 sourceUserMsgId = sourceUserMsgId,
                 cuciState = snapEnd.cuciMoneyState,
-                sessionId = sessionId
+                sessionId = sessionId,
+                deferExternalLaunches = true
             )
             if (res.didMutateMemory) {
                 callbacks.onMemoryMutated(true)
@@ -727,7 +739,13 @@ class RemChatOrchestrator(
         val finalSpeechStreamable = SseTagParser.extractSpeechStreamText(finalSpeechSource)
             .ifBlank { finalReplyText }
 
-        if (isCallMode) {
+        if (roundDispatch.didLaunchExternalIntent) {
+            resetCallStreamForRetry()
+            audioManager.stop()
+            if (roundDispatch.externalLaunchEvents.isNotEmpty()) {
+                actionDispatcher.emitDeviceEvents(roundDispatch.externalLaunchEvents)
+            }
+        } else if (isCallMode) {
             if (finalReplyText.isNotBlank()) {
                 if (streamSpeech) {
                     val tail = speechSplitter?.flushTail(finalSpeechStreamable) ?: finalSpeechStreamable

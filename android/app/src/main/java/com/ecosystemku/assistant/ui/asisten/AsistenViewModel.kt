@@ -101,6 +101,7 @@ import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemActionDispatcher
 import com.ecosystemku.assistant.domain.asisten.RemChatOrchestrator
 import com.ecosystemku.assistant.domain.asisten.RemPromptBuilder
+import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
@@ -338,6 +339,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     val idleBubbleText: StateFlow<String?> = _idleBubbleText.asStateFlow()
 
     private var streamJob: Job? = null
+    private var memoryProfileJob: Job? = null
     private var kronikSaveJob: Job? = null
     private var exprRevertJob: Job? = null
     private var idleBubbleJob: Job? = null
@@ -381,23 +383,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         idekuDao = idekuDao,
         dailyOsDao = dailyOsDao,
         remReminderDao = remReminderDao,
-        wishlistCallbacks = object : ActionWishlistCallbacks {
-            override suspend fun syncIdekuWishlistToCuciMoney(item: IdekuIdeaEntity) {
-                this@AsistenViewModel.syncIdekuWishlistToCuciMoney(item)
-            }
-            override suspend fun markMatchingIdekuWishlistDone(title: String, wishId: String) {
-                this@AsistenViewModel.markMatchingIdekuWishlistDone(title, wishId)
-            }
-            override suspend fun depositToWishlist(wishId: String, accountId: Long, amount: Long, bookIdOverride: Long?): String? {
-                return depositToWishlistInternal(wishId, accountId, amount, bookIdOverride)
-            }
-            override suspend fun withdrawWishlist(wishId: String, accountId: Long, realize: Boolean, markDone: Boolean, bookIdOverride: Long?): String? {
-                return withdrawWishlistInternal(wishId, accountId, realize, markDone, bookIdOverride)
-            }
-            override fun saveLastAccForBook(bookId: Long, accId: Long) {
-                this@AsistenViewModel.saveLastAccForBook(bookId, accId)
-            }
-        },
+        wishlistCallbacks = RemSessionStore.createWishlistCallbacks(
+            cuciPrefs = cuciPrefs,
+            db = db,
+            onLastAccSaved = { refreshCuciPrefsIntoState() }
+        ),
         onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
         skillRegistry = skillRegistry,
         chatDao = chatDao
@@ -438,6 +428,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     maxTokens = st.maxTokensPreset.tokens,
                     ttsEngineMode = st.ttsEngineMode,
                     isStageHidden = st.isStageHidden,
+                    suppressChatAudio = st.isStageHidden,
                     isTemporaryChat = st.isTemporaryChat
                 )
             }
@@ -678,67 +669,26 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun buildRemGreeting(): String {
-        val name = _uiState.value.profileName.trim()
-        return if (name.isNotBlank()) {
-            "Selamat datang, Tuan $name. Rem siap melayani Tuan kapan saja. 💙"
-        } else {
-            "Selamat datang. Rem adalah pelayan Tuan. Ada yang bisa Rem bantu? 💙"
-        }
-    }
+    private fun buildRemGreeting(): String = RemSessionStore.buildGreetingMessage(_uiState.value.profileName)
 
     private suspend fun createSessionWithGreeting(
         title: String = "Obrolan Baru",
         initialActiveSkills: List<String> = emptyList()
-    ): Long {
-        val now = System.currentTimeMillis()
-        val sessionId = chatDao.insertSession(
-            ChatSessionEntity(
-                title = title,
-                createdAt = now,
-                updatedAt = now,
-                activeSkillIdsJson = SkillJsonListCodec.encode(initialActiveSkills)
-            )
-        )
-        chatDao.insert(
-            ChatMessageEntity(
-                role = "assistant",
-                content = buildRemGreeting(),
-                createdAt = now,
-                sessionId = sessionId
-            )
-        )
-        return sessionId
-    }
+    ): Long = RemSessionStore.createSessionWithGreeting(
+        chatDao = chatDao,
+        profileName = _uiState.value.profileName,
+        title = title,
+        initialActiveSkills = initialActiveSkills
+    )
 
     private fun startObservers() {
         viewModelScope.launch {
             // Inisialisasi sesi aktif + auto sesi baru jika jeda >= 5 jam atau berganti hari
-            val existingSessions = chatDao.getAllSessions()
-            val savedId = asistenPrefs.getLong("asisten_current_session_id", 0L)
-            var activeId = existingSessions.firstOrNull { it.id == savedId }?.id
-                ?: existingSessions.firstOrNull()?.id
-                ?: 0L
-
-            if (activeId == 0L) {
-                activeId = createSessionWithGreeting()
-            } else {
-                val activeMsgs = chatDao.getBySessionAsc(activeId)
-                val hasUserTurn = activeMsgs.any { it.role == "user" }
-                val lastMsgAt = activeMsgs.maxOfOrNull { it.createdAt } ?: 0L
-                if (hasUserTurn && lastMsgAt > 0L) {
-                    val now = System.currentTimeMillis()
-                    val zone = ZoneId.systemDefault()
-                    val lastDate = Instant.ofEpochMilli(lastMsgAt).atZone(zone).toLocalDate()
-                    val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                    val gapHours = (now - lastMsgAt) / (1000L * 60L * 60L)
-                    if (lastDate != todayDate || gapHours >= 5L) {
-                        activeId = createSessionWithGreeting()
-                    }
-                }
-            }
-
-            asistenPrefs.edit().putLong("asisten_current_session_id", activeId).apply()
+            val activeId = RemSessionStore.resolveOrCreateActiveSessionId(
+                asistenPrefs = asistenPrefs,
+                chatDao = chatDao,
+                profileName = _uiState.value.profileName
+            )
             _activeSessionId.value = activeId
             _uiState.update { it.copy(currentSessionId = activeId) }
 
@@ -1762,12 +1712,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshMemoryProfile(force: Boolean = true) {
-        if (_uiState.value.isSynthesizingMemoryProfile) return
+        if (!force && memoryProfileJob?.isActive == true) return
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {
             if (force) showBannerMessage("LLM belum diatur di Setelan")
             return
         }
-        viewModelScope.launch {
+        if (force) {
+            memoryProfileJob?.cancel()
+        }
+        var launchedJob: Job? = null
+        launchedJob = viewModelScope.launch {
             val allMemories = userMemoryDao.getActiveMemories()
             val allSummaries = userMemoryDao.getLatestSummaries(10)
             if (allMemories.isEmpty() && allSummaries.isEmpty()) {
@@ -1785,21 +1739,27 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             _uiState.update { it.copy(isSynthesizingMemoryProfile = true) }
             try {
-                val synthesized = memoryClient.synthesizeProfileSummary(allMemories, allSummaries)
-                if (synthesized != null) {
+                val res = memoryClient.synthesizeProfileSummaryResult(allMemories, allSummaries)
+                res.onSuccess { synthesized ->
                     val encoded = DailyOsHelpers.json.encodeToString(synthesized)
                     asistenPrefs.edit().putString("asisten_memory_profile_json", encoded).apply()
                     _uiState.update { it.copy(memoryProfile = synthesized) }
                     if (force && synthesized.sections.isNotEmpty()) {
                         showBannerMessage("Ringkasan Memori diperbarui")
                     }
-                } else if (force) {
-                    showBannerMessage("Gagal menyusun Ringkasan Memori")
+                }.onFailure { err ->
+                    if (force) {
+                        val detail = err.message?.takeIf { it.isNotBlank() } ?: "kesalahan tidak diketahui"
+                        showBannerMessage("Gagal menyusun Ringkasan Memori: $detail")
+                    }
                 }
             } finally {
-                _uiState.update { it.copy(isSynthesizingMemoryProfile = false) }
+                if (memoryProfileJob === launchedJob) {
+                    _uiState.update { it.copy(isSynthesizingMemoryProfile = false) }
+                }
             }
         }
+        memoryProfileJob = launchedJob
     }
 
     fun saveMemoryProfileSection(index: Int?, title: String, body: String) {
@@ -3164,29 +3124,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     )
 
-    private suspend fun syncIdekuWishlistToCuciMoney(item: IdekuIdeaEntity) {
-        if (item.type != "Wishlist") return
-        val idStr = item.id.toString()
-        val existing = cuciMoneyDao.getWishlistById(idStr)
-            ?: cuciMoneyDao.getWishlistById("wish_${item.id}")
-            ?: cuciMoneyDao.getAllWishlists().firstOrNull { it.title.equals(item.title, ignoreCase = true) }
-        val wishId = existing?.id ?: idStr
-        cuciMoneyDao.upsertWishlist(
-            CuciWishlistEntity(
-                id = wishId,
-                title = item.title,
-                price = item.price,
-                priority = item.priority,
-                image = item.image.ifBlank { "bag" },
-                status = item.status,
-                saved = existing?.saved ?: 0L,
-                realizedAt = existing?.realizedAt,
-                realizedAmount = existing?.realizedAmount ?: 0L,
-                historyJson = existing?.historyJson ?: "[]",
-                createdAt = existing?.createdAt ?: item.createdAt
-            )
-        )
-    }
+    private suspend fun syncIdekuWishlistToCuciMoney(item: IdekuIdeaEntity) =
+        RemSessionStore.syncIdekuWishlistToCuciMoney(db, item)
 
     fun createIdekuActions() = IdekuActions(
         onSaveIdea = { editId, type, title, notes, category, priority, jalur, nextStep, price, image ->
@@ -3310,102 +3249,26 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     )
 
     private fun saveLastAccForBook(bookId: Long, accId: Long) {
-        val cur = _uiState.value.cuciMoneyState.lastAccByBook.toMutableMap()
-        cur[bookId] = accId
-        val encoded = runCatching { CuciMoneyHelpers.json.encodeToString(cur) }.getOrDefault("{}")
-        cuciPrefs.edit().putString("cm_last_acc", encoded).apply()
+        RemSessionStore.saveLastAccForBook(cuciPrefs, bookId, accId)
         refreshCuciPrefsIntoState()
     }
 
-    private suspend fun markMatchingIdekuWishlistDone(title: String, wishId: String) {
-        val idNum = wishId.removePrefix("wish_").toLongOrNull()
-        val ideas = idekuDao.getAll()
-        val target = (if (idNum != null) ideas.firstOrNull { it.id == idNum && it.type == "Wishlist" } else null)
-            ?: ideas.firstOrNull { it.type == "Wishlist" && it.title.equals(title, ignoreCase = true) && it.status != "Selesai" }
-            ?: ideas.firstOrNull { it.type == "Wishlist" && it.title.contains(title, ignoreCase = true) && it.status != "Selesai" }
-        if (target != null && target.status != "Selesai") {
-            idekuDao.upsert(target.copy(status = "Selesai"))
-        }
-    }
+    private suspend fun markMatchingIdekuWishlistDone(title: String, wishId: String) =
+        RemSessionStore.markMatchingIdekuWishlistDone(db, title, wishId)
 
     private suspend fun depositToWishlistInternal(
         wishId: String,
         accountId: Long,
         amount: Long,
         bookIdOverride: Long?
-    ): String? {
-        if (amount <= 0L) return "Nominal setoran harus lebih dari 0"
-        val wish = cuciMoneyDao.getWishlistById(wishId) ?: return "Wishlist tidak ditemukan"
-        val srcAcc = cuciMoneyDao.getAccountById(accountId) ?: return "Akun sumber tidak ditemukan"
-        var savingsAcc = cuciMoneyDao.getAllAccounts().firstOrNull { it.isSavings }
-        if (savingsAcc == null) {
-            savingsAcc = CuciAccountEntity(
-                id = CuciMoneyHelpers.generateId(),
-                name = "Tabungan",
-                type = "saving",
-                icon = "🐷",
-                balance = 0L,
-                notes = "Tabungan Wishlist",
-                useInBook = false,
-                includeAsset = true,
-                isSavings = true
-            )
-            cuciMoneyDao.upsertAccount(savingsAcc)
-        }
-        val bookId = bookIdOverride ?: _uiState.value.cuciMoneyState.currentBookId
-        val pairId = CuciMoneyHelpers.generateId()
-        val today = CuciMoneyHelpers.todayDateStr()
-        val now = System.currentTimeMillis()
-        val outTrx = CuciTransactionEntity(
-            id = pairId,
-            bookId = bookId,
-            title = "Tabungan: ${wish.title}",
-            amount = amount,
-            direction = "out",
-            categoryId = 12L,
-            accountId = srcAcc.id,
-            date = today,
-            memberId = "m1",
-            transferPair = pairId,
-            savingsPot = wish.id,
-            createdAt = now
-        )
-        val inTrx = CuciTransactionEntity(
-            id = pairId + 1L,
-            bookId = bookId,
-            title = "Tabungan: ${wish.title}",
-            amount = amount,
-            direction = "in",
-            categoryId = 12L,
-            accountId = savingsAcc.id,
-            date = today,
-            memberId = "m1",
-            transferPair = pairId,
-            savingsPot = wish.id,
-            createdAt = now + 1L
-        )
-        cuciMoneyDao.upsertTransactions(listOf(outTrx, inTrx))
-        cuciMoneyDao.adjustAccountBalance(srcAcc.id, -amount)
-        cuciMoneyDao.adjustAccountBalance(savingsAcc.id, amount)
-
-        val hist = CuciMoneyHelpers.parseWishlistHistory(wish.historyJson) + CuciSavingsHistoryDto(
-            id = pairId,
-            type = "in",
-            amount = amount,
-            date = today,
-            accountId = srcAcc.id,
-            accountName = srcAcc.name,
-            ts = now,
-            trxIds = listOf(outTrx.id, inTrx.id)
-        )
-        cuciMoneyDao.upsertWishlist(
-            wish.copy(
-                saved = wish.saved + amount,
-                historyJson = CuciMoneyHelpers.encodeWishlistHistory(hist)
-            )
-        )
-        return null
-    }
+    ): String? = RemSessionStore.depositToWishlist(
+        cuciPrefs = cuciPrefs,
+        db = db,
+        wishId = wishId,
+        accountId = accountId,
+        amount = amount,
+        bookIdOverride = bookIdOverride ?: _uiState.value.cuciMoneyState.currentBookId
+    )
 
     private suspend fun withdrawWishlistInternal(
         wishId: String,
@@ -3413,77 +3276,15 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         realize: Boolean,
         markDone: Boolean,
         bookIdOverride: Long?
-    ): String? {
-        val wish = cuciMoneyDao.getWishlistById(wishId) ?: return "Wishlist tidak ditemukan"
-        val amt = wish.saved
-        if (amt <= 0L) return "Saldo tabungan wishlist ini kosong"
-        val dstAcc = cuciMoneyDao.getAccountById(accountId) ?: return "Akun tujuan tidak ditemukan"
-        val savingsAcc = cuciMoneyDao.getAllAccounts().firstOrNull { it.isSavings }
-            ?: return "Akun Tabungan tidak ditemukan"
-
-        val bookId = bookIdOverride ?: _uiState.value.cuciMoneyState.currentBookId
-        val pairId = CuciMoneyHelpers.generateId()
-        val today = CuciMoneyHelpers.todayDateStr()
-        val now = System.currentTimeMillis()
-        val label = if (realize) "Cairkan Tabungan: ${wish.title}" else "Batal Tabungan: ${wish.title}"
-        val outTrx = CuciTransactionEntity(
-            id = pairId,
-            bookId = bookId,
-            title = label,
-            amount = amt,
-            direction = "out",
-            categoryId = 12L,
-            accountId = savingsAcc.id,
-            date = today,
-            memberId = "m1",
-            transferPair = pairId,
-            savingsPot = wish.id,
-            createdAt = now
-        )
-        val inTrx = CuciTransactionEntity(
-            id = pairId + 1L,
-            bookId = bookId,
-            title = label,
-            amount = amt,
-            direction = "in",
-            categoryId = 12L,
-            accountId = dstAcc.id,
-            date = today,
-            memberId = "m1",
-            transferPair = pairId,
-            savingsPot = wish.id,
-            createdAt = now + 1L
-        )
-        cuciMoneyDao.upsertTransactions(listOf(outTrx, inTrx))
-        cuciMoneyDao.adjustAccountBalance(savingsAcc.id, -amt)
-        cuciMoneyDao.adjustAccountBalance(dstAcc.id, amt)
-
-        val hist = CuciMoneyHelpers.parseWishlistHistory(wish.historyJson) + CuciSavingsHistoryDto(
-            id = pairId,
-            type = "out",
-            kind = if (realize) "realize" else "cancel",
-            amount = amt,
-            date = today,
-            accountId = dstAcc.id,
-            accountName = dstAcc.name,
-            ts = now,
-            trxIds = listOf(outTrx.id, inTrx.id)
-        )
-        val nextStatus = if (realize && markDone) "Selesai" else wish.status
-        cuciMoneyDao.upsertWishlist(
-            wish.copy(
-                saved = 0L,
-                status = nextStatus,
-                realizedAt = if (realize) now else wish.realizedAt,
-                realizedAmount = if (realize) amt else wish.realizedAmount,
-                historyJson = CuciMoneyHelpers.encodeWishlistHistory(hist)
-            )
-        )
-        if (realize && markDone) {
-            markMatchingIdekuWishlistDone(wish.title, wish.id)
-        }
-        return null
-    }
+    ): String? = RemSessionStore.withdrawWishlist(
+        cuciPrefs = cuciPrefs,
+        db = db,
+        wishId = wishId,
+        accountId = accountId,
+        realize = realize,
+        markDone = markDone,
+        bookIdOverride = bookIdOverride ?: _uiState.value.cuciMoneyState.currentBookId
+    )
 
     fun createCuciMoneyActions() = CuciMoneyActions(
         onToggleVisibility = {
@@ -4115,8 +3916,23 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (!inCall) {
                 audioManager.stop()
             }
-        } else if (isAsistenTabActive && !inCall && !_uiState.value.isStageHidden) {
-            resetIdleTimer()
+        } else {
+            if (isAsistenTabActive && !inCall && !_uiState.value.isStageHidden) {
+                resetIdleTimer()
+            }
+            if (!_uiState.value.isTemporaryChat && !_uiState.value.isThinking) {
+                viewModelScope.launch {
+                    val resolved = RemSessionStore.resolveOrCreateActiveSessionId(
+                        asistenPrefs = asistenPrefs,
+                        chatDao = chatDao,
+                        profileName = _uiState.value.profileName
+                    )
+                    if (!_uiState.value.isTemporaryChat && resolved != _activeSessionId.value) {
+                        _activeSessionId.value = resolved
+                        _uiState.update { it.copy(currentSessionId = resolved) }
+                    }
+                }
+            }
         }
     }
 
