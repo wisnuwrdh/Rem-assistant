@@ -379,13 +379,13 @@ object SseTagParser {
                     .replace(TTS_SEG_OPEN_REGEX, "")
                     .replace(TTS_SEG_CLOSE_REGEX, "")
                     .trim()
-                if (plain.isNotEmpty()) {
+                if (plain.any { it.isLetterOrDigit() }) {
                     out.add(SpeechSegment(text = plain, languageCode = baseLang))
                 }
             }
             val segLang = TtsLanguagePreset.normalizeCode(match.groupValues[1], fallback = baseLang)
             val segText = match.groupValues[2].trim()
-            if (segText.isNotEmpty()) {
+            if (segText.any { it.isLetterOrDigit() }) {
                 out.add(SpeechSegment(text = segText, languageCode = segLang))
             }
             cursor = match.range.last + 1
@@ -395,7 +395,7 @@ object SseTagParser {
                 .replace(TTS_SEG_OPEN_REGEX, "")
                 .replace(TTS_SEG_CLOSE_REGEX, "")
                 .trim()
-            if (tail.isNotEmpty()) {
+            if (tail.any { it.isLetterOrDigit() }) {
                 out.add(SpeechSegment(text = tail, languageCode = baseLang))
             }
         }

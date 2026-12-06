@@ -92,6 +92,21 @@ internal object TtsHttpHelpers {
             clean.startsWith("https://", ignoreCase = true)
     }
 
+    fun isCloudTtsErrorBanner(message: String): Boolean {
+        val m = message.trim()
+        if (m.isEmpty()) return false
+        return m.contains("Gagal", ignoreCase = true) ||
+            m.contains("belum", ignoreCase = true) ||
+            m.contains("ditolak", ignoreCase = true) ||
+            m.contains("salah", ignoreCase = true) ||
+            m.contains("diperlukan", ignoreCase = true) ||
+            m.contains("berakhir", ignoreCase = true) ||
+            m.contains("HTTP ", ignoreCase = false) ||
+            m.contains("audio kosong", ignoreCase = true) ||
+            m.contains("dibatalkan", ignoreCase = true) ||
+            m.contains("timeout", ignoreCase = true)
+    }
+
     fun formatHttpError(providerName: String, statusCode: Int, rawBody: String): String {
         val trimmed = rawBody.trim()
         if (trimmed.isEmpty()) return "$providerName HTTP $statusCode"

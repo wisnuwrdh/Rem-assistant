@@ -479,7 +479,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         com.ecosystemku.assistant.data.local.ApiKeyStore.init(application)
-        audioManager.onTtsError = { msg -> showBannerMessage(msg) }
+        audioManager.onTtsError = { msg -> showBannerMessage(TtsAudioManager.formatErrorBanner(msg)) }
         refreshAsistenPrefsIntoState()
         startObservers()
     }
@@ -1486,15 +1486,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     }
                     showBannerMessage(msg)
                 }.onFailure { err ->
-                    val errMsg = err.message?.takeIf { it.isNotBlank() }
+                    val rawErr = err.message?.takeIf { it.isNotBlank() }
                         ?: "Gagal memutar ${providerId.label}. Periksa API Key, Voice ID, Model, atau koneksi internet."
+                    val formattedErr = TtsAudioManager.formatErrorBanner(rawErr)
                     _uiState.update {
                         it.copy(
                             ttsStatusOk = false,
-                            ttsStatusMessage = errMsg
+                            ttsStatusMessage = rawErr
                         )
                     }
-                    showBannerMessage(errMsg)
+                    showBannerMessage(formattedErr)
                 }
             } finally {
                 _uiState.update { it.copy(isTestingTts = false) }

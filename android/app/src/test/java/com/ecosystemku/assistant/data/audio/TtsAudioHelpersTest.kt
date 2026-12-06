@@ -160,4 +160,46 @@ class TtsAudioHelpersTest {
         val clipsOnly = TtsProviderRegistry.resolveCandidates(TtsEngineMode.CLIPS_ONLY) { configs.getValue(it) }
         assertTrue(clipsOnly.isEmpty())
     }
+
+    @Test
+    fun callAudioBusyStaysTrueWhileTargetLanguageTtsIsFetching() {
+        assertTrue(
+            TtsAudioManager.computeCallAudioBusy(
+                isStreamFeeding = false,
+                isFetching = true,
+                isExoActive = false
+            )
+        )
+        assertFalse(
+            TtsAudioManager.computeCallAudioBusy(
+                isStreamFeeding = false,
+                isFetching = false,
+                isExoActive = false
+            )
+        )
+    }
+
+    @Test
+    fun ttsErrorBannerAndWarningClassifierFlagsHttpAndEmptyAudioErrors() {
+        assertTrue(TtsHttpHelpers.isCloudTtsErrorBanner("ElevenLabs HTTP 401: Invalid API key"))
+        assertTrue(TtsHttpHelpers.isCloudTtsErrorBanner("Fish Audio mengembalikan audio kosong."))
+        assertFalse(TtsHttpHelpers.isCloudTtsErrorBanner("ElevenLabs aktif (Indonesia (id))"))
+
+        assertEquals(
+            "Gagal suara TTS: ElevenLabs HTTP 401: Invalid key",
+            TtsAudioManager.formatErrorBanner("ElevenLabs HTTP 401: Invalid key")
+        )
+        assertEquals(
+            "Gagal memutar suara",
+            TtsAudioManager.formatErrorBanner("Gagal memutar suara")
+        )
+    }
+
+    @Test
+    fun hasSpeakableContentRejectsPunctuationOnlyStrings() {
+        assertFalse(TtsAudioManager.hasSpeakableContent("\"."))
+        assertFalse(TtsAudioManager.hasSpeakableContent("...!? "))
+        assertTrue(TtsAudioManager.hasSpeakableContent("Halo!"))
+        assertTrue(TtsAudioManager.hasSpeakableContent("こんにちは"))
+    }
 }

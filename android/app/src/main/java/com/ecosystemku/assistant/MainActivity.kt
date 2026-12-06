@@ -278,12 +278,7 @@ fun EcosystemKuShell(
                 msg.startsWith("CuciMoney+:") -> toastController.action(msg, "Lihat", onAction = { showCuciMoney = true })
                 msg.startsWith("IdeKu:") -> toastController.action(msg, "Lihat", onAction = { showIdeku = true })
                 msg.startsWith("Daily OS:") -> toastController.action(msg, "Lihat", onAction = { showDailyOs = true })
-                msg.contains("Gagal", ignoreCase = true) ||
-                    msg.contains("belum", ignoreCase = true) ||
-                    msg.contains("ditolak", ignoreCase = true) ||
-                    msg.contains("salah", ignoreCase = true) ||
-                    msg.contains("diperlukan", ignoreCase = true) ||
-                    msg.contains("berakhir", ignoreCase = true) -> {
+                com.ecosystemku.assistant.data.audio.TtsHttpHelpers.isCloudTtsErrorBanner(msg) -> {
                     toastController.warning(msg)
                 }
                 else -> toastController.success(msg)

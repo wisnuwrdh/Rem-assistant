@@ -435,4 +435,16 @@ class SseTagParserTest {
         val jaRule = ChatSseClient.buildTtsLanguageRule("ja")
         assertTrue(jaRule.contains("[TTS:ja]"))
     }
+
+    @Test
+    fun extractSpeechSegmentsSkipsPunctuationOnlySegmentsAroundQuotedTtsSeg() {
+        val segments = SseTagParser.extractSpeechSegments(
+            raw = """Untuk meminta garam dengan sopan, Tuan bisa bilang "[TTS_SEG:en]Could you pass the salt, please?[/TTS_SEG]".""",
+            defaultLanguage = "id"
+        )
+        assertEquals(2, segments.size)
+        assertTrue(segments.all { seg -> seg.text.any { it.isLetterOrDigit() } })
+        assertEquals("Could you pass the salt, please?", segments[1].text)
+        assertEquals("en", segments[1].languageCode)
+    }
 }

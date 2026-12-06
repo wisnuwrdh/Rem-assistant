@@ -64,6 +64,9 @@ class TtsAudioManager(
     private var isCallStreamFeeding: Boolean = false
 
     @Volatile
+    private var isCallTtsFetching: Boolean = false
+
+    @Volatile
     private var streamInCall: Boolean = false
 
     @Volatile
@@ -212,7 +215,7 @@ class TtsAudioManager(
     private fun refreshCallAudioBusy() {
         val exoActive = (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.playWhenReady) ||
             exoPlayer.playbackState == Player.STATE_BUFFERING
-        _isCallAudioBusy.value = isCallStreamFeeding || exoActive
+        _isCallAudioBusy.value = computeCallAudioBusy(isCallStreamFeeding, isCallTtsFetching, exoActive)
     }
 
     private fun resolveConfiguredCandidates(): List<Pair<TtsProvider, TtsProviderConfig>> =
@@ -326,9 +329,10 @@ class TtsAudioManager(
             var memChunkIdx = 0
             var anyAudioQueued = false
             var lastErrorMsg: String? = null
+            var abortedOnInitialError = false
             try {
                 for (firstSentence in channel) {
-                    if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                    if (abortedOnInitialError || isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
                     val batchBuilder = StringBuilder(firstSentence.trim())
                     while (batchBuilder.length < 420) {
                         val extra = channel.tryReceive().getOrNull()?.trim() ?: break
@@ -341,9 +345,9 @@ class TtsAudioManager(
                     val defaultLang = getActiveLanguageCode()
                     val segments = SseTagParser.extractSpeechSegments(batchBuilder.toString(), defaultLang)
                     for (seg in segments) {
-                        if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                        if (abortedOnInitialError || isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
                         val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
-                        if (normalized.isBlank()) continue
+                        if (!hasSpeakableContent(normalized)) continue
                         val subChunks = SseTagParser.splitForTts(
                             text = normalized,
                             minLen = 28,
@@ -351,7 +355,8 @@ class TtsAudioManager(
                             maxTotalChars = 4000
                         )
                         for (sub in subChunks) {
-                            if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                            if (abortedOnInitialError || isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                            if (!hasSpeakableContent(sub)) continue
                             val res = synthesizeWithFailover(sub, seg.languageCode)
                             res.onSuccess { payload ->
                                 if (!isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
@@ -365,13 +370,20 @@ class TtsAudioManager(
                                 }
                             }.onFailure { err ->
                                 lastErrorMsg = err.message ?: "Gagal menyintesis suara Cloud TTS."
+                                if (!anyAudioQueued) {
+                                    abortedOnInitialError = true
+                                }
                             }
                         }
                     }
+                    if (abortedOnInitialError) break
                 }
             } finally {
                 if (myGen == playbackGen.get()) {
                     isCallStreamFeeding = false
+                    if (abortedOnInitialError) {
+                        channel.close()
+                    }
                     callSentenceChannel = null
                     callStreamJob = null
                     val exoEnded = exoPlayer.playbackState == Player.STATE_ENDED ||
@@ -506,42 +518,48 @@ class TtsAudioManager(
             return
         }
 
-        stopTts()
+        stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
         val resolvedLang = TtsLanguagePreset.normalizeCode(targetLanguage, fallback = active.second.languageCode)
+        isCallTtsFetching = isCallModeActive
+        refreshCallAudioBusy()
 
         activeFetchJob = scope.launch {
-            val segments: List<SpeechSegment> = if (needsTranslation &&
-                resolvedLang != TtsLanguagePreset.INDONESIAN &&
-                resolvedLang != TtsLanguagePreset.AUTO
-            ) {
-                val cleaned = IndonesianTtsNormalizer.stripMarkdown(text)
-                if (cleaned.isBlank()) emptyList()
-                else listOf(SpeechSegment(translateToLanguage(cleaned, resolvedLang), resolvedLang))
-            } else {
-                SseTagParser.extractSpeechSegments(text, resolvedLang)
-            }
-
-            val result = synthesizeAndQueueSegments(
-                segments = segments,
-                myGen = myGen,
-                inCall = isCallModeActive
-            )
-
-            if (myGen == playbackGen.get()) {
-                activeFetchJob = null
-            }
-
-            if (result.isFailure && myGen == playbackGen.get() && !isTtsMuted) {
-                if (activeBundledClip == null) {
-                    _isSpeaking.value = false
-                    _mouthLevel.value = 0f
+            try {
+                val segments: List<SpeechSegment> = if (needsTranslation &&
+                    resolvedLang != TtsLanguagePreset.INDONESIAN &&
+                    resolvedLang != TtsLanguagePreset.AUTO
+                ) {
+                    val cleaned = IndonesianTtsNormalizer.stripMarkdown(text)
+                    if (cleaned.isBlank()) emptyList()
+                    else listOf(SpeechSegment(translateToLanguage(cleaned, resolvedLang), resolvedLang))
+                } else {
+                    SseTagParser.extractSpeechSegments(text, resolvedLang)
                 }
-                result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }?.let { msg ->
-                    onTtsError?.invoke(msg)
+
+                val result = synthesizeAndQueueSegments(
+                    segments = segments,
+                    myGen = myGen,
+                    inCall = isCallModeActive
+                )
+
+                if (result.isFailure && myGen == playbackGen.get() && !isTtsMuted) {
+                    if (activeBundledClip == null) {
+                        _isSpeaking.value = false
+                        _mouthLevel.value = 0f
+                    }
+                    result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }?.let { msg ->
+                        onTtsError?.invoke(msg)
+                    }
+                    if (!fallbackClip.isNullOrBlank() && !isCallModeActive) {
+                        playBundledAssetClip(fallbackClip)
+                    }
                 }
-                if (!fallbackClip.isNullOrBlank() && !isCallModeActive) {
-                    playBundledAssetClip(fallbackClip)
+            } finally {
+                if (myGen == playbackGen.get()) {
+                    isCallTtsFetching = false
+                    activeFetchJob = null
+                    refreshCallAudioBusy()
                 }
             }
         }
@@ -562,10 +580,11 @@ class TtsAudioManager(
         for (seg in segments) {
             if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
             val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
-            if (normalized.isBlank()) continue
+            if (!hasSpeakableContent(normalized)) continue
             val chunks = SseTagParser.splitForTts(normalized, minLen = 28, maxChunks = 16, maxTotalChars = 4000)
             for (chunk in chunks) {
                 if (isTtsMuted || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
+                if (!hasSpeakableContent(chunk)) continue
                 val res = synthesizeWithFailover(chunk, seg.languageCode)
                 res.onSuccess { payload ->
                     if (!isTtsMuted && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
@@ -672,6 +691,7 @@ class TtsAudioManager(
         activeFetchJob?.cancel()
         activeFetchJob = null
         isCallStreamFeeding = false
+        isCallTtsFetching = false
         callSentenceChannel?.close()
         callSentenceChannel = null
         callStreamJob?.cancel()
@@ -783,6 +803,27 @@ class TtsAudioManager(
 
     companion object {
         private const val TAG = "TtsAudioManager"
+
+        internal fun computeCallAudioBusy(
+            isStreamFeeding: Boolean,
+            isFetching: Boolean,
+            isExoActive: Boolean
+        ): Boolean = isStreamFeeding || isFetching || isExoActive
+
+        internal fun hasSpeakableContent(text: String): Boolean =
+            text.any { it.isLetterOrDigit() }
+
+        fun formatErrorBanner(rawMessage: String): String {
+            val clean = rawMessage.trim()
+            if (clean.isEmpty()) return "Gagal menyintesis suara Cloud TTS."
+            return if (clean.startsWith("Gagal", ignoreCase = true) ||
+                clean.contains("belum", ignoreCase = true)
+            ) {
+                clean
+            } else {
+                "Gagal suara TTS: $clean"
+            }
+        }
 
         internal fun shouldUseCommunicationStream(route: CallAudioRoute, hasA2dp: Boolean): Boolean =
             when (route) {
