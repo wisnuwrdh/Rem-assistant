@@ -47,7 +47,11 @@ data class PromptBuildRequest(
     val forbidMoreSearch: Boolean = false,
     val actionRetryCorrection: String? = null,
     val isCallMode: Boolean = false,
-    val ttsLanguage: String = "id"
+    val ttsLanguage: String = "id",
+    val isTemporaryReadOnly: Boolean = false,
+    val currentUserTextOverride: String? = null,
+    val currentAttachmentsOverride: List<String> = emptyList(),
+    val temporarySkillIds: List<String> = emptyList()
 )
 
 data class BuiltPromptResult(
@@ -77,17 +81,23 @@ class RemPromptBuilder(
     suspend fun buildPersonalizedPromptWithMeta(req: PromptBuildRequest): BuiltPromptResult {
         val topMemories = userMemoryDao.getTopMemories(20)
         val latestSummaries = userMemoryDao.getLatestSummaries(3)
-        val activeSession = if (req.sessionId > 0L) chatDao.getSessionById(req.sessionId) else null
-        val sessionMessages = if (req.sessionId > 0L) chatDao.getBySessionAsc(req.sessionId) else emptyList()
+        val activeSession = if (req.sessionId > 0L && !req.isTemporaryReadOnly) chatDao.getSessionById(req.sessionId) else null
+        val sessionMessages = if (req.sessionId > 0L && !req.isTemporaryReadOnly) chatDao.getBySessionAsc(req.sessionId) else emptyList()
         val currentUserMsg = sessionMessages.lastOrNull {
             it.role == "user" && (req.currentUserMsgId == null || it.id == req.currentUserMsgId)
         }
-        val currentUserText = currentUserMsg?.content.orEmpty()
-        val currentAttachments = com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(
-            currentUserMsg?.attachmentsJson
-        )
-        val isKenaliAku = activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
-        val sessionActiveSkillIds = SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
+        val currentUserText = req.currentUserTextOverride ?: currentUserMsg?.content.orEmpty()
+        val currentAttachments = if (req.currentAttachmentsOverride.isNotEmpty()) {
+            req.currentAttachmentsOverride
+        } else {
+            com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(currentUserMsg?.attachmentsJson)
+        }
+        val isKenaliAku = !req.isTemporaryReadOnly && activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
+        val sessionActiveSkillIds = if (req.isTemporaryReadOnly) {
+            req.temporarySkillIds
+        } else {
+            SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
+        }
         val skillCatalog = if (req.skillsEnabled && !isKenaliAku) {
             skillRegistry.getEnabledSkillCatalog()
         } else {
@@ -169,6 +179,9 @@ class RemPromptBuilder(
                     append("\n- Tetap tulis teks utama dalam bahasa Indonesia, lalu ikuti instruksi tag suara [TTS:$normLang]...[/TTS] untuk audio panggilan.")
                 }
             }
+            if (req.isTemporaryReadOnly) {
+                append(temporaryReadOnlyAddendum(true))
+            }
             if (skillCatalog.isNotEmpty()) {
                 append(assembleInstalledSkillCatalogSection(skillCatalog))
             }
@@ -186,9 +199,13 @@ class RemPromptBuilder(
                     "\n\n## Konteks Lampiran Gambar\n" +
                         "Tuan melampirkan ${currentAttachments.size} gambar pada pesan ini. " +
                         "Perhatikan isi gambar dengan teliti:\n" +
-                        "- Jika berupa struk belanja, nota, atau bukti transfer, ekstrak nominal, judul/merchant, kategori, dan tanggal bila terlihat, lalu catat lewat `manage_cucimoney` (`action=\"add\"`) atau `[CUCI:ADD|...]` (atau tanyakan klarifikasi dengan `[CHOICES:single|...]` jika akun/nominal kurang jelas).\n" +
-                        "- Jika berupa daftar tugas, pengingat, atau screenshot jadwal, arahkan ke `manage_dailyos` (`action=\"add_todo\"`) / `[DAILYOS:TODO|...]` atau `device_action` (`action=\"cal_add\"`) / `[DEVICE:CAL_ADD|...]`.\n" +
-                        "- Jika berupa gambar/foto/dokumen lain, jawab langsung dan natural sesuai isi gambar."
+                        if (req.isTemporaryReadOnly) {
+                            "- Mode Temporary bersifat Read-Only: ekstrak, baca, dan jelaskan isi gambar/struk/jadwal dengan akurat tanpa mencatat atau mengubah data."
+                        } else {
+                            "- Jika berupa struk belanja, nota, atau bukti transfer, ekstrak nominal, judul/merchant, kategori, dan tanggal bila terlihat, lalu catat lewat `manage_cucimoney` (`action=\"add\"`) atau `[CUCI:ADD|...]` (atau tanyakan klarifikasi dengan `[CHOICES:single|...]` jika akun/nominal kurang jelas).\n" +
+                                "- Jika berupa daftar tugas, pengingat, atau screenshot jadwal, arahkan ke `manage_dailyos` (`action=\"add_todo\"`) / `[DAILYOS:TODO|...]` atau `device_action` (`action=\"cal_add\"`) / `[DEVICE:CAL_ADD|...]`.\n" +
+                                "- Jika berupa gambar/foto/dokumen lain, jawab langsung dan natural sesuai isi gambar."
+                        }
                 )
             }
             if (req.memoryProfile.sections.isNotEmpty()) {
@@ -233,7 +250,7 @@ class RemPromptBuilder(
                             "Jika menyertakan opsi cepat [CHOICES:single|...], WAJIB tulis setiap opsi dari sudut pandang orang pertama pengguna (pakai 'aku' atau kalimat langsung jawaban pengguna, DILARANG keras memakai kata 'Rem' atau 'Tuan'/'Nona' di dalam teks opsi)."
                     )
                 }
-            } else if (req.kgMicroQuestionsEnabled) {
+            } else if (req.kgMicroQuestionsEnabled && !req.isTemporaryReadOnly) {
                 if (userTurnsInSession in 1..2 && kgContext.size < 10) {
                     append(
                         "\n\nCatatan opsional: bila terasa natural dan relevan dengan topik, Rem boleh menyelipkan maksimal satu pertanyaan ringan singkat untuk lebih memahami alasan/preferensi/pola pikir Tuan (jangan memaksa jika Tuan sedang terburu-buru atau bertanya hal teknis)."
@@ -839,6 +856,18 @@ Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands
 - Jawab dalam bahasa Indonesia lisan yang natural, hangat, dan langsung ke inti (1-3 kalimat pendek, kecuali Tuan meminta penjelasan rinci).
 - Hindari bullet list panjang, simbol dekoratif, atau emoji yang sulit dibaca TTS.
 - Jangan menyertakan tag [CHOICES:...] karena Tuan berinteraksi lewat suara."""
+
+        private const val READ_ONLY_TEMPORARY_ADDENDUM = """
+
+## Mode Obrolan Temporary (Read-Only Ketat)
+Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
+- DILARANG mencatat, menambah, mengubah, mengarsipkan, mencentang, atau menghapus data apa pun (CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori Personal, Otak Digital/KG, Skill/Referensi, maupun fungsi Perangkat).
+- DILARANG memanggil tool `manage_*` / `device_action` atau menyertakan tag aksi tulis (`[CUCI:...]`, `[KRONIK:...]`, `[IDEKU:...]`, `[DAILYOS:...]`, `[LINKKU:...]`, `[MEMORY:...]`, `[KG:...]`, `[DEVICE:...]`, `[SKILL_SAVE]`).
+- Kamu BOLEH membaca konteks dan memanggil `search_archive` / `read_url` (`[SEARCH:...]`) untuk menjawab pertanyaan dengan akurat.
+- Jika Tuan meminta mencatat atau mengubah data saat di Mode Temporary, tolak dengan sopan dan jelaskan bahwa Mode Temporary tidak menyimpan perubahan — sarankan Tuan keluar ke obrolan biasa terlebih dahulu."""
+
+        fun temporaryReadOnlyAddendum(isTemporary: Boolean): String =
+            if (isTemporary) READ_ONLY_TEMPORARY_ADDENDUM else ""
 
         val BASE_SYSTEM_PROMPT = """
             Kamu adalah Rem, maid Mansion Roswaal yang kini hadir sebagai asisten virtual.

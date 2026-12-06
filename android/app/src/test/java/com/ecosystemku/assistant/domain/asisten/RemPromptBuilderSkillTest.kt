@@ -114,4 +114,12 @@ class RemPromptBuilderSkillTest {
         val negCatalog = RemPromptBuilder.assembleInstalledSkillCatalogSection(withNegative)
         assertTrue(negCatalog.contains("kecuali: politik"))
     }
+
+    @Test
+    fun temporaryReadOnlyAddendumEmitsStrictConstraintOnlyWhenEnabled() {
+        assertTrue(RemPromptBuilder.temporaryReadOnlyAddendum(false).isEmpty())
+        val addendum = RemPromptBuilder.temporaryReadOnlyAddendum(true)
+        assertTrue(addendum.contains("Read-Only", ignoreCase = true))
+        assertTrue(addendum.contains("DILARANG"))
+    }
 }
