@@ -2328,7 +2328,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun startKontenHandoffSession(
         item: ContentItemEntity? = null,
         evaluateMode: Boolean = false
-    ) {
+    ): Boolean {
+        if (_uiState.value.isThinking) {
+            showBannerMessage("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
+            return false
+        }
         val titleSuffix = item?.title?.trim()?.take(36).orEmpty()
         val sessionTitle = when {
             evaluateMode && titleSuffix.isNotEmpty() -> "Evaluasi Konten: $titleSuffix"
@@ -2343,6 +2347,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 "Rem, ayo diskusi strategi dan ide konten baru untuk KontenKu."
             evaluateMode -> buildString {
                 append("Rem, bantu evaluasi hasil konten yang sudah tayang ini:\n")
+                append("- ID: ${item.id} | Status: ${ContentStage.fromKey(item.status).label}\n")
                 append("- Judul: ${item.title.ifBlank { "(tanpa judul)" }}\n")
                 append("- Platform & Format: ${item.platform} / ${item.format}\n")
                 append("- Pilar & Tujuan: ${item.pillar.ifBlank { "-" }} | ${ContentFunnel.fromKey(item.funnel).label}\n")
@@ -2365,7 +2370,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 append("Menurutmu bagian pembuka, alur isi, dan ajakan bertindaknya bisa dibuat lebih tajam seperti apa?")
             }
         }
-        startGuidedSession(
+        return startGuidedSession(
             sessionTitle = sessionTitle,
             starterText = starterText,
             initialActiveSkills = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST)
@@ -2473,13 +2478,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         sessionTitle: String,
         starterText: String,
         initialActiveSkills: List<String> = emptyList()
-    ) {
-        if (_uiState.value.isThinking) return
+    ): Boolean {
+        if (_uiState.value.isThinking) {
+            showBannerMessage("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
+            return false
+        }
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {
             _uiState.update {
                 it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
             }
-            return
+            return false
         }
         streamJob?.cancel()
         streamJob = viewModelScope.launch {
@@ -2505,6 +2513,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             )
             streamAssistantReply(sessionId = sid, sourceUserMsgId = userMsgId)
         }
+        return true
     }
 
     fun clearAllMemories() {

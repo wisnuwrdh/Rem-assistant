@@ -573,9 +573,9 @@ object RemSkillSelector {
         )
         val mentionsContentAction = hasAny(
             text,
-            "buat", "buatin", "bikin", "tulis", "susun", "ide", "draft", "draf", "jadwal",
+            "buat", "buatin", "bikin", "tulis", "susun", "draft", "draf", "jadwal",
             "repurpose", "turunan", "review", "evaluasi", "bedah", "insight", "posting", "upload", "pilar", "funnel"
-        )
+        ) || Regex("""\bide\b""").containsMatchIn(text)
         return mentionsContentSurface && mentionsContentAction
     }
 

@@ -358,6 +358,31 @@ class RemSkillRegistryTest {
             candidates = listOf(financialSkill, kontenSkill)
         )
         assertEquals(listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST), selected.map { it.id })
+
+        assertNull(
+            RemSkillSelector.selectSkillId(
+                userMessage = "lagi nonton video tiktok",
+                sessionTitle = "Obrolan Baru",
+                isKenaliAku = false
+            )
+        )
+        assertTrue(
+            RemSkillSelector.selectSkillsDynamic(
+                userMessage = "lagi nonton video tiktok",
+                sessionTitle = "Obrolan Baru",
+                isKenaliAku = false,
+                sessionActiveSkillIds = emptyList(),
+                candidates = listOf(financialSkill, kontenSkill)
+            ).isEmpty()
+        )
+        assertEquals(
+            RemSkillSelector.SKILL_KONTENKU_STRATEGIST,
+            RemSkillSelector.selectSkillId(
+                userMessage = "cari ide tiktok minggu depan",
+                sessionTitle = "Obrolan Baru",
+                isKenaliAku = false
+            )
+        )
     }
 }
 

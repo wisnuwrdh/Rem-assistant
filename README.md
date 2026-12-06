@@ -185,13 +185,13 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 | `[DAILYOS:EDIT_TODO\|id_atau_query\|judul\|priority\|deadline]` | Mengubah judul, prioritas, atau deadline to-do (`-` untuk menghapus deadline) (alias: `UPDATE_TODO`) |
 | `[DAILYOS:DEL_TODO\|id_atau_query]` | Menghapus to-do dari Daily OS (alias: `DELETE_TODO`, `REMOVE_TODO`) |
 | `[DAILYOS:ARCHIVE_HABIT\|id_atau_query]` / `[DAILYOS:DEL_HABIT\|id_atau_query]` | Mengarsipkan atau menghapus permanen habit dari Daily OS |
-| `[KONTEN:ADD\|judul\|platform\|format\|pilar\|funnel\|hook\|body\|cta\|YYYY-MM-DD]` | Menambah draf konten baru ke KontenKu (tool `manage_konten`) |
-| `[KONTEN:EDIT\|id_atau_query\|judul\|hook\|body\|cta\|pilar\|funnel]` | Memperbarui detail draf konten di KontenKu (dengan `TargetResolution` anti-ambiguitas) |
-| `[KONTEN:STATUS\|id_atau_query\|status]` | Mengubah tahap pipeline konten (`IDEA`, `SCRIPTING`, `READY`, `PUBLISHED`) |
-| `[KONTEN:SCHEDULE\|id_atau_query\|YYYY-MM-DD\|-]` | Menjadwalkan atau menghapus tanggal tayang konten (`-` untuk melepas jadwal) |
-| `[KONTEN:HOOK\|pola\|teks_hook\|url\|catatan]` | Menyimpan hook baru ke **Bank Hook** (`CURIOSITY`, `CONTRARIAN`, `PAIN_POINT`, `STORY`, `OTHER`) |
-| `[KONTEN:LOG_LEARNING\|id_atau_query\|catatan_pembelajaran\|hasil_aktual]` | Mencatat hasil aktual & insight pembelajaran konten yang sudah tayang |
-| `[KONTEN:LOG_REVIEW\|ringkasan\|pertahankan\|hentikan\|eksperimen]` | Menyimpan entri review mingguan ke profil KontenKu |
+| `[KONTEN:ADD_DRAFT\|judul\|platform\|format\|pilar\|funnel\|hook\|body\|cta\|YYYY-MM-DD]` | Menambah draf konten baru ke KontenKu (tool `manage_konten`; alias: `ADD`, `NEW`) |
+| `[KONTEN:EDIT_DRAFT\|id_atau_query\|judul\|hook\|body\|cta\|pilar\|funnel]` | Memperbarui detail draf konten di KontenKu (dengan `TargetResolution` anti-ambiguitas; alias: `EDIT`, `UPDATE`) |
+| `[KONTEN:SET_STATUS\|id_atau_query\|status]` | Mengubah tahap pipeline konten (`IDEA`, `SCRIPTING`, `READY`, `PUBLISHED`; alias: `STATUS`) |
+| `[KONTEN:SCHEDULE\|id_atau_query\|YYYY-MM-DD\|-]` | Menjadwalkan atau menghapus tanggal tayang konten (`-` untuk melepas jadwal; alias: `JADWAL`, `JADWALKAN`) |
+| `[KONTEN:ADD_HOOK\|pola\|teks_hook\|url\|catatan]` | Menyimpan hook baru ke **Bank Hook** (`CURIOSITY`, `CONTRARIAN`, `PAIN_POINT`, `STORY`, `OTHER`; alias: `HOOK`) |
+| `[KONTEN:LOG_LEARNING\|id_atau_query\|catatan_pembelajaran\|hasil_aktual]` | Mencatat hasil aktual & insight pembelajaran konten yang sudah tayang (alias: `LEARNING`) |
+| `[KONTEN:LOG_REVIEW\|kept\|stopped\|iterate\|summary]` | Menyimpan entri review mingguan ke profil KontenKu (`kept`/`stopped`/`iterate` dipisah `;`; alias: `REVIEW`) |
 | `[TTS:<lang>]...[/TTS]` / `[JA]...[/JA]` | Teks terjemahan lisan bahasa target di akhir respons untuk sintesis Cloud TTS saat Bahasa TTS bukan `id`/`auto` |
 | `[TTS_SEG:<lang>]...[/TTS_SEG]` | Penanda segmen bahasa asing inline pada mode tutor dwibahasa (tag disembunyikan, teks tetap tampil & dilafalkan sesuai `<lang>`) |
 
@@ -346,5 +346,5 @@ Bagian ini merangkum posisi proyek saat ini sebagai konteks bagi kontributor ata
 
 ### Area Terbuka & Kandidat Pengembangan Berikutnya
 1. **Automated Testing:** Telah tersedia unit test untuk `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `SseTagParserSkillTest`, `ToolCallMapperTest`, `ToolCallMapperSkillTest`, `RemActionTargetResolutionTest`, `RemSessionStoreTest`, `AndroidDeviceBridgeAppMatchTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `ApiKeyStoreTtsTest`, `VoiceTranscriptHelperTest`, `CallSentenceSplitterTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `SkillMarkdownParserTest`, `MarkdownReferenceChunkerTest`, `SkillFileStoreTest`, `SkillReferenceRetrieverTest`, `ExternalSkillReconcilerTest`, `RemPromptBuilderSkillTest`, `EcosystemSkillBackupTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah unit test untuk `LinkkuCrypto` dan migrasi Room (`MigrationTestHelper`).
-2. **Modularisasi Aksi Sub-App Lanjutan:** Orkestrasi AI & backup sudah dipisahkan dari `AsistenViewModel.kt`; pemecahan action factory 5 sub-app (`Apps` tab) ke class terpisah dapat dilanjutkan bila dibutuhkan.
+2. **Modularisasi Aksi Sub-App Lanjutan:** Orkestrasi AI & backup sudah dipisahkan dari `AsistenViewModel.kt`; pemecahan action factory 7 sub-app (`Apps` tab) ke class terpisah dapat dilanjutkan bila dibutuhkan.
 3. **Pembersihan Legacy:** Menghapus parameter `API_BASE_URL` yang sudah tidak terpakai (`@Suppress("unused")`) di client jaringan Android.

@@ -4603,7 +4603,7 @@ private fun CloudBackupDialog(
                             }
                         }
                         Text(
-                            text = "Mencadangkan seluruh memori, obrolan, dan 5 modul produktivitas (ZIP v3). API Key LLM/TTS tidak ikut diunggah.",
+                            text = "Mencadangkan seluruh memori, obrolan, dan 7 modul produktivitas (ZIP v3). API Key LLM/TTS tidak ikut diunggah.",
                             fontFamily = UiSans,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,

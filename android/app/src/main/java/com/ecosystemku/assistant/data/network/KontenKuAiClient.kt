@@ -429,6 +429,9 @@ PROFIL KONTEN KREATOR:
                 )
             }.distinctBy { it.itemId }
 
+            if (items.isNotEmpty() && suggestions.isEmpty()) {
+                return Result.failure(IllegalStateException("Saran jadwal dari AI tidak valid atau di luar rentang minggu ini."))
+            }
             return Result.success(suggestions)
         }
 

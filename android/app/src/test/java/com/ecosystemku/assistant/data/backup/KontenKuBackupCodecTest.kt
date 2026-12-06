@@ -403,6 +403,36 @@ class KontenKuBackupCodecTest {
         assertEquals(1, dao.getAllItemsOnce().size)
     }
 
+    @Test
+    fun restoreToDaoSkipsBlankItemsAndBlankHooks() = runBlocking {
+        val dao = FakeKontenKuDao()
+        val raw = KontenKuBackupCodec.encodeKontenKuBackup(
+            profile = null,
+            items = listOf(
+                ContentItemEntity(id = 1L, title = "   ", hook = "", body = " \n ", createdAt = 100L),
+                ContentItemEntity(id = 2L, title = "", hook = "Hook Saja", body = "", createdAt = 200L),
+                ContentItemEntity(id = 3L, title = "Konten Valid", hook = "", body = "", createdAt = 300L)
+            ),
+            hooks = listOf(
+                ContentHookEntity(id = 1L, hookText = "   ", notes = "Hook kosong", createdAt = 100L),
+                ContentHookEntity(id = 2L, hookText = "Hook Tersimpan", createdAt = 200L)
+            )
+        )
+        val wrapper = KontenKuBackupCodec.decodeKontenKuBackup(raw)
+
+        KontenKuBackupCodec.restoreToDao(dao, wrapper, replaceAll = true, nowMs = 1000L)
+
+        val restoredItems = dao.getAllItemsOnce()
+        assertEquals(2, restoredItems.size)
+        assertTrue(restoredItems.none { it.title.isBlank() && it.hook.isBlank() && it.body.isBlank() })
+        assertTrue(restoredItems.any { it.hook == "Hook Saja" })
+        assertTrue(restoredItems.any { it.title == "Konten Valid" })
+
+        val restoredHooks = dao.getAllHooksOnce()
+        assertEquals(1, restoredHooks.size)
+        assertEquals("Hook Tersimpan", restoredHooks.single().hookText)
+    }
+
     private class FakeKontenKuDao : KontenKuDao {
         private var profile: ContentProfileEntity? = null
         private val items = linkedMapOf<Long, ContentItemEntity>()

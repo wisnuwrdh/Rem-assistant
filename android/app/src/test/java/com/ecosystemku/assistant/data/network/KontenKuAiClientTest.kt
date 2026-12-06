@@ -178,6 +178,20 @@ class KontenKuAiClientTest {
                 weekStartDate = "2026-12-07"
             ).isFailure
         )
+        assertTrue(
+            KontenKuAiClient.parseSchedulePlanJson(
+                raw = """[{"itemId":999,"scheduledDate":"2026-12-08","reason":"id salah"},{"itemId":1,"scheduledDate":"2026-12-20","reason":"di luar minggu"}]""",
+                validItemIds = setOf(1L),
+                weekStartDate = "2026-12-07"
+            ).isFailure
+        )
+        val emptyArrayResult = KontenKuAiClient.parseSchedulePlanJson(
+            raw = "[]",
+            validItemIds = setOf(1L),
+            weekStartDate = "2026-12-07"
+        )
+        assertTrue(emptyArrayResult.isSuccess)
+        assertTrue(emptyArrayResult.getOrThrow().isEmpty())
 
         val stringIdAndTrailingBrackets = """
             Berikut [rencana]:

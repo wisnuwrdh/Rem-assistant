@@ -962,7 +962,7 @@ class RemPromptBuilder(
         private const val NATIVE_TOOL_ADDENDUM = """
 
 ## Mode Tool Calling Native Aktif
-Kamu dibekali fungsi tool terstruktur (`search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_memory_kg`, `manage_skill`, `device_action`).
+Kamu dibekali fungsi tool terstruktur (`search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_konten`, `manage_memory_kg`, `manage_skill`, `device_action`).
 - Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`), membaca isi tautan web publik saat diminta merangkum (`read_url`), maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
 - Untuk ekspresi `[EXPR:...]`, pilihan cepat `[CHOICES:...]`, dan buka layar eksplisit `[OPEN:...]`, tetap sisipkan di akhir teks jawaban seperti aturan di atas."""
 
@@ -978,7 +978,7 @@ Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands
 
 ## Mode Obrolan Temporary (Read-Only Ketat)
 Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
-- DILARANG mencatat, menambah, mengubah, mengarsipkan, mencentang, atau menghapus data apa pun (CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori Personal, Otak Digital/KG, Skill/Referensi, maupun fungsi Perangkat).
+- DILARANG mencatat, menambah, mengubah, mengarsipkan, mencentang, atau menghapus data apa pun (CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, KontenKu, Memori Personal, Otak Digital/KG, Skill/Referensi, maupun fungsi Perangkat).
 - DILARANG memanggil tool `manage_*` / `device_action` atau menyertakan tag aksi tulis (`[CUCI:...]`, `[KRONIK:...]`, `[IDEKU:...]`, `[DAILYOS:...]`, `[LINKKU:...]`, `[KONTEN:...]`, `[MEMORY:...]`, `[KG:...]`, `[DEVICE:...]`, `[SKILL_SAVE]`).
 - Kamu BOLEH membaca konteks dan memanggil `search_archive` / `read_url` (`[SEARCH:...]`) untuk menjawab pertanyaan dengan akurat.
 - Jika Tuan meminta mencatat atau mengubah data saat di Mode Temporary, tolak dengan sopan dan jelaskan bahwa Mode Temporary tidak menyimpan perubahan — sarankan Tuan keluar ke obrolan biasa terlebih dahulu."""

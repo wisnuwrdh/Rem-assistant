@@ -1914,7 +1914,7 @@ object SseTagParser {
             "cucimoney" -> listOf("cucimoney", "cuci money", "cuci", "dompet", "keuangan", "buku kas")
             "ideku" -> listOf("ideku", "ide ku", "wishlist", "daftar ide", "ide")
             "dailyos" -> listOf("dailyos", "daily os", "habit", "todo", "to-do", "daftar tugas")
-            "kontenku" -> listOf("kontenku", "konten ku", "dapur konten", "jadwal konten", "bank hook", "konten")
+            "kontenku" -> listOf("kontenku", "konten ku", "dapur konten", "jadwal konten", "bank hook")
             else -> return false
         }
         return appTerms.any { term ->

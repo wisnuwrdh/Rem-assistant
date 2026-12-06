@@ -151,13 +151,17 @@ fun EcosystemKuShell(
         val cuciMoneyActions = remember(asistenViewModel) { asistenViewModel.createCuciMoneyActions() }
         val idekuActions = remember(asistenViewModel) { asistenViewModel.createIdekuActions() }
         val dailyOsActions = remember(asistenViewModel) { asistenViewModel.createDailyOsActions() }
+        val toastController = remember { RemToastController() }
         val kontenKuActions = remember(asistenViewModel) { asistenViewModel.createKontenKuActions() }
-        val wrappedKontenKuActions = remember(kontenKuActions) {
+        val wrappedKontenKuActions = remember(kontenKuActions, asistenViewModel, toastController) {
             kontenKuActions.copy(
                 onStartHandoff = { item, evaluateMode ->
-                    showKontenKu = false
-                    selectedTab = AppTab.ASISTEN
-                    kontenKuActions.onStartHandoff(item, evaluateMode)
+                    if (asistenViewModel.uiState.value.isThinking) {
+                        toastController.warning("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
+                    } else if (asistenViewModel.startKontenHandoffSession(item, evaluateMode)) {
+                        showKontenKu = false
+                        selectedTab = AppTab.ASISTEN
+                    }
                 }
             )
         }
@@ -171,7 +175,6 @@ fun EcosystemKuShell(
             !showDailyOs && !showHesych && !showKontenKu && !showKnowledgeGraph
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         var wasImeVisible by remember { mutableStateOf(false) }
-        val toastController = remember { RemToastController() }
         var showLlmSetupAlert by remember { mutableStateOf(false) }
 
         fun closeAllModuleOverlays() {

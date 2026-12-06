@@ -194,6 +194,9 @@ object KontenKuBackupCodec {
 
         wrapper.items.forEach { dto ->
             val baseEntity = dto.toEntity(fallbackTimestamp = nowMs)
+            if (baseEntity.title.isBlank() && baseEntity.hook.isBlank() && baseEntity.body.isBlank()) {
+                return@forEach
+            }
             val dedupeKey = itemDedupeKey(baseEntity.title, baseEntity.platform, baseEntity.createdAt)
             if (!replaceAll && dedupeKey in existingKeyToId) {
                 val existingId = existingKeyToId.getValue(dedupeKey)
@@ -232,6 +235,9 @@ object KontenKuBackupCodec {
             .toMutableSet()
 
         wrapper.hooks.forEach { dto ->
+            if (dto.hookText.isBlank()) {
+                return@forEach
+            }
             val hookKey = hookDedupeKey(dto.hookText)
             if (!replaceAll && hookKey in existingHookKeys) {
                 return@forEach

@@ -104,6 +104,7 @@ class SseTagParserKontenTest {
 
         assertTrue(SseTagParser.shouldAllowOpenApp("Buka KontenKu sekarang", "kontenku"))
         assertTrue(SseTagParser.shouldAllowOpenApp("Pindah ke dapur konten dong", "kontenku"))
+        assertFalse(SseTagParser.shouldAllowOpenApp("Buka konten TikTok kemarin dong", "kontenku"))
         assertFalse(SseTagParser.shouldAllowOpenApp("Buatin hook konten TikTok soal gaji", "kontenku"))
         assertFalse(SseTagParser.shouldAllowOpenApp("Jangan buka kontenku, bahas di sini saja", "kontenku"))
     }
