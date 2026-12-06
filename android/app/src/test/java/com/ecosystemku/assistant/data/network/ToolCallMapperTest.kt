@@ -212,4 +212,43 @@ class ToolCallMapperTest {
         assertEquals("url", mapped.searchActions.single().scope)
         assertEquals("https://developer.android.com/jetpack/compose", mapped.searchActions.single().query)
     }
+
+    @Test
+    fun mapToolCallsMapsMemorySummarizeAction() {
+        val calls = listOf(
+            LlmToolCallDto(
+                id = "mem_sum",
+                function = LlmToolCallFunctionDto(
+                    name = "manage_memory_kg",
+                    arguments = """{"action":"memory_summarize"}"""
+                )
+            )
+        )
+        val mapped = ToolCallMapper.mapToolCalls(calls)
+        assertEquals(listOf(SseTagParser.MemoryChatAction.SummarizeProfile), mapped.memoryActions)
+    }
+
+    @Test
+    fun mapToolCallsMapsDeviceOpenAppAndOpenSettings() {
+        val calls = listOf(
+            LlmToolCallDto(
+                id = "app_1",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"open_app","app_name":"WA Business"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "set_1",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"open_settings","target":"wifi"}"""
+                )
+            )
+        )
+        val mapped = ToolCallMapper.mapToolCalls(calls)
+        assertEquals(2, mapped.deviceActions.size)
+        assertEquals(SseTagParser.DeviceChatAction.OpenApp("WA Business"), mapped.deviceActions[0])
+        assertEquals(SseTagParser.DeviceChatAction.OpenSettings("wifi"), mapped.deviceActions[1])
+    }
 }

@@ -189,10 +189,10 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_memory_kg",
-            description = "Simpan/hapus memori personal atau perbarui/arsipkan/gabungkan simpul Otak Digital (Knowledge Graph).",
+            description = "Simpan/hapus memori personal, susun ulang Ringkasan Memori naratif di halaman Memori, atau perbarui/arsipkan/gabungkan simpul Otak Digital (Knowledge Graph).",
             required = listOf("action")
         ) {
-            put("action", stringProp("Jenis aksi", listOf("memory_set", "memory_del", "kg_update", "kg_archive", "kg_merge")))
+            put("action", stringProp("Jenis aksi", listOf("memory_set", "memory_del", "memory_summarize", "kg_update", "kg_archive", "kg_merge")))
             put("category", stringProp("Kategori memory_set", listOf("identitas", "preferensi", "kebiasaan", "tujuan", "catatan")))
             put("fact_key", stringProp("Kunci snake_case singkat untuk memory_set"))
             put("fact_value", stringProp("Nilai fakta ringkas untuk memory_set"))
@@ -205,20 +205,21 @@ object RemToolDefinitions {
         },
         tool(
             name = "device_action",
-            description = "Jalankan aksi perangkat Android: pasang alarm/timer, pengingat lokal Rem, batalkan pengingat, tambah acara kalender, buka URL, atau bagikan teks.",
+            description = "Jalankan aksi perangkat Android: pasang alarm/timer, pengingat lokal Rem, batalkan pengingat, tambah acara kalender, buka aplikasi terpasang, buka setelan sistem, buka URL, atau bagikan teks.",
             required = listOf("action")
         ) {
-            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_url", "share")))
+            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "open_url", "share")))
             put("time", stringProp("Jam HH:mm (untuk alarm/reminder/cal_add mulai)"))
             put("end_time", stringProp("Jam selesai HH:mm (untuk cal_add)"))
             put("date", stringProp("Tanggal YYYY-MM-DD atau hari_ini/besok/lusa"))
             put("duration", stringProp("Durasi timer seperti 25m, 90s, 1h"))
             put("title", stringProp("Label/pesan/judul acara"))
+            put("app_name", stringProp("Nama aplikasi terpasang untuk open_app (mis. WhatsApp, WA Business, YouTube)"))
             put("location", stringProp("Lokasi acara kalender"))
             put("description", stringProp("Catatan acara kalender"))
             put("url", stringProp("URL http/https untuk open_url"))
             put("text", stringProp("Teks untuk share"))
-            put("target", stringProp("ID atau kata kunci pengingat untuk del_reminder"))
+            put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), atau bagian setelan sistem (open_settings: wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan)"))
         },
         tool(
             name = "manage_skill",

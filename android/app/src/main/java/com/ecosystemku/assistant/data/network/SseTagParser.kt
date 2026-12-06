@@ -52,6 +52,8 @@ object SseTagParser {
         data class DeleteMemory(
             val query: String
         ) : MemoryChatAction()
+
+        data object SummarizeProfile : MemoryChatAction()
     }
 
     sealed class KgChatAction {
@@ -282,6 +284,8 @@ object SseTagParser {
             val location: String = "",
             val description: String = ""
         ) : DeviceChatAction()
+        data class OpenApp(val appQuery: String) : DeviceChatAction()
+        data class OpenSettings(val target: String) : DeviceChatAction()
     }
 
     sealed class SkillChatAction {
@@ -647,6 +651,9 @@ object SseTagParser {
             "DEL", "DELETE", "FORGET", "REMOVE" -> {
                 val q = parts.getOrNull(1).orEmpty().trim()
                 if (q.isBlank()) null else MemoryChatAction.DeleteMemory(query = q)
+            }
+            "SUMMARIZE", "RINGKAS", "PROFILE", "REFRESH", "REFRESH_PROFILE", "SYNTHESIZE" -> {
+                MemoryChatAction.SummarizeProfile
             }
             else -> null
         }
@@ -1621,6 +1628,14 @@ object SseTagParser {
                     location = location,
                     description = description
                 )
+            }
+            "OPEN_APP", "LAUNCH_APP", "BUKA_APP", "APP" -> {
+                val appQuery = parts.drop(1).joinToString(" ").trim()
+                if (appQuery.isBlank()) null else DeviceChatAction.OpenApp(appQuery = appQuery.take(80))
+            }
+            "OPEN_SETTINGS", "SETTINGS", "SETELAN", "BUKA_SETELAN" -> {
+                val target = parts.drop(1).joinToString(" ").trim().ifBlank { "umum" }
+                DeviceChatAction.OpenSettings(target = target.take(80))
             }
             else -> null
         }

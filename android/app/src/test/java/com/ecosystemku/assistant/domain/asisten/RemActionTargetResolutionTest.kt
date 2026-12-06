@@ -102,4 +102,32 @@ class RemActionTargetResolutionTest {
         assertTrue(ambigRes is TargetResolution.Ambiguous)
         assertEquals(2, (ambigRes as TargetResolution.Ambiguous).candidates.size)
     }
+
+    @Test
+    fun orchestratorSuppressChatAudioRespectsExplicitOverride() {
+        val baseSnapshot = OrchestratorSnapshot(
+            profileName = "Wisnu",
+            memoryProfile = com.ecosystemku.assistant.data.network.MemoryProfileData(),
+            isMuted = false,
+            autoLearnMemory = false,
+            kgMicroQuestionsEnabled = false,
+            skillsEnabled = false,
+            currentExpression = "none",
+            totalKronikCount = 0,
+            cuciMoneyState = com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState(),
+            linkkuState = com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState(),
+            idekuState = com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState(),
+            dailyOsState = com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState(),
+            deviceLocationOptIn = false,
+            toolCallMode = com.ecosystemku.assistant.data.network.ToolCallMode.AUTO,
+            maxTokens = 1800,
+            isStageHidden = true
+        )
+        assertTrue(baseSnapshot.suppressChatAudio)
+        val overlaySnapshot = baseSnapshot.copy(suppressChatAudio = false)
+        org.junit.Assert.assertFalse(overlaySnapshot.suppressChatAudio)
+
+        val defaultDispatch = ActionDispatchResult()
+        org.junit.Assert.assertFalse(defaultDispatch.didLaunchExternalIntent)
+    }
 }

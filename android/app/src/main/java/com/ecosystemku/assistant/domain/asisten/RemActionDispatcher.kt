@@ -24,6 +24,7 @@ import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
 import com.ecosystemku.assistant.data.skills.RemSkillSelector
+import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
@@ -52,6 +53,7 @@ data class ActionDispatchResult(
     val didMutateModuleAction: Boolean = false,
     val didRealizeWishlist: Boolean = false,
     val didMutateMemory: Boolean = false,
+    val didLaunchExternalIntent: Boolean = false,
     val bannerMessage: String? = null,
     val executedSummaries: List<String> = emptyList(),
     val ambiguousHints: List<String> = emptyList()
@@ -133,6 +135,11 @@ class RemActionDispatcher(
                             lastLabel = "Memori ditandai usang"
                             executedSummaries.add("Memori dinonaktifkan: ${act.query}")
                         }
+                    }
+                    is SseTagParser.MemoryChatAction.SummarizeProfile -> {
+                        memChanged = true
+                        lastLabel = "Menyusun Ringkasan Memori..."
+                        executedSummaries.add("Menyusun ulang Ringkasan Memori")
                     }
                 }
             }
@@ -1074,6 +1081,7 @@ class RemActionDispatcher(
             }
         }
 
+        var didLaunchExternalIntent = false
         if (parsed.deviceActions.isNotEmpty()) {
             val zone = ZoneId.systemDefault()
             val deviceLabels = mutableListOf<String>()
@@ -1082,20 +1090,24 @@ class RemActionDispatcher(
                     is SseTagParser.DeviceChatAction.OpenUrl -> {
                         onDeviceEvent(DeviceActionEvent.OpenUrl(act.url))
                         deviceLabels.add("Buka URL")
+                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.ShareText -> {
                         onDeviceEvent(DeviceActionEvent.ShareText(act.text))
                         deviceLabels.add("Bagikan teks")
+                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.SetAlarm -> {
                         onDeviceEvent(DeviceActionEvent.SetAlarm(act.hour, act.minute, act.label))
                         deviceLabels.add(String.format(Locale.US, "Alarm %02d:%02d", act.hour, act.minute))
+                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.SetTimer -> {
                         onDeviceEvent(DeviceActionEvent.SetTimer(act.seconds, act.label))
                         val mins = act.seconds / 60
                         val lbl = if (mins > 0 && act.seconds % 60 == 0) "${mins}m" else "${act.seconds}d"
                         deviceLabels.add("Timer $lbl")
+                        didLaunchExternalIntent = true
                     }
                     is SseTagParser.DeviceChatAction.SetReminder -> {
                         val parsedDate = runCatching { LocalDate.parse(act.dateStr) }
@@ -1156,6 +1168,26 @@ class RemActionDispatcher(
                             )
                         )
                         deviceLabels.add("Kalender: ${act.title}")
+                        didLaunchExternalIntent = true
+                    }
+                    is SseTagParser.DeviceChatAction.OpenApp -> {
+                        when (val res = AndroidDeviceBridge.resolveInstalledApp(appContext, act.appQuery)) {
+                            is TargetResolution.Found -> {
+                                onDeviceEvent(DeviceActionEvent.OpenAppPackage(res.item.packageName, res.item.label))
+                                deviceLabels.add("Buka ${res.item.label}")
+                                didLaunchExternalIntent = true
+                            }
+                            is TargetResolution.Ambiguous -> {
+                                val opts = res.candidates.take(5).joinToString("; ") { it.label }
+                                ambiguousHints.add("Aplikasi \"${act.appQuery}\" cocok ke beberapa aplikasi: $opts")
+                            }
+                            TargetResolution.NotFound -> Unit
+                        }
+                    }
+                    is SseTagParser.DeviceChatAction.OpenSettings -> {
+                        onDeviceEvent(DeviceActionEvent.OpenSystemSettings(act.target))
+                        deviceLabels.add("Buka Setelan (${act.target})")
+                        didLaunchExternalIntent = true
                     }
                 }
             }
@@ -1230,6 +1262,7 @@ class RemActionDispatcher(
             didMutateModuleAction = didMutateModuleAction,
             didRealizeWishlist = didRealizeWishlist,
             didMutateMemory = didMutateMemory,
+            didLaunchExternalIntent = didLaunchExternalIntent,
             bannerMessage = lastBanner,
             executedSummaries = executedSummaries,
             ambiguousHints = ambiguousHints

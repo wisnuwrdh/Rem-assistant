@@ -447,4 +447,51 @@ class SseTagParserTest {
         assertEquals("Could you pass the salt, please?", segments[1].text)
         assertEquals("en", segments[1].languageCode)
     }
+
+    @Test
+    fun memorySummarizeTagsAreParsedAndStripped() {
+        val sum = SseTagParser.parseFinal("Baik Tuan, Rem perbarui ringkasan memori. [MEMORY:SUMMARIZE] [EXPR:smile]")
+        assertEquals("Baik Tuan, Rem perbarui ringkasan memori.", sum.cleanText)
+        assertEquals(listOf(SseTagParser.MemoryChatAction.SummarizeProfile), sum.memoryActions)
+
+        val ringkas = SseTagParser.parseFinal("Siap Tuan. [MEMORY:RINGKAS] [EXPR:happy]")
+        assertEquals(listOf(SseTagParser.MemoryChatAction.SummarizeProfile), ringkas.memoryActions)
+    }
+
+    @Test
+    fun directLlmClientStripJsonIgnoresThinkAndProseBrackets() {
+        val raw = """
+            <think>Mengecek data [identitas] dan [tujuan] dulu...</think>
+            Catatan [1]:
+            ```json
+            {"sections":[{"title":"Gambaran Umum","body":"Kamu fokus pada pengembangan Android."}]}
+            ```
+        """.trimIndent()
+
+        val objJson = DirectLlmClient.stripJsonObjectFences(raw)
+        assertTrue(objJson.startsWith("{") && objJson.endsWith("}"))
+        assertTrue(objJson.contains("Gambaran Umum"))
+
+        val genJson = DirectLlmClient.stripJsonFences(
+            """Berikut [identitas] ringkasannya: {"sections":[{"title":"A","body":"B"}]}"""
+        )
+        assertTrue(genJson.startsWith("{") && genJson.endsWith("}"))
+    }
+
+    @Test
+    fun deviceOpenAppAndSettingsTagsAreParsed() {
+        val openAppParsed = SseTagParser.parseFinal("Siap Tuan. [DEVICE:OPEN_APP|WA Business] [EXPR:happy]")
+        assertEquals("Siap Tuan.", openAppParsed.cleanText)
+        assertEquals(listOf(SseTagParser.DeviceChatAction.OpenApp("WA Business")), openAppParsed.deviceActions)
+
+        val bukaAppParsed = SseTagParser.parseFinal("Oke. [DEVICE:BUKA_APP|YouTube] [EXPR:smile]")
+        assertEquals(listOf(SseTagParser.DeviceChatAction.OpenApp("YouTube")), bukaAppParsed.deviceActions)
+
+        val settingsParsed = SseTagParser.parseFinal("Membuka Wi-Fi. [DEVICE:OPEN_SETTINGS|wifi] [EXPR:none]")
+        assertEquals(listOf(SseTagParser.DeviceChatAction.OpenSettings("wifi")), settingsParsed.deviceActions)
+
+        val internalOpenParsed = SseTagParser.parseFinal("Buka Kronik ya. [OPEN:kronik] [EXPR:smile]")
+        assertEquals("kronik", internalOpenParsed.openApp)
+        assertTrue(internalOpenParsed.deviceActions.isEmpty())
+    }
 }

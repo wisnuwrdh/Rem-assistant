@@ -55,6 +55,7 @@ data class OrchestratorSnapshot(
     val toolCallMode: ToolCallMode,
     val maxTokens: Int,
     val isStageHidden: Boolean = false,
+    val suppressChatAudio: Boolean = isStageHidden,
     val isTemporaryChat: Boolean = false
 )
 
@@ -71,6 +72,7 @@ interface OrchestratorUiCallbacks {
     fun onMemoryMutated(forceRefresh: Boolean)
     fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission)
     fun onTemporaryAssistantMessage(message: ChatMessageEntity) {}
+    fun onExternalLaunchDispatched() {}
     fun resetIdleTimer()
     fun hideIdleBubble()
 }
@@ -172,7 +174,7 @@ class RemChatOrchestrator(
         callbacks.applyExpression("puzzle", autoRevert = false)
 
         val snap0 = callbacks.getSnapshot()
-        val isVoiceSuppressed = snap0.isMuted || (snap0.isStageHidden && !isCallMode)
+        val isVoiceSuppressed = snap0.isMuted || (snap0.suppressChatAudio && !isCallMode)
         val baseRecent = historyOverride ?: buildHistoryTurns(
             chatDao.getRecentBySessionDesc(sessionId, 10).reversed()
         )
@@ -727,7 +729,11 @@ class RemChatOrchestrator(
         val finalSpeechStreamable = SseTagParser.extractSpeechStreamText(finalSpeechSource)
             .ifBlank { finalReplyText }
 
-        if (isCallMode) {
+        if (roundDispatch.didLaunchExternalIntent) {
+            resetCallStreamForRetry()
+            audioManager.stop()
+            callbacks.onExternalLaunchDispatched()
+        } else if (isCallMode) {
             if (finalReplyText.isNotBlank()) {
                 if (streamSpeech) {
                     val tail = speechSplitter?.flushTail(finalSpeechStreamable) ?: finalSpeechStreamable
