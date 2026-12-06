@@ -1450,7 +1450,6 @@ internal fun KontenKuLearningEditorModal(
                                 actualNote = actualNote.trim(),
                                 learningNote = learningNote.trim()
                             )
-                            onSave(updated)
                             onEvaluateInChat(updated)
                         }
                         .padding(vertical = 11.dp),

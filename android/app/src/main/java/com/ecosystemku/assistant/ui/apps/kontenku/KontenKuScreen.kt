@@ -783,7 +783,11 @@ fun KontenKuScreen(
             },
             onEvaluateInChat = { updated ->
                 learningEditorTarget = null
-                actions.onStartHandoff(updated, true)
+                scope.launch {
+                    actions.onSaveItem(updated)
+                    remToast?.success("Catatan hasil disimpan")
+                    actions.onStartHandoff(updated, true)
+                }
             },
             onDismiss = { learningEditorTarget = null }
         )
