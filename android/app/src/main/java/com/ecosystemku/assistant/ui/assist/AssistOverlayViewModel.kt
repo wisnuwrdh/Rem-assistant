@@ -19,10 +19,10 @@ import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.local.CuciCategoryEntity
 import com.ecosystemku.assistant.data.local.CuciMemberEntity
-import com.ecosystemku.assistant.data.local.CuciMoneyUiState
-import com.ecosystemku.assistant.data.local.DailyOsUiState
-import com.ecosystemku.assistant.data.local.IdekuUiState
-import com.ecosystemku.assistant.data.local.LinkkuUiState
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
+import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
+import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import com.ecosystemku.assistant.data.network.ChatSseClient
 import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
