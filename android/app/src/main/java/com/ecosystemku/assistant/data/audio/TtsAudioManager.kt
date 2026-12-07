@@ -30,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +74,9 @@ class TtsAudioManager(
 
     @Volatile
     private var isLocalTrackPlaying: Boolean = false
+
+    @Volatile
+    private var isExoActiveSnapshot: Boolean = false
     private var prewarmJob: Job? = null
 
     @Volatile
@@ -197,11 +201,12 @@ class TtsAudioManager(
                         if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                             activeBundledClip = null
                             val streamStillProducing = isCallStreamFeeding || callStreamJob?.isActive == true
-                            if (!streamStillProducing) {
+                            if (!streamStillProducing && !isLocalTrackPlaying) {
                                 _isSpeaking.value = false
                                 _mouthLevel.value = 0f
                             }
                         }
+                        updateExoActiveSnapshot()
                         refreshCallAudioBusy()
                     }
 
@@ -209,6 +214,7 @@ class TtsAudioManager(
                         if (isPlaying) {
                             _isSpeaking.value = true
                         }
+                        updateExoActiveSnapshot()
                         refreshCallAudioBusy()
                     }
 
@@ -218,6 +224,7 @@ class TtsAudioManager(
                         activeBundledClip = null
                         _isSpeaking.value = false
                         _mouthLevel.value = 0f
+                        updateExoActiveSnapshot()
                         refreshCallAudioBusy()
                         if (failedClip != null) {
                             playAssetViaMediaPlayer(failedClip)
@@ -242,13 +249,16 @@ class TtsAudioManager(
     private fun isEffectiveClipMuted(): Boolean =
         isClipMuted || (!isCallModeActive && isChatAudioSuppressed)
 
-    private fun refreshCallAudioBusy() {
-        val exoActive = (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.playWhenReady) ||
+    private fun updateExoActiveSnapshot() {
+        isExoActiveSnapshot = (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.playWhenReady) ||
             exoPlayer.playbackState == Player.STATE_BUFFERING
+    }
+
+    private fun refreshCallAudioBusy() {
         _isCallAudioBusy.value = computeCallAudioBusy(
             isStreamFeeding = isCallStreamFeeding,
             isFetching = isCallTtsFetching,
-            isExoActive = exoActive,
+            isExoActive = isExoActiveSnapshot,
             isLocalTrackActive = isLocalTrackPlaying
         )
     }
@@ -397,6 +407,7 @@ class TtsAudioManager(
         } else {
             exoPlayer.addMediaItem(item)
         }
+        updateExoActiveSnapshot()
     }
 
     fun startCallSpeechStream() = startSpeechStream(inCall = true)
@@ -639,6 +650,7 @@ class TtsAudioManager(
             releaseFallbackPlayer()
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+            updateExoActiveSnapshot()
         }
         val myGen = playbackGen.incrementAndGet()
         val normalized = IndonesianTtsNormalizer.normalize(sampleText)
@@ -647,12 +659,17 @@ class TtsAudioManager(
             if (myGen != playbackGen.get()) {
                 throw IllegalStateException("Pemutaran uji dibatalkan.")
             }
-            scope.launch(Dispatchers.IO) {
+            activeFetchJob = scope.launch(Dispatchers.IO) {
                 try {
                     val queue = Channel<LocalPiperAudio>(1)
                     queue.send(audio)
                     queue.close()
-                    playAudioQueueWithTrack(myGen = myGen, inCall = isCallModeActive, queue = queue)
+                    playAudioQueueWithTrack(
+                        myGen = myGen,
+                        inCall = isCallModeActive,
+                        queue = queue,
+                        ignoreMute = true
+                    )
                 } finally {
                     if (myGen == playbackGen.get() && activeBundledClip == null) {
                         _isSpeaking.value = false
@@ -824,7 +841,7 @@ class TtsAudioManager(
             return Result.failure(IllegalStateException("Model Piper lokal belum terpasang."))
         }
         val modelDir = File(modelDirPath)
-        val cleaned = SseTagParser.extractSpeechStreamText(rawText).ifBlank { rawText }
+        val cleaned = SseTagParser.extractPlainSpeechText(rawText).ifBlank { rawText }
         val normalized = IndonesianTtsNormalizer.normalize(cleaned)
         if (!hasSpeakableContent(normalized)) {
             return Result.failure(IllegalStateException("Teks TTS kosong."))
@@ -844,6 +861,7 @@ class TtsAudioManager(
             releaseFallbackPlayer()
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+            updateExoActiveSnapshot()
         }
 
         return coroutineScope {
@@ -906,6 +924,7 @@ class TtsAudioManager(
             releaseFallbackPlayer()
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+            updateExoActiveSnapshot()
         }
 
         return coroutineScope {
@@ -916,7 +935,7 @@ class TtsAudioManager(
             val producer = launch(Dispatchers.IO) {
                 try {
                     suspend fun processRawBatch(rawBatch: String) {
-                        val cleaned = SseTagParser.extractSpeechStreamText(rawBatch).ifBlank { rawBatch }
+                        val cleaned = SseTagParser.extractPlainSpeechText(rawBatch).ifBlank { rawBatch }
                         val normalized = IndonesianTtsNormalizer.normalize(cleaned)
                         if (!hasSpeakableContent(normalized)) return
                         val subChunks = SseTagParser.splitForTts(
@@ -982,25 +1001,41 @@ class TtsAudioManager(
     private suspend fun playAudioQueueWithTrack(
         myGen: Int,
         inCall: Boolean,
-        queue: Channel<LocalPiperAudio>
+        queue: Channel<LocalPiperAudio>,
+        ignoreMute: Boolean = false
     ) = withContext(Dispatchers.IO) {
         var track: AudioTrack? = null
         var currentRate = 0
+        var totalFramesWritten = 0L
         var smoothedLevel = 0.0
+        var interrupted = false
+
+        fun shouldAbort(): Boolean =
+            !coroutineContext.isActive ||
+                myGen != playbackGen.get() ||
+                (!ignoreMute && isEffectiveTtsMuted(inCall)) ||
+                (inCall && !isCallModeActive)
+
         try {
             for (audio in queue) {
-                if (!coroutineContext.isActive ||
-                    myGen != playbackGen.get() ||
-                    isEffectiveTtsMuted(inCall) ||
-                    (inCall && !isCallModeActive)
-                ) {
+                if (shouldAbort()) {
+                    interrupted = true
                     break
                 }
                 if (audio.samples.isEmpty()) continue
 
                 if (track == null || currentRate != audio.sampleRate) {
-                    stopAndReleaseTrack(track)
+                    if (track != null) {
+                        drainAndReleaseTrack(
+                            track = track,
+                            totalFramesWritten = totalFramesWritten,
+                            myGen = myGen,
+                            inCall = inCall,
+                            ignoreMute = ignoreMute
+                        )
+                    }
                     currentRate = audio.sampleRate
+                    totalFramesWritten = 0L
                     track = createPcmFloatTrack(sampleRate = currentRate, inCall = inCall)
                     synchronized(audioTrackLock) {
                         activeAudioTrack = track
@@ -1016,11 +1051,8 @@ class TtsAudioManager(
                 var offset = 0
                 val sliceFloats = LOCAL_PIPER_SLICE_FLOATS
                 while (offset < samples.size) {
-                    if (!coroutineContext.isActive ||
-                        myGen != playbackGen.get() ||
-                        isEffectiveTtsMuted(inCall) ||
-                        (inCall && !isCallModeActive)
-                    ) {
+                    if (shouldAbort()) {
+                        interrupted = true
                         break
                     }
                     val count = minOf(sliceFloats, samples.size - offset)
@@ -1037,26 +1069,81 @@ class TtsAudioManager(
                     }
 
                     val written = track.write(samples, offset, count, AudioTrack.WRITE_BLOCKING)
-                    if (written < 0) break
-                    offset += if (written > 0) written else count
+                    if (written < 0) {
+                        interrupted = true
+                        break
+                    }
+                    val advance = if (written > 0) written else count
+                    offset += advance
+                    totalFramesWritten += advance.toLong()
                 }
+                if (interrupted) break
             }
         } catch (t: Throwable) {
+            interrupted = true
             Log.e(TAG, "AudioTrack Piper playback error", t)
         } finally {
+            if (!interrupted && !shouldAbort() && track != null && totalFramesWritten > 0L) {
+                drainAndReleaseTrack(
+                    track = track,
+                    totalFramesWritten = totalFramesWritten,
+                    myGen = myGen,
+                    inCall = inCall,
+                    ignoreMute = ignoreMute
+                )
+            } else {
+                stopAndReleaseTrack(track)
+            }
             isLocalTrackPlaying = false
             synchronized(audioTrackLock) {
                 if (activeAudioTrack === track) {
                     activeAudioTrack = null
                 }
             }
-            stopAndReleaseTrack(track)
             if (myGen == playbackGen.get() && activeBundledClip == null) {
                 _mouthLevel.value = 0f
                 _isSpeaking.value = false
                 refreshCallAudioBusy()
             }
         }
+    }
+
+    private suspend fun drainAndReleaseTrack(
+        track: AudioTrack,
+        totalFramesWritten: Long,
+        myGen: Int,
+        inCall: Boolean,
+        ignoreMute: Boolean
+    ) {
+        runCatching {
+            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                track.stop()
+            }
+        }
+        var waitedMs = 0L
+        while (coroutineContext.isActive &&
+            myGen == playbackGen.get() &&
+            (ignoreMute || !isEffectiveTtsMuted(inCall)) &&
+            (!inCall || isCallModeActive) &&
+            waitedMs < 1200L
+        ) {
+            val head = runCatching { track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL }
+                .getOrDefault(totalFramesWritten)
+            if (head >= totalFramesWritten) break
+            delay(25L)
+            waitedMs += 25L
+        }
+        val aborted = !coroutineContext.isActive ||
+            myGen != playbackGen.get() ||
+            (!ignoreMute && isEffectiveTtsMuted(inCall)) ||
+            (inCall && !isCallModeActive)
+        if (aborted) {
+            runCatching {
+                track.pause()
+                track.flush()
+            }
+        }
+        runCatching { track.release() }
     }
 
     private fun createPcmFloatTrack(sampleRate: Int, inCall: Boolean): AudioTrack {
@@ -1248,6 +1335,7 @@ class TtsAudioManager(
         if (activeBundledClip == null) {
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+            updateExoActiveSnapshot()
             _isSpeaking.value = false
             _mouthLevel.value = 0f
         }
@@ -1267,6 +1355,7 @@ class TtsAudioManager(
                 activeBundledClip = null
                 exoPlayer.stop()
                 exoPlayer.clearMediaItems()
+                updateExoActiveSnapshot()
                 _isSpeaking.value = false
                 _mouthLevel.value = 0f
                 refreshCallAudioBusy()
@@ -1329,6 +1418,7 @@ class TtsAudioManager(
         stopTtsImmediateInternal()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
+        updateExoActiveSnapshot()
         _isSpeaking.value = false
         _mouthLevel.value = 0f
         _isCallAudioBusy.value = false

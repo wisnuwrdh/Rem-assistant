@@ -496,6 +496,8 @@ fun EcosystemKuShell(
                                 localPiperStatus = asistenState.localPiperStatus,
                                 isImportingLocalPiper = asistenState.isImportingLocalPiper,
                                 localPiperError = asistenState.localPiperError,
+                                localPiperTestStatusOk = asistenState.localPiperTestStatusOk,
+                                localPiperTestMessage = asistenState.localPiperTestMessage,
                                 notifHabitEnabled = asistenState.notifHabitEnabled,
                                 notifTodoEnabled = asistenState.notifTodoEnabled,
                                 notifHabitTime = asistenState.dailyOsState.notifHabitTime,

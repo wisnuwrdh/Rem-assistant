@@ -251,4 +251,49 @@ class LocalPiperModelStoreTest {
         assertNull(prefs.modelDir)
         assertEquals("Belum terpasang", LocalPiperZipExtractor.readStatus(targetDir, prefs).displayLabel)
     }
+
+    @Test
+    fun commitStagedModelRestoresBackupWhenPostCopyValidationFails() {
+        val filesDir = tempFolder.newFolder("files")
+        val modelsRoot = File(filesDir, "tts_models")
+        val targetDir = File(modelsRoot, "rem_id")
+        val prefs = FakeLocalPiperPrefs()
+
+        val originalZip = buildZip(
+            listOf(
+                "rem_id.onnx" to "ORIGINAL_MODEL".toByteArray(),
+                "tokens.txt" to "orig 0\n".toByteArray(),
+                "espeak-ng-data/phontab" to byteArrayOf(1, 2)
+            )
+        )
+        assertTrue(
+            LocalPiperZipExtractor.extractAndInstall(
+                ByteArrayInputStream(originalZip),
+                modelsRoot,
+                targetDir,
+                prefs
+            ).isSuccess
+        )
+
+        // Simulate a staged dir whose rem_id.onnx is deleted right before commit, forcing post-swap failure
+        val stagingDir = File(modelsRoot, ".staging_broken").apply { mkdirs() }
+        File(stagingDir, "tokens.txt").writeText("new 0\n")
+        File(stagingDir, "espeak-ng-data").mkdirs()
+        File(stagingDir, "espeak-ng-data/phontab").writeBytes(byteArrayOf(3, 4))
+
+        val result = LocalPiperZipExtractor.commitStagedModel(
+            staged = LocalPiperZipExtractor.StagedValidationResult(
+                stagingDir = stagingDir,
+                resolvedRoot = stagingDir
+            ),
+            modelsRootDir = modelsRoot,
+            targetDir = targetDir,
+            prefs = prefs
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(targetDir.isDirectory)
+        assertEquals("ORIGINAL_MODEL", File(targetDir, "rem_id.onnx").readText())
+        assertTrue(prefs.installed)
+    }
 }

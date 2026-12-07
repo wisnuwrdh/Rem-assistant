@@ -252,7 +252,10 @@ object LocalPiperZipExtractor {
                 )
             )
         } catch (t: Throwable) {
-            if (movedOldToBackup && !targetDir.exists() && backupDir.exists()) {
+            if (movedOldToBackup && backupDir.exists()) {
+                if (targetDir.exists()) {
+                    targetDir.deleteRecursively()
+                }
                 backupDir.renameTo(targetDir)
             }
             Result.failure(t)

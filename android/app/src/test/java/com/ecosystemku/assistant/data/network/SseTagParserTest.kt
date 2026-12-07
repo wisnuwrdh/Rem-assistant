@@ -494,4 +494,13 @@ class SseTagParserTest {
         assertEquals("kronik", internalOpenParsed.openApp)
         assertTrue(internalOpenParsed.deviceActions.isEmpty())
     }
+
+    @Test
+    fun extractPlainSpeechTextStripsTtsSegAndHiddenTagsForLocalPiper() {
+        val raw = "Contohnya: [TTS_SEG:en]Good morning[/TTS_SEG], artinya selamat pagi. [EXPR:smile]"
+        assertEquals(
+            "Contohnya: Good morning, artinya selamat pagi.",
+            SseTagParser.extractPlainSpeechText(raw)
+        )
+    }
 }

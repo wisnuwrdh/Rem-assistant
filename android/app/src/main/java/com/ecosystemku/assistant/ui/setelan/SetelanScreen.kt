@@ -208,6 +208,8 @@ fun SetelanScreen(
     localPiperStatus: LocalPiperModelStatus = LocalPiperModelStatus(),
     isImportingLocalPiper: Boolean = false,
     localPiperError: String? = null,
+    localPiperTestStatusOk: Boolean = false,
+    localPiperTestMessage: String? = null,
     notifHabitEnabled: Boolean = true,
     notifTodoEnabled: Boolean = true,
     notifHabitTime: String = "07:00",
@@ -2248,14 +2250,14 @@ fun SetelanScreen(
                                 }
                             }
 
-                            if (ttsEngineMode == TtsEngineMode.LOCAL_PIPER && !ttsStatusMessage.isNullOrBlank()) {
+                            if (!localPiperTestMessage.isNullOrBlank()) {
                                 val msgColor = when {
                                     isTestingTts -> SemanticWarning
-                                    ttsStatusOk -> SemanticSuccess
+                                    localPiperTestStatusOk -> SemanticSuccess
                                     else -> SemanticDanger
                                 }
                                 Text(
-                                    text = ttsStatusMessage,
+                                    text = localPiperTestMessage,
                                     fontFamily = UiSans,
                                     fontSize = 10.5.sp,
                                     color = msgColor,

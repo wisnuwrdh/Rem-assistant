@@ -429,6 +429,9 @@ object SseTagParser {
         return cleanChatFormatting(v).trim()
     }
 
+    fun extractPlainSpeechText(raw: String): String =
+        visibleTextDuringStream(raw).trim()
+
     fun extractSpeechSegments(raw: String, defaultLanguage: String): List<SpeechSegment> {
         val baseLang = TtsLanguagePreset.normalizeCode(defaultLanguage)
         val cleaned = extractSpeechStreamText(raw)

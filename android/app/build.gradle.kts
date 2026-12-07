@@ -76,6 +76,66 @@ android {
     }
 }
 
+val sherpaOnnxAarFile = layout.projectDirectory.file("libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar").asFile
+val sherpaOnnxAarSha256 = "c8a88a8390ea699b24c49a31c56e8b2e3515c5cd5a2a49f8555a3b3fd68d253a"
+
+fun sha256Hex(file: File): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buf = ByteArray(16 * 1024)
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            digest.update(buf, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+val ensureSherpaOnnxAar by tasks.registering {
+    val targetFile = sherpaOnnxAarFile
+    outputs.file(targetFile)
+    onlyIf {
+        !targetFile.exists() ||
+            targetFile.length() < 1_000_000L ||
+            sha256Hex(targetFile) != sherpaOnnxAarSha256
+    }
+    doLast {
+        targetFile.parentFile.mkdirs()
+        val tmpFile = file("${targetFile.absolutePath}.tmp")
+        val aarUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.20/sherpa-onnx-static-link-onnxruntime-1.12.20.aar"
+        logger.lifecycle("Downloading sherpa-onnx v1.12.20 AAR from $aarUrl ...")
+        val conn = (java.net.URI(aarUrl).toURL().openConnection() as java.net.HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 30_000
+            readTimeout = 120_000
+        }
+        try {
+            conn.inputStream.use { input ->
+                tmpFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        if (tmpFile.length() < 1_000_000L) {
+            tmpFile.delete()
+            throw GradleException("Downloaded sherpa-onnx AAR is unexpectedly small (${tmpFile.length()} bytes).")
+        }
+        val actualSha = sha256Hex(tmpFile)
+        if (actualSha != sherpaOnnxAarSha256) {
+            tmpFile.delete()
+            throw GradleException("SHA-256 mismatch for sherpa-onnx AAR: expected $sherpaOnnxAarSha256, got $actualSha")
+        }
+        if (targetFile.exists()) targetFile.delete()
+        if (!tmpFile.renameTo(targetFile)) {
+            tmpFile.copyTo(targetFile, overwrite = true)
+            tmpFile.delete()
+        }
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -108,40 +168,15 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.biometric)
     implementation(libs.bcprov)
-    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar"))
+    implementation(files(sherpaOnnxAarFile) { builtBy(ensureSherpaOnnxAar) })
 
     testImplementation(libs.junit)
 }
 
-val sherpaOnnxAarFile = layout.projectDirectory.file("libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar").asFile
-val ensureSherpaOnnxAar by tasks.registering {
-    val targetFile = sherpaOnnxAarFile
-    outputs.file(targetFile)
-    onlyIf { !targetFile.exists() || targetFile.length() < 1_000_000L }
-    doLast {
-        targetFile.parentFile.mkdirs()
-        val tmpFile = file("${targetFile.absolutePath}.tmp")
-        val aarUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.20/sherpa-onnx-static-link-onnxruntime-1.12.20.aar"
-        logger.lifecycle("Downloading sherpa-onnx v1.12.20 AAR from $aarUrl ...")
-        java.net.URI(aarUrl).toURL().openStream().use { input ->
-            tmpFile.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-        if (tmpFile.length() < 1_000_000L) {
-            tmpFile.delete()
-            throw GradleException("Downloaded sherpa-onnx AAR is unexpectedly small (${tmpFile.length()} bytes).")
-        }
-        if (targetFile.exists()) targetFile.delete()
-        if (!tmpFile.renameTo(targetFile)) {
-            tmpFile.copyTo(targetFile, overwrite = true)
-            tmpFile.delete()
-        }
-    }
-}
-
 tasks.matching {
-    it.name == "preBuild" || (it.name.startsWith("compile") && it.name.endsWith("Kotlin"))
+    it.name == "preBuild" ||
+        it.name.startsWith("ksp") ||
+        (it.name.startsWith("compile") && it.name.endsWith("Kotlin"))
 }.configureEach {
     dependsOn(ensureSherpaOnnxAar)
 }

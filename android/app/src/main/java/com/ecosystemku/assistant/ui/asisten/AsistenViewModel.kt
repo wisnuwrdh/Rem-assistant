@@ -286,6 +286,8 @@ data class AsistenUiState(
     val localPiperStatus: LocalPiperModelStatus = LocalPiperModelStatus(),
     val isImportingLocalPiper: Boolean = false,
     val localPiperError: String? = null,
+    val localPiperTestStatusOk: Boolean = false,
+    val localPiperTestMessage: String? = null,
     val voiceAutoSendEnabled: Boolean = false,
     val pendingAttachments: List<String> = emptyList(),
     val isCallModeActive: Boolean = false,
@@ -1683,7 +1685,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 isImportingLocalPiper = true,
-                localPiperError = null
+                localPiperError = null,
+                localPiperTestMessage = null
             )
         }
         viewModelScope.launch {
@@ -1694,6 +1697,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                         it.copy(
                             localPiperStatus = status,
                             localPiperError = null,
+                            localPiperTestStatusOk = true,
+                            localPiperTestMessage = "Model berhasil dipasang (${status.displayLabel})",
                             callEngineLabel = audioManager.getCallEngineLabel()
                         )
                     }
@@ -1704,7 +1709,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update {
                         it.copy(
                             localPiperStatus = audioManager.getLocalPiperStatus(),
-                            localPiperError = msg
+                            localPiperError = msg,
+                            localPiperTestStatusOk = false,
+                            localPiperTestMessage = null
                         )
                     }
                     showBannerMessage(msg)
@@ -1723,6 +1730,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     localPiperStatus = status,
                     localPiperError = null,
+                    localPiperTestStatusOk = false,
+                    localPiperTestMessage = null,
                     callEngineLabel = audioManager.getCallEngineLabel()
                 )
             }
@@ -1735,8 +1744,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 isTestingTts = true,
-                ttsStatusOk = false,
-                ttsStatusMessage = "Menguji Piper Lokal…",
+                localPiperTestStatusOk = false,
+                localPiperTestMessage = "Menguji Piper Lokal…",
                 localPiperError = null
             )
         }
@@ -1747,8 +1756,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     val msg = "Piper Lokal aktif (Indonesia (id))"
                     _uiState.update {
                         it.copy(
-                            ttsStatusOk = true,
-                            ttsStatusMessage = msg
+                            localPiperTestStatusOk = true,
+                            localPiperTestMessage = msg
                         )
                     }
                     showBannerMessage(msg)
@@ -1757,8 +1766,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                         ?: "Gagal menjalankan suara Piper Lokal."
                     _uiState.update {
                         it.copy(
-                            ttsStatusOk = false,
-                            ttsStatusMessage = rawErr,
+                            localPiperTestStatusOk = false,
+                            localPiperTestMessage = rawErr,
                             localPiperError = rawErr
                         )
                     }
