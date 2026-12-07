@@ -1113,9 +1113,10 @@ class TtsAudioManager(
                 if (audio.samples.isEmpty()) continue
 
                 if (track == null || currentRate != audio.sampleRate) {
-                    if (track != null) {
+                    val oldTrack = track
+                    if (oldTrack != null) {
                         drainAndReleaseTrack(
-                            track = track,
+                            track = oldTrack,
                             totalFramesWritten = totalFramesWritten,
                             myGen = myGen,
                             inCall = inCall,
@@ -1124,11 +1125,12 @@ class TtsAudioManager(
                     }
                     currentRate = audio.sampleRate
                     totalFramesWritten = 0L
-                    track = createPcm16Track(sampleRate = currentRate, inCall = inCall)
+                    val newTrack = createPcm16Track(sampleRate = currentRate, inCall = inCall)
+                    track = newTrack
                     synchronized(audioTrackLock) {
-                        activeAudioTrack = track
+                        activeAudioTrack = newTrack
                     }
-                    track.play()
+                    newTrack.play()
                 }
 
                 isLocalTrackPlaying = true
@@ -1159,7 +1161,8 @@ class TtsAudioManager(
                         _mouthLevel.value = mouth
                     }
 
-                    val written = track.write(shortSamples, offset, count)
+                    val currentTrack = track ?: break
+                    val written = currentTrack.write(shortSamples, offset, count)
                     if (written < 0) {
                         if (shouldAbort()) {
                             // Dihentikan sengaja (stop/mute/ganti generasi), bukan kegagalan.
@@ -1171,13 +1174,14 @@ class TtsAudioManager(
                             trackRecreations < LOCAL_PIPER_MAX_TRACK_RECREATIONS
                         ) {
                             trackRecreations++
-                            stopAndReleaseTrack(track)
-                            track = createPcm16Track(sampleRate = currentRate, inCall = inCall)
+                            stopAndReleaseTrack(currentTrack)
+                            val recreated = createPcm16Track(sampleRate = currentRate, inCall = inCall)
+                            track = recreated
                             synchronized(audioTrackLock) {
-                                activeAudioTrack = track
+                                activeAudioTrack = recreated
                             }
                             totalFramesWritten = 0L
-                            track.play()
+                            recreated.play()
                             continue
                         }
                         playbackError = "Gagal memutar suara Piper Lokal (kode AudioTrack $written)."
