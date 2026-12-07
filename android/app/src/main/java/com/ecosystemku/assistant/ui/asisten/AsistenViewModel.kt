@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
+import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
@@ -282,6 +283,9 @@ data class AsistenUiState(
     val isTestingTts: Boolean = false,
     val ttsStatusOk: Boolean = false,
     val ttsStatusMessage: String? = null,
+    val localPiperStatus: LocalPiperModelStatus = LocalPiperModelStatus(),
+    val isImportingLocalPiper: Boolean = false,
+    val localPiperError: String? = null,
     val voiceAutoSendEnabled: Boolean = false,
     val pendingAttachments: List<String> = emptyList(),
     val isCallModeActive: Boolean = false,
@@ -601,7 +605,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
+        audioManager.prewarmLocalPiperIfReady()
         audioManager.setChatAudioSuppressed(stageHidden)
+        val localPiperSnap = audioManager.getLocalPiperStatus()
         val callLabel = audioManager.getCallEngineLabel()
         stageController.setCostume(remCostume)
         applyStageWallpaperToController(validWallpaper, wallpaperDim)
@@ -660,6 +666,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 maxTokensPreset = maxTok,
                 ttsEngineMode = ttsMode,
                 inspectedTtsProvider = nextInspected,
+                localPiperStatus = localPiperSnap,
                 callEngineLabel = callLabel,
                 voiceAutoSendEnabled = voiceAutoSend,
                 memoryProfile = memProfile,
@@ -1619,6 +1626,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setTtsEngineMode(mode: TtsEngineMode) {
         asistenPrefs.edit().putString("asisten_tts_engine_mode", mode.key).apply()
         audioManager.setEngineMode(mode)
+        audioManager.prewarmLocalPiperIfReady()
         _uiState.update {
             val nextInspected = when (mode) {
                 TtsEngineMode.ELEVENLABS -> TtsProviderId.ELEVENLABS
@@ -1668,6 +1676,98 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setVoiceAutoSendEnabled(enabled: Boolean) {
         asistenPrefs.edit().putBoolean("asisten_voice_auto_send", enabled).apply()
         _uiState.update { it.copy(voiceAutoSendEnabled = enabled) }
+    }
+
+    fun importLocalPiperModel(uri: Uri) {
+        if (_uiState.value.isImportingLocalPiper) return
+        _uiState.update {
+            it.copy(
+                isImportingLocalPiper = true,
+                localPiperError = null
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val res = audioManager.importLocalPiperModel(uri)
+                res.onSuccess { status ->
+                    _uiState.update {
+                        it.copy(
+                            localPiperStatus = status,
+                            localPiperError = null,
+                            callEngineLabel = audioManager.getCallEngineLabel()
+                        )
+                    }
+                    showBannerMessage("Model Piper Lokal berhasil dipasang (${status.displayLabel})")
+                }.onFailure { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Gagal mengimpor paket model ZIP Piper."
+                    _uiState.update {
+                        it.copy(
+                            localPiperStatus = audioManager.getLocalPiperStatus(),
+                            localPiperError = msg
+                        )
+                    }
+                    showBannerMessage(msg)
+                }
+            } finally {
+                _uiState.update { it.copy(isImportingLocalPiper = false) }
+            }
+        }
+    }
+
+    fun deleteLocalPiperModel() {
+        if (_uiState.value.isImportingLocalPiper) return
+        viewModelScope.launch {
+            val status = audioManager.deleteLocalPiperModel()
+            _uiState.update {
+                it.copy(
+                    localPiperStatus = status,
+                    localPiperError = null,
+                    callEngineLabel = audioManager.getCallEngineLabel()
+                )
+            }
+            showBannerMessage("Model suara Piper Lokal dihapus.")
+        }
+    }
+
+    fun testLocalPiperVoice() {
+        if (_uiState.value.isTestingTts || _uiState.value.isImportingLocalPiper) return
+        _uiState.update {
+            it.copy(
+                isTestingTts = true,
+                ttsStatusOk = false,
+                ttsStatusMessage = "Menguji Piper Lokal…",
+                localPiperError = null
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val res = audioManager.playLocalPiperTestSample(_uiState.value.profileName)
+                res.onSuccess {
+                    val msg = "Piper Lokal aktif (Indonesia (id))"
+                    _uiState.update {
+                        it.copy(
+                            ttsStatusOk = true,
+                            ttsStatusMessage = msg
+                        )
+                    }
+                    showBannerMessage(msg)
+                }.onFailure { err ->
+                    val rawErr = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Gagal menjalankan suara Piper Lokal."
+                    _uiState.update {
+                        it.copy(
+                            ttsStatusOk = false,
+                            ttsStatusMessage = rawErr,
+                            localPiperError = rawErr
+                        )
+                    }
+                    showBannerMessage(TtsAudioManager.formatErrorBanner(rawErr))
+                }
+            } finally {
+                _uiState.update { it.copy(isTestingTts = false) }
+            }
+        }
     }
 
     fun testCloudTtsVoice(providerId: TtsProviderId) {

@@ -94,17 +94,20 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.TextButton
@@ -131,6 +134,7 @@ import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
 import com.ecosystemku.assistant.ui.components.RemTimePickerDialog
 import com.ecosystemku.assistant.BuildConfig
+import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
 import com.ecosystemku.assistant.data.audio.TtsProviderId
@@ -201,6 +205,9 @@ fun SetelanScreen(
     isTestingTts: Boolean = false,
     ttsStatusOk: Boolean = false,
     ttsStatusMessage: String? = null,
+    localPiperStatus: LocalPiperModelStatus = LocalPiperModelStatus(),
+    isImportingLocalPiper: Boolean = false,
+    localPiperError: String? = null,
     notifHabitEnabled: Boolean = true,
     notifTodoEnabled: Boolean = true,
     notifHabitTime: String = "07:00",
@@ -248,6 +255,9 @@ fun SetelanScreen(
     onGetTtsFieldValue: (TtsProviderId, TtsFieldKind) -> String = { _, _ -> "" },
     onSaveTtsFieldValue: (TtsProviderId, TtsFieldKind, String) -> Unit = { _, _, _ -> },
     onTestCloudTtsVoice: (TtsProviderId) -> Unit = {},
+    onImportLocalPiperZip: (Uri) -> Unit = {},
+    onDeleteLocalPiperModel: () -> Unit = {},
+    onTestLocalPiperVoice: () -> Unit = {},
     onSetNotifHabitEnabled: (Boolean) -> Unit = {},
     onSetNotifTodoEnabled: (Boolean) -> Unit = {},
     onSetNotifTimes: (String, String) -> Unit = { _, _ -> },
@@ -519,6 +529,32 @@ fun SetelanScreen(
                 }
             }
         }
+    }
+
+    var showDeleteLocalPiperConfirm by remember { mutableStateOf(false) }
+
+    val localPiperZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            onImportLocalPiperZip(uri)
+        }
+    }
+
+    if (showDeleteLocalPiperConfirm) {
+        RemAlertDialog(
+            title = "Hapus Model Piper Lokal?",
+            description = "Folder tts_models/rem_id akan dihapus dari penyimpanan aplikasi. Kamu bisa mengimpor ulang file .zip kapan saja.",
+            confirmText = "Hapus Model",
+            dismissText = "Batal",
+            tone = RemAlertTone.DANGER,
+            badgeIcon = Icons.Outlined.DeleteOutline,
+            onConfirm = {
+                showDeleteLocalPiperConfirm = false
+                onDeleteLocalPiperModel()
+            },
+            onDismiss = { showDeleteLocalPiperConfirm = false }
+        )
     }
 
     if (showProfileDialog) {
@@ -1700,7 +1736,7 @@ fun SetelanScreen(
                         HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
                         Text(
-                            text = "Suara Rem (Cloud TTS)",
+                            text = "Suara Rem (TTS Cloud & Lokal)",
                             fontFamily = UiSans,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1761,10 +1797,34 @@ fun SetelanScreen(
                                     .padding(10.dp)
                             ) {
                                 Text(
-                                    text = "Mode Klip Bawaan aktif: Rem hanya memutar 43 klip suara karakter pendek (.mp3) bawaan tanpa memanggil API TTS cloud.",
+                                    text = "Mode Klip Bawaan aktif: Rem hanya memutar 43 klip suara karakter pendek (.mp3) bawaan tanpa memanggil API TTS cloud maupun lokal.",
                                     fontFamily = UiSans,
                                     fontSize = 11.sp,
                                     color = TextMuted
+                                )
+                            }
+                        } else if (ttsEngineMode == TtsEngineMode.LOCAL_PIPER) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ElevatedSurface)
+                                    .border(
+                                        1.dp,
+                                        if (localPiperStatus.isInstalled) SemanticSuccess.copy(alpha = 0.35f) else SemanticWarning.copy(alpha = 0.35f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = if (localPiperStatus.isInstalled) {
+                                        "Mode Lokal (Piper) aktif: Rem berbicara sepenuhnya offline memakai model lokal di perangkat tanpa internet."
+                                    } else {
+                                        "Mode Lokal (Piper) dipilih, namun model suara belum terpasang. Impor paket .zip model Piper di kartu di bawah ini."
+                                    },
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    color = if (localPiperStatus.isInstalled) TextMuted else SemanticWarning
                                 )
                             }
                         } else {
@@ -2007,6 +2067,201 @@ fun SetelanScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ElevatedSurface)
+                                .border(
+                                    1.dp,
+                                    if (localPiperStatus.isInstalled) SemanticSuccess.copy(alpha = 0.35f) else BorderSubtle,
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Model Suara Lokal (Offline Piper)",
+                                    fontFamily = UiSans,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                val badgeColor = if (localPiperStatus.isInstalled) SemanticSuccess else SemanticWarning
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(badgeColor.copy(alpha = 0.14f))
+                                        .border(1.dp, badgeColor.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = localPiperStatus.displayLabel,
+                                        fontFamily = UiSans,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = badgeColor
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = if (localPiperStatus.isInstalled) {
+                                    val sizeMb = String.format(
+                                        java.util.Locale.US,
+                                        "%.1f MB",
+                                        localPiperStatus.modelFileSizeBytes / (1024.0 * 1024.0)
+                                    )
+                                    "Terpasang di tts_models/rem_id ($sizeMb). Siap untuk Chat, Mode Telepon, & failover otomatis saat offline."
+                                } else {
+                                    "Belum terpasang. Impor rem_piper_android_pack.zip (berisi rem_id.onnx, tokens.txt, dan espeak-ng-data) untuk suara offline tanpa memperbesar APK."
+                                },
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                color = TextSubtle
+                            )
+
+                            if (isImportingLocalPiper) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(999.dp)),
+                                        color = AccentBlue,
+                                        trackColor = SecondarySurface
+                                    )
+                                    Text(
+                                        text = "Mengekstrak & memvalidasi paket model ZIP…",
+                                        fontFamily = UiSans,
+                                        fontSize = 10.5.sp,
+                                        color = AccentBlue
+                                    )
+                                }
+                            }
+
+                            if (!localPiperError.isNullOrBlank()) {
+                                Text(
+                                    text = localPiperError,
+                                    fontFamily = UiSans,
+                                    fontSize = 10.5.sp,
+                                    color = SemanticDanger
+                                )
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(AccentBlue.copy(alpha = 0.14f))
+                                        .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !isImportingLocalPiper) {
+                                            localPiperZipLauncher.launch(
+                                                arrayOf("application/zip", "application/x-zip-compressed", "*/*")
+                                            )
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.UploadFile,
+                                        contentDescription = null,
+                                        tint = AccentBlue,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (isImportingLocalPiper) "Mengimpor…" else "Impor Paket Model (.zip)",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AccentBlue
+                                    )
+                                }
+
+                                if (localPiperStatus.isInstalled) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(AccentBlue.copy(alpha = 0.14f))
+                                            .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                            .clickable(enabled = !isTestingTts && !isImportingLocalPiper) {
+                                                onTestLocalPiperVoice()
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                                            contentDescription = null,
+                                            tint = AccentBlue,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (isTestingTts) "Menguji…" else "Test Suara",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = AccentBlue
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SemanticDanger.copy(alpha = 0.12f))
+                                            .border(1.dp, SemanticDanger.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                            .clickable(enabled = !isImportingLocalPiper) {
+                                                showDeleteLocalPiperConfirm = true
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = SemanticDanger,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Hapus Model",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SemanticDanger
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (ttsEngineMode == TtsEngineMode.LOCAL_PIPER && !ttsStatusMessage.isNullOrBlank()) {
+                                val msgColor = when {
+                                    isTestingTts -> SemanticWarning
+                                    ttsStatusOk -> SemanticSuccess
+                                    else -> SemanticDanger
+                                }
+                                Text(
+                                    text = ttsStatusMessage,
+                                    fontFamily = UiSans,
+                                    fontSize = 10.5.sp,
+                                    color = msgColor,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 

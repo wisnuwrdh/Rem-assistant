@@ -310,6 +310,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
+        audioManager.prewarmLocalPiperIfReady()
         // Overlay tidak punya Live2D stage, namun audio tetap aktif mengikuti setelan Mute.
         audioManager.setChatAudioSuppressed(false)
 
