@@ -10,7 +10,7 @@ enum class TtsEngineMode(
     AUTO(
         key = "auto",
         label = "Otomatis",
-        description = "Memakai provider Cloud TTS yang siap (prioritas: ElevenLabs → Fish Audio), lalu klip bawaan Rem sebagai cadangan."
+        description = "Memakai Cloud TTS (ElevenLabs → Fish Audio), otomatis beralih ke Piper Lokal jika offline/belum diatur, lalu klip bawaan Rem."
     ),
     ELEVENLABS(
         key = "elevenlabs",
@@ -22,10 +22,15 @@ enum class TtsEngineMode(
         label = "Fish Audio",
         description = "Suara Fish Audio Cloud untuk Chat & Mode Telepon dengan dukungan multi-bahasa."
     ),
+    LOCAL_PIPER(
+        key = "local_piper",
+        label = "Lokal (Piper)",
+        description = "Mesin TTS offline lokal Piper (sherpa-onnx) tanpa koneksi internet menggunakan model yang diimpor."
+    ),
     CLIPS_ONLY(
         key = "clips_only",
         label = "Klip Bawaan",
-        description = "Hanya memutar klip suara karakter pendek (.mp3) bawaan Rem tanpa TTS cloud."
+        description = "Hanya memutar klip suara karakter pendek (.mp3) bawaan Rem tanpa TTS cloud maupun lokal."
     );
 
     companion object {

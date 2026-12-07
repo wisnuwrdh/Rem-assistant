@@ -6,3 +6,6 @@
 -keepclassmembers class com.ecosystemku.assistant.data.network.** {
     *;
 }
+-keep class com.k2fsa.sherpa.onnx.** {
+    *;
+}

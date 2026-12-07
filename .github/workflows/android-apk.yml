@@ -38,11 +38,17 @@ jobs:
           gradle-version: "8.9"
           build-root-directory: android
 
+      - name: Cache sherpa-onnx AAR
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar
+          key: sherpa-onnx-aar-v1.12.20
+
       - name: Build Debug APK
         working-directory: android
         env:
           API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.API_BASE_URL || '' }}
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

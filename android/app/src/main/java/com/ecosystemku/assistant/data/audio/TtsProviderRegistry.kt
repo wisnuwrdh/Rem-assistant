@@ -17,6 +17,7 @@ object TtsProviderRegistry {
             TtsEngineMode.AUTO -> providers
             TtsEngineMode.ELEVENLABS -> listOf(get(TtsProviderId.ELEVENLABS))
             TtsEngineMode.FISH_AUDIO -> listOf(get(TtsProviderId.FISH_AUDIO))
+            TtsEngineMode.LOCAL_PIPER,
             TtsEngineMode.CLIPS_ONLY -> emptyList()
         }
         return targets.mapNotNull { provider ->

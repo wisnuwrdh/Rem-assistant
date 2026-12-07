@@ -14,6 +14,8 @@ class TtsAudioHelpersTest {
         assertEquals(TtsEngineMode.AUTO, TtsEngineMode.fromKey(" android_tts "))
         assertEquals(TtsEngineMode.FISH_AUDIO, TtsEngineMode.fromKey("fish_audio"))
         assertEquals(TtsEngineMode.ELEVENLABS, TtsEngineMode.fromKey("elevenlabs"))
+        assertEquals(TtsEngineMode.LOCAL_PIPER, TtsEngineMode.fromKey("local_piper"))
+        assertEquals(TtsEngineMode.LOCAL_PIPER, TtsEngineMode.fromKey(" LOCAL_PIPER "))
         assertEquals(TtsEngineMode.CLIPS_ONLY, TtsEngineMode.fromKey("clips_only"))
         assertEquals(TtsEngineMode.AUTO, TtsEngineMode.fromKey(null))
         assertEquals(TtsEngineMode.AUTO, TtsEngineMode.fromKey("unknown_engine"))
@@ -156,6 +158,9 @@ class TtsAudioHelpersTest {
 
         val fishOnly = TtsProviderRegistry.resolveCandidates(TtsEngineMode.FISH_AUDIO) { configs.getValue(it) }
         assertEquals(listOf(TtsProviderId.FISH_AUDIO), fishOnly.map { it.first.id })
+
+        val piperOnly = TtsProviderRegistry.resolveCandidates(TtsEngineMode.LOCAL_PIPER) { configs.getValue(it) }
+        assertTrue(piperOnly.isEmpty())
 
         val clipsOnly = TtsProviderRegistry.resolveCandidates(TtsEngineMode.CLIPS_ONLY) { configs.getValue(it) }
         assertTrue(clipsOnly.isEmpty())

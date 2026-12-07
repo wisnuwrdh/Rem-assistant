@@ -1,0 +1,1 @@
+# Keep directory tracked while *.aar binaries are gitignored and auto-fetched by Gradle/CI.

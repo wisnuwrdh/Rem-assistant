@@ -108,6 +108,41 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.biometric)
     implementation(libs.bcprov)
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar"))
 
     testImplementation(libs.junit)
 }
+
+val sherpaOnnxAarFile = layout.projectDirectory.file("libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar").asFile
+val ensureSherpaOnnxAar by tasks.registering {
+    val targetFile = sherpaOnnxAarFile
+    outputs.file(targetFile)
+    onlyIf { !targetFile.exists() || targetFile.length() < 1_000_000L }
+    doLast {
+        targetFile.parentFile.mkdirs()
+        val tmpFile = file("${targetFile.absolutePath}.tmp")
+        val aarUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.20/sherpa-onnx-static-link-onnxruntime-1.12.20.aar"
+        logger.lifecycle("Downloading sherpa-onnx v1.12.20 AAR from $aarUrl ...")
+        java.net.URI(aarUrl).toURL().openStream().use { input ->
+            tmpFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (tmpFile.length() < 1_000_000L) {
+            tmpFile.delete()
+            throw GradleException("Downloaded sherpa-onnx AAR is unexpectedly small (${tmpFile.length()} bytes).")
+        }
+        if (targetFile.exists()) targetFile.delete()
+        if (!tmpFile.renameTo(targetFile)) {
+            tmpFile.copyTo(targetFile, overwrite = true)
+            tmpFile.delete()
+        }
+    }
+}
+
+tasks.matching {
+    it.name == "preBuild" || (it.name.startsWith("compile") && it.name.endsWith("Kotlin"))
+}.configureEach {
+    dependsOn(ensureSherpaOnnxAar)
+}
+
