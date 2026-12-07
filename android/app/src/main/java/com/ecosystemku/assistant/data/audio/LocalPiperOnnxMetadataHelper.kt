@@ -217,42 +217,46 @@ object LocalPiperOnnxMetadataHelper {
     internal fun readOnnxMetadata(onnxFile: File): Map<String, String> {
         val meta = linkedMapOf<String, String>()
         var sawGraph = false
-        RandomAccessFile(onnxFile, "r").use { raf ->
-            val fileLen = raf.length()
-            if (fileLen <= 0L) {
-                throw IllegalArgumentException("File model ${onnxFile.name} kosong.")
-            }
-            while (raf.filePointer < fileLen) {
-                val tag = readVarintOrEof(raf) ?: break
-                val fieldNumber = (tag ushr 3).toInt()
-                val wireType = (tag and 0x7L).toInt()
-                when (wireType) {
-                    WIRE_VARINT -> readVarintOrEof(raf)
-                        ?: throw EOFException("Varint ONNX terpotong pada field $fieldNumber")
-                    WIRE_64BIT -> skipExact(raf, 8L, fileLen)
-                    WIRE_32BIT -> skipExact(raf, 4L, fileLen)
-                    WIRE_LENGTH_DELIMITED -> {
-                        val len = readVarintOrEof(raf)
-                            ?: throw EOFException("Panjang field ONNX terpotong")
-                        if (len < 0L || raf.filePointer + len > fileLen) {
-                            throw IllegalArgumentException("Header protobuf ${onnxFile.name} rusak atau tidak lengkap.")
+        try {
+            RandomAccessFile(onnxFile, "r").use { raf ->
+                val fileLen = raf.length()
+                if (fileLen <= 0L) {
+                    throw IllegalArgumentException("File model ${onnxFile.name} kosong.")
+                }
+                while (raf.filePointer < fileLen) {
+                    val tag = readVarintOrEof(raf) ?: break
+                    val fieldNumber = (tag ushr 3).toInt()
+                    val wireType = (tag and 0x7L).toInt()
+                    when (wireType) {
+                        WIRE_VARINT -> readVarintOrEof(raf)
+                            ?: throw EOFException("Varint ONNX terpotong pada field $fieldNumber")
+                        WIRE_64BIT -> skipExact(raf, 8L, fileLen)
+                        WIRE_32BIT -> skipExact(raf, 4L, fileLen)
+                        WIRE_LENGTH_DELIMITED -> {
+                            val len = readVarintOrEof(raf)
+                                ?: throw EOFException("Panjang field ONNX terpotong")
+                            if (len < 0L || raf.filePointer + len > fileLen) {
+                                throw IllegalArgumentException("Header protobuf ${onnxFile.name} rusak atau tidak lengkap.")
+                            }
+                            if (fieldNumber == PROTO_MODEL_GRAPH_FIELD) {
+                                sawGraph = true
+                            }
+                            if (fieldNumber == PROTO_MODEL_METADATA_FIELD && len <= MAX_META_ENTRY_BYTES) {
+                                val bytes = ByteArray(len.toInt())
+                                raf.readFully(bytes)
+                                decodeStringEntry(bytes)?.let { (k, v) -> meta[k] = v }
+                            } else {
+                                raf.seek(raf.filePointer + len)
+                            }
                         }
-                        if (fieldNumber == PROTO_MODEL_GRAPH_FIELD) {
-                            sawGraph = true
-                        }
-                        if (fieldNumber == PROTO_MODEL_METADATA_FIELD && len <= MAX_META_ENTRY_BYTES) {
-                            val bytes = ByteArray(len.toInt())
-                            raf.readFully(bytes)
-                            decodeStringEntry(bytes)?.let { (k, v) -> meta[k] = v }
-                        } else {
-                            raf.seek(raf.filePointer + len)
-                        }
+                        else -> throw IllegalArgumentException(
+                            "File ${onnxFile.name} bukan model ONNX protobuf yang valid."
+                        )
                     }
-                    else -> throw IllegalArgumentException(
-                        "File ${onnxFile.name} bukan model ONNX protobuf yang valid."
-                    )
                 }
             }
+        } catch (e: EOFException) {
+            throw IllegalArgumentException("Header protobuf ${onnxFile.name} rusak atau tidak lengkap.", e)
         }
         if (!sawGraph) {
             throw IllegalArgumentException(
