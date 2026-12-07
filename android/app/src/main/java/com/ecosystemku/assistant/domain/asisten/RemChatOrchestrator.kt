@@ -965,12 +965,7 @@ class RemChatOrchestrator(
             return "greet_night.mp3"
         }
         if (isFirstTurn && Regex("""^(hai|halo|hello|hi|rem|p|permisi)[!?. ]*$""").containsMatchIn(lower)) {
-            val hour = LocalDateTime.now().hour
-            return when {
-                hour in 4..10 -> "greet_morning.mp3"
-                hour in 11..17 -> "greet_afternoon.mp3"
-                else -> "greet_night.mp3"
-            }
+            return greetingClipForHour(LocalDateTime.now().hour)
         }
         if (didOpenApp || Regex("""^(oke|ok|siap|baik|lanjut|ya|iya|gas|sip)[!?. ]*$""").containsMatchIn(lower)) {
             return "ack_1.mp3"
@@ -987,13 +982,15 @@ class RemChatOrchestrator(
             "nod" -> "ack_1.mp3"
             "bow" -> "thanks_1.mp3"
             "sleepy" -> "goodnight_1.mp3"
-            "wave" -> when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-                in 4..10 -> "greet_morning.mp3"
-                in 11..17 -> "greet_afternoon.mp3"
-                else -> "greet_night.mp3"
-            }
+            "wave" -> greetingClipForHour(LocalDateTime.now().hour)
             else -> if ((System.currentTimeMillis() and 1L) == 0L) "chat_smile_1.mp3" else "chat_smile_2.mp3"
         }
+    }
+
+    private fun greetingClipForHour(hour: Int): String = when (hour) {
+        in 4..10 -> "greet_morning.mp3"
+        in 11..17 -> "greet_afternoon.mp3"
+        else -> "greet_night.mp3"
     }
 
     private fun toolPreparingLabel(toolName: String): String {
