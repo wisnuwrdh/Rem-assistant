@@ -874,13 +874,14 @@ class TtsAudioManager(
                     for (chunk in chunks) {
                         if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
                         val res = localPiperEngine.synthesize(chunk, modelDir)
-                        res.onSuccess { audio ->
+                        val audio = res.getOrNull()
+                        if (audio != null) {
                             if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                                 anyProduced = true
                                 audioQueue.send(audio)
                             }
-                        }.onFailure { err ->
-                            if (firstError == null) firstError = err
+                        } else {
+                            if (firstError == null) firstError = res.exceptionOrNull()
                             if (!anyProduced) break
                         }
                     }
