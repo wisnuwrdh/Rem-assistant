@@ -189,17 +189,16 @@ class RemChatOrchestrator(
         var finalDoneTtsLang = ""
         var finalSpeechSource = ""
         var useNativeTools = shouldUseNativeTools(snap0.toolCallMode, forVision = hasVisionInputs)
-        val activeTts = audioManager.getActiveProviderAndConfig()
-        val hasCloudTts = activeTts != null
-        val activeTtsLang = activeTts?.second?.languageCode ?: TtsLanguagePreset.INDONESIAN
-        val effectivePromptTtsLang = if (!isVoiceSuppressed && hasCloudTts) {
+        val hasSpeechTts = audioManager.isSpeechTtsReady()
+        val activeTtsLang = audioManager.getActiveLanguageCode()
+        val effectivePromptTtsLang = if (!isVoiceSuppressed && hasSpeechTts) {
             activeTtsLang
         } else {
             TtsLanguagePreset.INDONESIAN
         }
         val isStreamingLanguage = effectivePromptTtsLang == TtsLanguagePreset.INDONESIAN ||
             effectivePromptTtsLang == TtsLanguagePreset.AUTO
-        val streamSpeech = !isVoiceSuppressed && hasCloudTts && isStreamingLanguage
+        val streamSpeech = !isVoiceSuppressed && hasSpeechTts && isStreamingLanguage
         val speechSplitter = if (streamSpeech) {
             CallSentenceSplitter(minFirstChunkChars = 22, minFollowupChunkChars = 110)
         } else null
@@ -759,7 +758,7 @@ class RemChatOrchestrator(
                         speechStreamStarted = true
                     }
                     audioManager.finishSpeechStream(tail, fallbackClip = null)
-                } else if (hasCloudTts && !isVoiceSuppressed) {
+                } else if (hasSpeechTts && !isVoiceSuppressed) {
                     resetCallStreamForRetry()
                     val ttsTarget = finalDoneTts.ifBlank { finalSpeechStreamable }
                     val targetLang = finalDoneTtsLang.ifBlank { activeTtsLang }
@@ -767,7 +766,8 @@ class RemChatOrchestrator(
                         text = ttsTarget,
                         targetLanguage = targetLang,
                         needsTranslation = finalDoneTts.isBlank() && !isStreamingLanguage,
-                        fallbackClip = null
+                        fallbackClip = null,
+                        fallbackIndonesianText = finalSpeechStreamable
                     )
                 } else {
                     resetCallStreamForRetry()
@@ -799,7 +799,8 @@ class RemChatOrchestrator(
                         text = ttsTarget,
                         targetLanguage = targetLang,
                         needsTranslation = finalDoneTts.isBlank() && !isStreamingLanguage,
-                        fallbackClip = fallbackClip
+                        fallbackClip = fallbackClip,
+                        fallbackIndonesianText = finalSpeechStreamable
                     )
                 }
             }

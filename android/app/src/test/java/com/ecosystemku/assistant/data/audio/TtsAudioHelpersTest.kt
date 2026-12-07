@@ -227,4 +227,61 @@ class TtsAudioHelpersTest {
         assertTrue(TtsAudioManager.shouldSuppressChatAudio(isMuted = true, isChatSuppressed = false, inCall = false))
         assertTrue(TtsAudioManager.shouldSuppressChatAudio(isMuted = true, isChatSuppressed = true, inCall = true))
     }
+
+    @Test
+    fun localPiperPrimaryAndPrewarmRulesRespectModeCloudAndInstallStatus() {
+        assertTrue(
+            TtsAudioManager.shouldUseLocalPiperPrimary(
+                mode = TtsEngineMode.LOCAL_PIPER,
+                hasCloudCandidates = true,
+                isLocalInstalled = true
+            )
+        )
+        assertFalse(
+            TtsAudioManager.shouldUseLocalPiperPrimary(
+                mode = TtsEngineMode.LOCAL_PIPER,
+                hasCloudCandidates = true,
+                isLocalInstalled = false
+            )
+        )
+        assertTrue(
+            TtsAudioManager.shouldUseLocalPiperPrimary(
+                mode = TtsEngineMode.AUTO,
+                hasCloudCandidates = false,
+                isLocalInstalled = true
+            )
+        )
+        assertFalse(
+            TtsAudioManager.shouldUseLocalPiperPrimary(
+                mode = TtsEngineMode.AUTO,
+                hasCloudCandidates = true,
+                isLocalInstalled = true
+            )
+        )
+        assertFalse(
+            TtsAudioManager.shouldUseLocalPiperPrimary(
+                mode = TtsEngineMode.ELEVENLABS,
+                hasCloudCandidates = false,
+                isLocalInstalled = true
+            )
+        )
+
+        assertTrue(TtsAudioManager.shouldPrewarmLocalPiper(TtsEngineMode.LOCAL_PIPER, isLocalInstalled = true))
+        assertTrue(TtsAudioManager.shouldPrewarmLocalPiper(TtsEngineMode.AUTO, isLocalInstalled = true))
+        assertFalse(TtsAudioManager.shouldPrewarmLocalPiper(TtsEngineMode.AUTO, isLocalInstalled = false))
+        assertFalse(TtsAudioManager.shouldPrewarmLocalPiper(TtsEngineMode.ELEVENLABS, isLocalInstalled = true))
+        assertFalse(TtsAudioManager.shouldPrewarmLocalPiper(TtsEngineMode.CLIPS_ONLY, isLocalInstalled = true))
+    }
+
+    @Test
+    fun callAudioBusyStaysTrueWhileLocalAudioTrackIsPlaying() {
+        assertTrue(
+            TtsAudioManager.computeCallAudioBusy(
+                isStreamFeeding = false,
+                isFetching = false,
+                isExoActive = false,
+                isLocalTrackActive = true
+            )
+        )
+    }
 }
