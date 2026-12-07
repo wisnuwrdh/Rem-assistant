@@ -10,7 +10,6 @@
       "idle": [
         { "File": "motions/00_Wait_01.motion3.json" },
         { "File": "motions/00_Wait_02.motion3.json" },
-        { "File": "motions/00_Navi_01.motion3.json" },
         { "File": "motions/bound.motion3.json" },
         { "File": "motions/bound_double.motion3.json" },
         { "File": "motions/bound_down.motion3.json" }
@@ -64,6 +63,9 @@
       ],
       "smile": [
         { "File": "motions/20_Expression_Smile_01.motion3.json" }
+      ],
+      "navi": [
+        { "File": "motions/00_Navi_01.motion3.json" }
       ],
       "wave": [
         { "File": "motions/00_Wave_01.motion3.json" }

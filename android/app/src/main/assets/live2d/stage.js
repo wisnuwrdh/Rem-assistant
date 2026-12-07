@@ -132,6 +132,7 @@
     puzzle: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }],
     appeal: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     smile: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
+    navi: [{ PARAM_HAND_R_02: 1, PARAM_HAND_L_07: 1 }],
     wave: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_05: 1 }],
     nod: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
     nervous: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
@@ -140,7 +141,6 @@
     idle: [
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 },
-      { PARAM_HAND_R_02: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
@@ -161,18 +161,19 @@
     puzzle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
     appeal: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
     smile: [{ r: 1, l: 1 }],
+    navi: [{ r: 1, l: 1 }],
     wave: [{ r: 1, l: 1 }],
     nod: [{ r: 1, l: 1 }],
     nervous: [{ r: 1, l: 1 }],
     sleepy: [{ r: 1, l: 1 }],
     bow: [{ r: 1, l: 1 }],
-    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
+    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
   };
 
   const REM_MOTION_MAP = {
     happy: 2, sad: 2, cry: 1, angry: 3, surprise: 1, shame: 3, upset: 1,
-    serious: 2, proud: 1, doubt: 1, puzzle: 3, appeal: 3, smile: 1,
-    wave: 1, nod: 1, nervous: 1, sleepy: 1, bow: 1, idle: 6,
+    serious: 2, proud: 1, doubt: 1, puzzle: 3, appeal: 3, smile: 1, navi: 1,
+    wave: 1, nod: 1, nervous: 1, sleepy: 1, bow: 1, idle: 5,
   };
 
   const ALL_HAND_PARAMS = [
@@ -360,6 +361,14 @@
   }
 
   let currentMotion = 'idle';
+  const curPose = { angleX: 0, angleY: 0, angleZ: 0, bodyX: 0, breath: 0 };
+  let poseNeedsBlend = false;
+  let lastTickDt = 1 / 60;
+
+  function readCoreParam(name, fallback) {
+    const idx = getParamIdx(name);
+    return idx >= 0 && cachedCore ? cachedCore.getParameterValueByIndex(idx) : fallback;
+  }
 
   function applyModelParams() {
     if (!model || !cachedCore) return;
@@ -382,12 +391,49 @@
       setCoreParam('PARAM_MOUTH_SCALE', 0);
     }
 
-    if (!isMotionActive) {
-      setCoreParam(P.breath, idleBreathVal);
-      setCoreParam(P.angleZ, idleAngleZ);
-      setCoreParam(P.angleX, angleX);
-      setCoreParam(P.angleY, angleY);
-      setCoreParam(P.bodyX, angleX * 0.12);
+    if (isMotionActive) {
+      curPose.angleX = readCoreParam(P.angleX, curPose.angleX);
+      curPose.angleY = readCoreParam(P.angleY, curPose.angleY);
+      curPose.angleZ = readCoreParam(P.angleZ, curPose.angleZ);
+      curPose.bodyX = readCoreParam(P.bodyX, curPose.bodyX);
+      curPose.breath = readCoreParam(P.breath, curPose.breath);
+      poseNeedsBlend = true;
+    } else {
+      const targetAngleZ = idleAngleZ + (petIntensity >= 0.001 ? petIntensity * (4 + Math.sin(petHairT * 1.3) * 1.8) : 0);
+      const targetBodyX = angleX * 0.12;
+      if (poseNeedsBlend) {
+        const alpha = 1 - Math.exp(-7 * lastTickDt);
+        curPose.angleX += (angleX - curPose.angleX) * alpha;
+        curPose.angleY += (angleY - curPose.angleY) * alpha;
+        curPose.angleZ += (targetAngleZ - curPose.angleZ) * alpha;
+        curPose.bodyX += (targetBodyX - curPose.bodyX) * alpha;
+        curPose.breath += (idleBreathVal - curPose.breath) * alpha;
+        if (
+          Math.abs(angleX - curPose.angleX) < 0.05 &&
+          Math.abs(angleY - curPose.angleY) < 0.05 &&
+          Math.abs(targetAngleZ - curPose.angleZ) < 0.05 &&
+          Math.abs(targetBodyX - curPose.bodyX) < 0.05 &&
+          Math.abs(idleBreathVal - curPose.breath) < 0.01
+        ) {
+          poseNeedsBlend = false;
+        }
+        setCoreParam(P.breath, curPose.breath);
+        setCoreParam(P.angleZ, curPose.angleZ);
+        setCoreParam(P.angleX, curPose.angleX);
+        setCoreParam(P.angleY, curPose.angleY);
+        setCoreParam(P.bodyX, curPose.bodyX);
+      } else {
+        curPose.angleX = angleX;
+        curPose.angleY = angleY;
+        curPose.angleZ = targetAngleZ;
+        curPose.bodyX = targetBodyX;
+        curPose.breath = idleBreathVal;
+        setCoreParam(P.breath, idleBreathVal);
+        setCoreParam(P.angleZ, targetAngleZ);
+        setCoreParam(P.angleX, angleX);
+        setCoreParam(P.angleY, angleY);
+        setCoreParam(P.bodyX, targetBodyX);
+      }
     }
 
     setCoreParam(P.mouthY, smoothMouth);
@@ -405,9 +451,6 @@
       setCoreParam(P.eyeRSmile, petIntensity * 0.9);
       setCoreParam(P.hairFL1, Math.sin(petHairT * 3.1) * (petIntensity * 0.5));
       setCoreParam(P.hairSL1, Math.sin(petHairT * 2.3 + 0.3) * (petIntensity * 0.35));
-      if (!isMotionActive) {
-        setCoreParam(P.angleZ, idleAngleZ + petIntensity * (4 + Math.sin(petHairT * 1.3) * 1.8));
-      }
     } else if (wasPetting) {
       wasPetting = false;
       setCoreParam(P.hairFL1, 0);
@@ -431,6 +474,7 @@
 
   function onTick(delta) {
     if (!model) return;
+    lastTickDt = Math.min(0.05, Math.max(0.001, (delta || 1) / 60));
     tickBlink(delta);
     tickIdle(delta);
     tickFollow(delta);
@@ -653,6 +697,7 @@
         try { model.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
         model = null;
         cachedCore = null;
+        poseNeedsBlend = false;
       }
 
       model = nextModel;
