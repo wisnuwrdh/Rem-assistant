@@ -120,20 +120,20 @@
 
   const REM_HAND_MAP = {
     happy: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }],
-    sad: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }],
+    sad: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }],
     cry: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_04: 1 }],
-    angry: [{ PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }, { PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }, { PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }],
+    angry: [{ PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }, { PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }],
     surprise: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }],
-    shame: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
+    shame: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     upset: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
-    serious: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }, { PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }],
+    serious: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }],
     proud: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_01: 1 }],
     doubt: [{ PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }],
-    puzzle: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }],
+    puzzle: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }],
     appeal: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     smile: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
     navi: [{ PARAM_HAND_R_02: 1, PARAM_HAND_L_07: 1 }],
-    wave: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_05: 1 }],
+    wave: [{ PARAM_HAND_R_03: 1, PARAM_HAND_L_05: 1 }],
     nod: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
     nervous: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     sleepy: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
@@ -141,24 +141,21 @@
     idle: [
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 },
-      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
-      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
-      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
     ],
   };
 
   const REM_ARM_ORDER_MAP = {
     happy: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
-    sad: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
+    sad: [{ r: 1, l: 1 }],
     cry: [{ r: 1, l: 1 }],
-    angry: [{ r: 0, l: 0 }, { r: 0, l: 0 }, { r: 0, l: 0 }],
+    angry: [{ r: 0, l: 0 }, { r: 1, l: 1 }],
     surprise: [{ r: 1, l: 1 }],
-    shame: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
+    shame: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
     upset: [{ r: 1, l: 0 }],
-    serious: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
+    serious: [{ r: 1, l: 1 }],
     proud: [{ r: 1, l: 1 }],
     doubt: [{ r: 1, l: 1 }],
-    puzzle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
+    puzzle: [{ r: 1, l: 1 }],
     appeal: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
     smile: [{ r: 1, l: 1 }],
     navi: [{ r: 1, l: 1 }],
@@ -167,13 +164,13 @@
     nervous: [{ r: 1, l: 1 }],
     sleepy: [{ r: 1, l: 1 }],
     bow: [{ r: 1, l: 1 }],
-    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
+    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
   };
 
   const REM_MOTION_MAP = {
-    happy: 2, sad: 2, cry: 1, angry: 3, surprise: 1, shame: 3, upset: 1,
-    serious: 2, proud: 1, doubt: 1, puzzle: 3, appeal: 3, smile: 1, navi: 1,
-    wave: 1, nod: 1, nervous: 1, sleepy: 1, bow: 1, idle: 5,
+    happy: 2, sad: 1, cry: 1, angry: 2, surprise: 1, shame: 2, upset: 1,
+    serious: 1, proud: 1, doubt: 1, puzzle: 1, appeal: 3, smile: 1, navi: 1,
+    wave: 1, nod: 1, nervous: 1, sleepy: 1, bow: 1, idle: 2,
   };
 
   const ALL_HAND_PARAMS = [
@@ -356,8 +353,10 @@
     for (let i = 0; i < activeHandPairs.length; i++) {
       cachedCore.setParameterValueByIndex(activeHandPairs[i][0], activeHandPairs[i][1], 1.0);
     }
-    setCoreParamByIdx(armOrderRIdx, remCurrentArmOrder.r);
-    setCoreParamByIdx(armOrderLIdx, remCurrentArmOrder.l);
+    const armRVal = readCoreParam('PARAM_ARM_R_ROTATE', 10);
+    const armLVal = readCoreParam('PARAM_ARM_L_ROTATE', 10);
+    setCoreParamByIdx(armOrderRIdx, armRVal > 18 ? 1 : remCurrentArmOrder.r);
+    setCoreParamByIdx(armOrderLIdx, armLVal > 18 ? 1 : remCurrentArmOrder.l);
   }
 
   let currentMotion = 'idle';
@@ -389,6 +388,17 @@
     if (currentMotion !== 'angry') {
       setCoreParam('PARAM_FACE_SHADOW', 0);
       setCoreParam('PARAM_MOUTH_SCALE', 0);
+    }
+    if (currentMotion === 'smile') {
+      const armAlpha = 1 - Math.exp(-7 * lastTickDt);
+      const curArmR = readCoreParam('PARAM_ARM_R_ROTATE', 10.5);
+      const curArmL = readCoreParam('PARAM_ARM_L_ROTATE', 9.9);
+      const curShR = readCoreParam('PARAM_SHOULDER_R_ROTATE', 1.7);
+      const curShL = readCoreParam('PARAM_SHOULDER_L_ROTATE', 2.3);
+      setCoreParam('PARAM_ARM_R_ROTATE', curArmR + (10.5 - curArmR) * armAlpha);
+      setCoreParam('PARAM_ARM_L_ROTATE', curArmL + (9.9 - curArmL) * armAlpha);
+      setCoreParam('PARAM_SHOULDER_R_ROTATE', curShR + (1.7 - curShR) * armAlpha);
+      setCoreParam('PARAM_SHOULDER_L_ROTATE', curShL + (2.3 - curShL) * armAlpha);
     }
 
     if (isMotionActive) {
