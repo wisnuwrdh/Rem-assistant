@@ -21,8 +21,8 @@ class LocalPiperModelStoreTest {
     private class FakeLocalPiperPrefs : LocalPiperPrefs {
         var installed: Boolean = false
         var modelDir: String? = null
-        var initPendingPath: String? = null
-        var initFailedReason: String? = null
+        var pendingPathState: String? = null
+        var failedReasonState: String? = null
 
         override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
             if (key == LocalPiperModelStore.KEY_INSTALLED) installed else defaultValue
@@ -38,20 +38,20 @@ class LocalPiperModelStoreTest {
         override fun clear() {
             installed = false
             modelDir = null
-            initPendingPath = null
-            initFailedReason = null
+            pendingPathState = null
+            failedReasonState = null
         }
 
-        override fun getInitPendingPath(): String? = initPendingPath
+        override fun getInitPendingPath(): String? = pendingPathState
 
         override fun setInitPendingPath(path: String?) {
-            initPendingPath = path
+            pendingPathState = path
         }
 
-        override fun getInitFailedReason(): String? = initFailedReason
+        override fun getInitFailedReason(): String? = failedReasonState
 
         override fun setInitFailedReason(reason: String?) {
-            initFailedReason = reason
+            failedReasonState = reason
         }
     }
 
@@ -321,19 +321,19 @@ class LocalPiperModelStoreTest {
         assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path))
 
         LocalPiperZipExtractor.beginNativeInitAttempt(prefs, path)
-        assertEquals(path, prefs.initPendingPath)
+        assertEquals(path, prefs.getInitPendingPath())
 
         // Normal Kotlin exception clears pending without quarantining auto-prewarm
         LocalPiperZipExtractor.markNativeInitKotlinFailure(prefs)
-        assertNull(prefs.initPendingPath)
+        assertNull(prefs.getInitPendingPath())
         assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path))
 
         // Process killed mid-native-init leaves pending path behind -> next launch quarantines it
         LocalPiperZipExtractor.beginNativeInitAttempt(prefs, path)
         val quarantined = LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path)
         assertEquals(LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE, quarantined)
-        assertNull(prefs.initPendingPath)
-        assertEquals(LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE, prefs.initFailedReason)
+        assertNull(prefs.getInitPendingPath())
+        assertEquals(LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE, prefs.getInitFailedReason())
 
         // Manual retry / clear removes quarantine
         LocalPiperZipExtractor.clearInitFailure(prefs)
