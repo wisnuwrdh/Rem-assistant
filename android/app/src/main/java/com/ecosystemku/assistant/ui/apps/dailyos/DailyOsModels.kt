@@ -1,6 +1,6 @@
 package com.ecosystemku.assistant.ui.apps.dailyos
 
-import android.util.LruCache
+import com.ecosystemku.assistant.data.local.BoundedLruCache
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DirectionsRun
 import androidx.compose.material.icons.outlined.AttachMoney
@@ -360,10 +360,10 @@ object DailyOsHelpers {
     private val fmtFullDate = DateTimeFormatter.ofPattern("d MMMM yyyy", ID_LOCALE)
     private val fmtShortDate = DateTimeFormatter.ofPattern("d MMM", ID_LOCALE)
 
-    private val activeDaysCache = LruCache<String, List<Int>>(64)
-    private val subTasksCache = LruCache<String, List<DailyOsSubTask>>(64)
-    private val historyCache = LruCache<String, Map<String, List<DailyOsHistoryLog>>>(128)
-    private val todoSubtasksCache = LruCache<String, List<DailyOsTodoSubtask>>(64)
+    private val activeDaysCache = BoundedLruCache<String, List<Int>>(64)
+    private val subTasksCache = BoundedLruCache<String, List<DailyOsSubTask>>(64)
+    private val historyCache = BoundedLruCache<String, Map<String, List<DailyOsHistoryLog>>>(128)
+    private val todoSubtasksCache = BoundedLruCache<String, List<DailyOsTodoSubtask>>(64)
 
     fun todayStr(): String = LocalDate.now().toString()
 
@@ -402,59 +402,55 @@ object DailyOsHelpers {
 
     fun parseActiveDays(raw: String): List<Int> {
         if (raw.isBlank() || raw == "[]") return emptyList()
-        activeDaysCache.get(raw)?.let { return it }
-        val parsed = runCatching {
-            json.decodeFromString<List<Int>>(raw).filter { it in 0..6 }.distinct()
-        }.getOrDefault(emptyList())
-        activeDaysCache.put(raw, parsed)
-        return parsed
+        return activeDaysCache.getOrPut(raw) {
+            runCatching {
+                json.decodeFromString<List<Int>>(raw).filter { it in 0..6 }.distinct()
+            }.getOrDefault(emptyList())
+        }
     }
 
     fun encodeActiveDays(days: List<Int>): String = json.encodeToString(days.filter { it in 0..6 }.distinct())
 
     fun parseSubTasks(raw: String): List<DailyOsSubTask> {
         if (raw.isBlank() || raw == "[]") return emptyList()
-        subTasksCache.get(raw)?.let { return it }
-        val parsed = runCatching { json.decodeFromString<List<DailyOsSubTask>>(raw) }.getOrDefault(emptyList())
-        subTasksCache.put(raw, parsed)
-        return parsed
+        return subTasksCache.getOrPut(raw) {
+            runCatching { json.decodeFromString<List<DailyOsSubTask>>(raw) }.getOrDefault(emptyList())
+        }
     }
 
     fun encodeSubTasks(subs: List<DailyOsSubTask>): String = json.encodeToString(subs)
 
     fun parseHistory(raw: String): Map<String, List<DailyOsHistoryLog>> {
         if (raw.isBlank() || raw == "{}") return emptyMap()
-        historyCache.get(raw)?.let { return it }
-        val parsed = runCatching {
-            val obj = json.parseToJsonElement(raw).jsonObject
-            obj.mapValues { (_, arrEl) ->
-                val arr = arrEl as? JsonArray ?: return@mapValues emptyList()
-                arr.mapNotNull { item ->
-                    when (item) {
-                        is JsonPrimitive -> DailyOsHistoryLog(id = item.content)
-                        is JsonObject -> {
-                            val id = item["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                            val txt = item["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            val comp = item["completedAt"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            DailyOsHistoryLog(id = id, text = txt, completedAt = comp)
+        return historyCache.getOrPut(raw) {
+            runCatching {
+                val obj = json.parseToJsonElement(raw).jsonObject
+                obj.mapValues { (_, arrEl) ->
+                    val arr = arrEl as? JsonArray ?: return@mapValues emptyList()
+                    arr.mapNotNull { item ->
+                        when (item) {
+                            is JsonPrimitive -> DailyOsHistoryLog(id = item.content)
+                            is JsonObject -> {
+                                val id = item["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                                val txt = item["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val comp = item["completedAt"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                DailyOsHistoryLog(id = id, text = txt, completedAt = comp)
+                            }
+                            else -> null
                         }
-                        else -> null
                     }
                 }
-            }
-        }.getOrDefault(emptyMap())
-        historyCache.put(raw, parsed)
-        return parsed
+            }.getOrDefault(emptyMap())
+        }
     }
 
     fun encodeHistory(history: Map<String, List<DailyOsHistoryLog>>): String = json.encodeToString(history)
 
     fun parseTodoSubtasks(raw: String): List<DailyOsTodoSubtask> {
         if (raw.isBlank() || raw == "[]") return emptyList()
-        todoSubtasksCache.get(raw)?.let { return it }
-        val parsed = runCatching { json.decodeFromString<List<DailyOsTodoSubtask>>(raw) }.getOrDefault(emptyList())
-        todoSubtasksCache.put(raw, parsed)
-        return parsed
+        return todoSubtasksCache.getOrPut(raw) {
+            runCatching { json.decodeFromString<List<DailyOsTodoSubtask>>(raw) }.getOrDefault(emptyList())
+        }
     }
 
     fun encodeTodoSubtasks(subs: List<DailyOsTodoSubtask>): String = json.encodeToString(subs)

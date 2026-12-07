@@ -78,6 +78,12 @@ android {
             )
         }
     }
+
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
+    }
 }
 
 val sherpaOnnxAarFile = layout.projectDirectory.file("libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar").asFile

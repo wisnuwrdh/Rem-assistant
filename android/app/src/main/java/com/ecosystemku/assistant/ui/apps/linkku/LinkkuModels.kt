@@ -1,7 +1,7 @@
 package com.ecosystemku.assistant.ui.apps.linkku
 
 import android.graphics.Bitmap
-import android.util.LruCache
+import com.ecosystemku.assistant.data.local.BoundedLruCache
 import com.ecosystemku.assistant.data.local.LinkkuBackupCatDto
 import com.ecosystemku.assistant.data.local.LinkkuBackupLinkDto
 import com.ecosystemku.assistant.data.local.LinkkuBackupWrapperDto
@@ -153,7 +153,7 @@ object LinkkuHelpers {
     }
 
     private val fmtDayMonth = DateTimeFormatter.ofPattern("d MMM", Locale("in", "ID"))
-    private val tagsCache = LruCache<String, List<String>>(128)
+    private val tagsCache = BoundedLruCache<String, List<String>>(128)
 
     fun formatRelativeTime(ts: Long): String {
         val diff = (System.currentTimeMillis() - ts).coerceAtLeast(0L)
@@ -168,14 +168,13 @@ object LinkkuHelpers {
 
     fun parseTags(tagsJson: String): List<String> {
         if (tagsJson.isBlank() || tagsJson == "[]") return emptyList()
-        tagsCache.get(tagsJson)?.let { return it }
-        val parsed = runCatching {
-            json.decodeFromString<List<String>>(tagsJson)
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-        }.getOrDefault(emptyList())
-        tagsCache.put(tagsJson, parsed)
-        return parsed
+        return tagsCache.getOrPut(tagsJson) {
+            runCatching {
+                json.decodeFromString<List<String>>(tagsJson)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            }.getOrDefault(emptyList())
+        }
     }
 
     fun encodeTags(tags: List<String>): String {

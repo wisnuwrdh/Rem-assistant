@@ -1,7 +1,7 @@
 package com.ecosystemku.assistant.ui.apps.cucimoney
 
-import android.util.LruCache
 import androidx.compose.ui.graphics.Color
+import com.ecosystemku.assistant.data.local.BoundedLruCache
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBackupAccountDto
 import com.ecosystemku.assistant.data.local.CuciBackupBookDto
@@ -331,7 +331,7 @@ object CuciMoneyHelpers {
     fun svIconEmoji(key: String): String =
         SV_ICONS.firstOrNull { it.key == key }?.emoji ?: "🛍️"
 
-    private val accountIdsCache = LruCache<String, List<Long>>(64)
+    private val accountIdsCache = BoundedLruCache<String, List<Long>>(64)
     private val fmtShortDate = DateTimeFormatter.ofPattern("d MMM yyyy", idLocale)
     private val fmtDayMonth = DateTimeFormatter.ofPattern("d MMM", idLocale)
     private val fmtGroupDay = DateTimeFormatter.ofPattern("EEE, d MMM", idLocale)
@@ -351,10 +351,9 @@ object CuciMoneyHelpers {
 
     fun parseAccountIds(raw: String): List<Long> {
         if (raw.isBlank() || raw == "[]") return emptyList()
-        accountIdsCache.get(raw)?.let { return it }
-        val parsed = runCatching { json.decodeFromString<List<Long>>(raw) }.getOrDefault(emptyList())
-        accountIdsCache.put(raw, parsed)
-        return parsed
+        return accountIdsCache.getOrPut(raw) {
+            runCatching { json.decodeFromString<List<Long>>(raw) }.getOrDefault(emptyList())
+        }
     }
 
     fun encodeAccountIds(ids: List<Long>): String = runCatching {
