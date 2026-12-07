@@ -103,7 +103,7 @@ class ToolCallMapperTest {
 
         val merged = ToolCallMapper.mergeIntoParsedFinal(base, mapped)
         assertEquals("happy", merged.expression)
-        assertEquals(listOf("Lihat Ringkasan", "Tutup"), merged.choices?.options)
+        assertEquals(listOf("Lihat Ringkasan", "Tutup"), merged.choices?.items)
         assertEquals(1, merged.linkkuActions.size)
         val link = merged.linkkuActions.first() as SseTagParser.LinkkuChatAction.AddLink
         assertEquals("https://kotlinlang.org", link.url)
