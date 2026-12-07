@@ -223,10 +223,33 @@ object IndonesianTtsNormalizer {
             numberToWordsId(n)
         }
 
-        return text
+        return stripEmojisAndNonSpeechSymbols(text)
             .replace(NEWLINE_REGEX, ". ")
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
+    }
+
+    private fun stripEmojisAndNonSpeechSymbols(input: String): String {
+        if (input.isEmpty()) return input
+        val sb = StringBuilder(input.length)
+        var i = 0
+        while (i < input.length) {
+            val cp = input.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val type = Character.getType(cp)
+            val isSurrogatePairOrNonBmp = charCount > 1 || cp > 0xFFFF || Character.isSurrogate(input[i])
+            val isNonSpeech = isSurrogatePairOrNonBmp ||
+                type == Character.OTHER_SYMBOL.toInt() ||
+                type == Character.FORMAT.toInt() ||
+                cp == 0xFE0E ||
+                cp == 0xFE0F ||
+                cp == 0x20E3
+            if (!isNonSpeech) {
+                sb.appendCodePoint(cp)
+            }
+            i += charCount
+        }
+        return sb.toString()
     }
 
     fun numberToWordsId(value: Long): String {

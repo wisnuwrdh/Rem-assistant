@@ -23,6 +23,8 @@ class LocalPiperModelStoreTest {
         var modelDir: String? = null
         var pendingPathState: String? = null
         var failedReasonState: String? = null
+        var crashStrikesState: Int = 0
+        var failedAtMsState: Long = 0L
 
         override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
             if (key == LocalPiperModelStore.KEY_INSTALLED) installed else defaultValue
@@ -40,6 +42,8 @@ class LocalPiperModelStoreTest {
             modelDir = null
             pendingPathState = null
             failedReasonState = null
+            crashStrikesState = 0
+            failedAtMsState = 0L
         }
 
         override fun getInitPendingPath(): String? = pendingPathState
@@ -52,6 +56,18 @@ class LocalPiperModelStoreTest {
 
         override fun setInitFailedReason(reason: String?) {
             failedReasonState = reason
+        }
+
+        override fun getInitCrashStrikes(): Int = crashStrikesState
+
+        override fun setInitCrashStrikes(strikes: Int) {
+            crashStrikesState = strikes
+        }
+
+        override fun getInitFailedAtMs(): Long = failedAtMsState
+
+        override fun setInitFailedAtMs(timestampMs: Long) {
+            failedAtMsState = timestampMs
         }
     }
 
@@ -314,11 +330,12 @@ class LocalPiperModelStoreTest {
     }
 
     @Test
-    fun nativeInitCrashLoopGuardQuarantinesStartupAndResetsOnClearOrSuccess() {
+    fun nativeInitCrashLoopGuardQuarantinesOnlyAfterConsecutiveKillsAndResetsOnClearOrSuccess() {
         val prefs = FakeLocalPiperPrefs()
         val path = "/data/user/0/com.ecosystemku.assistant/files/tts_models/rem_id"
+        val t0 = 1_000_000L
 
-        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path))
+        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, t0))
 
         LocalPiperZipExtractor.beginNativeInitAttempt(prefs, path)
         assertEquals(path, prefs.getInitPendingPath())
@@ -326,17 +343,73 @@ class LocalPiperModelStoreTest {
         // Normal Kotlin exception clears pending without quarantining auto-prewarm
         LocalPiperZipExtractor.markNativeInitKotlinFailure(prefs)
         assertNull(prefs.getInitPendingPath())
-        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path))
+        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, t0))
 
-        // Process killed mid-native-init leaves pending path behind -> next launch quarantines it
+        // Satu kali proses mati di tengah init (mis. app di-swipe) TIDAK boleh mengarantina Piper
         LocalPiperZipExtractor.beginNativeInitAttempt(prefs, path)
-        val quarantined = LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path)
+        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, t0))
+        assertEquals(1, prefs.getInitCrashStrikes())
+        assertNull(prefs.getInitFailedReason())
+
+        // Kill kedua berturut-turut -> karantina
+        LocalPiperZipExtractor.beginNativeInitAttempt(prefs, path)
+        val quarantined = LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, t0)
         assertEquals(LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE, quarantined)
         assertNull(prefs.getInitPendingPath())
         assertEquals(LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE, prefs.getInitFailedReason())
 
+        // Masih dalam cooldown -> tetap dikarantina
+        assertEquals(
+            LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE,
+            LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, t0 + 1_000L)
+        )
+
         // Manual retry / clear removes quarantine
         LocalPiperZipExtractor.clearInitFailure(prefs)
-        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path))
+        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, t0))
+        assertEquals(0, prefs.getInitCrashStrikes())
+    }
+
+    @Test
+    fun quarantineExpiresAfterCooldownAndLegacyQuarantineWithoutTimestampSelfHeals() {
+        val prefs = FakeLocalPiperPrefs()
+        val path = "/models/rem_id"
+        val t0 = 5_000_000L
+
+        prefs.setInitFailedReason(LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE)
+        prefs.setInitFailedAtMs(t0)
+        assertEquals(
+            LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE,
+            LocalPiperZipExtractor.consumeCrashLoopIfPending(
+                prefs, path, t0 + LocalPiperZipExtractor.QUARANTINE_COOLDOWN_MS - 1L
+            )
+        )
+        assertNull(
+            LocalPiperZipExtractor.consumeCrashLoopIfPending(
+                prefs, path, t0 + LocalPiperZipExtractor.QUARANTINE_COOLDOWN_MS
+            )
+        )
+        assertNull(prefs.getInitFailedReason())
+
+        // Karantina lama (versi sebelumnya) tanpa timestamp tidak boleh permanen
+        prefs.setInitFailedReason(LocalPiperZipExtractor.DEFAULT_CRASH_LOOP_MESSAGE)
+        prefs.setInitFailedAtMs(0L)
+        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, t0))
+    }
+
+    @Test
+    fun nativeInitSuccessResetsCrashStrikes() {
+        val prefs = FakeLocalPiperPrefs()
+        val path = "/models/rem_id"
+        LocalPiperZipExtractor.beginNativeInitAttempt(prefs, path)
+        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, 1L))
+        assertEquals(1, prefs.getInitCrashStrikes())
+
+        LocalPiperZipExtractor.markNativeInitSuccess(prefs)
+        assertEquals(0, prefs.getInitCrashStrikes())
+
+        LocalPiperZipExtractor.beginNativeInitAttempt(prefs, path)
+        assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, 2L))
+        assertNull(prefs.getInitFailedReason())
     }
 }

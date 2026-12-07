@@ -28,6 +28,10 @@ interface LocalPiperPrefs {
     fun setInitPendingPath(path: String?) {}
     fun getInitFailedReason(): String? = null
     fun setInitFailedReason(reason: String?) {}
+    fun getInitCrashStrikes(): Int = 0
+    fun setInitCrashStrikes(strikes: Int) {}
+    fun getInitFailedAtMs(): Long = 0L
+    fun setInitFailedAtMs(timestampMs: Long) {}
 }
 
 private class SharedPrefsLocalPiperPrefs(
@@ -52,6 +56,8 @@ private class SharedPrefsLocalPiperPrefs(
             .remove(LocalPiperModelStore.KEY_MODEL_DIR)
             .remove(LocalPiperModelStore.KEY_INIT_PENDING_PATH)
             .remove(LocalPiperModelStore.KEY_INIT_FAILED_REASON)
+            .remove(LocalPiperModelStore.KEY_INIT_CRASH_STRIKES)
+            .remove(LocalPiperModelStore.KEY_INIT_FAILED_AT_MS)
             .apply()
     }
 
@@ -77,6 +83,32 @@ private class SharedPrefsLocalPiperPrefs(
             editor.remove(LocalPiperModelStore.KEY_INIT_FAILED_REASON)
         } else {
             editor.putString(LocalPiperModelStore.KEY_INIT_FAILED_REASON, reason)
+        }
+        editor.commit()
+    }
+
+    override fun getInitCrashStrikes(): Int =
+        prefs.getInt(LocalPiperModelStore.KEY_INIT_CRASH_STRIKES, 0)
+
+    override fun setInitCrashStrikes(strikes: Int) {
+        val editor = prefs.edit()
+        if (strikes <= 0) {
+            editor.remove(LocalPiperModelStore.KEY_INIT_CRASH_STRIKES)
+        } else {
+            editor.putInt(LocalPiperModelStore.KEY_INIT_CRASH_STRIKES, strikes)
+        }
+        editor.commit()
+    }
+
+    override fun getInitFailedAtMs(): Long =
+        prefs.getLong(LocalPiperModelStore.KEY_INIT_FAILED_AT_MS, 0L)
+
+    override fun setInitFailedAtMs(timestampMs: Long) {
+        val editor = prefs.edit()
+        if (timestampMs <= 0L) {
+            editor.remove(LocalPiperModelStore.KEY_INIT_FAILED_AT_MS)
+        } else {
+            editor.putLong(LocalPiperModelStore.KEY_INIT_FAILED_AT_MS, timestampMs)
         }
         editor.commit()
     }
@@ -318,6 +350,12 @@ object LocalPiperZipExtractor {
     internal const val DEFAULT_CRASH_LOOP_MESSAGE =
         "Inisialisasi mesin Piper lokal sebelumnya terhenti mendadak. Impor ulang paket model atau coba uji ulang di Setelan."
 
+    /** Jumlah init native terhenti berturut-turut sebelum Piper dikarantina. */
+    internal const val MAX_CRASH_STRIKES = 2
+
+    /** Setelah masa ini karantina kedaluwarsa dan Piper dicoba lagi otomatis. */
+    internal const val QUARANTINE_COOLDOWN_MS = 10L * 60L * 1000L
+
     fun beginNativeInitAttempt(prefs: LocalPiperPrefs, modelDirPath: String) {
         prefs.setInitPendingPath(modelDirPath)
     }
@@ -325,25 +363,49 @@ object LocalPiperZipExtractor {
     fun markNativeInitSuccess(prefs: LocalPiperPrefs) {
         prefs.setInitPendingPath(null)
         prefs.setInitFailedReason(null)
+        prefs.setInitCrashStrikes(0)
+        prefs.setInitFailedAtMs(0L)
     }
 
     fun markNativeInitKotlinFailure(prefs: LocalPiperPrefs) {
         prefs.setInitPendingPath(null)
     }
 
-    fun consumeCrashLoopIfPending(prefs: LocalPiperPrefs, modelDirPath: String): String? {
+    fun consumeCrashLoopIfPending(
+        prefs: LocalPiperPrefs,
+        modelDirPath: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
         val pending = prefs.getInitPendingPath()?.trim()
         if (!pending.isNullOrEmpty() && pending == modelDirPath) {
+            // Proses mati di tengah init native. Bisa jadi crash sungguhan, bisa juga hanya
+            // app di-swipe/dibunuh sistem, jadi baru dikarantina bila terulang berturut-turut.
             prefs.setInitPendingPath(null)
-            prefs.setInitFailedReason(DEFAULT_CRASH_LOOP_MESSAGE)
-            return DEFAULT_CRASH_LOOP_MESSAGE
+            val strikes = prefs.getInitCrashStrikes() + 1
+            if (strikes >= MAX_CRASH_STRIKES) {
+                prefs.setInitCrashStrikes(0)
+                prefs.setInitFailedReason(DEFAULT_CRASH_LOOP_MESSAGE)
+                prefs.setInitFailedAtMs(nowMs)
+                return DEFAULT_CRASH_LOOP_MESSAGE
+            }
+            prefs.setInitCrashStrikes(strikes)
         }
-        return prefs.getInitFailedReason()?.takeIf { it.isNotBlank() }
+        val reason = prefs.getInitFailedReason()?.takeIf { it.isNotBlank() } ?: return null
+        val failedAt = prefs.getInitFailedAtMs()
+        val expired = failedAt <= 0L || nowMs - failedAt >= QUARANTINE_COOLDOWN_MS
+        if (expired) {
+            prefs.setInitFailedReason(null)
+            prefs.setInitFailedAtMs(0L)
+            return null
+        }
+        return reason
     }
 
     fun clearInitFailure(prefs: LocalPiperPrefs) {
         prefs.setInitPendingPath(null)
         prefs.setInitFailedReason(null)
+        prefs.setInitCrashStrikes(0)
+        prefs.setInitFailedAtMs(0L)
     }
 }
 
@@ -428,5 +490,7 @@ class LocalPiperModelStore(context: Context) {
         const val KEY_MODEL_DIR = "local_piper_model_dir"
         const val KEY_INIT_PENDING_PATH = "local_piper_init_pending_path"
         const val KEY_INIT_FAILED_REASON = "local_piper_init_failed_reason"
+        const val KEY_INIT_CRASH_STRIKES = "local_piper_init_crash_strikes"
+        const val KEY_INIT_FAILED_AT_MS = "local_piper_init_failed_at_ms"
     }
 }

@@ -68,4 +68,33 @@ class LocalPiperAudioHelpersTest {
         assertTrue(speechLevel in 0.4f..1.0f)
         assertTrue(speechSmooth > 0.4)
     }
+
+    @Test
+    fun computeSynthTimeoutScalesWithTextAndIsBounded() {
+        assertEquals(20_000L, LocalPiperAudioHelpers.computeSynthTimeoutMs(0))
+        assertEquals(20_000L, LocalPiperAudioHelpers.computeSynthTimeoutMs(-5))
+        assertEquals(20_000L + 240L * 150L, LocalPiperAudioHelpers.computeSynthTimeoutMs(240))
+        assertEquals(120_000L, LocalPiperAudioHelpers.computeSynthTimeoutMs(1_000_000))
+        assertTrue(
+            LocalPiperAudioHelpers.computeSynthTimeoutMs(300) >
+                LocalPiperAudioHelpers.computeSynthTimeoutMs(100)
+        )
+    }
+
+    @Test
+    fun isIdleLongEnoughComparesElapsedAgainstThreshold() {
+        assertTrue(LocalPiperAudioHelpers.isIdleLongEnough(nowMs = 10_000L, lastUsedMs = 0L, minIdleMs = 10_000L))
+        assertTrue(!LocalPiperAudioHelpers.isIdleLongEnough(nowMs = 9_999L, lastUsedMs = 0L, minIdleMs = 10_000L))
+        assertTrue(LocalPiperAudioHelpers.isIdleLongEnough(nowMs = 5L, lastUsedMs = 5L, minIdleMs = 0L))
+    }
+
+    @Test
+    fun onlyDeadObjectAndGenericErrorAreRecoverableTrackWriteErrors() {
+        assertTrue(LocalPiperAudioHelpers.isRecoverableTrackWriteError(-6)) // ERROR_DEAD_OBJECT
+        assertTrue(LocalPiperAudioHelpers.isRecoverableTrackWriteError(-1)) // ERROR
+        assertTrue(!LocalPiperAudioHelpers.isRecoverableTrackWriteError(-2)) // ERROR_BAD_VALUE
+        assertTrue(!LocalPiperAudioHelpers.isRecoverableTrackWriteError(-3)) // ERROR_INVALID_OPERATION
+        assertTrue(!LocalPiperAudioHelpers.isRecoverableTrackWriteError(0))
+        assertTrue(!LocalPiperAudioHelpers.isRecoverableTrackWriteError(512))
+    }
 }

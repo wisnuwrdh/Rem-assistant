@@ -201,6 +201,7 @@ object LocalPiperOnnxMetadataHelper {
             "language" to languageName,
             "voice" to voice,
             "has_espeak" to "1",
+            "add_blank" to "1",
             "n_speakers" to numSpeakers.toString(),
             "sample_rate" to sampleRate.toString()
         )
@@ -293,6 +294,9 @@ object LocalPiperOnnxMetadataHelper {
         if ((merged["has_espeak"] ?: "").isBlank()) {
             merged["has_espeak"] = defaults["has_espeak"] ?: "1"
         }
+        if ((merged["add_blank"] ?: "").isBlank()) {
+            merged["add_blank"] = defaults["add_blank"] ?: "1"
+        }
         val existingSpeakers = merged["n_speakers"]?.toIntOrNull()
         if (existingSpeakers == null || existingSpeakers < 0) {
             merged["n_speakers"] = defaults["n_speakers"] ?: "1"
@@ -313,6 +317,7 @@ object LocalPiperOnnxMetadataHelper {
         if (numSpeakers < 0) return false
         if (meta["language"].isNullOrBlank()) return false
         if (meta["voice"].isNullOrBlank()) return false
+        if (meta["add_blank"].isNullOrBlank()) return false
         val comment = meta["comment"].orEmpty()
         return comment.contains("piper") || comment.contains("coqui") || comment.contains("icefall")
     }

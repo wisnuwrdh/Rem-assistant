@@ -1,6 +1,8 @@
 package com.ecosystemku.assistant.data.audio
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -24,6 +26,7 @@ import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.network.ChatTurnDto
 import com.ecosystemku.assistant.data.network.DirectLlmClient
 import com.ecosystemku.assistant.data.network.SseTagParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,7 +45,9 @@ import okhttp3.Protocol
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.log10
@@ -66,11 +71,28 @@ class TtsAudioManager(
     private val callAudioRouter = CallAudioRouter(appContext)
     private val inMemoryWavRegistry = InMemoryWavRegistry()
     private val localPiperStore = LocalPiperModelStore(appContext)
-    private val localPiperEngine = LocalPiperTtsEngine(
-        onBeforeNativeInit = { path -> localPiperStore.beginNativeInitAttempt(path) },
-        onNativeInitSuccess = { localPiperStore.markNativeInitSuccess() },
-        onNativeInitKotlinFailure = { localPiperStore.markNativeInitKotlinFailure() }
-    )
+    private val localPiperEngine = LocalPiperEngineHolder.acquire {
+        LocalPiperTtsEngine(
+            onBeforeNativeInit = { path -> localPiperStore.beginNativeInitAttempt(path) },
+            onNativeInitSuccess = { localPiperStore.markNativeInitSuccess() },
+            onNativeInitKotlinFailure = { localPiperStore.markNativeInitKotlinFailure() }
+        )
+    }
+    private var engineReleased = false
+    private var idleUnloadJob: Job? = null
+    private val memoryCallbacks = object : ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+                unloadLocalPiperIfIdle(minIdleMs = TRIM_UNLOAD_MIN_IDLE_MS)
+            }
+        }
+
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+        override fun onLowMemory() {
+            unloadLocalPiperIfIdle(minIdleMs = TRIM_UNLOAD_MIN_IDLE_MS)
+        }
+    }
     private val audioTrackLock = Any()
 
     @Volatile
@@ -116,6 +138,7 @@ class TtsAudioManager(
     val mouthLevel: StateFlow<Float> = _mouthLevel.asStateFlow()
 
     init {
+        appContext.registerComponentCallbacks(memoryCallbacks)
         scope.launch {
             callAudioRouter.requiresCommunicationUsage.collect {
                 if (isCallModeActive) {
@@ -299,9 +322,42 @@ class TtsAudioManager(
         if (prewarmJob?.isActive == true) return
         prewarmJob = scope.launch(Dispatchers.IO) {
             localPiperEngine.ensureInitialized(File(modelDirPath))
+                .onSuccess { scheduleIdleUnload() }
                 .onFailure { err ->
                     Log.w(TAG, "Gagal pre-warm Piper lokal: ${err.message}")
                 }
+        }
+    }
+
+    /**
+     * Melepas model Piper dari memori setelah [LOCAL_PIPER_IDLE_UNLOAD_MS] tanpa dipakai agar
+     * proses tidak jadi sasaran empuk pembunuhan memori di background. Model dimuat ulang
+     * otomatis (lazy) pada sintesis berikutnya.
+     */
+    private fun scheduleIdleUnload() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = scope.launch {
+            while (true) {
+                delay(LOCAL_PIPER_IDLE_UNLOAD_MS)
+                if (localPiperEngine.unloadIfIdle(LOCAL_PIPER_IDLE_UNLOAD_MS)) {
+                    Log.i(TAG, "Model Piper lokal dilepas karena idle.")
+                    break
+                }
+            }
+        }
+    }
+
+    private fun unloadLocalPiperIfIdle(minIdleMs: Long) {
+        if (engineReleased) return
+        val busy = _isSpeaking.value ||
+            isLocalTrackPlaying ||
+            activeFetchJob?.isActive == true ||
+            callStreamJob?.isActive == true
+        if (busy) return
+        scope.launch {
+            if (localPiperEngine.unloadIfIdle(minIdleMs)) {
+                Log.i(TAG, "Model Piper lokal dilepas (trim memori).")
+            }
         }
     }
 
@@ -674,6 +730,7 @@ class TtsAudioManager(
         localPiperStore.clearInitFailure()
         val normalized = IndonesianTtsNormalizer.normalize(sampleText)
         val synthRes = localPiperEngine.synthesize(normalized, File(modelDirPath))
+        if (synthRes.isSuccess) scheduleIdleUnload()
         return synthRes.mapCatching { audio ->
             if (myGen != playbackGen.get()) {
                 throw IllegalStateException("Pemutaran uji dibatalkan.")
@@ -873,12 +930,13 @@ class TtsAudioManager(
         if (!hasSpeakableContent(normalized)) {
             return Result.failure(IllegalStateException("Teks TTS kosong."))
         }
-        val chunks = SseTagParser.splitForTts(
+        val rawChunks = SseTagParser.splitForTts(
             text = normalized,
             minLen = 28,
-            maxChunks = 24,
-            maxTotalChars = 4000
-        ).filter { hasSpeakableContent(it) }
+            maxChunks = LOCAL_PIPER_MAX_CHUNKS,
+            maxTotalChars = LOCAL_PIPER_MAX_TOTAL_CHARS
+        )
+        val chunks = mergeAndFilterPiperChunks(rawChunks)
         if (chunks.isEmpty()) {
             return Result.failure(IllegalStateException("Teks TTS kosong."))
         }
@@ -893,8 +951,8 @@ class TtsAudioManager(
 
         return coroutineScope {
             val audioQueue = Channel<LocalPiperAudio>(capacity = 4)
-            var anyProduced = false
-            var firstError: Throwable? = null
+            val anyProduced = AtomicBoolean(false)
+            val firstError = AtomicReference<Throwable?>(null)
 
             val producer = launch(Dispatchers.IO) {
                 try {
@@ -904,12 +962,12 @@ class TtsAudioManager(
                         val audio = res.getOrNull()
                         if (audio != null) {
                             if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
-                                anyProduced = true
+                                anyProduced.set(true)
                                 audioQueue.send(audio)
                             }
                         } else {
-                            if (firstError == null) firstError = res.exceptionOrNull()
-                            if (!anyProduced) break
+                            firstError.compareAndSet(null, res.exceptionOrNull())
+                            if (!anyProduced.get()) break
                         }
                     }
                 } finally {
@@ -918,7 +976,9 @@ class TtsAudioManager(
             }
 
             playAudioQueueWithTrack(myGen = myGen, inCall = inCall, queue = audioQueue)
+            audioQueue.cancel()
             producer.join()
+            scheduleIdleUnload()
 
             if (myGen == playbackGen.get() && activeBundledClip == null) {
                 _isSpeaking.value = false
@@ -926,10 +986,10 @@ class TtsAudioManager(
                 refreshCallAudioBusy()
             }
 
-            if (anyProduced) {
+            if (anyProduced.get()) {
                 Result.success(Unit)
             } else {
-                Result.failure(firstError ?: IllegalStateException("Gagal menyintesis suara Piper Lokal."))
+                Result.failure(firstError.get() ?: IllegalStateException("Gagal menyintesis suara Piper Lokal."))
             }
         }
     }
@@ -952,8 +1012,8 @@ class TtsAudioManager(
 
         return coroutineScope {
             val audioQueue = Channel<LocalPiperAudio>(capacity = 4)
-            var anyProduced = false
-            var firstError: Throwable? = null
+            val anyProduced = AtomicBoolean(false)
+            val firstError = AtomicReference<Throwable?>(null)
 
             val producer = launch(Dispatchers.IO) {
                 try {
@@ -961,24 +1021,24 @@ class TtsAudioManager(
                         val cleaned = SseTagParser.extractPlainSpeechText(rawBatch).ifBlank { rawBatch }
                         val normalized = IndonesianTtsNormalizer.normalize(cleaned)
                         if (!hasSpeakableContent(normalized)) return
-                        val subChunks = SseTagParser.splitForTts(
+                        val rawSubChunks = SseTagParser.splitForTts(
                             text = normalized,
                             minLen = 28,
-                            maxChunks = 16,
-                            maxTotalChars = 4000
+                            maxChunks = LOCAL_PIPER_MAX_CHUNKS,
+                            maxTotalChars = LOCAL_PIPER_MAX_TOTAL_CHARS
                         )
+                        val subChunks = mergeAndFilterPiperChunks(rawSubChunks)
                         for (sub in subChunks) {
                             if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                            if (!hasSpeakableContent(sub)) continue
                             localPiperEngine.synthesize(sub, modelDir)
                                 .onSuccess { audio ->
                                     if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
-                                        anyProduced = true
+                                        anyProduced.set(true)
                                         audioQueue.send(audio)
                                     }
                                 }
                                 .onFailure { err ->
-                                    if (firstError == null) firstError = err
+                                    firstError.compareAndSet(null, err)
                                 }
                         }
                     }
@@ -1005,7 +1065,9 @@ class TtsAudioManager(
             }
 
             playAudioQueueWithTrack(myGen = myGen, inCall = inCall, queue = audioQueue)
+            audioQueue.cancel()
             producer.join()
+            scheduleIdleUnload()
 
             if (myGen == playbackGen.get() && activeBundledClip == null) {
                 _isSpeaking.value = false
@@ -1013,10 +1075,10 @@ class TtsAudioManager(
                 refreshCallAudioBusy()
             }
 
-            if (anyProduced) {
+            if (anyProduced.get()) {
                 Result.success(Unit)
             } else {
-                Result.failure(firstError ?: IllegalStateException("Gagal menyintesis suara Piper Lokal."))
+                Result.failure(firstError.get() ?: IllegalStateException("Gagal menyintesis suara Piper Lokal."))
             }
         }
     }
@@ -1032,6 +1094,9 @@ class TtsAudioManager(
         var totalFramesWritten = 0L
         var smoothedLevel = 0.0
         var interrupted = false
+        var trackRecreations = 0
+        var zeroWrites = 0
+        var playbackError: String? = null
 
         fun shouldAbort(): Boolean =
             !coroutineContext.isActive ||
@@ -1059,7 +1124,7 @@ class TtsAudioManager(
                     }
                     currentRate = audio.sampleRate
                     totalFramesWritten = 0L
-                    track = createPcmFloatTrack(sampleRate = currentRate, inCall = inCall)
+                    track = createPcm16Track(sampleRate = currentRate, inCall = inCall)
                     synchronized(audioTrackLock) {
                         activeAudioTrack = track
                     }
@@ -1071,14 +1136,17 @@ class TtsAudioManager(
                 refreshCallAudioBusy()
 
                 val samples = audio.samples
+                val shortSamples = ShortArray(samples.size) { i ->
+                    (samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                }
                 var offset = 0
                 val sliceFloats = LOCAL_PIPER_SLICE_FLOATS
-                while (offset < samples.size) {
+                while (offset < shortSamples.size) {
                     if (shouldAbort()) {
                         interrupted = true
                         break
                     }
-                    val count = minOf(sliceFloats, samples.size - offset)
+                    val count = minOf(sliceFloats, shortSamples.size - offset)
                     val (mouth, nextSmooth) = LocalPiperAudioHelpers.computeSliceMouthLevel(
                         samples = samples,
                         offset = offset,
@@ -1091,19 +1159,52 @@ class TtsAudioManager(
                         _mouthLevel.value = mouth
                     }
 
-                    val written = track.write(samples, offset, count, AudioTrack.WRITE_BLOCKING)
+                    val written = track.write(shortSamples, offset, count)
                     if (written < 0) {
+                        if (shouldAbort()) {
+                            // Dihentikan sengaja (stop/mute/ganti generasi), bukan kegagalan.
+                            interrupted = true
+                            break
+                        }
+                        Log.w(TAG, "AudioTrack.write gagal: kode=$written (percobaan pulih ke-${trackRecreations + 1})")
+                        if (LocalPiperAudioHelpers.isRecoverableTrackWriteError(written) &&
+                            trackRecreations < LOCAL_PIPER_MAX_TRACK_RECREATIONS
+                        ) {
+                            trackRecreations++
+                            stopAndReleaseTrack(track)
+                            track = createPcm16Track(sampleRate = currentRate, inCall = inCall)
+                            synchronized(audioTrackLock) {
+                                activeAudioTrack = track
+                            }
+                            totalFramesWritten = 0L
+                            track.play()
+                            continue
+                        }
+                        playbackError = "Gagal memutar suara Piper Lokal (kode AudioTrack $written)."
                         interrupted = true
                         break
                     }
-                    val advance = if (written > 0) written else count
-                    offset += advance
-                    totalFramesWritten += advance.toLong()
+                    if (written == 0) {
+                        zeroWrites++
+                        if (zeroWrites > LOCAL_PIPER_MAX_ZERO_WRITES) {
+                            playbackError = "Gagal memutar suara Piper Lokal (AudioTrack tidak menerima data)."
+                            interrupted = true
+                            break
+                        }
+                        delay(LOCAL_PIPER_ZERO_WRITE_BACKOFF_MS)
+                        continue
+                    }
+                    zeroWrites = 0
+                    offset += written
+                    totalFramesWritten += written.toLong()
                 }
                 if (interrupted) break
             }
         } catch (t: Throwable) {
             interrupted = true
+            if (t !is CancellationException) {
+                playbackError = "Gagal memutar suara Piper Lokal: ${t.message ?: t.javaClass.simpleName}"
+            }
             Log.e(TAG, "AudioTrack Piper playback error", t)
         } finally {
             if (!interrupted && !shouldAbort() && track != null && totalFramesWritten > 0L) {
@@ -1127,6 +1228,10 @@ class TtsAudioManager(
                 _mouthLevel.value = 0f
                 _isSpeaking.value = false
                 refreshCallAudioBusy()
+            }
+            val errorToReport = playbackError
+            if (errorToReport != null && myGen == playbackGen.get()) {
+                scope.launch { onTtsError?.invoke(errorToReport) }
             }
         }
     }
@@ -1169,7 +1274,7 @@ class TtsAudioManager(
         runCatching { track.release() }
     }
 
-    private fun createPcmFloatTrack(sampleRate: Int, inCall: Boolean): AudioTrack {
+    private fun createPcm16Track(sampleRate: Int, inCall: Boolean): AudioTrack {
         val useCommunication = inCall && callAudioRouter.requiresCommunicationUsage.value
         val usage = if (useCommunication) {
             PlatformAudioAttributes.USAGE_VOICE_COMMUNICATION
@@ -1179,15 +1284,15 @@ class TtsAudioManager(
         val minBytes = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_FLOAT
+            AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4096)
-        val bufferBytes = maxOf(minBytes, 4096 * 4)
+        val bufferBytes = maxOf(minBytes, 4096 * 2)
         val attrs = PlatformAudioAttributes.Builder()
             .setContentType(PlatformAudioAttributes.CONTENT_TYPE_SPEECH)
             .setUsage(usage)
             .build()
         val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setSampleRate(sampleRate)
             .build()
@@ -1457,10 +1562,16 @@ class TtsAudioManager(
         isCallModeActive = false
         prewarmJob?.cancel()
         prewarmJob = null
+        idleUnloadJob?.cancel()
+        idleUnloadJob = null
+        runCatching { appContext.unregisterComponentCallbacks(memoryCallbacks) }
         callAudioRouter.exitCallMode()
+        val engineToClose = if (engineReleased) null else LocalPiperEngineHolder.release()
+        engineReleased = true
         scope.launch {
             stopImmediateInternal()
-            localPiperEngine.unload()
+            // Engine dipakai bersama; hanya pemakai terakhir yang benar-benar menutupnya.
+            engineToClose?.close()
             inMemoryWavRegistry.clear()
             exoPlayer.release()
         }
@@ -1469,6 +1580,47 @@ class TtsAudioManager(
     companion object {
         private const val TAG = "TtsAudioManager"
         private const val LOCAL_PIPER_SLICE_FLOATS = 512
+
+        // Piper berjalan lokal (tanpa biaya API), jadi batas teks dibuat longgar agar kalimat
+        // panjang tidak terpotong diam-diam dan sisa chunk tidak digabung jadi satu chunk raksasa.
+        private const val LOCAL_PIPER_MAX_CHUNKS = 400
+        private const val LOCAL_PIPER_MAX_TOTAL_CHARS = 20_000
+
+        private const val LOCAL_PIPER_MAX_TRACK_RECREATIONS = 2
+        private const val LOCAL_PIPER_MAX_ZERO_WRITES = 50
+        private const val LOCAL_PIPER_ZERO_WRITE_BACKOFF_MS = 5L
+
+        private const val LOCAL_PIPER_IDLE_UNLOAD_MS = 10L * 60L * 1000L
+        private const val TRIM_UNLOAD_MIN_IDLE_MS = 15_000L
+        private const val LOCAL_PIPER_MIN_ALNUM_CHARS = 3
+
+        internal fun mergeAndFilterPiperChunks(
+            rawChunks: List<String>,
+            minAlnumChars: Int = LOCAL_PIPER_MIN_ALNUM_CHARS
+        ): List<String> {
+            val speakable = rawChunks.map { it.trim() }.filter { hasSpeakableContent(it) }
+            if (speakable.isEmpty()) return emptyList()
+            val merged = mutableListOf<String>()
+            var pendingPrefix = ""
+            for (chunk in speakable) {
+                val combined = if (pendingPrefix.isNotEmpty()) "$pendingPrefix $chunk" else chunk
+                pendingPrefix = ""
+                val alnumCount = combined.count { it.isLetterOrDigit() }
+                if (alnumCount < minAlnumChars) {
+                    if (merged.isNotEmpty()) {
+                        merged[merged.lastIndex] = "${merged.last()} $combined"
+                    } else {
+                        pendingPrefix = combined
+                    }
+                } else {
+                    merged += combined
+                }
+            }
+            if (pendingPrefix.isNotEmpty() && merged.isNotEmpty()) {
+                merged[merged.lastIndex] = "${merged.last()} $pendingPrefix"
+            }
+            return merged.filter { it.count { ch -> ch.isLetterOrDigit() } >= minAlnumChars }
+        }
 
         internal fun computeCallAudioBusy(
             isStreamFeeding: Boolean,
