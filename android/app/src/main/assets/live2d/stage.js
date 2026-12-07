@@ -110,6 +110,11 @@
     doubt: { PARAM_MOUTH_FORM_01: -0.8, PARAM_BROW_R_FORM: -0.5, PARAM_BROW_L_FORM: -0.5, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
     puzzle: { PARAM_MOUTH_FORM_01: -0.5, PARAM_BROW_R_FORM: -0.6, PARAM_BROW_L_FORM: -0.6, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 1, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
     navi: { PARAM_MOUTH_FORM_01: 1, PARAM_BROW_R_FORM: 0.8, PARAM_BROW_L_FORM: 0.8, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
+    wave: { PARAM_MOUTH_FORM_01: 1, PARAM_BROW_R_FORM: 0.5, PARAM_BROW_L_FORM: 0.5, PARAM_EYE_R_SMILE: 0.7, PARAM_EYE_L_SMILE: 0.7, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0.3, PARAM_TEAR_01: 0 },
+    nod: { PARAM_MOUTH_FORM_01: 0.8, PARAM_BROW_R_FORM: 0.4, PARAM_BROW_L_FORM: 0.4, PARAM_EYE_R_SMILE: 0.4, PARAM_EYE_L_SMILE: 0.4, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
+    nervous: { PARAM_MOUTH_FORM_01: -0.7, PARAM_BROW_R_FORM: -0.7, PARAM_BROW_L_FORM: -0.7, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 1, PARAM_CHEEK_01: 0.8, PARAM_CHEEK_03: 0.5, PARAM_TEAR_01: 0 },
+    sleepy: { PARAM_MOUTH_FORM_01: -0.2, PARAM_BROW_R_FORM: -0.3, PARAM_BROW_L_FORM: -0.3, PARAM_EYE_R_SMILE: -0.3, PARAM_EYE_L_SMILE: -0.3, PARAM_EYE_FORM: 0.5, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
+    bow: { PARAM_MOUTH_FORM_01: 0.6, PARAM_BROW_R_FORM: 0.3, PARAM_BROW_L_FORM: 0.3, PARAM_EYE_R_SMILE: 0.5, PARAM_EYE_L_SMILE: 0.5, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
     idle: { PARAM_MOUTH_FORM_01: 0, PARAM_BROW_R_FORM: 0, PARAM_BROW_L_FORM: 0, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
   };
 
@@ -117,9 +122,9 @@
     happy: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }],
     sad: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }],
     cry: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_04: 1 }],
-    angry: [{ PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }, { PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }],
+    angry: [{ PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }, { PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }, { PARAM_HAND_R_07: 1, PARAM_HAND_L_07: 1 }],
     surprise: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }],
-    shame: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
+    shame: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     upset: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
     serious: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }, { PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }],
     proud: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_01: 1 }],
@@ -127,8 +132,14 @@
     puzzle: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }],
     appeal: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }, { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     smile: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
+    wave: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_05: 1 }],
+    nod: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 }],
+    nervous: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
+    sleepy: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
+    bow: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }],
     idle: [
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
+      { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 },
       { PARAM_HAND_R_02: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
@@ -140,9 +151,9 @@
     happy: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
     sad: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
     cry: [{ r: 1, l: 1 }],
-    angry: [{ r: 0, l: 0 }, { r: 0, l: 0 }],
+    angry: [{ r: 0, l: 0 }, { r: 0, l: 0 }, { r: 0, l: 0 }],
     surprise: [{ r: 1, l: 1 }],
-    shame: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
+    shame: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
     upset: [{ r: 1, l: 0 }],
     serious: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
     proud: [{ r: 1, l: 1 }],
@@ -150,12 +161,18 @@
     puzzle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
     appeal: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
     smile: [{ r: 1, l: 1 }],
-    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
+    wave: [{ r: 1, l: 1 }],
+    nod: [{ r: 1, l: 1 }],
+    nervous: [{ r: 1, l: 1 }],
+    sleepy: [{ r: 1, l: 1 }],
+    bow: [{ r: 1, l: 1 }],
+    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
   };
 
   const REM_MOTION_MAP = {
-    happy: 2, sad: 2, cry: 1, angry: 2, surprise: 1, shame: 2, upset: 1,
-    serious: 2, proud: 1, doubt: 1, puzzle: 3, appeal: 3, smile: 1, idle: 5,
+    happy: 2, sad: 2, cry: 1, angry: 3, surprise: 1, shame: 3, upset: 1,
+    serious: 2, proud: 1, doubt: 1, puzzle: 3, appeal: 3, smile: 1,
+    wave: 1, nod: 1, nervous: 1, sleepy: 1, bow: 1, idle: 6,
   };
 
   const ALL_HAND_PARAMS = [
@@ -350,10 +367,20 @@
     const angleY = (0.5 - smoothCY) * 30;
     const isMotionActive = currentMotion !== 'idle' || (currentExpr !== 'none' && currentExpr !== 'idle');
 
-    setCoreParam(P.eyeR, blinkEyeVal);
-    setCoreParam(P.eyeL, blinkEyeVal);
-    setCoreParam(P.eyeX, (smoothCX - 0.5) * 2);
-    setCoreParam(P.eyeY, (0.5 - smoothCY) * 1.2);
+    if (currentMotion !== 'sleepy' && currentMotion !== 'bow') {
+      setCoreParam(P.eyeR, blinkEyeVal);
+      setCoreParam(P.eyeL, blinkEyeVal);
+    }
+    if (currentMotion !== 'nervous') {
+      setCoreParam(P.eyeX, (smoothCX - 0.5) * 2);
+      setCoreParam(P.eyeY, (0.5 - smoothCY) * 1.2);
+      setCoreParam('PARAM_SWEAT', 0);
+      setCoreParam('PARAM_EYE_SCALE', 0);
+    }
+    if (currentMotion !== 'angry') {
+      setCoreParam('PARAM_FACE_SHADOW', 0);
+      setCoreParam('PARAM_MOUTH_SCALE', 0);
+    }
 
     if (!isMotionActive) {
       setCoreParam(P.breath, idleBreathVal);

@@ -35,7 +35,9 @@ object SseTagParser {
     private val VALID_EXPRS = setOf(
         "happy", "smile", "shame", "sad", "cry", "angry",
         "surprise", "serious", "proud", "doubt", "puzzle",
-        "upset", "appeal", "navi", "none"
+        "upset", "appeal", "navi",
+        "wave", "nod", "nervous", "sleepy", "bow",
+        "none"
     )
 
     data class SearchQueryAction(

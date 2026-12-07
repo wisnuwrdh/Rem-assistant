@@ -9,6 +9,7 @@
     "Motions": {
       "idle": [
         { "File": "motions/00_Wait_01.motion3.json" },
+        { "File": "motions/00_Wait_02.motion3.json" },
         { "File": "motions/00_Navi_01.motion3.json" },
         { "File": "motions/bound.motion3.json" },
         { "File": "motions/bound_double.motion3.json" },
@@ -27,6 +28,7 @@
       ],
       "angry": [
         { "File": "motions/00_Anger_01.motion3.json" },
+        { "File": "motions/00_Anger_02.motion3.json" },
         { "File": "motions/20_Expression_Anger_01.motion3.json" }
       ],
       "surprise": [
@@ -34,6 +36,7 @@
       ],
       "shame": [
         { "File": "motions/00_Shame_01.motion3.json" },
+        { "File": "motions/00_Shame_02.motion3.json" },
         { "File": "motions/20_Expression_Shame_01.motion3.json" }
       ],
       "upset": [
@@ -61,6 +64,21 @@
       ],
       "smile": [
         { "File": "motions/20_Expression_Smile_01.motion3.json" }
+      ],
+      "wave": [
+        { "File": "motions/00_Wave_01.motion3.json" }
+      ],
+      "nod": [
+        { "File": "motions/00_Nod_01.motion3.json" }
+      ],
+      "nervous": [
+        { "File": "motions/00_Nervous_01.motion3.json" }
+      ],
+      "sleepy": [
+        { "File": "motions/00_Sleepy_01.motion3.json" }
+      ],
+      "bow": [
+        { "File": "motions/00_Bow_01.motion3.json" }
       ]
     }
   },

@@ -1120,6 +1120,11 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             - [EXPR:proud] → bangga, puas
             - [EXPR:doubt] → ragu, tidak yakin
             - [EXPR:puzzle] → bingung, heran
+            - [EXPR:wave] → menyapa ramah, melambai, berpamitan
+            - [EXPR:nod] → mengangguk setuju, konfirmasi mantap
+            - [EXPR:nervous] → gugup, salah tingkah berat, panik ringan
+            - [EXPR:sleepy] → mengantuk, larut malam, kelelahan
+            - [EXPR:bow] → hormat sopan ala pelayan, terima kasih tulus, meminta maaf
             - [EXPR:none] → netral
         """.trimIndent()
     }

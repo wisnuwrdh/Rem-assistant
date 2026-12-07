@@ -983,7 +983,15 @@ class RemChatOrchestrator(
             "sad", "cry", "upset" -> "chat_sad_1.mp3"
             "surprise" -> "chat_surprise_1.mp3"
             "puzzle", "doubt" -> "chat_puzzle_1.mp3"
-            "shame" -> "chat_shame_1.mp3"
+            "shame", "nervous" -> "chat_shame_1.mp3"
+            "nod" -> "ack_1.mp3"
+            "bow" -> "thanks_1.mp3"
+            "sleepy" -> "goodnight_1.mp3"
+            "wave" -> when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+                in 4..10 -> "greet_morning.mp3"
+                in 11..17 -> "greet_afternoon.mp3"
+                else -> "greet_night.mp3"
+            }
             else -> if ((System.currentTimeMillis() and 1L) == 0L) "chat_smile_1.mp3" else "chat_smile_2.mp3"
         }
     }

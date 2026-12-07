@@ -4669,11 +4669,22 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             delay(30_000)
             if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return@launch
             showIdleBubble(idleLines.random(), 5_000L)
-            stageController.playMotion("idle")
+            val startHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            if (startHour >= 22 || startHour < 5) {
+                applyExpression("sleepy", autoRevert = true)
+            } else {
+                stageController.playMotion("idle")
+            }
             while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive && !_uiState.value.isStageHidden) {
                 delay((25_000L..40_000L).random())
                 if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) break
                 showIdleBubble(idleLines.random(), 5_000L)
+                val loopHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                if ((loopHour >= 22 || loopHour < 5) && (0..1).random() == 0) {
+                    applyExpression("sleepy", autoRevert = true)
+                } else {
+                    stageController.playMotion("idle")
+                }
             }
         }
     }
@@ -4683,8 +4694,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(isModelReady = true, modelError = null) }
         viewModelScope.launch {
             delay(450)
-            stageController.playMotion("appeal")
-            delay(3_200)
+            val greetMotion = if ((0..1).random() == 0) "wave" else "bow"
+            stageController.playMotion(greetMotion)
+            delay(3_400)
             if (_uiState.value.currentExpression == "none") {
                 stageController.playMotion("idle")
             }
@@ -4700,7 +4712,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         when (zone) {
             "head" -> {
                 showIdleBubble(headLines.random(), 3_500L)
-                applyExpression("shame", autoRevert = true)
+                val expr = if ((0..1).random() == 0) "shame" else "nervous"
+                applyExpression(expr, autoRevert = true)
             }
             "body" -> {
                 showIdleBubble(bodyLines.random(), 3_000L)
