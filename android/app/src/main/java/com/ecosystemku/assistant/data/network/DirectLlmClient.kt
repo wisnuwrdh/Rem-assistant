@@ -9,6 +9,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -210,7 +211,7 @@ object DirectLlmClient {
             val lastBracket = clean.lastIndexOf(']')
             if (lastBracket > firstBracket) {
                 val candidate = clean.slice(firstBracket..lastBracket)
-                if (runCatching { json.parseToJsonElement(candidate) }.isSuccess) {
+                if (parseStrictJsonOrNull(candidate, json) != null) {
                     return candidate
                 }
             }
@@ -225,9 +226,9 @@ object DirectLlmClient {
     internal fun extractFirstValidJsonElement(raw: String, parser: Json = json): JsonElement? {
         if (raw.isBlank()) return null
         val stripped = stripJsonFences(raw)
-        runCatching { parser.parseToJsonElement(stripped) }.getOrNull()?.let { return it }
+        parseStrictJsonOrNull(stripped, parser)?.let { return it }
         val slice = extractValidJsonSlice(raw, onlyObjects = false, parser = parser) ?: return null
-        return runCatching { parser.parseToJsonElement(slice) }.getOrNull()
+        return parseStrictJsonOrNull(slice, parser)
     }
 
     private fun extractValidJsonSlice(
@@ -241,13 +242,35 @@ object DirectLlmClient {
             val startIdx = text.indexOfAny(targets, startIndex = searchFrom)
             if (startIdx == -1) break
             val slice = extractBalancedJsonSlice(text, startIdx)
-            if (slice != null && runCatching { parser.parseToJsonElement(slice) }.isSuccess) {
+            if (slice != null && parseStrictJsonOrNull(slice, parser) != null) {
                 return slice
             }
             searchFrom = startIdx + 1
         }
         return null
     }
+
+    private fun parseStrictJsonOrNull(text: String, parser: Json): JsonElement? =
+        runCatching { parser.parseToJsonElement(text) }
+            .getOrNull()
+            ?.takeIf { isStrictJsonElement(it) }
+
+    private fun isStrictJsonElement(element: JsonElement): Boolean = when (element) {
+        is JsonNull -> true
+        is JsonPrimitive -> {
+            if (element.isString) {
+                true
+            } else {
+                val raw = element.content
+                raw == "true" || raw == "false" || raw == "null" || STRICT_JSON_NUMBER_REGEX.matches(raw)
+            }
+        }
+        is JsonArray -> element.all { isStrictJsonElement(it) }
+        is JsonObject -> element.values.all { isStrictJsonElement(it) }
+    }
+
+    private val STRICT_JSON_NUMBER_REGEX =
+        Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?""")
 
     private fun extractBalancedJsonSlice(raw: String, startIdx: Int): String? {
         val openChar = raw[startIdx]
