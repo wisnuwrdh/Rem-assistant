@@ -1,3 +1,7 @@
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -80,7 +84,7 @@ val sherpaOnnxAarFile = layout.projectDirectory.file("libs/sherpa-onnx-static-li
 val sherpaOnnxAarSha256 = "c8a88a8390ea699b24c49a31c56e8b2e3515c5cd5a2a49f8555a3b3fd68d253a"
 
 fun sha256Hex(file: File): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
         val buf = ByteArray(16 * 1024)
         while (true) {
@@ -89,7 +93,7 @@ fun sha256Hex(file: File): String {
             digest.update(buf, 0, read)
         }
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+    return digest.digest().joinToString("") { b -> "%02x".format(b) }
 }
 
 val ensureSherpaOnnxAar by tasks.registering {
@@ -105,7 +109,7 @@ val ensureSherpaOnnxAar by tasks.registering {
         val tmpFile = file("${targetFile.absolutePath}.tmp")
         val aarUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.20/sherpa-onnx-static-link-onnxruntime-1.12.20.aar"
         logger.lifecycle("Downloading sherpa-onnx v1.12.20 AAR from $aarUrl ...")
-        val conn = (java.net.URI(aarUrl).toURL().openConnection() as java.net.HttpURLConnection).apply {
+        val conn = (URI(aarUrl).toURL().openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 30_000
             readTimeout = 120_000
