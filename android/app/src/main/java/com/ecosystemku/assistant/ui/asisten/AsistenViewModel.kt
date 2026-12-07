@@ -217,6 +217,7 @@ data class AsistenUiState(
     val lastBackupLabel: String = "Belum pernah",
     val cloudState: CloudBackupUiState = CloudBackupUiState(),
     val themeMode: String = "dark", // "system" | "light" | "dark"
+    val remCostume: String = "maid", // "maid" | "swimsuit"
     val aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
     val apiConnectionOk: Boolean = false,
     val apiConnectionLabel: String = "LLM belum diatur",
@@ -555,6 +556,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val clipMuted = asistenPrefs.getBoolean("asisten_voice_clip_muted", false)
         val lastBackup = asistenPrefs.getString("asisten_last_backup", "Belum pernah") ?: "Belum pernah"
         val themeMode = asistenPrefs.getString("asisten_theme_mode", "dark") ?: "dark"
+        val rawCostume = asistenPrefs.getString("asisten_rem_costume", "maid")
+        val remCostume = if (rawCostume == "swimsuit") "swimsuit" else "maid"
         val habitNotifOn = asistenPrefs.getBoolean("asisten_notif_habit_on", true)
         val todoNotifOn = asistenPrefs.getBoolean("asisten_notif_todo_on", true)
         val proactiveSnap = ProactivePrefsKeys.readPreferences(app)
@@ -600,6 +603,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setEngineMode(ttsMode)
         audioManager.setChatAudioSuppressed(stageHidden)
         val callLabel = audioManager.getCallEngineLabel()
+        stageController.setCostume(remCostume)
         applyStageWallpaperToController(validWallpaper, wallpaperDim)
         _uiState.update {
             val nextInspected = when (ttsMode) {
@@ -621,6 +625,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     encryptionEnabled = cloudEnc
                 ),
                 themeMode = themeMode,
+                remCostume = remCostume,
                 aiConfig = aiSnap,
                 apiConnectionOk = aiSnap.isLlmConfigured,
                 apiConnectionLabel = if (aiSnap.isLlmConfigured) {
@@ -1359,6 +1364,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val isDark = valid != "light"
         dailyOsPrefs.edit().putBoolean("do_dark_theme", isDark).apply()
         refreshDailyOsPrefsIntoState()
+    }
+
+    fun setRemCostume(costume: String) {
+        val valid = if (costume == "swimsuit") "swimsuit" else "maid"
+        if (_uiState.value.remCostume == valid) return
+        asistenPrefs.edit().putString("asisten_rem_costume", valid).apply()
+        _uiState.update { it.copy(remCostume = valid, isModelReady = false, modelError = null) }
+        stageController.setCostume(valid)
+        val label = if (valid == "swimsuit") "Swimsuit" else "Maid"
+        showBannerMessage("Kostum Rem diubah ke $label")
     }
 
     private fun applyStageWallpaperToController(fileName: String?, dimAlpha: Float) {

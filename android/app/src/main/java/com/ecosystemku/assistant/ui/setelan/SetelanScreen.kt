@@ -187,6 +187,7 @@ fun SetelanScreen(
     profileName: String = "Mahfud",
     lastBackupLabel: String = "Belum pernah",
     themeMode: String = "dark",
+    remCostume: String = "maid",
     stageWallpaperFile: String? = null,
     stageWallpaperDim: Float = 0.35f,
     aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
@@ -233,6 +234,7 @@ fun SetelanScreen(
     deviceLocationOptIn: Boolean = false,
     onUpdateProfileName: (String) -> Unit = {},
     onSetThemeMode: (String) -> Unit = {},
+    onSetRemCostume: (String) -> Unit = {},
     onPickStageWallpaper: (Uri) -> Unit = {},
     onChangeStageWallpaperDim: (Float) -> Unit = {},
     onResetStageWallpaper: () -> Unit = {},
@@ -2709,6 +2711,64 @@ fun SetelanScreen(
                                     fontSize = 12.sp,
                                     fontWeight = if (isDark) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (isDark) DominantBg else TextMuted
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Kostum Rem", fontFamily = UiSans, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                            Text("Model Live2D", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ElevatedSurface)
+                                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val isSwimsuit = remCostume == "swimsuit"
+                            val isMaid = !isSwimsuit
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (isMaid) AccentBlue else Color.Transparent)
+                                    .clickable { onSetRemCostume("maid") }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Maid",
+                                    fontFamily = UiSans,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isMaid) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isMaid) DominantBg else TextMuted
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (isSwimsuit) AccentBlue else Color.Transparent)
+                                    .clickable { onSetRemCostume("swimsuit") }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Swimsuit",
+                                    fontFamily = UiSans,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSwimsuit) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSwimsuit) DominantBg else TextMuted
                                 )
                             }
                         }

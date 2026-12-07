@@ -27,6 +27,7 @@ interface Live2DStageController {
     fun triggerNudge()
     fun setBackground(imageUrl: String?, dimAlpha: Float)
     fun setTheme(isLight: Boolean) {}
+    fun setCostume(costume: String) {}
 }
 
 interface Live2DStageCallbacks {
@@ -45,6 +46,7 @@ class WebViewLive2DStageController(
     private var pendingBgUrl: String? = null
     private var pendingBgDim: Float = 0.35f
     private var pendingIsLight: Boolean = false
+    private var pendingCostume: String = "maid"
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -136,6 +138,7 @@ class WebViewLive2DStageController(
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     view.evaluateJavascript("window.StageAPI?.setTheme?.($pendingIsLight);", null)
+                    view.evaluateJavascript("window.StageAPI?.setCostume?.(${JSONObject.quote(pendingCostume)});", null)
                     val bgExpr = buildSetBackgroundScript(pendingBgUrl, pendingBgDim)
                     view.evaluateJavascript(bgExpr, null)
                     if (!isActive) view.evaluateJavascript("window.StageAPI?.pause?.();", null)
@@ -164,7 +167,7 @@ class WebViewLive2DStageController(
                 }
             }
 
-            loadUrl("https://appassets.androidplatform.net/assets/live2d/stage.html")
+            loadUrl("https://appassets.androidplatform.net/assets/live2d/stage.html?costume=$pendingCostume")
             webView = this
         }
     }
@@ -214,6 +217,12 @@ class WebViewLive2DStageController(
             wv.setBackgroundColor(Color.parseColor(if (isLight) "#F3F5F8" else "#0F0E0C"))
             wv.evaluateJavascript("window.StageAPI?.setTheme?.($isLight);", null)
         }
+    }
+
+    override fun setCostume(costume: String) {
+        val normalized = if (costume == "swimsuit") "swimsuit" else "maid"
+        pendingCostume = normalized
+        evalJs("window.StageAPI?.setCostume?.(${JSONObject.quote(normalized)});")
     }
 
     private fun buildSetBackgroundScript(imageUrl: String?, dimAlpha: Float): String {

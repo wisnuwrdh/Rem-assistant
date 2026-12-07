@@ -565,37 +565,83 @@
     new ResizeObserver(() => scheduleResize()).observe(document.documentElement);
   }
 
-  async function init() {
+  const COSTUME_MODELS = {
+    maid: './characters/rem/Character.model3.json',
+    swimsuit: './characters/rem_swimsuit/Character.model3.json',
+  };
+
+  function normalizeCostume(name) {
+    return name === 'swimsuit' ? 'swimsuit' : 'maid';
+  }
+
+  let currentCostume = normalizeCostume(
+    new URLSearchParams(window.location.search).get('costume')
+  );
+  let targetCostume = currentCostume;
+  let isLoadingModel = false;
+  let tickerStarted = false;
+
+  async function loadCostumeModel(costume) {
+    const normalized = normalizeCostume(costume);
+    const modelPath = COSTUME_MODELS[normalized];
+    isLoadingModel = true;
+    modelReadySent = false;
+
     try {
       const { Live2DModel } = PIXI.live2d;
       if (typeof Live2DModel.registerTicker === 'function') {
         Live2DModel.registerTicker(PIXI.Ticker);
       }
-      model = await Live2DModel.from('./characters/rem/Character.model3.json', {
+
+      const nextModel = await Live2DModel.from(modelPath, {
         autoInteract: false,
         autoUpdate: false,
       });
 
+      if (targetCostume !== normalized) {
+        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
+        return;
+      }
+
       const gl = app.renderer.gl;
       if (!gl || (gl.isContextLost && gl.isContextLost())) {
+        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
         reportError('webgl_context_lost_on_init');
         return;
       }
-      if (!model.textures || model.textures.length === 0 || !model.textures.every((t) => t && t.valid)) {
+      if (!nextModel.textures || nextModel.textures.length === 0 || !nextModel.textures.every((t) => t && t.valid)) {
+        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
         reportError('texture_invalid_after_load');
         return;
       }
-      if (!model.internalModel || !model.internalModel.width || !model.internalModel.height) {
+      if (!nextModel.internalModel || !nextModel.internalModel.width || !nextModel.internalModel.height) {
+        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
         reportError('internal_model_invalid');
         return;
       }
 
+      if (model) {
+        try { app.stage.removeChild(model); } catch (_) {}
+        try { model.internalModel?.off?.('beforeModelUpdate', applyModelParams); } catch (_) {}
+        try { model.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
+        model = null;
+        cachedCore = null;
+      }
+
+      model = nextModel;
+      currentCostume = normalized;
       model.autoUpdate = false;
       buildParamCache();
       app.stage.addChild(model);
       model.internalModel.on('beforeModelUpdate', applyModelParams);
       resizeStage(true);
-      app.ticker.add(onTick, null, 0);
+      playRemMotion(currentExpr === 'none' ? 'idle' : currentExpr);
+      setRemFace(currentExpr);
+
+      if (!tickerStarted) {
+        app.ticker.add(onTick, null, 0);
+        tickerStarted = true;
+      }
       app.render();
       requestAnimationFrame(() => {
         resizeStage(false);
@@ -606,8 +652,22 @@
       bridge?.onModelReady?.();
     } catch (err) {
       reportError(err?.message || String(err));
+    } finally {
+      isLoadingModel = false;
+      if (targetCostume !== currentCostume && (!model || targetCostume !== normalized)) {
+        loadCostumeModel(targetCostume);
+      }
     }
   }
 
-  init();
+  window.StageAPI.setCostume = function (name) {
+    const next = normalizeCostume(name);
+    if (next === targetCostume && (model || isLoadingModel)) return;
+    targetCostume = next;
+    if (!isLoadingModel) {
+      loadCostumeModel(next);
+    }
+  };
+
+  loadCostumeModel(currentCostume);
 })();

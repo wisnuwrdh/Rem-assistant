@@ -14,7 +14,7 @@ Project Android Studio siap-buka hasil migrasi dari `assistant/` + `api/` sesuai
 
 ## Struktur Fitur Saat Ini
 - **Tab 1 — `Asisten` (Logika Penuh Aktif)**:
-  - Panggung Live2D Rem (`assets/live2d/characters/rem/`) berjalan offline via `WebViewAssetLoader` + `Live2DStageController` interface.
+  - Panggung Live2D Rem (`assets/live2d/characters/rem/` untuk kostum **Maid** dan `assets/live2d/characters/rem_swimsuit/` untuk **Swimsuit** dengan berbagi `motions/` terverifikasi dari `rem/`) berjalan offline via `WebViewAssetLoader` + `Live2DStageController` interface (`setCostume` & query `?costume=` pada `stage.html`, dapat diganti dari Setelan → *TAMPILAN*).
     - `WebView` memakai latar solid `#0F0E0C` + aura CSS di `stage.html` serta `preserveDrawingBuffer: true`, `antialias: true`, dan resolusi WebGL hingga `3x` DPR agar rendering tetap tajam dan konsisten di Compose `AndroidView` (tanpa `.alpha()` layer). Mendukung wallpaper gambar kustom di layer `#stage-bg` + `#stage-bg-dim` di belakang kanvas WebGL via `WebViewAssetLoader.InternalStoragePathHandler` dan `StageAPI.setBackground`.
     - `StageJsBridge` men-dispatch callback ke `MainLooper`, `playRemMotion` memakai `MotionPriority.FORCE` (`3`) agar motion loop bisa berganti, override wajah/tangan/lip-sync diterapkan di `beforeModelUpdate`, memakai satu ticker terpadu (`autoUpdate: false` + `model.update`), `paramIndexCache`, serta `ResizeObserver` ter-coalesce rAF.
     - Render dijeda (`StageAPI.pause/resume`) saat tab Apps/Setelan atau sub-app menutupi panggung, dan saat aplikasi di background.
