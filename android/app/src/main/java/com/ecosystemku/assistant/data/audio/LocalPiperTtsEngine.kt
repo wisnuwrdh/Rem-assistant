@@ -70,7 +70,11 @@ object LocalPiperAudioHelpers {
     }
 }
 
-class LocalPiperTtsEngine {
+class LocalPiperTtsEngine(
+    private val onBeforeNativeInit: ((String) -> Unit)? = null,
+    private val onNativeInitSuccess: (() -> Unit)? = null,
+    private val onNativeInitKotlinFailure: (() -> Unit)? = null
+) {
     private val mutex = Mutex()
     private var activeTts: OfflineTts? = null
     private var activeModelDirPath: String? = null
@@ -124,13 +128,7 @@ class LocalPiperTtsEngine {
 
         releaseLocked()
 
-        val missing = LocalPiperZipExtractor.findMissingAssets(modelDir)
-        if (missing.isNotEmpty()) {
-            throw IllegalStateException(
-                "Model Piper lokal belum lengkap: ${missing.joinToString(", ")}"
-            )
-        }
-
+        val inference = LocalPiperOnnxMetadataHelper.prepareAndValidateForSherpa(modelDir)
         val numThreads = LocalPiperAudioHelpers.resolveNumThreads(
             Runtime.getRuntime().availableProcessors()
         )
@@ -138,9 +136,9 @@ class LocalPiperTtsEngine {
             model = File(modelDir, LocalPiperZipExtractor.MODEL_FILENAME).absolutePath,
             tokens = File(modelDir, LocalPiperZipExtractor.TOKENS_FILENAME).absolutePath,
             dataDir = File(modelDir, LocalPiperZipExtractor.ESPEAK_DIRNAME).absolutePath,
-            noiseScale = 0.45f,
-            noiseScaleW = 0.6f,
-            lengthScale = 1.0f
+            noiseScale = inference.noiseScale,
+            noiseScaleW = inference.noiseScaleW,
+            lengthScale = inference.lengthScale
         )
         val modelConfig = OfflineTtsModelConfig(
             vits = vitsConfig,
@@ -149,7 +147,14 @@ class LocalPiperTtsEngine {
             provider = "cpu"
         )
         val ttsConfig = OfflineTtsConfig(model = modelConfig)
-        val created = OfflineTts(assetManager = null, config = ttsConfig)
+        onBeforeNativeInit?.invoke(canonicalPath)
+        val created = try {
+            OfflineTts(assetManager = null, config = ttsConfig)
+        } catch (t: Throwable) {
+            onNativeInitKotlinFailure?.invoke()
+            throw t
+        }
+        onNativeInitSuccess?.invoke()
         activeTts = created
         activeModelDirPath = canonicalPath
         return created

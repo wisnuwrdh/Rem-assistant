@@ -24,6 +24,10 @@ interface LocalPiperPrefs {
     fun getString(key: String): String?
     fun saveInstalled(modelDirPath: String)
     fun clear()
+    fun getInitPendingPath(): String? = null
+    fun setInitPendingPath(path: String?) {}
+    fun getInitFailedReason(): String? = null
+    fun setInitFailedReason(reason: String?) {}
 }
 
 private class SharedPrefsLocalPiperPrefs(
@@ -46,7 +50,35 @@ private class SharedPrefsLocalPiperPrefs(
         prefs.edit()
             .remove(LocalPiperModelStore.KEY_INSTALLED)
             .remove(LocalPiperModelStore.KEY_MODEL_DIR)
+            .remove(LocalPiperModelStore.KEY_INIT_PENDING_PATH)
+            .remove(LocalPiperModelStore.KEY_INIT_FAILED_REASON)
             .apply()
+    }
+
+    override fun getInitPendingPath(): String? =
+        prefs.getString(LocalPiperModelStore.KEY_INIT_PENDING_PATH, null)
+
+    override fun setInitPendingPath(path: String?) {
+        val editor = prefs.edit()
+        if (path.isNullOrBlank()) {
+            editor.remove(LocalPiperModelStore.KEY_INIT_PENDING_PATH)
+        } else {
+            editor.putString(LocalPiperModelStore.KEY_INIT_PENDING_PATH, path)
+        }
+        editor.commit()
+    }
+
+    override fun getInitFailedReason(): String? =
+        prefs.getString(LocalPiperModelStore.KEY_INIT_FAILED_REASON, null)
+
+    override fun setInitFailedReason(reason: String?) {
+        val editor = prefs.edit()
+        if (reason.isNullOrBlank()) {
+            editor.remove(LocalPiperModelStore.KEY_INIT_FAILED_REASON)
+        } else {
+            editor.putString(LocalPiperModelStore.KEY_INIT_FAILED_REASON, reason)
+        }
+        editor.commit()
     }
 }
 
@@ -282,6 +314,37 @@ object LocalPiperZipExtractor {
         }
         return stagingDir
     }
+
+    internal const val DEFAULT_CRASH_LOOP_MESSAGE =
+        "Inisialisasi mesin Piper lokal sebelumnya terhenti mendadak. Impor ulang paket model atau coba uji ulang di Setelan."
+
+    fun beginNativeInitAttempt(prefs: LocalPiperPrefs, modelDirPath: String) {
+        prefs.setInitPendingPath(modelDirPath)
+    }
+
+    fun markNativeInitSuccess(prefs: LocalPiperPrefs) {
+        prefs.setInitPendingPath(null)
+        prefs.setInitFailedReason(null)
+    }
+
+    fun markNativeInitKotlinFailure(prefs: LocalPiperPrefs) {
+        prefs.setInitPendingPath(null)
+    }
+
+    fun consumeCrashLoopIfPending(prefs: LocalPiperPrefs, modelDirPath: String): String? {
+        val pending = prefs.getInitPendingPath()?.trim()
+        if (!pending.isNullOrEmpty() && pending == modelDirPath) {
+            prefs.setInitPendingPath(null)
+            prefs.setInitFailedReason(DEFAULT_CRASH_LOOP_MESSAGE)
+            return DEFAULT_CRASH_LOOP_MESSAGE
+        }
+        return prefs.getInitFailedReason()?.takeIf { it.isNotBlank() }
+    }
+
+    fun clearInitFailure(prefs: LocalPiperPrefs) {
+        prefs.setInitPendingPath(null)
+        prefs.setInitFailedReason(null)
+    }
 }
 
 class LocalPiperModelStore(context: Context) {
@@ -295,6 +358,25 @@ class LocalPiperModelStore(context: Context) {
     fun readStatus(): LocalPiperModelStatus =
         LocalPiperZipExtractor.readStatus(modelDir, prefs)
 
+    fun beginNativeInitAttempt(modelDirPath: String) {
+        LocalPiperZipExtractor.beginNativeInitAttempt(prefs, modelDirPath)
+    }
+
+    fun markNativeInitSuccess() {
+        LocalPiperZipExtractor.markNativeInitSuccess(prefs)
+    }
+
+    fun markNativeInitKotlinFailure() {
+        LocalPiperZipExtractor.markNativeInitKotlinFailure(prefs)
+    }
+
+    fun consumeCrashLoopIfPending(modelDirPath: String): String? =
+        LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, modelDirPath)
+
+    fun clearInitFailure() {
+        LocalPiperZipExtractor.clearInitFailure(prefs)
+    }
+
     suspend fun importFromUri(
         uri: Uri,
         onBeforeReplace: suspend () -> Unit = {}
@@ -302,8 +384,15 @@ class LocalPiperModelStore(context: Context) {
         val staged = runCatching {
             val stream = appContext.contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("Tidak dapat membuka file ZIP yang dipilih.")
-            stream.use { input ->
+            val extracted = stream.use { input ->
                 LocalPiperZipExtractor.stageAndValidate(input, modelsRootDir).getOrThrow()
+            }
+            try {
+                LocalPiperOnnxMetadataHelper.prepareAndValidateForSherpa(extracted.resolvedRoot)
+                extracted
+            } catch (t: Throwable) {
+                extracted.stagingDir.deleteRecursively()
+                throw t
             }
         }.getOrElse { err ->
             return@withContext Result.failure(err)
@@ -311,12 +400,16 @@ class LocalPiperModelStore(context: Context) {
 
         try {
             onBeforeReplace()
-            LocalPiperZipExtractor.commitStagedModel(
+            val committed = LocalPiperZipExtractor.commitStagedModel(
                 staged = staged,
                 modelsRootDir = modelsRootDir,
                 targetDir = modelDir,
                 prefs = prefs
             )
+            if (committed.isSuccess) {
+                LocalPiperZipExtractor.clearInitFailure(prefs)
+            }
+            committed
         } finally {
             staged.stagingDir.deleteRecursively()
         }
@@ -333,5 +426,7 @@ class LocalPiperModelStore(context: Context) {
         private const val PREFS_NAME = "asisten_prefs"
         const val KEY_INSTALLED = "local_piper_installed"
         const val KEY_MODEL_DIR = "local_piper_model_dir"
+        const val KEY_INIT_PENDING_PATH = "local_piper_init_pending_path"
+        const val KEY_INIT_FAILED_REASON = "local_piper_init_failed_reason"
     }
 }

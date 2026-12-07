@@ -66,7 +66,11 @@ class TtsAudioManager(
     private val callAudioRouter = CallAudioRouter(appContext)
     private val inMemoryWavRegistry = InMemoryWavRegistry()
     private val localPiperStore = LocalPiperModelStore(appContext)
-    private val localPiperEngine = LocalPiperTtsEngine()
+    private val localPiperEngine = LocalPiperTtsEngine(
+        onBeforeNativeInit = { path -> localPiperStore.beginNativeInitAttempt(path) },
+        onNativeInitSuccess = { localPiperStore.markNativeInitSuccess() },
+        onNativeInitKotlinFailure = { localPiperStore.markNativeInitKotlinFailure() }
+    )
     private val audioTrackLock = Any()
 
     @Volatile
@@ -287,6 +291,11 @@ class TtsAudioManager(
         val status = localPiperStore.readStatus()
         if (!shouldPrewarmLocalPiper(engineMode, status.isInstalled)) return
         val modelDirPath = status.modelDirPath ?: return
+        val quarantineReason = localPiperStore.consumeCrashLoopIfPending(modelDirPath)
+        if (quarantineReason != null) {
+            Log.w(TAG, "Auto pre-warm Piper lokal dilewati: $quarantineReason")
+            return
+        }
         if (prewarmJob?.isActive == true) return
         prewarmJob = scope.launch(Dispatchers.IO) {
             localPiperEngine.ensureInitialized(File(modelDirPath))
@@ -297,21 +306,30 @@ class TtsAudioManager(
     }
 
     suspend fun importLocalPiperModel(uri: Uri): Result<LocalPiperModelStatus> {
+        prewarmJob?.cancel()
+        prewarmJob = null
         val res = localPiperStore.importFromUri(uri) {
             withContext(Dispatchers.Main.immediate) {
                 stopTtsImmediateInternal()
             }
             localPiperEngine.unload()
         }
-        res.onSuccess { status ->
-            status.modelDirPath?.let { path ->
-                localPiperEngine.ensureInitialized(File(path))
+        val status = res.getOrElse { return Result.failure(it) }
+        val modelDirPath = status.modelDirPath
+        if (modelDirPath != null) {
+            val initRes = localPiperEngine.ensureInitialized(File(modelDirPath))
+            if (initRes.isFailure) {
+                val err = initRes.exceptionOrNull()
+                    ?: IllegalStateException("Gagal memuat mesin Piper lokal setelah impor.")
+                return Result.failure(err)
             }
         }
-        return res
+        return Result.success(status)
     }
 
     suspend fun deleteLocalPiperModel(): LocalPiperModelStatus {
+        prewarmJob?.cancel()
+        prewarmJob = null
         return localPiperStore.deleteModel {
             withContext(Dispatchers.Main.immediate) {
                 stopTtsImmediateInternal()
@@ -653,6 +671,7 @@ class TtsAudioManager(
             updateExoActiveSnapshot()
         }
         val myGen = playbackGen.incrementAndGet()
+        localPiperStore.clearInitFailure()
         val normalized = IndonesianTtsNormalizer.normalize(sampleText)
         val synthRes = localPiperEngine.synthesize(normalized, File(modelDirPath))
         return synthRes.mapCatching { audio ->
@@ -830,17 +849,25 @@ class TtsAudioManager(
         }
     }
 
-    private suspend fun playTextWithLocalPiper(
-        rawText: String,
-        myGen: Int,
-        inCall: Boolean
-    ): Result<Unit> {
+    private fun resolveReadyLocalPiperDir(): Result<File> {
         val status = localPiperStore.readStatus()
         val modelDirPath = status.modelDirPath
         if (!status.isInstalled || modelDirPath == null) {
             return Result.failure(IllegalStateException("Model Piper lokal belum terpasang."))
         }
-        val modelDir = File(modelDirPath)
+        val quarantineReason = localPiperStore.consumeCrashLoopIfPending(modelDirPath)
+        if (quarantineReason != null) {
+            return Result.failure(IllegalStateException(quarantineReason))
+        }
+        return Result.success(File(modelDirPath))
+    }
+
+    private suspend fun playTextWithLocalPiper(
+        rawText: String,
+        myGen: Int,
+        inCall: Boolean
+    ): Result<Unit> {
+        val modelDir = resolveReadyLocalPiperDir().getOrElse { return Result.failure(it) }
         val cleaned = SseTagParser.extractPlainSpeechText(rawText).ifBlank { rawText }
         val normalized = IndonesianTtsNormalizer.normalize(cleaned)
         if (!hasSpeakableContent(normalized)) {
@@ -913,12 +940,7 @@ class TtsAudioManager(
         initialBatch: String?,
         channel: Channel<String>
     ): Result<Unit> {
-        val status = localPiperStore.readStatus()
-        val modelDirPath = status.modelDirPath
-        if (!status.isInstalled || modelDirPath == null) {
-            return Result.failure(IllegalStateException("Model Piper lokal belum terpasang."))
-        }
-        val modelDir = File(modelDirPath)
+        val modelDir = resolveReadyLocalPiperDir().getOrElse { return Result.failure(it) }
 
         withContext(Dispatchers.Main.immediate) {
             activeBundledClip = null
