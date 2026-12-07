@@ -32,13 +32,30 @@ class HesychBackupCodecTest {
         assertEquals(1, restored.size)
         assertEquals("GitHub", HesychCrypto.decryptWith(dekA, restored.first().title))
 
-        var failed = false
+        var askedMasterPassword = false
         try {
             HesychBackupCodec.parseImportRows(jsonStr, dekB)
-        } catch (_: IllegalArgumentException) {
-            failed = true
+        } catch (ex: HesychBackupNeedsPasswordException) {
+            askedMasterPassword = ex.isMasterBackup
         }
-        assertTrue(failed)
+        assertTrue(askedMasterPassword)
+
+        var failedWrongPassword = false
+        try {
+            HesychBackupCodec.parseImportRows(jsonStr, dekB, "wrong-password")
+        } catch (_: IllegalArgumentException) {
+            failedWrongPassword = true
+        }
+        assertTrue(failedWrongPassword)
+
+        val jsonWithoutRecovery = HesychBackupCodec.exportMasterBackupJson(listOf(row), null)
+        var failedNoRecovery = false
+        try {
+            HesychBackupCodec.parseImportRows(jsonWithoutRecovery, dekB)
+        } catch (_: IllegalArgumentException) {
+            failedNoRecovery = true
+        }
+        assertTrue(failedNoRecovery)
     }
 
     @Test

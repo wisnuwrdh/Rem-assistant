@@ -31,7 +31,7 @@ object IndonesianQueryExpander {
         listOf("senang", "bahagia", "semangat", "termotivasi", "terinspirasi", "lega", "puas"),
         listOf("tidur", "begadang", "istirahat", "insomnia", "larut", "malam"),
         listOf("kerja", "pekerjaan", "karier", "karir", "kantor", "proyek", "project", "deadline"),
-        listOf("tugas", "todo", "pekerjaan", "kerjaan", "task", "checklist"),
+        listOf("tugas", "todo", "kerjaan", "task", "checklist"),
         listOf("kebiasaan", "habit", "rutinitas", "konsisten", "streak", "jadwal"),
         listOf("olahraga", "gym", "lari", "jogging", "workout", "fitness", "sehat"),
         listOf("belajar", "studi", "riset", "baca", "kursus", "latihan", "skill"),
@@ -43,7 +43,7 @@ object IndonesianQueryExpander {
         SYNONYM_GROUPS.forEach { group ->
             val canon = group.first()
             group.forEach { term ->
-                put(term, canon)
+                putIfAbsent(term, canon)
             }
         }
     }

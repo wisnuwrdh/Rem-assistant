@@ -456,56 +456,8 @@ PROFIL KONTEN KREATOR:
             return Result.success(pillars)
         }
 
-        private fun parseJsonElement(raw: String): JsonElement? {
-            if (raw.isBlank()) return null
-            val stripped = DirectLlmClient.stripJsonFences(raw)
-            runCatching { json.parseToJsonElement(stripped) }.getOrNull()?.let { return it }
-
-            var searchFrom = 0
-            while (searchFrom < raw.length) {
-                val startIdx = raw.indexOfAny(charArrayOf('[', '{'), startIndex = searchFrom)
-                if (startIdx == -1) break
-                val slice = extractBalancedJsonSlice(raw, startIdx)
-                if (slice != null) {
-                    runCatching { json.parseToJsonElement(slice) }.getOrNull()?.let { return it }
-                }
-                searchFrom = startIdx + 1
-            }
-            return null
-        }
-
-        private fun extractBalancedJsonSlice(raw: String, startIdx: Int): String? {
-            val openChar = raw[startIdx]
-            val closeChar = if (openChar == '[') ']' else '}'
-
-            var depth = 0
-            var inString = false
-            var escaped = false
-            for (i in startIdx until raw.length) {
-                val c = raw[i]
-                if (escaped) {
-                    escaped = false
-                    continue
-                }
-                if (c == '\\' && inString) {
-                    escaped = true
-                    continue
-                }
-                if (c == '"') {
-                    inString = !inString
-                    continue
-                }
-                if (inString) continue
-                if (c == openChar) depth++
-                if (c == closeChar) {
-                    depth--
-                    if (depth == 0) {
-                        return raw.substring(startIdx, i + 1)
-                    }
-                }
-            }
-            return null
-        }
+        private fun parseJsonElement(raw: String): JsonElement? =
+            DirectLlmClient.extractFirstValidJsonElement(raw, json)
 
         private fun unwrapArray(elem: JsonElement): List<JsonElement>? = when (elem) {
             is JsonArray -> elem

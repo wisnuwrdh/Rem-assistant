@@ -47,8 +47,9 @@ class HesychPasswordGeneratorTest {
     fun strengthScoringMatchesExpectedBands() {
         assertEquals(0, HesychPasswordGenerator.scorePassword(""))
         assertEquals(1, HesychPasswordGenerator.scorePassword("abc"))
-        assertEquals(2, HesychPasswordGenerator.scorePassword("abcdefgh"))
-        assertEquals(3, HesychPasswordGenerator.scorePassword("Abcdefgh1234"))
+        assertEquals(1, HesychPasswordGenerator.scorePassword("abcdefgh"))
+        assertEquals(2, HesychPasswordGenerator.scorePassword("Abcdefgh"))
+        assertEquals(3, HesychPasswordGenerator.scorePassword("Abcdefgh1"))
         assertEquals(4, HesychPasswordGenerator.scorePassword("Abcdefgh1234!@#"))
     }
 }

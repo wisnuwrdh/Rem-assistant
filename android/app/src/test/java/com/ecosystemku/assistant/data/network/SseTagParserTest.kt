@@ -317,8 +317,8 @@ class SseTagParserTest {
         val resetEdit = resetDays.dailyOsActions.single() as SseTagParser.DailyOsChatAction.EditHabit
         assertEquals(emptyList<Int>(), resetEdit.activeDays)
 
-        assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1|Lari||||0]").dailyOsActions.isEmpty())
-        assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1|Lari||||1,8]").dailyOsActions.isEmpty())
+        assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1|Lari|||0]").dailyOsActions.isEmpty())
+        assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1|Lari|||1,8]").dailyOsActions.isEmpty())
         assertTrue(SseTagParser.parseFinal("[DAILYOS:EDIT_HABIT|hab_1||||]").dailyOsActions.isEmpty())
     }
 
@@ -476,6 +476,11 @@ class SseTagParserTest {
             """Berikut [identitas] ringkasannya: {"sections":[{"title":"A","body":"B"}]}"""
         )
         assertTrue(genJson.startsWith("{") && genJson.endsWith("}"))
+
+        val arrJson = DirectLlmClient.stripJsonFences(
+            """Berikut [saran]: ["Pilar A", "Pilar B"]"""
+        )
+        assertEquals("""["Pilar A", "Pilar B"]""", arrJson)
     }
 
     @Test

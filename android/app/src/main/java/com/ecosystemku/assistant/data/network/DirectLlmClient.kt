@@ -190,6 +190,7 @@ object DirectLlmClient {
 
     fun stripJsonObjectFences(raw: String): String {
         val clean = unwrapThinkAndCodeFence(raw)
+        extractValidJsonSlice(clean, onlyObjects = true)?.let { return it }
         val firstBrace = clean.indexOf('{')
         if (firstBrace != -1) {
             val lastBrace = clean.lastIndexOf('}')
@@ -202,13 +203,14 @@ object DirectLlmClient {
 
     fun stripJsonFences(raw: String): String {
         val clean = unwrapThinkAndCodeFence(raw)
+        extractValidJsonSlice(clean, onlyObjects = false)?.let { return it }
         val firstBracket = clean.indexOf('[')
         val firstBrace = clean.indexOf('{')
         if (firstBracket != -1 && (firstBrace == -1 || firstBracket < firstBrace)) {
             val lastBracket = clean.lastIndexOf(']')
             if (lastBracket > firstBracket) {
                 val candidate = clean.slice(firstBracket..lastBracket)
-                if (firstBrace == -1 || runCatching { json.parseToJsonElement(candidate) }.isSuccess) {
+                if (runCatching { json.parseToJsonElement(candidate) }.isSuccess) {
                     return candidate
                 }
             }
@@ -218,6 +220,65 @@ object DirectLlmClient {
             if (lastBrace > firstBrace) return clean.slice(firstBrace..lastBrace)
         }
         return clean
+    }
+
+    internal fun extractFirstValidJsonElement(raw: String, parser: Json = json): JsonElement? {
+        if (raw.isBlank()) return null
+        val stripped = stripJsonFences(raw)
+        runCatching { parser.parseToJsonElement(stripped) }.getOrNull()?.let { return it }
+        val slice = extractValidJsonSlice(raw, onlyObjects = false, parser = parser) ?: return null
+        return runCatching { parser.parseToJsonElement(slice) }.getOrNull()
+    }
+
+    private fun extractValidJsonSlice(
+        text: String,
+        onlyObjects: Boolean,
+        parser: Json = json
+    ): String? {
+        val targets = if (onlyObjects) charArrayOf('{') else charArrayOf('[', '{')
+        var searchFrom = 0
+        while (searchFrom < text.length) {
+            val startIdx = text.indexOfAny(targets, startIndex = searchFrom)
+            if (startIdx == -1) break
+            val slice = extractBalancedJsonSlice(text, startIdx)
+            if (slice != null && runCatching { parser.parseToJsonElement(slice) }.isSuccess) {
+                return slice
+            }
+            searchFrom = startIdx + 1
+        }
+        return null
+    }
+
+    private fun extractBalancedJsonSlice(raw: String, startIdx: Int): String? {
+        val openChar = raw[startIdx]
+        val closeChar = if (openChar == '[') ']' else '}'
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in startIdx until raw.length) {
+            val c = raw[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (c == '\\' && inString) {
+                escaped = true
+                continue
+            }
+            if (c == '"') {
+                inString = !inString
+                continue
+            }
+            if (inString) continue
+            if (c == openChar) depth++
+            if (c == closeChar) {
+                depth--
+                if (depth == 0) {
+                    return raw.substring(startIdx, i + 1)
+                }
+            }
+        }
+        return null
     }
 
     private fun unwrapThinkAndCodeFence(raw: String): String {

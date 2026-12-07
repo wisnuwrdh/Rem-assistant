@@ -22,7 +22,10 @@ object FishAudioTtsProvider : TtsProvider {
     private const val DEFAULT_MODEL = "s2.1-pro-free"
     internal const val DEFAULT_VOICE_ID = "eb79df9571014449b42bcd869f86fe0a"
     private const val MAX_CHARS = 500
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     override val id: TtsProviderId = TtsProviderId.FISH_AUDIO
 

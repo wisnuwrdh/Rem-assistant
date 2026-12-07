@@ -187,7 +187,8 @@ object KnowledgeGraphHelpers {
         "MENYEBABKAN",
         "MENURUNKAN",
         "MEMOTIVASI",
-        "BERTENTANGAN"
+        "BERTENTANGAN",
+        "CONTOH_DARI"
     )
 
     val json = Json {

@@ -12,7 +12,7 @@ class SseTagParserKontenTest {
         val raw = """
             Siap Tuan, draf dan catatan KontenKu sudah Rem proses.
             [KONTEN:ADD_DRAFT|Tips Gaji Pertama|TikTok|Video|Finansial Pemula|TOFU|Jangan tunggu kaya dulu|Isi langkah 50/30/20|Simpan biar gak lupa|2026-12-10]
-            [KONTEN:EDIT_DRAFT|Tips Gaji Pertama|Tips Gaji Anti Boncos||Isi revisi baru||MOFU]
+            [KONTEN:EDIT_DRAFT|Tips Gaji Pertama|Tips Gaji Anti Boncos||Isi revisi baru|||MOFU]
             [KONTEN:SET_STATUS|Tips Gaji Anti Boncos|READY]
             [KONTEN:SCHEDULE|Tips Gaji Anti Boncos|2026-12-15]
             [KONTEN:ADD_HOOK|pain-point|Kenapa gaji selalu habis tanggal 10?|https://example.com/ref|Hook relevan untuk pekerja muda]
