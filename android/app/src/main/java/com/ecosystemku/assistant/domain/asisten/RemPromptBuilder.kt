@@ -2,6 +2,8 @@ package com.ecosystemku.assistant.domain.asisten
 
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
+import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
+import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
@@ -62,7 +64,12 @@ data class PromptBuildRequest(
 data class BuiltPromptResult(
     val systemPrompt: String,
     val resolvedSkillIds: List<String> = emptyList(),
-    val retrievedChunkCount: Int = 0
+    val resolvedSkillTitles: List<String> = emptyList(),
+    val newlyActivatedSkillIds: List<String> = emptyList(),
+    val retrievedReferences: List<RetrievedReferenceChunk> = emptyList(),
+    val retrievedChunkCount: Int = 0,
+    val preMatchedKronikTraces: List<ChatContextTraceItem> = emptyList(),
+    val previousAssistantTraceKeys: Set<String> = emptySet()
 )
 
 class RemPromptBuilder(
@@ -91,6 +98,14 @@ class RemPromptBuilder(
         val currentUserMsg = sessionMessages.lastOrNull {
             it.role == "user" && (req.currentUserMsgId == null || it.id == req.currentUserMsgId)
         }
+        val prevAssistantMsg = sessionMessages.lastOrNull {
+            it.role == "assistant" && (currentUserMsg == null || it.id != currentUserMsg.id)
+        }
+        val previousAssistantTraceKeys = ChatContextTraceCodec.decode(prevAssistantMsg?.contextTraceJson)
+            ?.items
+            ?.map { "${it.kind.lowercase()}|${it.label.lowercase()}" }
+            ?.toSet()
+            .orEmpty()
         val currentUserText = req.currentUserTextOverride ?: currentUserMsg?.content.orEmpty()
         val currentAttachments = if (req.currentAttachmentsOverride.isNotEmpty()) {
             req.currentAttachmentsOverride
@@ -103,6 +118,7 @@ class RemPromptBuilder(
         } else {
             SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
         }
+        val previousSessionSkillIdSet = sessionActiveSkillIds.toSet()
         val skillCatalog = if (req.skillsEnabled && !isKenaliAku) {
             skillRegistry.getEnabledSkillCatalog()
         } else {
@@ -120,6 +136,7 @@ class RemPromptBuilder(
         } else {
             emptyList()
         }
+        val newlyActivatedSkillIds = activeSkills.map { it.id }.filter { it !in previousSessionSkillIdSet }
         val activeSkillRefFiles = skillCatalog.associate { it.id to it.referenceFiles }
         val preRetrievedChunks = if (req.skillsEnabled && activeSkills.isNotEmpty() && skillReferenceRetriever != null) {
             skillReferenceRetriever.retrieveTopChunks(
@@ -171,6 +188,8 @@ class RemPromptBuilder(
             val scope = if (prevSessionUserMsg != null) "di sesi ini" else "dari sesi sebelumnya"
             "\nJeda sejak pesan terakhir Tuan ($scope): ${formatElapsedGapId(gapRef.createdAt, nowMs)}"
         } else ""
+
+        val preMatchedKronikTraces = mutableListOf<ChatContextTraceItem>()
 
         val promptText = buildString {
             append(BASE_SYSTEM_PROMPT)
@@ -331,6 +350,18 @@ class RemPromptBuilder(
                         val moodInfo = j.moodStatus?.let { " [Mood: $it]" }.orEmpty()
                         val snippet = j.content.replace('\n', ' ').trim().take(140)
                         append("- [Relevan] [id=${j.id}] ${j.date}$moodInfo ${j.title.ifBlank { "(tanpa judul)" }}: $snippet\n")
+                        if (FocusDomain.KRONIK in focusedDomains) {
+                            preMatchedKronikTraces.add(
+                                ChatContextTraceItem(
+                                    kind = "kronik",
+                                    label = j.title.ifBlank { "Jurnal ${j.date}" }.take(60),
+                                    detail = listOfNotNull(
+                                        j.date.takeIf { it.isNotBlank() },
+                                        j.moodStatus?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ")
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -579,7 +610,12 @@ class RemPromptBuilder(
         return BuiltPromptResult(
             systemPrompt = promptText,
             resolvedSkillIds = activeSkills.map { it.id },
-            retrievedChunkCount = preRetrievedChunks.size
+            resolvedSkillTitles = activeSkills.map { it.title },
+            newlyActivatedSkillIds = newlyActivatedSkillIds,
+            retrievedReferences = preRetrievedChunks,
+            retrievedChunkCount = preRetrievedChunks.size,
+            preMatchedKronikTraces = preMatchedKronikTraces,
+            previousAssistantTraceKeys = previousAssistantTraceKeys
         )
     }
 

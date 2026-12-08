@@ -47,6 +47,103 @@ object ChatAttachmentsCodec {
     }
 }
 
+@Serializable
+data class ChatContextTraceItem(
+    val kind: String,
+    val label: String,
+    val detail: String = ""
+)
+
+@Serializable
+data class ChatContextTraceData(
+    val items: List<ChatContextTraceItem> = emptyList()
+)
+
+object ChatContextTraceCodec {
+    private val json = Json { ignoreUnknownKeys = true }
+    const val MAX_ITEMS = 10
+
+    fun normalizeItems(items: List<ChatContextTraceItem>): List<ChatContextTraceItem> {
+        if (items.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val result = ArrayList<ChatContextTraceItem>(minOf(items.size, MAX_ITEMS))
+        for (raw in items) {
+            val cleanKind = raw.kind.trim().lowercase()
+            val cleanLabel = raw.label.trim().take(80)
+            if (cleanKind.isEmpty() || cleanLabel.isEmpty()) continue
+            val dedupeKey = "$cleanKind|${cleanLabel.lowercase()}"
+            if (seen.add(dedupeKey)) {
+                result.add(
+                    ChatContextTraceItem(
+                        kind = cleanKind,
+                        label = cleanLabel,
+                        detail = raw.detail.trim().take(120)
+                    )
+                )
+                if (result.size >= MAX_ITEMS) break
+            }
+        }
+        return result
+    }
+
+    fun encode(data: ChatContextTraceData?): String? {
+        val normalized = normalizeItems(data?.items.orEmpty())
+        if (normalized.isEmpty()) return null
+        return runCatching { json.encodeToString(ChatContextTraceData(normalized)) }.getOrNull()
+    }
+
+    fun encodeItems(items: List<ChatContextTraceItem>): String? =
+        encode(ChatContextTraceData(items))
+
+    fun decode(raw: String?): ChatContextTraceData? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { json.decodeFromString<ChatContextTraceData>(raw) }
+            .getOrNull()
+            ?.let { parsed ->
+                val normalized = normalizeItems(parsed.items)
+                if (normalized.isEmpty()) null else ChatContextTraceData(normalized)
+            }
+    }
+
+    fun kindLabel(kind: String): String = when (kind.trim().lowercase()) {
+        "skill" -> "Skill"
+        "ref" -> "Referensi"
+        "kronik" -> "Kronik"
+        "ideku" -> "IdeKu"
+        "konten" -> "KontenKu"
+        "linkku" -> "LinkKu"
+        "cuci" -> "CuciMoney+"
+        "dailyos" -> "Daily OS"
+        "kg" -> "Otak Digital"
+        "url" -> "URL"
+        "chat" -> "Riwayat Chat"
+        "device" -> "Perangkat"
+        else -> kind.replaceFirstChar { it.uppercase() }
+    }
+
+    fun moduleRoute(kind: String): String? = when (kind.trim().lowercase()) {
+        "kronik" -> "kronik"
+        "ideku" -> "ideku"
+        "konten" -> "kontenku"
+        "linkku" -> "linkku"
+        "cuci" -> "cucimoney"
+        "dailyos" -> "dailyos"
+        "kg" -> "kg"
+        else -> null
+    }
+
+    fun summarizeHeader(items: List<ChatContextTraceItem>): String {
+        if (items.isEmpty()) return ""
+        val first = items.first()
+        val firstText = "${kindLabel(first.kind)}: ${first.label.take(26)}"
+        return if (items.size == 1) {
+            "Dipakai · $firstText"
+        } else {
+            "Dipakai · $firstText +${items.size - 1}"
+        }
+    }
+}
+
 @Entity(tableName = "chat_sessions")
 data class ChatSessionEntity(
     @PrimaryKey(autoGenerate = true)
@@ -69,5 +166,6 @@ data class ChatMessageEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val choicesJson: String? = null,
     val sessionId: Long = 1L,
-    val attachmentsJson: String? = null
+    val attachmentsJson: String? = null,
+    val contextTraceJson: String? = null
 )

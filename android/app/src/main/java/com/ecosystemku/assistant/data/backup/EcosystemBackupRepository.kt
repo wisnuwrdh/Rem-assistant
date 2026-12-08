@@ -78,7 +78,8 @@ private data class AsistenBackupChatDto(
     val createdAt: Long = 0L,
     val choicesJson: String? = null,
     val sessionId: Long = 1L,
-    val attachmentsJson: String? = null
+    val attachmentsJson: String? = null,
+    val contextTraceJson: String? = null
 )
 
 @Serializable
@@ -467,7 +468,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
                     createdAt = it.createdAt,
                     choicesJson = it.choicesJson,
                     sessionId = it.sessionId,
-                    attachmentsJson = it.attachmentsJson
+                    attachmentsJson = it.attachmentsJson,
+                    contextTraceJson = it.contextTraceJson
                 )
             },
             memories = userMemoryDao.getAllMemories().map {
@@ -872,7 +874,8 @@ class EcosystemBackupRepository(private val appContext: Context) {
                                 expressionTag = it.expressionTag,
                                 createdAt = if (it.createdAt > 0L) it.createdAt else nowTs,
                                 choicesJson = it.choicesJson,
-                                attachmentsJson = it.attachmentsJson
+                                attachmentsJson = it.attachmentsJson,
+                                contextTraceJson = it.contextTraceJson
                             )
                         }
                     if (freshMsgs.isNotEmpty()) {

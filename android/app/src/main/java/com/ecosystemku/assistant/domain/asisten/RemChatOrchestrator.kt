@@ -9,6 +9,8 @@ import com.ecosystemku.assistant.data.kg.BehavioralSignalSync
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
+import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
+import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
@@ -58,7 +60,8 @@ data class OrchestratorSnapshot(
     val maxTokens: Int,
     val isStageHidden: Boolean = false,
     val suppressChatAudio: Boolean = isStageHidden,
-    val isTemporaryChat: Boolean = false
+    val isTemporaryChat: Boolean = false,
+    val temporaryActiveSkillIds: List<String> = emptyList()
 )
 
 interface OrchestratorUiCallbacks {
@@ -74,6 +77,7 @@ interface OrchestratorUiCallbacks {
     fun onMemoryMutated(forceRefresh: Boolean)
     fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission)
     fun onTemporaryAssistantMessage(message: ChatMessageEntity) {}
+    fun onTemporaryActiveSkillsChanged(skillIds: List<String>) {}
     fun resetIdleTimer()
     fun hideIdleBubble()
 }
@@ -218,7 +222,11 @@ class RemChatOrchestrator(
         var recoveryAttempts = 0
         var correctionAttempts = 0
         var effectiveMaxTokens = snap0.maxTokens
-        val sessionSkillIds = linkedSetOf<String>()
+        val sessionSkillIds = linkedSetOf<String>().apply {
+            if (isTemporaryChat) addAll(snap0.temporaryActiveSkillIds)
+        }
+        val traceItems = mutableListOf<ChatContextTraceItem>()
+        var lastSpecificStepStatus = ""
 
         val lastUserText = baseRecent.lastOrNull { it.role == "user" }?.content
 
@@ -255,9 +263,18 @@ class RemChatOrchestrator(
             )
             if (step == 0) {
                 sessionSkillIds.addAll(builtPrompt.resolvedSkillIds)
-                if (!isTemporaryChat && sessionId > 0L) {
+                if (isTemporaryChat) {
+                    callbacks.onTemporaryActiveSkillsChanged(sessionSkillIds.toList())
+                } else if (sessionId > 0L) {
                     chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(sessionSkillIds.toList()))
                 }
+                val initialTraces = buildInitialTraceItems(builtPrompt)
+                traceItems.addAll(initialTraces)
+                lastSpecificStepStatus = formatInitialContextStatus(
+                    skillTitles = initialTraces.filter { it.kind == "skill" }.map { it.label },
+                    refCount = initialTraces.count { it.kind == "ref" },
+                    kronikTraces = initialTraces.filter { it.kind == "kronik" }
+                )
             }
             val personalizedPrompt = builtPrompt.systemPrompt
 
@@ -282,8 +299,8 @@ class RemChatOrchestrator(
                 recoveryAttempts > 0 -> "Mencoba ulang koneksi..."
                 correctionAttempts > 0 -> "Menyempurnakan jawaban..."
                 executedWriteRoundResult != null -> "Menyusun konfirmasi aksi..."
-                searchRound > 0 -> "Membaca hasil arsip & menyusun jawaban..."
-                else -> "Menunggu respons Rem..."
+                searchRound > 0 -> lastSpecificStepStatus.ifBlank { "Membaca hasil arsip & menyusun jawaban..." }
+                else -> lastSpecificStepStatus.ifBlank { "Menunggu respons Rem..." }
             }
             callbacks.setThinkingStatus(preStepStatus)
 
@@ -433,6 +450,7 @@ class RemChatOrchestrator(
                     }
 
                     val searchResultsForCalls = mutableListOf<String>()
+                    val roundTraces = mutableListOf<ChatContextTraceItem>()
                     searchActs.forEach { searchAct ->
                         val searchResult = searchEngine.searchWithMeta(
                             scope = searchAct.scope,
@@ -446,6 +464,8 @@ class RemChatOrchestrator(
                             kontenKuState = snap.kontenKuState
                         )
                         val searchOutput = searchResult.output.take(2800)
+                        roundTraces.addAll(searchResult.traceItems)
+                        traceItems.addAll(searchResult.traceItems)
                         if (searchResult.activatedSkillIds.isNotEmpty() &&
                             com.ecosystemku.assistant.data.skills.RemSkillSelector.SKILL_DIGITAL_TWIN !in sessionSkillIds
                         ) {
@@ -453,7 +473,9 @@ class RemChatOrchestrator(
                             if (merged != sessionSkillIds.toList()) {
                                 sessionSkillIds.clear()
                                 sessionSkillIds.addAll(merged)
-                                if (!isTemporaryChat && sessionId > 0L) {
+                                if (isTemporaryChat) {
+                                    callbacks.onTemporaryActiveSkillsChanged(merged)
+                                } else if (sessionId > 0L) {
                                     chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(merged))
                                 }
                             }
@@ -466,6 +488,10 @@ class RemChatOrchestrator(
                         }
                         accumulatedSearch.append(section)
                         searchResultsForCalls.add(searchOutput)
+                    }
+                    lastSpecificStepStatus = formatSearchFoundStatus(roundTraces)
+                    if (lastSpecificStepStatus.isNotBlank()) {
+                        callbacks.setThinkingStatus(lastSpecificStepStatus)
                     }
 
                     val searchToolCalls = doneToolCalls.filter {
@@ -717,7 +743,8 @@ class RemChatOrchestrator(
                 content = finalReplyText,
                 expressionTag = expr,
                 createdAt = replyTs,
-                choicesJson = choicesJson
+                choicesJson = choicesJson,
+                contextTraceJson = ChatContextTraceCodec.encodeItems(traceItems)
             )
             if (isTemporaryChat) {
                 callbacks.onTemporaryAssistantMessage(assistantMsg)
@@ -1019,5 +1046,113 @@ class RemChatOrchestrator(
             isReadOnlyTemporary: Boolean,
             parsed: SseTagParser.ParsedFinal
         ): Boolean = isReadOnlyTemporary && hasWriteActions(parsed)
+
+        fun buildInitialTraceItems(builtPrompt: BuiltPromptResult): List<ChatContextTraceItem> {
+            val newlyActiveSet = builtPrompt.newlyActivatedSkillIds.toSet()
+            val prevKeys = builtPrompt.previousAssistantTraceKeys
+            val out = mutableListOf<ChatContextTraceItem>()
+
+            builtPrompt.resolvedSkillIds.forEachIndexed { idx, skId ->
+                if (skId !in newlyActiveSet) return@forEachIndexed
+                val skTitle = builtPrompt.resolvedSkillTitles.getOrElse(idx) { skId }.take(60)
+                val key = "skill|${skTitle.trim().lowercase()}"
+                if (key !in prevKeys) {
+                    out.add(ChatContextTraceItem(kind = "skill", label = skTitle, detail = skId))
+                }
+            }
+
+            builtPrompt.retrievedReferences.forEach { chunk ->
+                val isFromNewSkill = chunk.skillId in newlyActiveSet
+                val hasStrongMatch = chunk.score > 0.25f
+                if (!isFromNewSkill && !hasStrongMatch) return@forEach
+                val fileLabel = chunk.fileName.take(60)
+                val key = "ref|${fileLabel.trim().lowercase()}"
+                if (key !in prevKeys) {
+                    out.add(
+                        ChatContextTraceItem(
+                            kind = "ref",
+                            label = fileLabel,
+                            detail = "${chunk.skillTitle} · ${chunk.sectionTitle}".take(100)
+                        )
+                    )
+                }
+            }
+
+            builtPrompt.preMatchedKronikTraces.forEach { item ->
+                val key = "${item.kind.trim().lowercase()}|${item.label.trim().lowercase()}"
+                if (key !in prevKeys) {
+                    out.add(item)
+                }
+            }
+
+            return ChatContextTraceCodec.normalizeItems(out)
+        }
+
+        fun formatInitialContextStatus(
+            skillTitles: List<String>,
+            refCount: Int,
+            kronikTraces: List<ChatContextTraceItem>
+        ): String {
+            if (skillTitles.isNotEmpty()) {
+                val skillLabel = skillTitles.take(2).joinToString(", ")
+                return if (refCount > 0) {
+                    "Memakai skill $skillLabel ($refCount ref)..."
+                } else {
+                    "Memakai skill $skillLabel..."
+                }
+            }
+            if (kronikTraces.isNotEmpty()) {
+                val firstTitle = kronikTraces.first().label.take(36)
+                return if (kronikTraces.size > 1) {
+                    "Membaca ${kronikTraces.size} jurnal Kronik (\"$firstTitle\", ...)..."
+                } else {
+                    "Membaca jurnal Kronik: \"$firstTitle\"..."
+                }
+            }
+            return ""
+        }
+
+        fun formatSearchFoundStatus(traces: List<ChatContextTraceItem>): String {
+            if (traces.isEmpty()) return ""
+            val kroniks = traces.filter { it.kind == "kronik" }
+            if (kroniks.isNotEmpty()) {
+                val labels = kroniks.take(2).joinToString(", ") { "\"${it.label.take(30)}\"" }
+                return "Membaca Kronik: $labels..."
+            }
+            val skills = traces.filter { it.kind == "skill" }
+            val refs = traces.filter { it.kind == "ref" }
+            if (skills.isNotEmpty() || refs.isNotEmpty()) {
+                val parts = buildList {
+                    skills.take(1).forEach { add(it.label.take(28)) }
+                    refs.take(2).forEach { add(it.label.take(28)) }
+                }
+                return "Membaca skill & ref: ${parts.joinToString(", ")}..."
+            }
+            val urls = traces.filter { it.kind == "url" }
+            if (urls.isNotEmpty()) {
+                return "Membaca halaman: ${urls.first().label.take(34)}..."
+            }
+            val konten = traces.filter { it.kind == "konten" }
+            if (konten.isNotEmpty()) {
+                return "Membaca KontenKu: \"${konten.first().label.take(32)}\"..."
+            }
+            val ideku = traces.filter { it.kind == "ideku" }
+            if (ideku.isNotEmpty()) {
+                return "Membaca IdeKu: \"${ideku.first().label.take(32)}\"..."
+            }
+            val cuci = traces.filter { it.kind == "cuci" }
+            if (cuci.isNotEmpty()) {
+                return "Membaca ${cuci.first().label}..."
+            }
+            val daily = traces.filter { it.kind == "dailyos" }
+            if (daily.isNotEmpty()) {
+                return "Membaca Daily OS: ${daily.first().label.take(32)}..."
+            }
+            val linkku = traces.filter { it.kind == "linkku" }
+            if (linkku.isNotEmpty()) {
+                return "Membaca LinkKu: ${linkku.first().label.take(32)}..."
+            }
+            return ""
+        }
     }
 }

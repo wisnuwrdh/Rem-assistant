@@ -434,6 +434,19 @@ fun EcosystemKuShell(
                         onDeleteMessage = asistenViewModel::deleteSingleMessage,
                         onRegenerateMessage = asistenViewModel::regenerateAssistantMessage,
                         onStartCall = asistenViewModel::startCallMode,
+                        onDetachActiveSkill = asistenViewModel::detachActiveSkillFromSession,
+                        onOpenModule = { route ->
+                            closeAllModuleOverlays()
+                            when (route) {
+                                "kronik" -> showKronik = true
+                                "linkku" -> showLinkku = true
+                                "cucimoney" -> showCuciMoney = true
+                                "ideku" -> showIdeku = true
+                                "dailyos" -> showDailyOs = true
+                                "kontenku" -> showKontenKu = true
+                                "kg" -> showKnowledgeGraph = true
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(if (selectedTab == AppTab.ASISTEN) 1f else 0f)

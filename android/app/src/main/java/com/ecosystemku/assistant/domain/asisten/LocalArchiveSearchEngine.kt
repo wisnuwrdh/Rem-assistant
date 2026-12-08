@@ -3,6 +3,8 @@ package com.ecosystemku.assistant.domain.asisten
 import android.Manifest
 import android.content.Context
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
+import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
+import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.ContentItemEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
@@ -36,7 +38,8 @@ import java.util.Locale
 
 data class ArchiveSearchResult(
     val output: String,
-    val activatedSkillIds: List<String> = emptyList()
+    val activatedSkillIds: List<String> = emptyList(),
+    val traceItems: List<ChatContextTraceItem> = emptyList()
 )
 
 class LocalArchiveSearchEngine(
@@ -105,10 +108,20 @@ class LocalArchiveSearchEngine(
                     append("(Tidak ada teks artikel utama yang berhasil diekstrak dari halaman ini.)")
                 }
             }.trim()
-            return ArchiveSearchResult(urlText)
+            return ArchiveSearchResult(
+                output = urlText,
+                traceItems = listOf(
+                    ChatContextTraceItem(
+                        kind = "url",
+                        label = summary.title.ifBlank { LinkkuHelpers.extractDomain(summary.url) }.take(60),
+                        detail = summary.url.take(100)
+                    )
+                )
+            )
         }
 
         val activatedSkillIds = linkedSetOf<String>()
+        val traceItems = mutableListOf<ChatContextTraceItem>()
         val q = rawQuery.trim().lowercase()
         val expandedTokens = IndonesianQueryExpander.expandTokens(rawQuery)
         val ftsMatch = IndonesianQueryExpander.buildFts4MatchQuery(rawQuery)
@@ -155,6 +168,18 @@ class LocalArchiveSearchEngine(
 
             if (scoredHits.isNotEmpty()) {
                 val shown = scoredHits.take(kronikLimit).map { it.first }
+                shown.take(3).forEach { j ->
+                    traceItems.add(
+                        ChatContextTraceItem(
+                            kind = "kronik",
+                            label = j.title.ifBlank { "Jurnal ${j.date}" }.take(60),
+                            detail = listOfNotNull(
+                                j.date.takeIf { it.isNotBlank() },
+                                j.moodStatus?.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ")
+                        )
+                    )
+                }
                 out.append("Kronik (${scoredHits.size} ditemukan, menampilkan ${shown.size}):\n")
                 shown.forEach { j ->
                     val mood = j.moodStatus?.let { " [$it]" }.orEmpty()
@@ -183,6 +208,16 @@ class LocalArchiveSearchEngine(
             }.sortedByDescending { it.second }.take(limitPerMod).map { it.first }
 
             if (hits.isNotEmpty()) {
+                hits.take(2).forEach { l ->
+                    val domain = LinkkuHelpers.extractDomain(l.url)
+                    traceItems.add(
+                        ChatContextTraceItem(
+                            kind = "linkku",
+                            label = l.title.ifBlank { domain }.take(60),
+                            detail = domain
+                        )
+                    )
+                }
                 out.append("LinkKu Publik (${hits.size} ditemukan):\n")
                 hits.forEach { l ->
                     val catName = catMap[l.cat].orEmpty().ifBlank { "-" }
@@ -241,6 +276,20 @@ class LocalArchiveSearchEngine(
                 val nonTrfHits = hits.filter { it.transferPair == null }
                 val sumIn = nonTrfHits.filter { it.direction == "in" }.sumOf { it.amount }
                 val sumOut = nonTrfHits.filter { it.direction == "out" }.sumOf { it.amount }
+                val traceDetail = listOfNotNull(
+                    filter.book.takeIf { it.isNotBlank() },
+                    filter.month.takeIf { it.isNotBlank() }
+                        ?: if (filter.fromDate.isNotBlank() || filter.toDate.isNotBlank()) {
+                            "${filter.fromDate.ifBlank { "..." }}..${filter.toDate.ifBlank { "..." }}"
+                        } else null
+                ).joinToString(" · ")
+                traceItems.add(
+                    ChatContextTraceItem(
+                        kind = "cuci",
+                        label = "${hits.size} transaksi CuciMoney+",
+                        detail = traceDetail
+                    )
+                )
                 out.append("CuciMoney+ (${hits.size} transaksi cocok; total non-transfer masuk ${CuciMoneyHelpers.formatRp(sumIn)}, keluar ${CuciMoneyHelpers.formatRp(sumOut)}):\n")
 
                 val byMonth = nonTrfHits
@@ -316,6 +365,15 @@ class LocalArchiveSearchEngine(
 
             if (hits.isNotEmpty()) {
                 val shown = hits.take(idekuLimit).map { it.first }
+                shown.take(2).forEach { item ->
+                    traceItems.add(
+                        ChatContextTraceItem(
+                            kind = "ideku",
+                            label = item.title.take(60),
+                            detail = "${item.type} · ${item.status}"
+                        )
+                    )
+                }
                 out.append("IdeKu & Wishlist (${hits.size} ditemukan, menampilkan ${shown.size}):\n")
                 shown.forEach { item ->
                     val price = if (item.type == "Wishlist" && item.price > 0L) ", ${CuciMoneyHelpers.formatRp(item.price)}" else ""
@@ -334,6 +392,24 @@ class LocalArchiveSearchEngine(
                 matchesExpanded("${it.id} ${it.title} ${it.priority} ${it.deadline.orEmpty()} ${if (it.done) "selesai done" else "pending"}")
             }.take(limitPerMod)
             if (habitHits.isNotEmpty() || todoHits.isNotEmpty()) {
+                habitHits.take(2).forEach { h ->
+                    traceItems.add(
+                        ChatContextTraceItem(
+                            kind = "dailyos",
+                            label = h.name.take(60),
+                            detail = "Habit · ${h.category}"
+                        )
+                    )
+                }
+                todoHits.take(2).forEach { t ->
+                    traceItems.add(
+                        ChatContextTraceItem(
+                            kind = "dailyos",
+                            label = t.title.take(60),
+                            detail = "To-Do · ${t.priority}"
+                        )
+                    )
+                }
                 out.append("Daily OS:\n")
                 habitHits.forEach { h ->
                     val hist = DailyOsHelpers.parseHistory(h.historyJson)
@@ -361,7 +437,7 @@ class LocalArchiveSearchEngine(
         }
 
         if (scope == "konten" || scope == "all") {
-            val kontenOutput = searchKontenScope(
+            val (kontenOutput, kontenTraces) = searchKontenScopeWithTraces(
                 rawQuery = rawQuery,
                 kontenKuDao = kontenKuDao,
                 kontenKuState = kontenKuState,
@@ -370,6 +446,7 @@ class LocalArchiveSearchEngine(
                 nowMs = nowMs
             )
             if (kontenOutput.isNotBlank()) {
+                traceItems.addAll(kontenTraces)
                 out.append(kontenOutput)
             }
         }
@@ -397,6 +474,13 @@ class LocalArchiveSearchEngine(
             }.sortedByDescending { it.second }.take(limitPerMod).map { it.first }
 
             if (hits.isNotEmpty()) {
+                traceItems.add(
+                    ChatContextTraceItem(
+                        kind = "chat",
+                        label = "Arsip Obrolan",
+                        detail = "${hits.size} pesan cocok"
+                    )
+                )
                 out.append("Arsip Obrolan (${hits.size} pesan cocok):\n")
                 hits.forEach { m ->
                     val sTitle = sessMap[m.sessionId]?.title ?: "Sesi"
@@ -427,6 +511,13 @@ class LocalArchiveSearchEngine(
             val wantApps = q.contains("app") || q.contains("aplikasi")
             val generic = !wantBattery && !wantCalendar && !wantLocation && !wantReminders && !wantApps
 
+            traceItems.add(
+                ChatContextTraceItem(
+                    kind = "device",
+                    label = "Info Perangkat",
+                    detail = rawQuery.trim().take(50)
+                )
+            )
             if (wantBattery || generic) {
                 out.append(AndroidDeviceBridge.readBatteryStatus(appContext)).append("\n")
             }
@@ -468,6 +559,15 @@ class LocalArchiveSearchEngine(
         if (scope == "kg" || scope == "all") {
             val kgResult = kgRepository.searchGraph(rawQuery)
             if (scope == "kg" || !kgResult.startsWith("Tidak ditemukan")) {
+                if (!kgResult.startsWith("Tidak ditemukan")) {
+                    traceItems.add(
+                        ChatContextTraceItem(
+                            kind = "kg",
+                            label = "Otak Digital",
+                            detail = rawQuery.trim().take(50)
+                        )
+                    )
+                }
                 out.append(kgResult).append("\n")
             }
         }
@@ -492,6 +592,15 @@ class LocalArchiveSearchEngine(
                     activatedSkillIds.add(bundle.skills.first().id)
                 }
                 if (bundle.skills.isNotEmpty()) {
+                    bundle.skills.take(2).forEach { sk ->
+                        traceItems.add(
+                            ChatContextTraceItem(
+                                kind = "skill",
+                                label = sk.title.take(60),
+                                detail = sk.id
+                            )
+                        )
+                    }
                     out.append("Keahlian Terpasang (${bundle.skills.size} cocok):\n")
                     bundle.skills.forEach { sk ->
                         val trigPart = if (sk.triggers.isNotEmpty()) " | Pemicu: ${sk.triggers.joinToString(", ")}" else ""
@@ -504,6 +613,15 @@ class LocalArchiveSearchEngine(
                     }
                 }
                 if (bundle.chunks.isNotEmpty()) {
+                    bundle.chunks.take(3).forEach { hit ->
+                        traceItems.add(
+                            ChatContextTraceItem(
+                                kind = "ref",
+                                label = hit.fileName.take(60),
+                                detail = "${hit.skillTitle} · ${hit.sectionTitle}".take(100)
+                            )
+                        )
+                    }
                     out.append("Referensi Keahlian (${bundle.chunks.size} potongan cocok):\n")
                     bundle.chunks.forEach { hit ->
                         out.append("- [${hit.skillTitle} | ${hit.fileName} | ${hit.sectionTitle}] ${hit.content}\n")
@@ -517,7 +635,8 @@ class LocalArchiveSearchEngine(
         }
         return ArchiveSearchResult(
             output = resultStr,
-            activatedSkillIds = activatedSkillIds.toList()
+            activatedSkillIds = activatedSkillIds.toList(),
+            traceItems = ChatContextTraceCodec.normalizeItems(traceItems)
         )
     }
 
@@ -610,7 +729,23 @@ class LocalArchiveSearchEngine(
             itemLimit: Int = 15,
             hookLimit: Int = 8,
             nowMs: Long = System.currentTimeMillis()
-        ): String {
+        ): String = searchKontenScopeWithTraces(
+            rawQuery = rawQuery,
+            kontenKuDao = kontenKuDao,
+            kontenKuState = kontenKuState,
+            itemLimit = itemLimit,
+            hookLimit = hookLimit,
+            nowMs = nowMs
+        ).first
+
+        suspend fun searchKontenScopeWithTraces(
+            rawQuery: String,
+            kontenKuDao: KontenKuDao?,
+            kontenKuState: KontenKuUiState = KontenKuUiState(),
+            itemLimit: Int = 15,
+            hookLimit: Int = 8,
+            nowMs: Long = System.currentTimeMillis()
+        ): Pair<String, List<ChatContextTraceItem>> {
             val rankedItems = rankKontenItems(
                 rawQuery = rawQuery,
                 kontenKuDao = kontenKuDao,
@@ -651,9 +786,29 @@ class LocalArchiveSearchEngine(
                 .take(hookLimit)
                 .map { it.first }
 
-            if (rankedItems.isEmpty() && rankedHooks.isEmpty()) return ""
+            if (rankedItems.isEmpty() && rankedHooks.isEmpty()) return "" to emptyList()
 
-            return buildString {
+            val traces = mutableListOf<ChatContextTraceItem>()
+            rankedItems.take(2).forEach { item ->
+                traces.add(
+                    ChatContextTraceItem(
+                        kind = "konten",
+                        label = item.title.ifBlank { "Draf KontenKu" }.take(60),
+                        detail = "${item.platform} · ${item.status}"
+                    )
+                )
+            }
+            if (rankedItems.isEmpty() && rankedHooks.isNotEmpty()) {
+                traces.add(
+                    ChatContextTraceItem(
+                        kind = "konten",
+                        label = "Bank Hook (${rankedHooks.size})",
+                        detail = rankedHooks.first().hookText.replace('\n', ' ').trim().take(60)
+                    )
+                )
+            }
+
+            val text = buildString {
                 if (rankedItems.isNotEmpty()) {
                     append("KontenKu (${rankedItems.size} draf cocok):\n")
                     rankedItems.forEach { item ->
@@ -672,6 +827,7 @@ class LocalArchiveSearchEngine(
                     }
                 }
             }
+            return text to traces
         }
     }
 }

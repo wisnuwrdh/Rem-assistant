@@ -45,7 +45,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ContentHookEntity::class,
         ContentItemFtsEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = false
 )
 abstract class AssistantDatabase : RoomDatabase() {
@@ -733,6 +733,12 @@ abstract class AssistantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `contextTraceJson` TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AssistantDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -760,7 +766,8 @@ abstract class AssistantDatabase : RoomDatabase() {
                         MIGRATION_17_18,
                         MIGRATION_18_19,
                         MIGRATION_19_20,
-                        MIGRATION_20_21
+                        MIGRATION_20_21,
+                        MIGRATION_21_22
                     )
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build()

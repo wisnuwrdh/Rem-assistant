@@ -236,6 +236,7 @@ data class AsistenUiState(
     val chatSessions: List<ChatSessionEntity> = emptyList(),
     val currentSessionId: Long = 0L,
     val isTemporaryChat: Boolean = false,
+    val temporaryActiveSkillIds: List<String> = emptyList(),
     val messages: List<ChatMessageEntity> = emptyList(),
     val isThinking: Boolean = false,
     val isSpeaking: Boolean = false,
@@ -458,7 +459,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     ttsEngineMode = st.ttsEngineMode,
                     isStageHidden = st.isStageHidden,
                     suppressChatAudio = st.isStageHidden,
-                    isTemporaryChat = st.isTemporaryChat
+                    isTemporaryChat = st.isTemporaryChat,
+                    temporaryActiveSkillIds = st.temporaryActiveSkillIds
                 )
             }
             override fun setThinking(thinking: Boolean) {
@@ -494,6 +496,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             override fun onTemporaryAssistantMessage(message: ChatMessageEntity) {
                 val withLocalId = message.copy(id = nextTempMsgId.getAndDecrement())
                 _temporaryMessages.update { it + withLocalId }
+            }
+            override fun onTemporaryActiveSkillsChanged(skillIds: List<String>) {
+                _uiState.update { it.copy(temporaryActiveSkillIds = skillIds) }
             }
             override fun resetIdleTimer() {
                 this@AsistenViewModel.resetIdleTimer()
@@ -1149,7 +1154,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             _temporaryMessages.value = listOf(
                 AsistenSessionModeHelpers.buildTemporaryGreetingMessage(nextTempMsgId.getAndDecrement())
             )
-            _uiState.update { it.copy(isTemporaryChat = true, isChatOpen = true) }
+            _uiState.update {
+                it.copy(
+                    isTemporaryChat = true,
+                    temporaryActiveSkillIds = emptyList(),
+                    isChatOpen = true
+                )
+            }
             showBannerMessage("Mode obrolan temporary aktif (Read-Only)")
         }
     }
@@ -1175,7 +1186,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val tempFiles = _temporaryMessages.value
             .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
         _temporaryMessages.value = emptyList()
-        _uiState.update { it.copy(isTemporaryChat = false) }
+        _uiState.update { it.copy(isTemporaryChat = false, temporaryActiveSkillIds = emptyList()) }
         deleteUnreferencedAttachments(tempFiles)
     }
 
@@ -1225,6 +1236,29 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val existing = chatDao.getSessionById(sessionId) ?: return@launch
             chatDao.updateSession(sessionId, clean, existing.updatedAt)
+        }
+    }
+
+    fun detachActiveSkillFromSession(skillId: String) {
+        val cleanId = skillId.trim()
+        if (cleanId.isEmpty() || _uiState.value.isThinking) return
+        val skillTitle = _uiState.value.skills.firstOrNull { it.id == cleanId }?.title ?: cleanId
+        if (_uiState.value.isTemporaryChat) {
+            _uiState.update { state ->
+                state.copy(temporaryActiveSkillIds = state.temporaryActiveSkillIds.filterNot { it == cleanId })
+            }
+            showBannerMessage("Skill \"$skillTitle\" dilepas dari obrolan temporary")
+            return
+        }
+        val sid = _activeSessionId.value
+        if (sid <= 0L) return
+        viewModelScope.launch {
+            val session = chatDao.getSessionById(sid) ?: return@launch
+            val currentIds = SkillJsonListCodec.decode(session.activeSkillIdsJson)
+            if (cleanId !in currentIds) return@launch
+            val remaining = currentIds.filterNot { it == cleanId }
+            chatDao.updateActiveSkills(sid, SkillJsonListCodec.encode(remaining))
+            showBannerMessage("Skill \"$skillTitle\" dilepas dari sesi ini")
         }
     }
 
@@ -1338,6 +1372,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 _temporaryMessages.value = listOf(
                     AsistenSessionModeHelpers.buildTemporaryGreetingMessage(nextTempMsgId.getAndDecrement())
                 )
+                _uiState.update { it.copy(temporaryActiveSkillIds = emptyList()) }
                 deleteUnreferencedAttachments(tempFiles)
                 showBannerMessage("Obrolan temporary dibersihkan")
                 return@launch
@@ -1350,6 +1385,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 deleteUnreferencedAttachments(sessionFiles)
                 chatDao.updateSession(sid, "Obrolan Baru", System.currentTimeMillis())
                 chatDao.updateRollingSummary(sid, null, 0)
+                chatDao.updateActiveSkills(sid, "[]")
             } else {
                 chatDao.clearAll()
                 chatDao.clearAllSessions()

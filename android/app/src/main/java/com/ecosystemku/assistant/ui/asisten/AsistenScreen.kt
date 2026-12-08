@@ -57,14 +57,18 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -125,8 +129,13 @@ import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesData
+import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
+import com.ecosystemku.assistant.data.local.ChatContextTraceData
+import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
+import com.ecosystemku.assistant.data.local.SkillJsonListCodec
+import com.ecosystemku.assistant.data.skills.SkillUiItem
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.ui.components.LocalRemToast
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
@@ -186,6 +195,8 @@ fun AsistenScreen(
     onDeleteMessage: (Long) -> Unit = {},
     onRegenerateMessage: (Long) -> Unit = {},
     onStartCall: () -> Unit = {},
+    onDetachActiveSkill: (String) -> Unit = {},
+    onOpenModule: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lightTheme = isEcosystemLightTheme
@@ -738,6 +749,27 @@ fun AsistenScreen(
                         }
                     }
 
+                    val activeSkillIds = remember(
+                        uiState.isTemporaryChat,
+                        uiState.temporaryActiveSkillIds,
+                        activeSession?.activeSkillIdsJson
+                    ) {
+                        if (uiState.isTemporaryChat) {
+                            uiState.temporaryActiveSkillIds
+                        } else {
+                            SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
+                        }
+                    }
+
+                    if (uiState.skillsEnabled && activeSkillIds.isNotEmpty()) {
+                        ActiveSessionSkillsBar(
+                            activeSkillIds = activeSkillIds,
+                            allSkills = uiState.skills,
+                            isThinking = uiState.isThinking,
+                            onDetachSkill = onDetachActiveSkill
+                        )
+                    }
+
                     if (uiState.isTemporaryChat) {
                         Row(
                             modifier = Modifier
@@ -823,6 +855,7 @@ fun AsistenScreen(
                     onDeleteMessage = onDeleteMessage,
                     onRegenerateMessage = onRegenerateMessage,
                     onPreviewImage = { previewImageFilename = it },
+                    onOpenModule = onOpenModule,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -979,11 +1012,13 @@ private fun ChatBubbleRow(
     messageId: Long? = null,
     attachments: List<String> = emptyList(),
     choices: ChatChoicesData? = null,
+    contextTrace: ChatContextTraceData? = null,
     isThinking: Boolean = false,
     onSelectChoices: (List<String>) -> Unit = {},
     onDeleteMessage: (() -> Unit)? = null,
     onRegenerateMessage: (() -> Unit)? = null,
-    onPreviewImage: (String) -> Unit = {}
+    onPreviewImage: (String) -> Unit = {},
+    onOpenModule: (String) -> Unit = {}
 ) {
     var bubbleMenuExpanded by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
@@ -1176,6 +1211,13 @@ private fun ChatBubbleRow(
                         )
                     }
                     bubbleActionMenu()
+                }
+
+                if (contextTrace != null && contextTrace.items.isNotEmpty()) {
+                    ContextTraceStrip(
+                        trace = contextTrace,
+                        onOpenModule = onOpenModule
+                    )
                 }
 
                 if (choices != null && choices.items.isNotEmpty()) {
@@ -1514,6 +1556,7 @@ private fun ChatMessageList(
     onDeleteMessage: (Long) -> Unit,
     onRegenerateMessage: (Long) -> Unit,
     onPreviewImage: (String) -> Unit,
+    onOpenModule: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val streamingText by streamingTextFlow.collectAsStateWithLifecycle()
@@ -1558,6 +1601,9 @@ private fun ChatMessageList(
         items(messages, key = { it.id }) { msg ->
             val decodedChoices = remember(msg.choicesJson) { ChatChoicesCodec.decode(msg.choicesJson) }
             val decodedAttachments = remember(msg.attachmentsJson) { ChatAttachmentsCodec.decode(msg.attachmentsJson) }
+            val decodedTrace = remember(msg.contextTraceJson) {
+                if (msg.role == "assistant") ChatContextTraceCodec.decode(msg.contextTraceJson) else null
+            }
             ChatBubbleRow(
                 isUser = msg.role == "user",
                 text = msg.content,
@@ -1565,11 +1611,13 @@ private fun ChatMessageList(
                 messageId = msg.id,
                 attachments = decodedAttachments,
                 choices = decodedChoices,
+                contextTrace = decodedTrace,
                 isThinking = isThinking,
                 onSelectChoices = { picked -> onSelectChoices(msg.id, picked) },
                 onDeleteMessage = { onDeleteMessage(msg.id) },
                 onRegenerateMessage = { onRegenerateMessage(msg.id) },
-                onPreviewImage = onPreviewImage
+                onPreviewImage = onPreviewImage,
+                onOpenModule = onOpenModule
             )
         }
 
@@ -2223,5 +2271,218 @@ private fun ChatSessionsDialog(
         )
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActiveSessionSkillsBar(
+    activeSkillIds: List<String>,
+    allSkills: List<SkillUiItem>,
+    isThinking: Boolean,
+    onDetachSkill: (String) -> Unit
+) {
+    val skillsById = remember(allSkills) { allSkills.associateBy { it.id } }
+    var inspectedSkillId by remember { mutableStateOf<String?>(null) }
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        activeSkillIds.forEach { skillId ->
+            val skill = skillsById[skillId]
+            val title = skill?.title?.ifBlank { skillId } ?: skillId
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(AccentBlue.copy(alpha = 0.11f))
+                    .border(1.dp, AccentBlue.copy(alpha = 0.34f), RoundedCornerShape(999.dp))
+                    .clickable { inspectedSkillId = skillId }
+                    .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = AccentBlue,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = title,
+                    fontFamily = UiSans,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 170.dp)
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Lepas skill $title",
+                    tint = if (isThinking) TextSubtle else TextMuted,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !isThinking) { onDetachSkill(skillId) }
+                )
+            }
+        }
+    }
+
+    val targetId = inspectedSkillId
+    if (targetId != null) {
+        val targetSkill = skillsById[targetId]
+        val title = targetSkill?.title?.ifBlank { targetId } ?: targetId
+        val detailDesc = buildString {
+            val desc = targetSkill?.description?.trim().orEmpty()
+            if (desc.isNotEmpty()) {
+                append(desc).append("\n\n")
+            }
+            if ((targetSkill?.refFileCount ?: 0) > 0) {
+                append("Referensi terpasang: ${targetSkill?.refFileCount} file.\n")
+            }
+            append("Skill ini tetap aktif selama sesi obrolan ini. Lepas jika topik sudah berpindah.")
+        }
+        RemAlertDialog(
+            title = title,
+            description = detailDesc,
+            confirmText = if (isThinking) "Tutup" else "Lepas dari Sesi",
+            dismissText = "Batal",
+            onConfirm = {
+                if (!isThinking) {
+                    onDetachSkill(targetId)
+                }
+                inspectedSkillId = null
+            },
+            onDismiss = { inspectedSkillId = null }
+        )
+    }
+}
+
+@Composable
+private fun ContextTraceStrip(
+    trace: ChatContextTraceData,
+    onOpenModule: (String) -> Unit
+) {
+    var expanded by remember(trace) { mutableStateOf(false) }
+    val summaryLabel = remember(trace) { ChatContextTraceCodec.summarizeHeader(trace.items) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(SecondarySurface.copy(alpha = 0.85f))
+                .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 9.dp, vertical = 4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Description,
+                contentDescription = null,
+                tint = AccentBlue,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = summaryLabel,
+                fontFamily = UiSans,
+                fontSize = 11.sp,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                contentDescription = if (expanded) "Tutup sumber" else "Lihat sumber",
+                tint = TextMuted,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SecondarySurface.copy(alpha = 0.92f))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                trace.items.forEach { item ->
+                    val route = ChatContextTraceCodec.moduleRoute(item.kind)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AccentBlue.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = ChatContextTraceCodec.kindLabel(item.kind),
+                                fontFamily = UiSans,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentBlue,
+                                maxLines = 1
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = item.label,
+                                fontFamily = UiSans,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (item.detail.isNotBlank()) {
+                                Text(
+                                    text = item.detail,
+                                    fontFamily = UiSans,
+                                    fontSize = 10.sp,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (route != null) {
+                            Text(
+                                text = "Buka",
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentBlue,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onOpenModule(route) }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 

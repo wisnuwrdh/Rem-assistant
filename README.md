@@ -3,7 +3,7 @@
 **EcosystemKu (Rem Assistant)** adalah aplikasi **Android Native** berbasis karakter **Live2D (Cubism 4 — Rem)** yang terintegrasi penuh dengan **7 modul produktivitas & utilitas lokal**: **Daily OS**, **CuciMoney+**, **IdeKu**, **Kronik**, **LinkKu**, **KontenKu**, dan **Hesych**.
 
 Repositori ini difokuskan **100% pada aplikasi Android (`android/`)**:
-* **Android Native App (`android/`):** Kotlin + Jetpack Compose + Material 3 + Room SQLite (v21 + FTS4) + WebView Live2D + ExoPlayer (Media3) — berjalan **100% standalone (BYOK / Bring Your Own Key)** langsung dari perangkat ke penyedia LLM & TTS.
+* **Android Native App (`android/`):** Kotlin + Jetpack Compose + Material 3 + Room SQLite (v22 + FTS4) + WebView Live2D + ExoPlayer (Media3) — berjalan **100% standalone (BYOK / Bring Your Own Key)** langsung dari perangkat ke penyedia LLM & TTS.
 
 ---
 
@@ -13,7 +13,7 @@ Repositori ini difokuskan **100% pada aplikasi Android (`android/`)**:
 - [2. Live2D Stage, Lip-Sync, & Sistem Audio Anti-Bentrok](#2-live2d-stage-lip-sync--sistem-audio-anti-bentrok)
 - [3. Protokol Tag Chat Rem](#3-protokol-tag-chat-rem)
 - [4. Ekosistem Sub-App Terintegrasi & Setelan](#4-ekosistem-sub-app-terintegrasi--setelan)
-- [5. Skema Database Android (Room v21 + FTS4)](#5-skema-database-android-room-v21--fts4)
+- [5. Skema Database Android (Room v22 + FTS4)](#5-skema-database-android-room-v22--fts4)
 - [6. Struktur Proyek](#6-struktur-proyek)
 - [7. Tech Stack, Build APK, & CI/CD](#7-tech-stack-build-apk--cicd)
 - [8. Status Saat Ini & Arah Pengembangan Lanjutan](#8-status-saat-ini--arah-pengembangan-lanjutan)
@@ -30,7 +30,7 @@ flowchart LR
         UI["Jetpack Compose UI\n(Asisten · Apps · Setelan · Otak Digital)"]
         VM["AsistenViewModel\n(State, Sessions, Sub-Apps)"]
         ORCH["domain/asisten Pipeline\n(Orchestrator · PromptBuilder · SearchEngine · ActionDispatcher)"]
-        DB[("Room SQLite v21\n28 Entities + 7 FTS4 Virtual Tables")]
+        DB[("Room SQLite v22\n28 Entities + 7 FTS4 Virtual Tables")]
         KS["ApiKeyStore\n(Android Keystore AES-256-GCM)"]
         WV["WebView Live2D\n(stage.html + stage.js + Cubism 4)"]
         EXO["TtsAudioManager\n(ExoPlayer + TeeAudioProcessor RMS)"]
@@ -235,14 +235,14 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 
 ---
 
-## 5. Skema Database Android (Room v21 + FTS4)
+## 5. Skema Database Android (Room v22 + FTS4)
 
-`AssistantDatabase` (`version = 21`, `exportSchema = false`) mengelola **28 Entity standar** serta **7 Entitas Virtual FTS4 (`@Fts4`)** (`KronikFtsEntity`, `IdekuFtsEntity`, `ChatMessageFtsEntity`, `KgNodeFtsEntity`, `UserMemoryFtsEntity`, `SkillReferenceFtsEntity`, `ContentItemFtsEntity`) dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_20_21` beserta trigger sinkronisasi otomatis Room FTS4:
+`AssistantDatabase` (`version = 22`, `exportSchema = false`) mengelola **28 Entity standar** serta **7 Entitas Virtual FTS4 (`@Fts4`)** (`KronikFtsEntity`, `IdekuFtsEntity`, `ChatMessageFtsEntity`, `KgNodeFtsEntity`, `UserMemoryFtsEntity`, `SkillReferenceFtsEntity`, `ContentItemFtsEntity`) dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_21_22` beserta trigger sinkronisasi otomatis Room FTS4:
 
 | Domain | Entity | Peran Utama |
 | --- | --- | --- |
 | **Chat & Memori** | `ChatSessionEntity` | Sesi obrolan (`id`, `title`, `rollingSummary`, `activeSkillIdsJson`, `createdAt`, `updatedAt`) |
-| | `ChatMessageEntity` | Pesan per sesi (`role`, `content`, `expressionTag`, `choicesJson`, `attachmentsJson`, `createdAt`) |
+| | `ChatMessageEntity` | Pesan per sesi (`role`, `content`, `expressionTag`, `choicesJson`, `attachmentsJson`, `contextTraceJson`, `createdAt`) |
 | | `UserMemoryEntity` | Fakta personal unik berdasarkan `factKey`, kategori, `confidence`, `status` (`active`/`deprecated`), `deprecatedAt`, `supersededBy` |
 | | `ConversationSummaryEntity` | Ringkasan sesi percakapan terdahulu |
 | **Keahlian & Referensi** | `SkillEntity` | Katalog skill terpadu (`BUILTIN`, `EXTERNAL_SAF`, `INTERNAL`, `enabled`, `isExclusive`, `triggersJson`, `modulesJson`, `body`, `contentHash`) |
@@ -346,6 +346,6 @@ Bagian ini merangkum posisi proyek saat ini sebagai konteks bagi kontributor ata
 * Backup/Restore portabel lintas-modul via ZIP v3 (termasuk `knowledge_graph.json`, `assistant/skills/`, `skills_meta.json`, `kontenku.json`, & `hesych.json`) maupun **Cloud Backup Google Drive (`appDataFolder`)** + Auto-Backup `WorkManager` & enkripsi passphrase AES-256-GCM.
 
 ### Area Terbuka & Kandidat Pengembangan Berikutnya
-1. **Automated Testing:** Telah tersedia unit test JVM (`isReturnDefaultValues = true` + pure-JVM `BoundedLruCache`) untuk `BoundedLruCacheTest`, `LocalPiperAudioHelpersTest`, `LocalPiperModelStoreTest`, `LocalPiperOnnxMetadataHelperTest`, `LinkkuCryptoTest`, `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `SseTagParserSkillTest`, `ToolCallMapperTest`, `ToolCallMapperSkillTest`, `RemActionTargetResolutionTest`, `RemSessionStoreTest`, `AndroidDeviceBridgeAppMatchTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `ApiKeyStoreTtsTest`, `VoiceTranscriptHelperTest`, `CallSentenceSplitterTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `SkillMarkdownParserTest`, `MarkdownReferenceChunkerTest`, `SkillFileStoreTest`, `SkillReferenceRetrieverTest`, `ExternalSkillReconcilerTest`, `RemPromptBuilderSkillTest`, `EcosystemSkillBackupTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah instrumented/migrasi Room (`MigrationTestHelper`).
+1. **Automated Testing:** Telah tersedia unit test JVM (`isReturnDefaultValues = true` + pure-JVM `BoundedLruCache`) untuk `BoundedLruCacheTest`, `ChatContextTraceCodecTest`, `RemOrchestratorStatusTest`, `LocalPiperAudioHelpersTest`, `LocalPiperModelStoreTest`, `LocalPiperOnnxMetadataHelperTest`, `LinkkuCryptoTest`, `CloudBackupCryptoTest`, `KnowledgeGraphModelsTest`, `BehavioralSignalSyncTest`, `SimilarityBenchmarkTest`, `SseTagParserTest`, `SseTagParserSkillTest`, `ToolCallMapperTest`, `ToolCallMapperSkillTest`, `RemActionTargetResolutionTest`, `RemSessionStoreTest`, `AndroidDeviceBridgeAppMatchTest`, `CuciMoneyBalanceTest`, `TtsAudioHelpersTest`, `ApiKeyStoreTtsTest`, `VoiceTranscriptHelperTest`, `CallSentenceSplitterTest`, `IndonesianQueryExpanderTest`, `HybridSearchScorerTest`, `RemSkillRegistryTest`, `SkillMarkdownParserTest`, `MarkdownReferenceChunkerTest`, `SkillFileStoreTest`, `SkillReferenceRetrieverTest`, `ExternalSkillReconcilerTest`, `RemPromptBuilderSkillTest`, `EcosystemSkillBackupTest`, `DailyOsChecklistHelpersTest`, `ProactiveEvaluatorTest`, `HesychCryptoTest`, `HesychTotpTest`, `HesychPasswordGeneratorTest`, `HesychHealthTest`, `HesychBreachTest`, dan `HesychBackupCodecTest` — kandidat prioritas berikutnya adalah instrumented/migrasi Room (`MigrationTestHelper`).
 2. **Modularisasi Aksi Sub-App Lanjutan:** Orkestrasi AI & backup sudah dipisahkan dari `AsistenViewModel.kt`; pemecahan action factory 7 sub-app (`Apps` tab) ke class terpisah dapat dilanjutkan bila dibutuhkan.
 3. **Pembersihan Legacy:** Menghapus parameter `API_BASE_URL` yang sudah tidak terpakai (`@Suppress("unused")`) di client jaringan Android.
