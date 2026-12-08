@@ -24,12 +24,14 @@
     "navi":    { "motion": "motions/00_Navi_01.motion3.json" },
     "wait":    { "motion": "motions/00_Wait_01.motion3.json" },
     "bound":   { "motion": "motions/bound.motion3.json" },
-    "smile":   { "motion": "motions/20_Expression_Smile_01.motion3.json" },
+    "smile":   { "motion": "motions/00_Smile_01.motion3.json" },
     "wave":    { "motion": "motions/00_Wave_01.motion3.json" },
     "nod":     { "motion": "motions/00_Nod_01.motion3.json" },
     "nervous": { "motion": "motions/00_Nervous_01.motion3.json" },
     "sleepy":  { "motion": "motions/00_Sleepy_01.motion3.json" },
     "bow":     { "motion": "motions/00_Bow_01.motion3.json" },
+    "thinking":{ "motion": "motions/00_Thinking_01.motion3.json" },
+    "explain": { "motion": "motions/00_Explain_01.motion3.json" },
     "none":    {}
   },
   "params": {

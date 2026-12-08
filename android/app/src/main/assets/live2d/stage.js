@@ -115,6 +115,8 @@
     nervous: { PARAM_MOUTH_FORM_01: -0.7, PARAM_BROW_R_FORM: -0.7, PARAM_BROW_L_FORM: -0.7, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 1, PARAM_CHEEK_01: 0.8, PARAM_CHEEK_03: 0.5, PARAM_TEAR_01: 0 },
     sleepy: { PARAM_MOUTH_FORM_01: -0.2, PARAM_BROW_R_FORM: -0.3, PARAM_BROW_L_FORM: -0.3, PARAM_EYE_R_SMILE: -0.3, PARAM_EYE_L_SMILE: -0.3, PARAM_EYE_FORM: 0.5, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
     bow: { PARAM_MOUTH_FORM_01: 0.6, PARAM_BROW_R_FORM: 0.3, PARAM_BROW_L_FORM: 0.3, PARAM_EYE_R_SMILE: 0.5, PARAM_EYE_L_SMILE: 0.5, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
+    thinking: { PARAM_MOUTH_FORM_01: 0.15, PARAM_BROW_R_FORM: 0.2, PARAM_BROW_L_FORM: 0.2, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
+    explain: { PARAM_MOUTH_FORM_01: 0.7, PARAM_BROW_R_FORM: 0.4, PARAM_BROW_L_FORM: 0.4, PARAM_EYE_R_SMILE: 0.2, PARAM_EYE_L_SMILE: 0.2, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
     idle: { PARAM_MOUTH_FORM_01: 0, PARAM_BROW_R_FORM: 0, PARAM_BROW_L_FORM: 0, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
   };
 
@@ -138,9 +140,12 @@
     nervous: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     sleepy: [{ PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 }],
     bow: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_04: 1 }],
+    thinking: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_05: 1 }],
+    explain: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_07: 1 }],
     idle: [
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 },
+      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
     ],
   };
 
@@ -164,13 +169,15 @@
     nervous: [{ r: 1, l: 1 }],
     sleepy: [{ r: 1, l: 1 }],
     bow: [{ r: 1, l: 1 }],
-    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }],
+    thinking: [{ r: 1, l: 1 }],
+    explain: [{ r: 1, l: 1 }],
+    idle: [{ r: 1, l: 1 }, { r: 1, l: 1 }, { r: 1, l: 1 }],
   };
 
   const REM_MOTION_MAP = {
     happy: 2, sad: 1, cry: 1, angry: 2, surprise: 1, shame: 2, upset: 1,
     serious: 1, proud: 1, doubt: 1, puzzle: 1, appeal: 3, smile: 1, navi: 1,
-    wave: 1, nod: 1, nervous: 1, sleepy: 1, bow: 1, idle: 2,
+    wave: 1, nod: 1, nervous: 1, sleepy: 1, bow: 1, thinking: 1, explain: 1, idle: 3,
   };
 
   const ALL_HAND_PARAMS = [
@@ -188,6 +195,11 @@
   let paramIndexCache = Object.create(null);
   let allHandIndices = [];
   let activeHandPairs = [];
+  let pendingHandPairs = [];
+  let pendingArmOrder = REM_ARM_ORDER_MAP.idle[0];
+  let handSwitchTimer = 0;
+  let hasPlayedMotion = false;
+  const HAND_SWITCH_DELAY_SEC = 0.22;
   let armOrderRIdx = -1;
   let armOrderLIdx = -1;
   let faceParamEntries = [];
@@ -213,13 +225,48 @@
     }
   }
 
-  function updateActiveHandPairs() {
+  function buildHandPairsFromMap(handMap) {
     const pairs = [];
-    for (const [name, val] of Object.entries(remCurrentHandMap)) {
+    for (const [name, val] of Object.entries(handMap || {})) {
       const idx = getParamIdx(name);
       if (idx >= 0) pairs.push([idx, val]);
     }
-    activeHandPairs = pairs;
+    return pairs;
+  }
+
+  function areHandPairsEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const [idx, val] = a[i];
+      let matched = false;
+      for (let j = 0; j < b.length; j++) {
+        if (b[j][0] === idx && b[j][1] === val) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) return false;
+    }
+    return true;
+  }
+
+  function updateActiveHandPairs(immediate) {
+    const nextPairs = buildHandPairsFromMap(remCurrentHandMap);
+    if (immediate || !hasPlayedMotion || activeHandPairs.length === 0) {
+      activeHandPairs = nextPairs;
+      pendingHandPairs = nextPairs;
+      remCurrentArmOrder = pendingArmOrder;
+      handSwitchTimer = 0;
+      return;
+    }
+    pendingHandPairs = nextPairs;
+    if (areHandPairsEqual(activeHandPairs, nextPairs)) {
+      remCurrentArmOrder = pendingArmOrder;
+      handSwitchTimer = 0;
+    } else {
+      // Tunda pergantian sprite tangan sampai pertengahan crossfade lengan (~220ms) agar jari tidak snap sebelum lengan bergerak
+      handSwitchTimer = HAND_SWITCH_DELAY_SEC;
+    }
   }
 
   function buildParamCache() {
@@ -233,7 +280,7 @@
     faceParamEntries = Object.entries(remFaceParams)
       .map(([name, state]) => [getParamIdx(name), state])
       .filter(([idx]) => idx >= 0);
-    updateActiveHandPairs();
+    updateActiveHandPairs(true);
   }
 
   function positionModel(m, w, h) {
@@ -347,6 +394,14 @@
 
   function tickRemHand() {
     if (!cachedCore) return;
+    if (handSwitchTimer > 0) {
+      handSwitchTimer -= lastTickDt;
+      if (handSwitchTimer <= 0) {
+        handSwitchTimer = 0;
+        activeHandPairs = pendingHandPairs;
+        remCurrentArmOrder = pendingArmOrder;
+      }
+    }
     for (let i = 0; i < allHandIndices.length; i++) {
       cachedCore.setParameterValueByIndex(allHandIndices[i], 0, 1.0);
     }
@@ -379,26 +434,17 @@
       setCoreParam(P.eyeR, blinkEyeVal);
       setCoreParam(P.eyeL, blinkEyeVal);
     }
-    if (currentMotion !== 'nervous') {
+    if (currentMotion !== 'nervous' && currentMotion !== 'thinking') {
       setCoreParam(P.eyeX, (smoothCX - 0.5) * 2);
       setCoreParam(P.eyeY, (0.5 - smoothCY) * 1.2);
+    }
+    if (currentMotion !== 'nervous') {
       setCoreParam('PARAM_SWEAT', 0);
       setCoreParam('PARAM_EYE_SCALE', 0);
     }
     if (currentMotion !== 'angry') {
       setCoreParam('PARAM_FACE_SHADOW', 0);
       setCoreParam('PARAM_MOUTH_SCALE', 0);
-    }
-    if (currentMotion === 'smile') {
-      const armAlpha = 1 - Math.exp(-7 * lastTickDt);
-      const curArmR = readCoreParam('PARAM_ARM_R_ROTATE', 10.5);
-      const curArmL = readCoreParam('PARAM_ARM_L_ROTATE', 9.9);
-      const curShR = readCoreParam('PARAM_SHOULDER_R_ROTATE', 1.7);
-      const curShL = readCoreParam('PARAM_SHOULDER_L_ROTATE', 2.3);
-      setCoreParam('PARAM_ARM_R_ROTATE', curArmR + (10.5 - curArmR) * armAlpha);
-      setCoreParam('PARAM_ARM_L_ROTATE', curArmL + (9.9 - curArmL) * armAlpha);
-      setCoreParam('PARAM_SHOULDER_R_ROTATE', curShR + (1.7 - curShR) * armAlpha);
-      setCoreParam('PARAM_SHOULDER_L_ROTATE', curShL + (2.3 - curShL) * armAlpha);
     }
 
     if (isMotionActive) {
@@ -502,8 +548,9 @@
     currentMotion = name;
     const idx = Math.floor(Math.random() * count);
     remCurrentHandMap = REM_HAND_MAP[name]?.[idx] ?? {};
-    remCurrentArmOrder = REM_ARM_ORDER_MAP[name]?.[idx] ?? { r: 1, l: 1 };
-    updateActiveHandPairs();
+    pendingArmOrder = REM_ARM_ORDER_MAP[name]?.[idx] ?? { r: 1, l: 1 };
+    updateActiveHandPairs(false);
+    hasPlayedMotion = true;
     // Gunakan MotionPriority.FORCE (3) agar motion baru langsung menggantikan motion sebelumnya (termasuk motion yang Loop=true)
     try {
       model.motion(name, idx, 3);
@@ -522,7 +569,12 @@
   // API dipanggil dari Kotlin Live2DStageController
   window.StageAPI = {
     setExpression: function (name) {
-      currentExpr = name || 'none';
+      const nextExpr = name || 'none';
+      if (nextExpr === 'none' && currentExpr === 'none' && currentMotion === 'idle') {
+        setRemFace('none');
+        return;
+      }
+      currentExpr = nextExpr;
       playRemMotion(currentExpr === 'none' ? 'idle' : currentExpr);
       setRemFace(currentExpr);
     },
@@ -670,6 +722,10 @@
 
     try {
       const { Live2DModel } = PIXI.live2d;
+      if (PIXI.live2d.config) {
+        // Samakan durasi fade idle dengan motion lain (500ms) agar transisi puzzle -> idle tidak turun ke pose default 0
+        PIXI.live2d.config.idleMotionFadingDuration = PIXI.live2d.config.motionFadingDuration || 500;
+      }
       if (typeof Live2DModel.registerTicker === 'function') {
         Live2DModel.registerTicker(PIXI.Ticker);
       }
@@ -710,6 +766,9 @@
         poseNeedsBlend = false;
       }
 
+      hasPlayedMotion = false;
+      handSwitchTimer = 0;
+      currentMotion = currentExpr === 'none' ? 'idle' : currentExpr;
       model = nextModel;
       currentCostume = normalized;
       model.autoUpdate = false;

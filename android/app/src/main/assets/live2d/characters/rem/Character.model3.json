@@ -9,7 +9,8 @@
     "Motions": {
       "idle": [
         { "File": "motions/00_Wait_01.motion3.json" },
-        { "File": "motions/00_Wait_02.motion3.json" }
+        { "File": "motions/00_Wait_02.motion3.json" },
+        { "File": "motions/00_Wait_03.motion3.json" }
       ],
       "happy": [
         { "File": "motions/00_Happy_01.motion3.json" },
@@ -53,7 +54,7 @@
         { "File": "motions/00_Appeal_02_R.motion3.json" }
       ],
       "smile": [
-        { "File": "motions/20_Expression_Smile_01.motion3.json" }
+        { "File": "motions/00_Smile_01.motion3.json" }
       ],
       "navi": [
         { "File": "motions/00_Navi_01.motion3.json" }
@@ -72,6 +73,12 @@
       ],
       "bow": [
         { "File": "motions/00_Bow_01.motion3.json" }
+      ],
+      "thinking": [
+        { "File": "motions/00_Thinking_01.motion3.json" }
+      ],
+      "explain": [
+        { "File": "motions/00_Explain_01.motion3.json" }
       ]
     }
   },

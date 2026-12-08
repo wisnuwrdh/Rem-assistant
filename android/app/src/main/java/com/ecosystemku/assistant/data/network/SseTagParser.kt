@@ -37,6 +37,7 @@ object SseTagParser {
         "surprise", "serious", "proud", "doubt", "puzzle",
         "upset", "appeal", "navi",
         "wave", "nod", "nervous", "sleepy", "bow",
+        "thinking", "explain",
         "none"
     )
 

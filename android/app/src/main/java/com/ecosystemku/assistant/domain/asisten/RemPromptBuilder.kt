@@ -1125,6 +1125,7 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             - [EXPR:nervous] → gugup, salah tingkah berat, panik ringan
             - [EXPR:sleepy] → mengantuk, larut malam, kelelahan
             - [EXPR:bow] → hormat sopan ala pelayan, terima kasih tulus, meminta maaf
+            - [EXPR:explain] → menjelaskan dengan ramah, memaparkan ringkasan atau langkah
             - [EXPR:none] → netral
         """.trimIndent()
     }

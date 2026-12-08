@@ -172,7 +172,7 @@ class RemChatOrchestrator(
         callbacks.setErrorMessage(null)
         callbacks.setThinkingStatus("Menyusun konteks & keahlian...")
         callbacks.setThinking(true)
-        callbacks.applyExpression("puzzle", autoRevert = false)
+        callbacks.applyExpression("thinking", autoRevert = false)
 
         val snap0 = callbacks.getSnapshot()
         val isVoiceSuppressed = snap0.isMuted || (snap0.suppressChatAudio && !isCallMode)
@@ -398,7 +398,7 @@ class RemChatOrchestrator(
                 }
                 if (streamErr != null) {
                     resetCallStreamForRetry()
-                    if (callbacks.getSnapshot().currentExpression == "puzzle") {
+                    if (callbacks.getSnapshot().currentExpression == "thinking") {
                         callbacks.applyExpression("none", autoRevert = false)
                     }
                     callbacks.setThinkingStatus("")
@@ -638,7 +638,7 @@ class RemChatOrchestrator(
 
         val parsed = parsedResult ?: run {
             resetCallStreamForRetry()
-            if (callbacks.getSnapshot().currentExpression == "puzzle") {
+            if (callbacks.getSnapshot().currentExpression == "thinking") {
                 callbacks.applyExpression("none", autoRevert = false)
             }
             callbacks.setThinkingStatus("")
@@ -736,7 +736,7 @@ class RemChatOrchestrator(
 
         if (expr != null) {
             callbacks.applyExpression(expr, autoRevert = expr != "none")
-        } else if (callbacks.getSnapshot().currentExpression == "puzzle") {
+        } else if (callbacks.getSnapshot().currentExpression == "thinking") {
             callbacks.applyExpression("none", autoRevert = false)
         }
 
