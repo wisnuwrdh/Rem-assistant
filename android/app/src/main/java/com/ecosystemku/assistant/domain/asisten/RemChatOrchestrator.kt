@@ -444,7 +444,7 @@ class RemChatOrchestrator(
                 if (streamErr != null) {
                     val writeFallback = executedWriteRoundResult?.let(::buildWriteFallbackReply)
                     if (writeFallback != null) {
-                        parsedResult = SseTagParser.ParsedFinal(cleanText = writeFallback)
+                        parsedResult = SseTagParser.ParsedFinal(cleanText = writeFallback, expression = null)
                         finalDoneTts = ""
                         finalDoneTtsLang = ""
                         finalSpeechSource = writeFallback
@@ -714,7 +714,7 @@ class RemChatOrchestrator(
 
         val parsed = parsedResult ?: executedWriteRoundResult
             ?.let(::buildWriteFallbackReply)
-            ?.let { fallback -> SseTagParser.ParsedFinal(cleanText = fallback) }
+            ?.let { fallback -> SseTagParser.ParsedFinal(cleanText = fallback, expression = null) }
             ?: run {
                 resetCallStreamForRetry()
                 if (callbacks.getSnapshot().currentExpression == "thinking") {
