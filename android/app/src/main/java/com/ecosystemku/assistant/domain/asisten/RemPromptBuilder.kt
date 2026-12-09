@@ -58,7 +58,9 @@ data class PromptBuildRequest(
     val isTemporaryReadOnly: Boolean = false,
     val currentUserTextOverride: String? = null,
     val currentAttachmentsOverride: List<String> = emptyList(),
-    val temporarySkillIds: List<String> = emptyList()
+    val temporarySkillIds: List<String> = emptyList(),
+    val pinnedSkillIds: Set<String> = emptySet(),
+    val skillIdleTurns: Int = 0
 )
 
 data class BuiltPromptResult(
@@ -130,6 +132,9 @@ class RemPromptBuilder(
                 sessionTitle = activeSession?.title,
                 isKenaliAku = isKenaliAku,
                 sessionActiveSkillIds = sessionActiveSkillIds,
+                pinnedSkillIds = req.pinnedSkillIds,
+                idleTurns = req.skillIdleTurns,
+                progressiveMode = true,
                 maxSkills = 2,
                 maxTotalChars = 2600
             )
@@ -207,7 +212,7 @@ class RemPromptBuilder(
                 append(temporaryReadOnlyAddendum(true))
             }
             if (skillCatalog.isNotEmpty()) {
-                append(assembleInstalledSkillCatalogSection(skillCatalog))
+                append(assembleInstalledSkillCatalogSection(skillCatalog, compact = true))
             }
             if (activeSkills.isNotEmpty()) {
                 append(assembleStaticSkillSection(activeSkills, activeSkillRefFiles))
@@ -938,29 +943,46 @@ class RemPromptBuilder(
             return useSelective to combined
         }
 
-        fun assembleInstalledSkillCatalogSection(catalog: List<SkillCatalogEntry>): String {
+        fun assembleInstalledSkillCatalogSection(
+            catalog: List<SkillCatalogEntry>,
+            compact: Boolean = false
+        ): String {
             if (catalog.isEmpty()) return ""
             return buildString {
                 append("\n\n## Daftar Keahlian Terpasang (Skills)\n")
-                append("Rem mengingat keahlian berikut yang aktif terpasang. Jika Tuan menyebut topik/pemicu atau menanyakan daftar skill/referensi, gunakan panduan yang sesuai atau panggil [SEARCH:skills|skill=id_skill;q=kata_kunci] (atau `search_archive` scope `skills`) untuk membaca instruksi/referensi lengkapnya:\n")
-                var budget = 2200
-                for (entry in catalog.take(25)) {
-                    val trigPart = if (entry.triggers.isNotEmpty()) {
-                        " | pemicu: ${entry.triggers.take(5).joinToString(", ")}"
-                    } else ""
-                    val negPart = if (entry.negativeTriggers.isNotEmpty()) {
-                        " | kecuali: ${entry.negativeTriggers.take(3).joinToString(", ")}"
-                    } else ""
-                    val refPart = if (entry.referenceFiles.isNotEmpty()) {
-                        " | ref: ${entry.referenceFiles.take(5).joinToString(", ")}"
-                    } else ""
-                    val descPart = if (entry.description.isNotBlank()) {
-                        " — ${entry.description.take(90)}"
-                    } else ""
-                    val line = "- [id=${entry.id}] ${entry.title}$trigPart$negPart$refPart$descPart\n"
-                    if (budget - line.length < 0 && length > 200) break
-                    append(line)
-                    budget -= line.length
+                if (compact) {
+                    append("Daftar keahlian yang tersedia. Jika permintaan Tuan cocok dengan deskripsi keahlian di bawah, panggil `load_skill` (atau `[SEARCH:skills|skill=id_skill]`) sebelum menjawab agar panduan lengkapnya dimuat:\n")
+                    var budget = 1200
+                    for (entry in catalog.take(25)) {
+                        val descPart = if (entry.description.isNotBlank()) {
+                            " — ${entry.description.take(110)}"
+                        } else ""
+                        val line = "- [id=${entry.id}] ${entry.title}$descPart\n"
+                        if (budget - line.length < 0 && length > 160) break
+                        append(line)
+                        budget -= line.length
+                    }
+                } else {
+                    append("Rem mengingat keahlian berikut yang aktif terpasang. Jika Tuan menyebut topik/pemicu atau menanyakan daftar skill/referensi, gunakan panduan yang sesuai atau panggil [SEARCH:skills|skill=id_skill;q=kata_kunci] (atau `search_archive` scope `skills`) untuk membaca instruksi/referensi lengkapnya:\n")
+                    var budget = 2200
+                    for (entry in catalog.take(25)) {
+                        val trigPart = if (entry.triggers.isNotEmpty()) {
+                            " | pemicu: ${entry.triggers.take(5).joinToString(", ")}"
+                        } else ""
+                        val negPart = if (entry.negativeTriggers.isNotEmpty()) {
+                            " | kecuali: ${entry.negativeTriggers.take(3).joinToString(", ")}"
+                        } else ""
+                        val refPart = if (entry.referenceFiles.isNotEmpty()) {
+                            " | ref: ${entry.referenceFiles.take(5).joinToString(", ")}"
+                        } else ""
+                        val descPart = if (entry.description.isNotBlank()) {
+                            " — ${entry.description.take(90)}"
+                        } else ""
+                        val line = "- [id=${entry.id}] ${entry.title}$trigPart$negPart$refPart$descPart\n"
+                        if (budget - line.length < 0 && length > 200) break
+                        append(line)
+                        budget -= line.length
+                    }
                 }
             }
         }
@@ -998,7 +1020,8 @@ class RemPromptBuilder(
         private const val NATIVE_TOOL_ADDENDUM = """
 
 ## Mode Tool Calling Native Aktif
-Kamu dibekali fungsi tool terstruktur (`search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_konten`, `manage_memory_kg`, `manage_skill`, `device_action`).
+Kamu dibekali fungsi tool terstruktur (`load_skill`, `search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_konten`, `manage_memory_kg`, `manage_skill`, `device_action` — sesuai konteks aktif).
+- Gunakan `load_skill` untuk memuat panduan `SKILL.md` dan referensi suatu keahlian saat permintaan Tuan sesuai dengan deskripsi di Daftar Keahlian Terpasang.
 - Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`), membaca isi tautan web publik saat diminta merangkum (`read_url`), maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
 - Untuk ekspresi `[EXPR:...]`, pilihan cepat `[CHOICES:...]`, dan buka layar eksplisit `[OPEN:...]`, tetap sisipkan di akhir teks jawaban seperti aturan di atas."""
 

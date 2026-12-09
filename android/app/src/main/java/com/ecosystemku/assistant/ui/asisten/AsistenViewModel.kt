@@ -261,6 +261,8 @@ data class AsistenUiState(
     val kgMicroQuestionsEnabled: Boolean = true,
     val skillsEnabled: Boolean = true,
     val skills: List<SkillUiItem> = emptyList(),
+    val pinnedSkillIds: Set<String> = emptySet(),
+    val temporaryPinnedSkillIds: Set<String> = emptySet(),
     val skillReferencesBySkillId: Map<String, List<SkillReferenceFileUiItem>> = emptyMap(),
     val linkedSkillFolderName: String? = null,
     val lastSkillSyncLabel: String = "Belum pernah",
@@ -298,7 +300,8 @@ data class AsistenUiState(
     val isCallAudioBusy: Boolean = false,
     val callEngineLabel: String = "Klip Bawaan",
     val pendingOpenApp: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val lastErrorDetail: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -458,9 +461,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     maxTokens = st.maxTokensPreset.tokens,
                     ttsEngineMode = st.ttsEngineMode,
                     isStageHidden = st.isStageHidden,
-                    suppressChatAudio = st.isStageHidden,
+                    suppressChatAudio = false,
                     isTemporaryChat = st.isTemporaryChat,
-                    temporaryActiveSkillIds = st.temporaryActiveSkillIds
+                    temporaryActiveSkillIds = st.temporaryActiveSkillIds,
+                    pinnedSkillIds = if (st.isTemporaryChat) st.temporaryPinnedSkillIds else st.pinnedSkillIds
                 )
             }
             override fun setThinking(thinking: Boolean) {
@@ -473,7 +477,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 _streamingText.value = text
             }
             override fun setErrorMessage(message: String?) {
-                _uiState.update { it.copy(errorMessage = message) }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = message,
+                        lastErrorDetail = message ?: it.lastErrorDetail
+                    )
+                }
             }
             override fun setPendingOpenApp(app: String?) {
                 _uiState.update { it.copy(pendingOpenApp = app) }
@@ -613,7 +622,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
         audioManager.prewarmLocalPiperIfReady()
-        audioManager.setChatAudioSuppressed(stageHidden)
+        audioManager.setChatAudioSuppressed(false)
         val localPiperSnap = audioManager.getLocalPiperStatus()
         val callLabel = audioManager.getCallEngineLabel()
         stageController.setCostume(remCostume)
@@ -739,6 +748,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            launch {
+                _activeSessionId.collect { sid ->
+                    val pinned = if (sid > 0L) loadPinnedSkillIds(sid) else emptySet()
+                    _uiState.update { it.copy(pinnedSkillIds = pinned) }
+                }
+            }
+
             combine(
                 _activeSessionId.flatMapLatest { sid ->
                     if (sid <= 0L) flowOf(emptyList())
@@ -798,7 +814,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             combine(audioManager.mouthLevel, audioManager.isSpeaking) { level, speaking ->
                 level to speaking
             }.collect { (level, speaking) ->
-                if (_uiState.value.isCallModeActive) return@collect
+                if (_uiState.value.isCallModeActive || _uiState.value.isStageHidden) return@collect
                 val now = android.os.SystemClock.uptimeMillis()
                 val stateChanged = speaking != lastSentSpeaking
                 val stopSpeakingZero = !speaking && lastSentLevel != 0f
@@ -1070,13 +1086,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setStageHidden(hidden: Boolean) {
         if (_uiState.value.isStageHidden == hidden) return
         asistenPrefs.edit().putBoolean("asisten_stage_hidden", hidden).apply()
-        audioManager.setChatAudioSuppressed(hidden)
         _uiState.update { it.copy(isStageHidden = hidden) }
         syncStageActive()
         if (hidden) {
-            if (!_uiState.value.isCallModeActive) {
-                audioManager.stop()
-            }
             idleTimerJob?.cancel()
             idleTimerJob = null
             hideIdleBubble()
@@ -1158,6 +1170,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     isTemporaryChat = true,
                     temporaryActiveSkillIds = emptyList(),
+                    temporaryPinnedSkillIds = emptySet(),
                     isChatOpen = true
                 )
             }
@@ -1186,7 +1199,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val tempFiles = _temporaryMessages.value
             .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
         _temporaryMessages.value = emptyList()
-        _uiState.update { it.copy(isTemporaryChat = false, temporaryActiveSkillIds = emptyList()) }
+        _uiState.update {
+            it.copy(
+                isTemporaryChat = false,
+                temporaryActiveSkillIds = emptyList(),
+                temporaryPinnedSkillIds = emptySet()
+            )
+        }
         deleteUnreferencedAttachments(tempFiles)
     }
 
@@ -1239,13 +1258,90 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun loadPinnedSkillIds(sessionId: Long): Set<String> {
+        if (sessionId <= 0L) return emptySet()
+        val raw = asistenPrefs.getString("asisten_pinned_skills_$sessionId", null)
+        return SkillJsonListCodec.decode(raw).toSet()
+    }
+
+    private fun savePinnedSkillIds(sessionId: Long, pinned: Set<String>) {
+        if (sessionId <= 0L) return
+        asistenPrefs.edit()
+            .putString("asisten_pinned_skills_$sessionId", SkillJsonListCodec.encode(pinned.toList()))
+            .apply()
+    }
+
+    fun togglePinSkillInSession(skillId: String) {
+        val cleanId = skillId.trim()
+        if (cleanId.isEmpty() || _uiState.value.isThinking) return
+        val skill = _uiState.value.skills.firstOrNull { it.id == cleanId } ?: return
+        if (!skill.enabled || skill.isExclusive) return
+        val skillTitle = skill.title.ifBlank { cleanId }
+
+        if (_uiState.value.isTemporaryChat) {
+            val curPinned = _uiState.value.temporaryPinnedSkillIds
+            val nextPinned = if (cleanId in curPinned) {
+                curPinned - cleanId
+            } else {
+                (curPinned + cleanId).toList().takeLast(2).toSet()
+            }
+            val nextActive = if (cleanId in curPinned) {
+                _uiState.value.temporaryActiveSkillIds.filterNot { it == cleanId }
+            } else {
+                (listOf(cleanId) + _uiState.value.temporaryActiveSkillIds).distinct().take(2)
+            }
+            _uiState.update {
+                it.copy(
+                    temporaryPinnedSkillIds = nextPinned,
+                    temporaryActiveSkillIds = nextActive
+                )
+            }
+            showBannerMessage(
+                if (cleanId in nextPinned) "Skill \"$skillTitle\" dipasang di obrolan temporary"
+                else "Skill \"$skillTitle\" dilepas"
+            )
+            return
+        }
+
+        val sid = _activeSessionId.value
+        if (sid <= 0L) return
+        viewModelScope.launch {
+            val session = chatDao.getSessionById(sid) ?: return@launch
+            val curPinned = loadPinnedSkillIds(sid)
+            val isUnpinning = cleanId in curPinned
+            val nextPinned = if (isUnpinning) {
+                curPinned - cleanId
+            } else {
+                (curPinned + cleanId).toList().takeLast(2).toSet()
+            }
+            savePinnedSkillIds(sid, nextPinned)
+            asistenPrefs.edit().putInt("asisten_skill_idle_turns_$sid", 0).apply()
+
+            val currentIds = SkillJsonListCodec.decode(session.activeSkillIdsJson)
+            val nextActive = if (isUnpinning) {
+                currentIds.filterNot { it == cleanId }
+            } else {
+                (listOf(cleanId) + currentIds).distinct().take(2)
+            }
+            chatDao.updateActiveSkills(sid, SkillJsonListCodec.encode(nextActive))
+            _uiState.update { it.copy(pinnedSkillIds = nextPinned) }
+            showBannerMessage(
+                if (isUnpinning) "Skill \"$skillTitle\" dilepas dari sesi ini"
+                else "Skill \"$skillTitle\" dipasang di sesi ini"
+            )
+        }
+    }
+
     fun detachActiveSkillFromSession(skillId: String) {
         val cleanId = skillId.trim()
         if (cleanId.isEmpty() || _uiState.value.isThinking) return
         val skillTitle = _uiState.value.skills.firstOrNull { it.id == cleanId }?.title ?: cleanId
         if (_uiState.value.isTemporaryChat) {
             _uiState.update { state ->
-                state.copy(temporaryActiveSkillIds = state.temporaryActiveSkillIds.filterNot { it == cleanId })
+                state.copy(
+                    temporaryActiveSkillIds = state.temporaryActiveSkillIds.filterNot { it == cleanId },
+                    temporaryPinnedSkillIds = state.temporaryPinnedSkillIds - cleanId
+                )
             }
             showBannerMessage("Skill \"$skillTitle\" dilepas dari obrolan temporary")
             return
@@ -1254,6 +1350,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         if (sid <= 0L) return
         viewModelScope.launch {
             val session = chatDao.getSessionById(sid) ?: return@launch
+            val curPinned = loadPinnedSkillIds(sid)
+            if (cleanId in curPinned) {
+                val nextPinned = curPinned - cleanId
+                savePinnedSkillIds(sid, nextPinned)
+                _uiState.update { it.copy(pinnedSkillIds = nextPinned) }
+            }
+            asistenPrefs.edit().putInt("asisten_skill_idle_turns_$sid", 0).apply()
             val currentIds = SkillJsonListCodec.decode(session.activeSkillIdsJson)
             if (cleanId !in currentIds) return@launch
             val remaining = currentIds.filterNot { it == cleanId }
@@ -4581,6 +4684,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun dismissLastErrorDetail() {
+        _uiState.update { it.copy(lastErrorDetail = null) }
+    }
+
     fun sendMessage() {
         sendMessageInternal(null)
     }
@@ -4685,7 +4792,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
 
         _thinkingStatus.value = "Menyusun konteks & keahlian..."
-        _uiState.update { it.copy(isThinking = true, errorMessage = null) }
+        _uiState.update { it.copy(isThinking = true, errorMessage = null, lastErrorDetail = null) }
 
         streamJob?.cancel()
         streamJob = viewModelScope.launch {

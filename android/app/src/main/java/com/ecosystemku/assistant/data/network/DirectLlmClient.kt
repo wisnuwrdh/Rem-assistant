@@ -4,8 +4,6 @@ import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -22,15 +20,6 @@ data class LlmConfig(
     val url: String,
     val model: String,
     val key: String
-)
-
-@Serializable
-private data class DirectCompletionRequestDto(
-    val model: String,
-    val messages: List<ChatTurnDto>,
-    val temperature: Double,
-    val max_tokens: Int,
-    val stream: Boolean = false
 )
 
 object DirectLlmClient {
@@ -88,14 +77,13 @@ object DirectLlmClient {
         )
 
         runCatching {
-            val payload = json.encodeToString(
-                DirectCompletionRequestDto(
-                    model = config.model,
-                    messages = messages,
-                    temperature = temperature,
-                    max_tokens = maxTokens,
-                    stream = false
-                )
+            val payload = VisionPayloadHelper.buildChatRequestJson(
+                model = config.model,
+                messages = messages,
+                temperature = temperature,
+                maxTokens = maxTokens,
+                stream = false,
+                json = json
             )
             val req = Request.Builder()
                 .url(config.url)

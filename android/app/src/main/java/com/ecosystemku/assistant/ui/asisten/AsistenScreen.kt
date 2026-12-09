@@ -76,6 +76,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -148,6 +149,7 @@ import com.ecosystemku.assistant.ui.theme.DominantBg
 import com.ecosystemku.assistant.ui.theme.EditorialSerif
 import com.ecosystemku.assistant.ui.theme.ElevatedSurface
 import com.ecosystemku.assistant.ui.theme.SecondarySurface
+import com.ecosystemku.assistant.ui.theme.SemanticWarning
 import com.ecosystemku.assistant.ui.theme.StatusOnline
 import com.ecosystemku.assistant.ui.theme.StatusSpeaking
 import com.ecosystemku.assistant.ui.theme.TextMuted
@@ -179,6 +181,8 @@ fun AsistenScreen(
     onStageDragDelta: (Float) -> Unit,
     onToggleStageHidden: () -> Unit = {},
     onDismissError: () -> Unit,
+    onDismissLastError: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onDismissKronikBanner: () -> Unit = {},
     onRetryModel: () -> Unit = {},
     onToggleMute: () -> Unit = {},
@@ -196,6 +200,7 @@ fun AsistenScreen(
     onRegenerateMessage: (Long) -> Unit = {},
     onStartCall: () -> Unit = {},
     onDetachActiveSkill: (String) -> Unit = {},
+    onTogglePinSkill: (String) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -760,13 +765,23 @@ fun AsistenScreen(
                             SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
                         }
                     }
+                    val pinnedSkillIds = if (uiState.isTemporaryChat) {
+                        uiState.temporaryPinnedSkillIds
+                    } else {
+                        uiState.pinnedSkillIds
+                    }
+                    val hasSelectableSkills = remember(uiState.skills) {
+                        uiState.skills.any { it.enabled && !it.isExclusive }
+                    }
 
-                    if (uiState.skillsEnabled && activeSkillIds.isNotEmpty()) {
+                    if (uiState.skillsEnabled && (activeSkillIds.isNotEmpty() || hasSelectableSkills)) {
                         ActiveSessionSkillsBar(
                             activeSkillIds = activeSkillIds,
+                            pinnedSkillIds = pinnedSkillIds,
                             allSkills = uiState.skills,
                             isThinking = uiState.isThinking,
-                            onDetachSkill = onDetachActiveSkill
+                            onDetachSkill = onDetachActiveSkill,
+                            onTogglePinSkill = onTogglePinSkill
                         )
                     }
 
@@ -860,6 +875,80 @@ fun AsistenScreen(
                         .weight(1f)
                         .fillMaxWidth()
                 )
+
+                val lastErr = uiState.lastErrorDetail
+                if (!lastErr.isNullOrBlank()) {
+                    var showFullErrorDialog by remember(lastErr) { mutableStateOf(false) }
+                    val clipboardManager = LocalClipboardManager.current
+                    val remToast = LocalRemToast.current
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SemanticWarning.copy(alpha = 0.12f))
+                            .border(1.dp, SemanticWarning.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable { showFullErrorDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = SemanticWarning,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = lastErr,
+                                fontFamily = UiSans,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Ketuk untuk detail lengkap & salin",
+                                fontFamily = UiSans,
+                                fontSize = 10.sp,
+                                color = TextMuted
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Tutup error",
+                            tint = TextMuted,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .clickable { onDismissLastError() }
+                        )
+                    }
+
+                    if (showFullErrorDialog) {
+                        RemAlertDialog(
+                            title = "Detail Error Server",
+                            description = lastErr,
+                            confirmText = "Setelan",
+                            dismissText = "Tutup",
+                            tone = RemAlertTone.WARNING,
+                            secondaryConfirmText = "Salin",
+                            onSecondaryConfirm = {
+                                clipboardManager.setText(AnnotatedString(lastErr))
+                                showFullErrorDialog = false
+                                remToast?.success("Detail error disalin")
+                            },
+                            onConfirm = {
+                                showFullErrorDialog = false
+                                onOpenSettings()
+                            },
+                            onDismiss = { showFullErrorDialog = false }
+                        )
+                    }
+                }
 
                 // Capsule Input Bar (terisolasi dari AsistenUiState agar ketikan tidak me-recompose parent)
                 ChatInputCapsule(
@@ -2276,12 +2365,18 @@ private fun ChatSessionsDialog(
 @Composable
 private fun ActiveSessionSkillsBar(
     activeSkillIds: List<String>,
+    pinnedSkillIds: Set<String>,
     allSkills: List<SkillUiItem>,
     isThinking: Boolean,
-    onDetachSkill: (String) -> Unit
+    onDetachSkill: (String) -> Unit,
+    onTogglePinSkill: (String) -> Unit
 ) {
     val skillsById = remember(allSkills) { allSkills.associateBy { it.id } }
+    val selectableSkills = remember(allSkills) {
+        allSkills.filter { it.enabled && !it.isExclusive }
+    }
     var inspectedSkillId by remember { mutableStateOf<String?>(null) }
+    var showSkillPicker by remember { mutableStateOf(false) }
 
     FlowRow(
         modifier = Modifier
@@ -2294,13 +2389,18 @@ private fun ActiveSessionSkillsBar(
         activeSkillIds.forEach { skillId ->
             val skill = skillsById[skillId]
             val title = skill?.title?.ifBlank { skillId } ?: skillId
+            val isPinned = skillId in pinnedSkillIds
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(AccentBlue.copy(alpha = 0.11f))
-                    .border(1.dp, AccentBlue.copy(alpha = 0.34f), RoundedCornerShape(999.dp))
+                    .background(AccentBlue.copy(alpha = if (isPinned) 0.16f else 0.10f))
+                    .border(
+                        1.dp,
+                        AccentBlue.copy(alpha = if (isPinned) 0.50f else 0.30f),
+                        RoundedCornerShape(999.dp)
+                    )
                     .clickable { inspectedSkillId = skillId }
                     .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
             ) {
@@ -2311,14 +2411,14 @@ private fun ActiveSessionSkillsBar(
                     modifier = Modifier.size(12.dp)
                 )
                 Text(
-                    text = title,
+                    text = if (isPinned) "$title • Pin" else title,
                     fontFamily = UiSans,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 170.dp)
+                    modifier = Modifier.widthIn(max = 180.dp)
                 )
                 Icon(
                     imageVector = Icons.Outlined.Close,
@@ -2331,12 +2431,150 @@ private fun ActiveSessionSkillsBar(
                 )
             }
         }
+
+        if (selectableSkills.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(ElevatedSurface)
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(999.dp))
+                    .clickable(enabled = !isThinking) { showSkillPicker = true }
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = null,
+                    tint = if (isThinking) TextSubtle else TextMuted,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = "Skill",
+                    fontFamily = UiSans,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isThinking) TextSubtle else TextMuted
+                )
+            }
+        }
+    }
+
+    if (showSkillPicker) {
+        Dialog(
+            onDismissRequest = { showSkillPicker = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ElevatedSurface)
+                    .border(1.dp, BorderLight, RoundedCornerShape(20.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Pin Skill ke Sesi Ini",
+                    fontFamily = UiSans,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Rem memuat skill otomatis saat dibutuhkan. Pin skill di bawah agar selalu aktif sepanjang sesi ini.",
+                    fontFamily = UiSans,
+                    fontSize = 12.sp,
+                    color = TextMuted
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(selectableSkills, key = { it.id }) { skill ->
+                        val isPinned = skill.id in pinnedSkillIds
+                        val isActiveOnly = !isPinned && skill.id in activeSkillIds
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isPinned) AccentBlue.copy(alpha = 0.12f)
+                                    else SecondarySurface
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isPinned) AccentBlue.copy(alpha = 0.40f) else BorderSubtle,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable(enabled = !isThinking) {
+                                    onTogglePinSkill(skill.id)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = skill.title.ifBlank { skill.id },
+                                    fontFamily = UiSans,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitle = skill.description.trim().ifBlank {
+                                    if (isActiveOnly) "Aktif otomatis di sesi ini" else skill.id
+                                }
+                                Text(
+                                    text = if (isActiveOnly) "Aktif otomatis • $subtitle" else subtitle,
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    color = TextMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isPinned) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "Dipin",
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { showSkillPicker = false }) {
+                        Text(
+                            text = "Tutup",
+                            fontFamily = UiSans,
+                            fontSize = 13.sp,
+                            color = AccentBlue
+                        )
+                    }
+                }
+            }
+        }
     }
 
     val targetId = inspectedSkillId
     if (targetId != null) {
         val targetSkill = skillsById[targetId]
         val title = targetSkill?.title?.ifBlank { targetId } ?: targetId
+        val isPinned = targetId in pinnedSkillIds
         val detailDesc = buildString {
             val desc = targetSkill?.description?.trim().orEmpty()
             if (desc.isNotEmpty()) {
@@ -2345,7 +2583,11 @@ private fun ActiveSessionSkillsBar(
             if ((targetSkill?.refFileCount ?: 0) > 0) {
                 append("Referensi terpasang: ${targetSkill?.refFileCount} file.\n")
             }
-            append("Skill ini tetap aktif selama sesi obrolan ini. Lepas jika topik sudah berpindah.")
+            if (isPinned) {
+                append("Skill ini dipin manual di sesi ini dan tetap aktif sampai dilepas.")
+            } else {
+                append("Skill ini aktif otomatis untuk topik terkait dan akan meluruh otomatis jika topik berpindah.")
+            }
         }
         RemAlertDialog(
             title = title,

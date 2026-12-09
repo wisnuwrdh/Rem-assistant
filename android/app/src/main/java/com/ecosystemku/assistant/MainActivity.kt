@@ -340,7 +340,8 @@ fun EcosystemKuShell(
                     onAction = {
                         closeAllModuleOverlays()
                         selectedTab = AppTab.SETELAN
-                    }
+                    },
+                    durationMs = 8000L
                 )
             }
         }
@@ -418,6 +419,11 @@ fun EcosystemKuShell(
                         onStageDragDelta = asistenViewModel::onStageDragDelta,
                         onToggleStageHidden = asistenViewModel::toggleStageHidden,
                         onDismissError = asistenViewModel::dismissError,
+                        onDismissLastError = asistenViewModel::dismissLastErrorDetail,
+                        onOpenSettings = {
+                            closeAllModuleOverlays()
+                            selectedTab = AppTab.SETELAN
+                        },
                         onDismissKronikBanner = asistenViewModel::dismissKronikBanner,
                         onRetryModel = asistenViewModel::retryModel,
                         onToggleMute = asistenViewModel::toggleMute,
@@ -435,6 +441,7 @@ fun EcosystemKuShell(
                         onRegenerateMessage = asistenViewModel::regenerateAssistantMessage,
                         onStartCall = asistenViewModel::startCallMode,
                         onDetachActiveSkill = asistenViewModel::detachActiveSkillFromSession,
+                        onTogglePinSkill = asistenViewModel::togglePinSkillInSession,
                         onOpenModule = { route ->
                             closeAllModuleOverlays()
                             when (route) {

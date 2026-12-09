@@ -59,9 +59,10 @@ data class OrchestratorSnapshot(
     val toolCallMode: ToolCallMode,
     val maxTokens: Int,
     val isStageHidden: Boolean = false,
-    val suppressChatAudio: Boolean = isStageHidden,
+    val suppressChatAudio: Boolean = false,
     val isTemporaryChat: Boolean = false,
-    val temporaryActiveSkillIds: List<String> = emptyList()
+    val temporaryActiveSkillIds: List<String> = emptyList(),
+    val pinnedSkillIds: Set<String> = emptySet()
 )
 
 interface OrchestratorUiCallbacks {
@@ -228,7 +229,15 @@ class RemChatOrchestrator(
         val traceItems = mutableListOf<ChatContextTraceItem>()
         var lastSpecificStepStatus = ""
 
+        var hasPersistedInitialSkills = false
+        var loadedSkillViaTool = false
+        val idleTurnsPrefKey = if (!isTemporaryChat && sessionId > 0L) {
+            "asisten_skill_idle_turns_$sessionId"
+        } else null
+        val initialSkillIdleTurns = idleTurnsPrefKey?.let { asistenPrefs.getInt(it, 0) } ?: 0
         val lastUserText = baseRecent.lastOrNull { it.role == "user" }?.content
+        val explicitSkillDismissal = com.ecosystemku.assistant.data.skills.RemSkillSelector
+            .isExplicitSkillDismissal(lastUserText.orEmpty())
 
         for (step in 0..8) {
             val snap = callbacks.getSnapshot()
@@ -258,15 +267,22 @@ class RemChatOrchestrator(
                     ttsLanguage = effectivePromptTtsLang,
                     isTemporaryReadOnly = isTemporaryChat,
                     currentUserTextOverride = if (isTemporaryChat) lastUserText else null,
-                    temporarySkillIds = if (isTemporaryChat) sessionSkillIds.toList() else emptyList()
+                    temporarySkillIds = if (isTemporaryChat) sessionSkillIds.toList() else emptyList(),
+                    pinnedSkillIds = snap.pinnedSkillIds,
+                    skillIdleTurns = initialSkillIdleTurns
                 )
             )
             if (step == 0) {
+                sessionSkillIds.clear()
                 sessionSkillIds.addAll(builtPrompt.resolvedSkillIds)
-                if (isTemporaryChat) {
-                    callbacks.onTemporaryActiveSkillsChanged(sessionSkillIds.toList())
-                } else if (sessionId > 0L) {
-                    chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(sessionSkillIds.toList()))
+                if (explicitSkillDismissal && builtPrompt.resolvedSkillIds.isEmpty()) {
+                    if (isTemporaryChat) {
+                        callbacks.onTemporaryActiveSkillsChanged(emptyList())
+                    } else if (sessionId > 0L) {
+                        chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(emptyList()))
+                    }
+                    idleTurnsPrefKey?.let { asistenPrefs.edit().putInt(it, 0).apply() }
+                    hasPersistedInitialSkills = true
                 }
                 val initialTraces = buildInitialTraceItems(builtPrompt)
                 traceItems.addAll(initialTraces)
@@ -291,8 +307,16 @@ class RemChatOrchestrator(
             val hasToolHistoryInTurns = conversationTurns.any {
                 !it.tool_calls.isNullOrEmpty() || it.role == "tool"
             }
+            val includeManageSkill = snap.skillsEnabled &&
+                com.ecosystemku.assistant.data.skills.RemSkillSelector.shouldIncludeManageSkill(
+                    activeSkillIds = (sessionSkillIds + snap.pinnedSkillIds).distinct(),
+                    userMessage = lastUserText.orEmpty()
+                )
             val activeTools = if (useNativeTools && (executedWriteRoundResult == null || hasToolHistoryInTurns)) {
-                if (isTemporaryChat) RemToolDefinitions.READ_ONLY_TOOLS else RemToolDefinitions.ALL_TOOLS
+                RemToolDefinitions.toolsForContext(
+                    isTemporary = isTemporaryChat,
+                    includeManageSkill = includeManageSkill
+                )
             } else null
 
             val preStepStatus = when {
@@ -394,7 +418,11 @@ class RemChatOrchestrator(
                         val fallbackSys = if (ttsRule.isNotEmpty()) personalizedPrompt + ttsRule else personalizedPrompt
                         val fallbackTurns = buildList {
                             add(ChatTurnDto(role = "system", content = fallbackSys))
-                            addAll(ChatSseClient.trimConversationWindow(conversationTurns, maxTurns = 16))
+                            addAll(
+                                ChatSseClient.normalizeTurnsForLlm(
+                                    ChatSseClient.trimConversationWindow(conversationTurns, maxTurns = 16)
+                                )
+                            )
                         }
                         val directRes = DirectLlmClient.complete(
                             httpClient = sseClient.httpClient,
@@ -414,6 +442,14 @@ class RemChatOrchestrator(
                     }
                 }
                 if (streamErr != null) {
+                    val writeFallback = executedWriteRoundResult?.let(::buildWriteFallbackReply)
+                    if (writeFallback != null) {
+                        parsedResult = SseTagParser.ParsedFinal(cleanText = writeFallback)
+                        finalDoneTts = ""
+                        finalDoneTtsLang = ""
+                        finalSpeechSource = writeFallback
+                        break
+                    }
                     resetCallStreamForRetry()
                     if (callbacks.getSnapshot().currentExpression == "thinking") {
                         callbacks.applyExpression("none", autoRevert = false)
@@ -423,6 +459,15 @@ class RemChatOrchestrator(
                     callbacks.setThinking(false)
                     callbacks.setErrorMessage("Gagal menghubungi server: $streamErr")
                     return
+                }
+            }
+
+            if (!hasPersistedInitialSkills) {
+                hasPersistedInitialSkills = true
+                if (isTemporaryChat) {
+                    callbacks.onTemporaryActiveSkillsChanged(sessionSkillIds.toList())
+                } else if (sessionId > 0L) {
+                    chatDao.updateActiveSkills(sessionId, SkillJsonListCodec.encode(sessionSkillIds.toList()))
                 }
             }
 
@@ -438,10 +483,10 @@ class RemChatOrchestrator(
                     resetCallStreamForRetry()
                     val firstAct = searchActs.first()
                     val queryLabel = if (firstAct.query.isNotBlank()) ": ${firstAct.query}" else ""
-                    val statusLabel = if (firstAct.scope == "url") {
-                        "Membaca halaman URL..."
-                    } else {
-                        "Mencari arsip ${firstAct.scope}$queryLabel..."
+                    val statusLabel = when (firstAct.scope) {
+                        "url" -> "Membaca halaman URL..."
+                        "skills" -> "Membuka panduan keahlian..."
+                        else -> "Mencari arsip ${firstAct.scope}$queryLabel..."
                     }
                     callbacks.setStreamingText("")
                     callbacks.setThinkingStatus(statusLabel)
@@ -466,6 +511,9 @@ class RemChatOrchestrator(
                         val searchOutput = searchResult.output.take(2800)
                         roundTraces.addAll(searchResult.traceItems)
                         traceItems.addAll(searchResult.traceItems)
+                        if (searchResult.activatedSkillIds.isNotEmpty()) {
+                            loadedSkillViaTool = true
+                        }
                         if (searchResult.activatedSkillIds.isNotEmpty() &&
                             com.ecosystemku.assistant.data.skills.RemSkillSelector.SKILL_DIGITAL_TWIN !in sessionSkillIds
                         ) {
@@ -495,7 +543,9 @@ class RemChatOrchestrator(
                     }
 
                     val searchToolCalls = doneToolCalls.filter {
-                        it.function.name == "search_archive" || it.function.name == "read_url"
+                        it.function.name == "search_archive" ||
+                            it.function.name == "read_url" ||
+                            it.function.name == "load_skill"
                     }
                     if (searchToolCalls.isNotEmpty() && useNativeTools) {
                         conversationTurns.add(
@@ -662,17 +712,20 @@ class RemChatOrchestrator(
             break
         }
 
-        val parsed = parsedResult ?: run {
-            resetCallStreamForRetry()
-            if (callbacks.getSnapshot().currentExpression == "thinking") {
-                callbacks.applyExpression("none", autoRevert = false)
+        val parsed = parsedResult ?: executedWriteRoundResult
+            ?.let(::buildWriteFallbackReply)
+            ?.let { fallback -> SseTagParser.ParsedFinal(cleanText = fallback) }
+            ?: run {
+                resetCallStreamForRetry()
+                if (callbacks.getSnapshot().currentExpression == "thinking") {
+                    callbacks.applyExpression("none", autoRevert = false)
+                }
+                callbacks.setThinkingStatus("")
+                callbacks.setStreamingText("")
+                callbacks.setThinking(false)
+                callbacks.setErrorMessage("Gagal menghubungi server: Respons AI kosong")
+                return
             }
-            callbacks.setThinkingStatus("")
-            callbacks.setStreamingText("")
-            callbacks.setThinking(false)
-            callbacks.setErrorMessage("Gagal menghubungi server: Respons AI kosong")
-            return
-        }
         val snapEnd = callbacks.getSnapshot()
         val replyText = parsed.cleanText
         val expr = parsed.expression
@@ -752,6 +805,19 @@ class RemChatOrchestrator(
                 chatDao.insert(assistantMsg)
                 chatDao.touchSession(sessionId, replyTs)
             }
+        }
+
+        if (idleTurnsPrefKey != null) {
+            val hasAutoSticky = sessionSkillIds.any {
+                it !in snapEnd.pinnedSkillIds &&
+                    it != com.ecosystemku.assistant.data.skills.RemSkillSelector.SKILL_ARCHITECT &&
+                    it != com.ecosystemku.assistant.data.skills.RemSkillSelector.SKILL_DIGITAL_TWIN
+            }
+            val nextIdleTurns = when {
+                loadedSkillViaTool || explicitSkillDismissal || !hasAutoSticky -> 0
+                else -> initialSkillIdleTurns + 1
+            }
+            asistenPrefs.edit().putInt(idleTurnsPrefKey, nextIdleTurns).apply()
         }
 
         val lastUserMsg = baseRecent.lastOrNull { it.role == "user" }?.content.orEmpty()
@@ -1023,6 +1089,7 @@ class RemChatOrchestrator(
 
     private fun toolPreparingLabel(toolName: String): String {
         return when (toolName.trim().lowercase(Locale.ROOT)) {
+            "load_skill" -> "Membuka panduan keahlian..."
             "search_archive" -> "Menyiapkan pencarian arsip..."
             "read_url" -> "Menyiapkan pembacaan URL..."
             "manage_skill" -> "Menyusun skill & referensi..."
@@ -1046,6 +1113,19 @@ class RemChatOrchestrator(
             isReadOnlyTemporary: Boolean,
             parsed: SseTagParser.ParsedFinal
         ): Boolean = isReadOnlyTemporary && hasWriteActions(parsed)
+
+        fun buildWriteFallbackReply(dispatch: ActionDispatchResult): String? {
+            if (dispatch.executedSummaries.isNotEmpty()) {
+                return "Baik Tuan, sudah Rem proses: ${dispatch.executedSummaries.joinToString("; ")}."
+            }
+            if (dispatch.ambiguousHints.isNotEmpty()) {
+                return "Tuan, ada beberapa item yang cocok: ${dispatch.ambiguousHints.joinToString("; ")}. Yang mana yang dimaksud?"
+            }
+            if (dispatch.didMutateModuleAction || dispatch.didLaunchExternalIntent) {
+                return "Baik Tuan, permintaan sudah Rem proses."
+            }
+            return null
+        }
 
         fun buildInitialTraceItems(builtPrompt: BuiltPromptResult): List<ChatContextTraceItem> {
             val newlyActiveSet = builtPrompt.newlyActivatedSkillIds.toSet()

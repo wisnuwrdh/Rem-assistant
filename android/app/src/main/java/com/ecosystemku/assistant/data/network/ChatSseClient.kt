@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -41,14 +40,6 @@ data class ChatTurnDto(
     val tool_call_id: String? = null,
     @Transient
     val imageDataUrls: List<String> = emptyList()
-)
-
-@Serializable
-private data class LlmPingRequestDto(
-    val model: String,
-    val messages: List<ChatTurnDto>,
-    val max_tokens: Int = 16,
-    val stream: Boolean = false
 )
 
 sealed interface ChatStreamEvent {
@@ -96,13 +87,13 @@ class ChatSseClient {
             ?: return@withContext false to "Base URL harus diawali http:// atau https://"
 
         runCatching {
-            val pingJson = json.encodeToString(
-                LlmPingRequestDto(
-                    model = config.model,
-                    messages = listOf(ChatTurnDto("user", "ok")),
-                    max_tokens = 16,
-                    stream = false
-                )
+            val pingJson = VisionPayloadHelper.buildChatRequestJson(
+                model = config.model,
+                messages = listOf(ChatTurnDto("user", "ok")),
+                temperature = 0.0,
+                maxTokens = 16,
+                stream = false,
+                json = json
             )
             val llmReq = Request.Builder()
                 .url(config.url)
@@ -137,7 +128,7 @@ class ChatSseClient {
         tools: List<LlmToolDefinitionDto>? = null,
         toolChoice: String? = null
     ): Flow<ChatStreamEvent> = callbackFlow {
-        val sanitized = trimConversationWindow(messages, maxTurns = 16)
+        val sanitized = normalizeTurnsForLlm(trimConversationWindow(messages, maxTurns = 16))
 
         if (sanitized.isEmpty()) {
             trySend(ChatStreamEvent.Error("Tidak ada pesan valid"))
@@ -488,15 +479,15 @@ class ChatSseClient {
             val first = choices.firstOrNull() as? JsonObject ?: return@runCatching emptyList()
             val msgObj = first["message"] as? JsonObject ?: return@runCatching emptyList()
             val arr = msgObj["tool_calls"] as? JsonArray ?: return@runCatching emptyList()
-            arr.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
-                val fn = obj["function"] as? JsonObject ?: return@mapNotNull null
+            arr.mapIndexedNotNull { idx, el ->
+                val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+                val rawId = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                val fn = obj["function"] as? JsonObject ?: return@mapIndexedNotNull null
                 val name = (fn["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
-                val args = (fn["arguments"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "{}"
+                val args = (fn["arguments"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.ifBlank { "{}" } ?: "{}"
                 if (name.isBlank()) null
                 else LlmToolCallDto(
-                    id = id,
+                    id = rawId.ifBlank { "call_${name}_$idx" },
                     type = "function",
                     function = LlmToolCallFunctionDto(name = name, arguments = args)
                 )
@@ -504,24 +495,36 @@ class ChatSseClient {
         }.getOrDefault(emptyList())
     }
 
-    private fun isToolsUnsupportedError(rawBody: String, parsedMsg: String?): Boolean {
-        val hay = "$rawBody ${parsedMsg.orEmpty()}".lowercase()
-        val mentionsTools = hay.contains("tool") || hay.contains("function")
-        val mentionsUnsupported = hay.contains("unsupported") ||
-            hay.contains("not support") ||
-            hay.contains("does not support") ||
-            hay.contains("invalid") ||
-            hay.contains("unrecognized") ||
-            hay.contains("unknown field") ||
-            hay.contains("additional properties")
-        return mentionsTools && mentionsUnsupported
-    }
-
     companion object {
         private val JA_CAPTURE_REGEX = Regex("""\[JA]([\s\S]*?)\[/JA]""", RegexOption.IGNORE_CASE)
         private val JA_STRIP_REGEX = Regex("""\[JA][\s\S]*?(\[/JA]|$)""", RegexOption.IGNORE_CASE)
         private val TTS_CAPTURE_REGEX = Regex("""\[TTS:([a-z0-9_-]+)]([\s\S]*?)\[/TTS]""", RegexOption.IGNORE_CASE)
         private val TTS_STRIP_REGEX = Regex("""\[TTS:[a-z0-9_-]+][\s\S]*?(\[/TTS]|$)""", RegexOption.IGNORE_CASE)
+
+        internal fun isToolsUnsupportedError(rawBody: String, parsedMsg: String?): Boolean {
+            val hay = "$rawBody ${parsedMsg.orEmpty()}".lowercase()
+            val mentionsTools = hay.contains("tool") || hay.contains("function")
+            val mentionsUnsupported = hay.contains("unsupported") ||
+                hay.contains("not support") ||
+                hay.contains("does not support") ||
+                hay.contains("doesn't support") ||
+                hay.contains("don't support") ||
+                hay.contains("not enabled") ||
+                hay.contains("not allowed") ||
+                hay.contains("not permitted") ||
+                hay.contains("unexpected") ||
+                hay.contains("unable to") ||
+                hay.contains("cannot") ||
+                hay.contains("invalid") ||
+                hay.contains("unrecognized") ||
+                hay.contains("unknown field") ||
+                hay.contains("additional properties") ||
+                hay.contains("no endpoints found that support") ||
+                hay.contains("validation error") ||
+                hay.contains("field required") ||
+                hay.contains("schema")
+            return mentionsTools && mentionsUnsupported
+        }
 
         fun trimConversationWindow(messages: List<ChatTurnDto>, maxTurns: Int = 16): List<ChatTurnDto> {
             val mapped = messages
@@ -552,6 +555,44 @@ class ChatSseClient {
                 mapped.removeAt(0)
             }
             return mapped
+        }
+
+        fun normalizeTurnsForLlm(messages: List<ChatTurnDto>): List<ChatTurnDto> {
+            if (messages.isEmpty()) return emptyList()
+            val result = mutableListOf<ChatTurnDto>()
+            for (turn in messages) {
+                // Skip leading assistant/tool messages (such as synthetic welcome greeting)
+                // so providers requiring user-first alternation do not return 400 BadRequest.
+                if (result.isEmpty() && turn.role != "user") {
+                    continue
+                }
+                val prev = result.lastOrNull()
+                val canMergeUsers = prev != null &&
+                    prev.role == "user" &&
+                    turn.role == "user" &&
+                    prev.tool_calls.isNullOrEmpty() &&
+                    turn.tool_calls.isNullOrEmpty()
+                val canMergeAssistants = prev != null &&
+                    prev.role == "assistant" &&
+                    turn.role == "assistant" &&
+                    prev.tool_calls.isNullOrEmpty() &&
+                    turn.tool_calls.isNullOrEmpty()
+
+                if (canMergeUsers || canMergeAssistants) {
+                    val mergedContent = listOf(prev!!.content.trim(), turn.content.trim())
+                        .filter { it.isNotEmpty() }
+                        .joinToString("\n\n")
+                        .take(6000)
+                    val mergedImages = (prev.imageDataUrls + turn.imageDataUrls).distinct()
+                    result[result.lastIndex] = prev.copy(
+                        content = mergedContent,
+                        imageDataUrls = mergedImages
+                    )
+                } else {
+                    result.add(turn)
+                }
+            }
+            return result
         }
 
         fun splitTextAndTtsTag(full: String): Triple<String, String, String> {

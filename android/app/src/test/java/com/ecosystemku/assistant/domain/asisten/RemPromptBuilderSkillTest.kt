@@ -122,4 +122,27 @@ class RemPromptBuilderSkillTest {
         assertTrue(addendum.contains("Read-Only", ignoreCase = true))
         assertTrue(addendum.contains("DILARANG"))
     }
+
+    @Test
+    fun compactSkillCatalogOmitsTriggersAndRefListsToSavePromptTokens() {
+        val catalog = listOf(
+            com.ecosystemku.assistant.data.skills.SkillCatalogEntry(
+                id = "copywriting",
+                title = "Copywriting",
+                description = "Menulis copy jualan dan headline.",
+                triggers = listOf("copywriting", "headline"),
+                negativeTriggers = listOf("politik"),
+                modules = listOf("ideku"),
+                referenceFiles = listOf("hooks.md", "cta.md")
+            )
+        )
+        val compact = RemPromptBuilder.assembleInstalledSkillCatalogSection(catalog, compact = true)
+        assertTrue(compact.contains("[id=copywriting] Copywriting"))
+        assertTrue(compact.contains("Menulis copy jualan"))
+        assertTrue(compact.contains("load_skill"))
+        assertFalse(compact.contains("pemicu:"))
+        assertFalse(compact.contains("ref:"))
+        assertFalse(compact.contains("kecuali:"))
+    }
 }
+

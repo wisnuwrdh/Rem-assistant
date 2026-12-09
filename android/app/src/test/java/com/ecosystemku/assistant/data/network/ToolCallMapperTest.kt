@@ -251,4 +251,43 @@ class ToolCallMapperTest {
         assertEquals(SseTagParser.DeviceChatAction.OpenApp("WA Business"), mapped.deviceActions[0])
         assertEquals(SseTagParser.DeviceChatAction.OpenSettings("wifi"), mapped.deviceActions[1])
     }
+
+    @Test
+    fun mapToolCallsMapsLoadSkillToSkillsSearchAndToolsForContextScopesManageSkill() {
+        val calls = listOf(
+            LlmToolCallDto(
+                id = "load_1",
+                function = LlmToolCallFunctionDto(
+                    name = "load_skill",
+                    arguments = """{"skill_id":"cucimoney-financial-advisor","query":"master budget"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "load_2",
+                function = LlmToolCallFunctionDto(
+                    name = "load_skill",
+                    arguments = """{"skill_id":"kontenku-strategist"}"""
+                )
+            )
+        )
+
+        val mapped = ToolCallMapper.mapToolCalls(calls)
+        assertEquals(2, mapped.searchActions.size)
+        assertEquals("skills", mapped.searchActions[0].scope)
+        assertEquals("skill=cucimoney-financial-advisor;q=master budget", mapped.searchActions[0].query)
+        assertEquals("skills", mapped.searchActions[1].scope)
+        assertEquals("skill=kontenku-strategist", mapped.searchActions[1].query)
+
+        val defaultTools = RemToolDefinitions.toolsForContext(isTemporary = false, includeManageSkill = false)
+        assertEquals(true, defaultTools.any { it.function.name == "load_skill" })
+        assertEquals(false, defaultTools.any { it.function.name == "manage_skill" })
+
+        val architectTools = RemToolDefinitions.toolsForContext(isTemporary = false, includeManageSkill = true)
+        assertEquals(true, architectTools.any { it.function.name == "manage_skill" })
+
+        val tempTools = RemToolDefinitions.toolsForContext(isTemporary = true, includeManageSkill = true)
+        assertEquals(true, tempTools.any { it.function.name == "load_skill" })
+        assertEquals(false, tempTools.any { it.function.name == "manage_skill" })
+    }
 }
+

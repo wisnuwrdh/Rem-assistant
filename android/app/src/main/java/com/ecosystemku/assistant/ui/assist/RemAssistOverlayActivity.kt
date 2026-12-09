@@ -488,9 +488,11 @@ private fun AssistOverlaySheet(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(max = 200.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(SemanticDanger.copy(alpha = 0.14f))
                                     .border(1.dp, SemanticDanger.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                    .verticalScroll(rememberScrollState())
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(

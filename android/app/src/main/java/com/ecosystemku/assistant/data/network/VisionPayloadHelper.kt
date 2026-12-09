@@ -10,6 +10,11 @@ import kotlinx.serialization.json.put
 
 object VisionPayloadHelper {
 
+    private val toolJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
     fun buildChatRequestJson(
         model: String,
         messages: List<ChatTurnDto>,
@@ -18,7 +23,7 @@ object VisionPayloadHelper {
         stream: Boolean = true,
         tools: List<LlmToolDefinitionDto>? = null,
         toolChoice: String? = null,
-        json: Json = Json { ignoreUnknownKeys = true }
+        json: Json = toolJson
     ): String {
         val hasTools = !tools.isNullOrEmpty()
         val root: JsonObject = buildJsonObject {
@@ -63,7 +68,18 @@ object VisionPayloadHelper {
                                     put("content", JsonPrimitive(turn.content))
                                 }
                                 if (!turn.tool_calls.isNullOrEmpty()) {
-                                    put("tool_calls", json.encodeToJsonElement(turn.tool_calls))
+                                    val normalizedCalls = turn.tool_calls.mapIndexed { idx, tc ->
+                                        val fnName = tc.function.name.trim()
+                                        LlmToolCallDto(
+                                            id = tc.id.ifBlank { "call_${fnName.ifBlank { "fn" }}_$idx" },
+                                            type = tc.type.ifBlank { "function" },
+                                            function = LlmToolCallFunctionDto(
+                                                name = fnName,
+                                                arguments = tc.function.arguments.ifBlank { "{}" }
+                                            )
+                                        )
+                                    }
+                                    put("tool_calls", toolJson.encodeToJsonElement(normalizedCalls))
                                 }
                                 if (!turn.tool_call_id.isNullOrBlank()) {
                                     put("tool_call_id", turn.tool_call_id)
@@ -77,7 +93,7 @@ object VisionPayloadHelper {
             put("max_tokens", maxTokens)
             put("stream", stream)
             if (hasTools && tools != null) {
-                put("tools", json.encodeToJsonElement(tools))
+                put("tools", toolJson.encodeToJsonElement(tools))
                 put("tool_choice", toolChoice ?: "auto")
             }
         }

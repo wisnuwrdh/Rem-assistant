@@ -250,6 +250,14 @@ object RemToolDefinitions {
             put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), atau bagian setelan sistem (open_settings: wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan)"))
         },
         tool(
+            name = "load_skill",
+            description = "Muat panduan lengkap (SKILL.md) dan daftar/cuplikan referensi suatu keahlian saat permintaan Tuan sesuai dengan deskripsi keahlian di Daftar Keahlian Terpasang.",
+            required = listOf("skill_id")
+        ) {
+            put("skill_id", stringProp("ID/slug keahlian dari Daftar Keahlian Terpasang (mis. cucimoney-financial-advisor)"))
+            put("query", stringProp("Opsional: kata kunci atau nama file referensi untuk mengambil cuplikan referensi relevan"))
+        },
+        tool(
             name = "manage_skill",
             description = "Buat atau perbarui skill Rem (SKILL.md) beserta file referensi Markdown-nya (references/*.md), atau tambahkan bagian referensi baru ke skill yang sudah ada.",
             required = listOf("action")
@@ -269,6 +277,20 @@ object RemToolDefinitions {
     )
 
     val READ_ONLY_TOOLS: List<LlmToolDefinitionDto> = ALL_TOOLS.filter {
-        it.function.name == "search_archive" || it.function.name == "read_url"
+        it.function.name == "search_archive" ||
+            it.function.name == "read_url" ||
+            it.function.name == "load_skill"
+    }
+
+    fun toolsForContext(
+        isTemporary: Boolean,
+        includeManageSkill: Boolean
+    ): List<LlmToolDefinitionDto> {
+        if (isTemporary) return READ_ONLY_TOOLS
+        return if (includeManageSkill) {
+            ALL_TOOLS
+        } else {
+            ALL_TOOLS.filter { it.function.name != "manage_skill" }
+        }
     }
 }

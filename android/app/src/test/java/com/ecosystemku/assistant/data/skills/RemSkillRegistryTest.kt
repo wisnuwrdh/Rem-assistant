@@ -384,5 +384,180 @@ class RemSkillRegistryTest {
             )
         )
     }
+
+    @Test
+    fun selectSkillIdAndDynamicIgnoreSkillKeywordsInsideUrls() {
+        val saveUrlPrompt = "Simpan link ini\n\nhttps://github.com/coreyhaines31/marketingskills/blob/main/skills/marketing-council/SKILL.md"
+        assertNull(
+            RemSkillSelector.selectSkillId(
+                userMessage = saveUrlPrompt,
+                sessionTitle = "Obrolan Baru",
+                isKenaliAku = false
+            )
+        )
+
+        val architect = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_ARCHITECT,
+            title = "Rem Skill Architect",
+            description = "Pembuat skill Rem.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["buatkan skill","simpan ke referensi"]"""
+        )
+        val selected = RemSkillSelector.selectSkillsDynamic(
+            userMessage = saveUrlPrompt,
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(architect)
+        )
+        assertTrue(selected.isEmpty())
+
+        val explicitCreateFromUrl = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Buatkan skill dari link https://github.com/coreyhaines31/marketingskills/blob/main/skills/marketing-council/SKILL.md",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(architect)
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_ARCHITECT), explicitCreateFromUrl.map { it.id })
+    }
+
+    @Test
+    fun selectSkillsDynamicReleasesStickyArchitectOnExplicitSkillOptOutAndKeepsUrlFollowUp() {
+        val architect = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_ARCHITECT,
+            title = "Rem Skill Architect",
+            description = "Pembuat skill Rem.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["buatkan skill"]"""
+        )
+
+        assertTrue(RemSkillSelector.isExplicitSkillDismissal("Rem jngn pake skill apapun aku cume mau kamu simpan link itu"))
+        assertTrue(RemSkillSelector.isExplicitSkillDismissal("Tolong tanpa skill dulu ya"))
+        assertTrue(RemSkillSelector.isExplicitSkillDismissal("Batal buat skill"))
+        assertTrue(!RemSkillSelector.isExplicitSkillDismissal("Buatkan skill baru"))
+
+        val optOutResult = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "Rem jngn pake skill apapun aku cume mau kamu simpan link itu",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_ARCHITECT),
+            candidates = listOf(architect)
+        )
+        assertTrue(optOutResult.isEmpty())
+
+        val urlFollowUp = RemSkillSelector.selectSkillsDynamic(
+            userMessage = "https://example.com/docs/guide",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_ARCHITECT),
+            candidates = listOf(architect)
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_ARCHITECT), urlFollowUp.map { it.id })
+    }
+
+    @Test
+    fun selectSkillsProgressivePreloadsOnlyExplicitPinnedAndActiveNonDecayedSkills() {
+        val financial = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_FINANCIAL_ADVISOR,
+            title = "CuciMoney Financial Advisor",
+            description = "Audit keuangan dan keputusan wishlist.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["audit keuangan","cashflow"]""",
+            modulesJson = """["cuci","ideku"]"""
+        )
+        val konten = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_KONTENKU_STRATEGIST,
+            title = "KontenKu Strategist",
+            description = "Strategi konten kreator.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["buatin hook"]""",
+            modulesJson = """["kontenku","ideku"]"""
+        )
+        val candidates = listOf(financial, konten)
+
+        // General chat does not auto-inject via keyword guessing (LLM decides via load_skill)
+        val autoGuess = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Cek cashflow bulan ini dong",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            pinnedSkillIds = emptySet(),
+            idleTurns = 0,
+            candidates = candidates
+        )
+        assertTrue(autoGuess.isEmpty())
+
+        // Explicit mention pre-loads immediately
+        val explicit = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Rem, pakai skill CuciMoney Financial Advisor buat cek bulan ini",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            pinnedSkillIds = emptySet(),
+            idleTurns = 0,
+            candidates = candidates
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_FINANCIAL_ADVISOR), explicit.map { it.id })
+
+        // Pinned skill always pre-loads
+        val pinned = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Halo Rem, apa kabar?",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            pinnedSkillIds = setOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            idleTurns = 5,
+            candidates = candidates
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST), pinned.map { it.id })
+
+        // Active auto-loaded skill survives 1 neutral turn, decays at >= 2 or on domain shift
+        val activeSticky = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Terus langkah pertamanya menurutmu apa?",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            pinnedSkillIds = emptySet(),
+            idleTurns = 1,
+            candidates = candidates
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST), activeSticky.map { it.id })
+
+        val decayedByTurns = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Terus langkah pertamanya menurutmu apa?",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            pinnedSkillIds = emptySet(),
+            idleTurns = 2,
+            candidates = candidates
+        )
+        assertTrue(decayedByTurns.isEmpty())
+
+        val decayedByDomainShift = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Catat pengeluaran beli kopi 25rb di cucimoney",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            pinnedSkillIds = emptySet(),
+            idleTurns = 0,
+            candidates = candidates
+        )
+        assertTrue(decayedByDomainShift.isEmpty())
+    }
+
+    @Test
+    fun shouldIncludeManageSkillScopesToolToSkillCreationContextOnly() {
+        assertTrue(!RemSkillSelector.shouldIncludeManageSkill(emptyList(), "Catat pengeluaran 133000"))
+        assertTrue(!RemSkillSelector.shouldIncludeManageSkill(emptyList(), "Simpan link https://github.com/a/SKILL.md"))
+        assertTrue(RemSkillSelector.shouldIncludeManageSkill(listOf(RemSkillSelector.SKILL_ARCHITECT), "Lanjut"))
+        assertTrue(RemSkillSelector.shouldIncludeManageSkill(emptyList(), "Tolong buatkan skill baru buat copywriting"))
+    }
 }
+
 

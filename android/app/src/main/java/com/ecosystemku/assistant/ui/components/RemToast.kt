@@ -142,11 +142,13 @@ fun RemToastHost(
     modifier: Modifier = Modifier
 ) {
     val toast = controller.current
+    var inspectedToast by remember { mutableStateOf<RemToastData?>(null) }
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
 
-    LaunchedEffect(toast?.id) {
-        if (toast != null) {
+    LaunchedEffect(toast?.id, inspectedToast?.id) {
+        if (toast != null && inspectedToast == null) {
             delay(toast.durationMs)
-            if (controller.current?.id == toast.id) {
+            if (controller.current?.id == toast.id && inspectedToast == null) {
                 controller.dismiss()
             }
         }
@@ -167,10 +169,38 @@ fun RemToastHost(
             if (toast != null) {
                 RemFloatingToastPill(
                     toast = toast,
-                    onDismiss = { controller.dismiss() }
+                    onDismiss = { controller.dismiss() },
+                    onInspect = if (toast.variant == RemToastVariant.WARNING || toast.message.length > 72) {
+                        { inspectedToast = toast }
+                    } else null
                 )
             }
         }
+    }
+
+    val inspected = inspectedToast
+    if (inspected != null) {
+        val actionLabel = inspected.actionLabel
+        val actionCallback = inspected.onAction
+        RemAlertDialog(
+            title = if (inspected.variant == RemToastVariant.WARNING) "Detail Error Server" else "Detail Pemberitahuan",
+            description = inspected.message,
+            confirmText = if (!actionLabel.isNullOrBlank() && actionCallback != null) actionLabel else "Tutup",
+            dismissText = "Tutup",
+            tone = if (inspected.variant == RemToastVariant.WARNING) RemAlertTone.WARNING else RemAlertTone.INFO,
+            secondaryConfirmText = "Salin",
+            onSecondaryConfirm = {
+                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(inspected.message))
+                inspectedToast = null
+                controller.success("Detail error disalin")
+            },
+            onConfirm = {
+                inspectedToast = null
+                controller.dismiss()
+                actionCallback?.invoke()
+            },
+            onDismiss = { inspectedToast = null }
+        )
     }
 }
 
@@ -181,7 +211,8 @@ fun RemToastHost(
 fun RemFloatingToastPill(
     toast: RemToastData,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onInspect: (() -> Unit)? = null
 ) {
     val accent = when (toast.variant) {
         RemToastVariant.SUCCESS -> SemanticSuccess
@@ -209,7 +240,7 @@ fun RemFloatingToastPill(
             .clip(pillShape)
             .background(ElevatedSurface)
             .border(1.dp, accent.copy(alpha = 0.30f), pillShape)
-            .clickable { onDismiss() }
+            .clickable { (onInspect ?: onDismiss).invoke() }
             .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -264,7 +295,7 @@ fun RemFloatingToastPill(
             fontWeight = FontWeight.Medium,
             lineHeight = 18.sp,
             color = TextPrimary,
-            maxLines = 2,
+            maxLines = if (toast.variant == RemToastVariant.WARNING) 3 else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )

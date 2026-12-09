@@ -44,6 +44,7 @@ object ToolCallMapper {
             when (call.function.name.trim()) {
                 "search_archive" -> mapSearch(args)?.let(searchActions::add)
                 "read_url" -> mapReadUrl(args)?.let(searchActions::add)
+                "load_skill" -> mapLoadSkill(args)?.let(searchActions::add)
                 "manage_cucimoney" -> mapCuci(args)?.let(cuciActions::add)
                 "manage_dailyos" -> mapDailyOs(args)?.let(dailyOsActions::add)
                 "manage_kronik" -> mapKronik(args)?.let(kronikActions::add)
@@ -142,6 +143,14 @@ object ToolCallMapper {
         val rawUrl = args.str("url").ifBlank { args.str("target") }.ifBlank { args.str("query") }
         if (rawUrl.isBlank()) return null
         return SseTagParser.SearchQueryAction(scope = "url", query = rawUrl.take(500))
+    }
+
+    private fun mapLoadSkill(args: JsonObject): SseTagParser.SearchQueryAction? {
+        val skillId = args.str("skill_id").ifBlank { args.str("id") }.ifBlank { args.str("skill") }
+        if (skillId.isBlank()) return null
+        val q = args.str("query").ifBlank { args.str("q") }
+        val payload = if (q.isNotBlank()) "skill=$skillId;q=$q" else "skill=$skillId"
+        return SseTagParser.SearchQueryAction(scope = "skills", query = payload.take(500))
     }
 
     private fun mapCuci(args: JsonObject): SseTagParser.CuciChatAction? {

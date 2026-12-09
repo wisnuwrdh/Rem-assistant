@@ -145,12 +145,16 @@ class SkillReferenceRetriever(
         val chunkTargets = (if (matchedSkills.isNotEmpty() && !isListAllQuery) matchedSkills else candidateSkills)
             .map { ActiveRemSkill(id = it.id, title = it.title, body = it.body) }
         val chunkBudget = if (matchedSkills.isNotEmpty()) (maxTotalChars - 700).coerceAtLeast(1000) else maxTotalChars
-        val chunks = retrieveTopChunks(
-            query = if (isListAllQuery) "" else qTrim,
-            activeSkills = chunkTargets,
-            maxChunks = maxChunks,
-            maxTotalChars = chunkBudget
-        )
+        val chunks = if (!targetSkillId.isNullOrBlank() && qTrim.isBlank()) {
+            emptyList()
+        } else {
+            retrieveTopChunks(
+                query = if (isListAllQuery) "" else qTrim,
+                activeSkills = chunkTargets,
+                maxChunks = maxChunks,
+                maxTotalChars = chunkBudget
+            )
+        }
 
         val bodyCap = when {
             !targetSkillId.isNullOrBlank() && matchedSkills.size <= 1 -> 2600
@@ -255,9 +259,7 @@ class SkillReferenceRetriever(
             val relevant = if (expandedTokens.isEmpty()) {
                 scored.take(maxChunks)
             } else {
-                scored.filter { it.second > 0.12f }.ifEmpty {
-                    scored.take(minOf(2, maxChunks))
-                }
+                scored.filter { it.second > 0.12f }
             }
 
             val selected = mutableListOf<RetrievedReferenceChunk>()

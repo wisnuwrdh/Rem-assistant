@@ -182,4 +182,33 @@ class SkillReferenceRetrieverTest {
         assertFalse(SkillReferenceRetriever.isListAllQuery("copywriting hook"))
         assertFalse(SkillReferenceRetriever.isListAllQuery("strategi margin"))
     }
+
+    @Test
+    fun rankChunksReturnsEmptyWhenUnrelatedQueryHasNoRelevantMatches() {
+        val chunks = listOf(
+            SkillReferenceChunkEntity(
+                id = 1,
+                skillId = "copywriting",
+                fileName = "hooks.md",
+                sourceOrigin = SkillReferenceOrigin.INTERNAL,
+                sectionTitle = "Hook Formula",
+                chunkIndex = 0,
+                content = "Gunakan headline pembuka yang memicu rasa ingin tahu.",
+                charCount = 54,
+                fileHash = "h1",
+                fileModifiedAt = 100L
+            )
+        )
+
+        val ranked = SkillReferenceRetriever.rankChunks(
+            query = "cuaca hari ini hujan deras",
+            candidates = chunks,
+            skillTitles = mapOf("copywriting" to "Copywriting"),
+            maxChunks = 3,
+            maxTotalChars = 1800
+        )
+
+        assertTrue(ranked.isEmpty())
+    }
 }
+

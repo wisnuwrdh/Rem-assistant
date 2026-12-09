@@ -125,4 +125,26 @@ class RemOrchestratorStatusTest {
 
         assertEquals("", RemChatOrchestrator.formatSearchFoundStatus(emptyList()))
     }
+
+    @Test
+    fun buildWriteFallbackReplyReturnsConfirmationWhenWriteAlreadyMutated() {
+        val mutated = ActionDispatchResult(
+            didMutateModuleAction = true,
+            executedSummaries = listOf("CuciMoney+: Hasil (Rp 133.000)")
+        )
+        assertEquals(
+            "Baik Tuan, sudah Rem proses: CuciMoney+: Hasil (Rp 133.000).",
+            RemChatOrchestrator.buildWriteFallbackReply(mutated)
+        )
+
+        val ambiguous = ActionDispatchResult(
+            ambiguousHints = listOf("Dompet Utama", "Dompet Tabungan")
+        )
+        assertTrue(
+            RemChatOrchestrator.buildWriteFallbackReply(ambiguous)?.contains("Dompet Utama") == true
+        )
+
+        assertEquals(null, RemChatOrchestrator.buildWriteFallbackReply(ActionDispatchResult()))
+    }
 }
+

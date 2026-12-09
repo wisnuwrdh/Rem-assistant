@@ -84,4 +84,54 @@ class ChatSseClientTest {
         val msgObj = json.parseToJsonElement(payload).jsonObject["messages"]!!.jsonArray[0].jsonObject
         assertEquals(JsonNull, msgObj["content"])
     }
+
+    @Test
+    fun normalizeTurnsForLlmDropsLeadingAssistantAndMergesConsecutiveUserTurns() {
+        val rawTurns = listOf(
+            ChatTurnDto(role = "assistant", content = "Selamat datang, Tuan Wisnu."),
+            ChatTurnDto(role = "user", content = "Simpan link ini"),
+            ChatTurnDto(role = "user", content = "Rem jngn pake skill apapun"),
+            ChatTurnDto(role = "assistant", content = "Baik Tuan."),
+            ChatTurnDto(role = "user", content = "Terima kasih")
+        )
+
+        val normalized = ChatSseClient.normalizeTurnsForLlm(rawTurns)
+        assertEquals(3, normalized.size)
+        assertEquals("user", normalized[0].role)
+        assertEquals("Simpan link ini\n\nRem jngn pake skill apapun", normalized[0].content)
+        assertEquals("assistant", normalized[1].role)
+        assertEquals("Baik Tuan.", normalized[1].content)
+        assertEquals("user", normalized[2].role)
+        assertEquals("Terima kasih", normalized[2].content)
+    }
+
+    @Test
+    fun isToolsUnsupportedErrorDetectsLiteLlmToolRejectionPhrasings() {
+        assertTrue(
+            ChatSseClient.isToolsUnsupportedError(
+                rawBody = """{"error":{"message":"litellm.BadRequestError: OpenAIException - tools is not allowed for this model"}}""",
+                parsedMsg = "litellm.BadRequestError: OpenAIException - tools is not allowed for this model"
+            )
+        )
+        assertTrue(
+            ChatSseClient.isToolsUnsupportedError(
+                rawBody = """{"error":{"message":"Extra inputs are not permitted: tool_choice"}}""",
+                parsedMsg = "Extra inputs are not permitted: tool_choice"
+            )
+        )
+        assertTrue(
+            ChatSseClient.isToolsUnsupportedError(
+                rawBody = """{"error":{"message":"litellm.BadRequestError: OpenAIException - 3 validation errors: {'type': 'missing', 'loc': 'body.0.ChatCompletionMessageFunctionToolCallParam.type', 'msg': 'Field required'}"}}""",
+                parsedMsg = "litellm.BadRequestError: OpenAIException - 3 validation errors: {'type': 'missing', 'loc': 'body.0.ChatCompletionMessageFunctionToolCallParam.type', 'msg': 'Field required'}"
+            )
+        )
+        assertTrue(
+            !ChatSseClient.isToolsUnsupportedError(
+                rawBody = """{"error":{"message":"litellm.BadRequestError: Context window exceeded"}}""",
+                parsedMsg = "litellm.BadRequestError: Context window exceeded"
+            )
+        )
+    }
 }
+
+

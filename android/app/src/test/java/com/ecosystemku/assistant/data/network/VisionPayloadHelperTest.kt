@@ -111,4 +111,44 @@ class VisionPayloadHelperTest {
             )
         )
     }
+
+    @Test
+    fun toolsAndToolCallsAlwaysIncludeTypeFunctionEvenWithDefaultJson() {
+        val raw = VisionPayloadHelper.buildChatRequestJson(
+            model = "gpt-4o-mini",
+            messages = listOf(
+                ChatTurnDto(role = "user", content = "catat pemasukan 133000"),
+                ChatTurnDto(
+                    role = "assistant",
+                    content = "",
+                    tool_calls = listOf(
+                        LlmToolCallDto(
+                            id = "",
+                            type = "function",
+                            function = LlmToolCallFunctionDto(name = "manage_cucimoney", arguments = "")
+                        )
+                    )
+                ),
+                ChatTurnDto(role = "tool", content = "Berhasil", tool_call_id = "call_manage_cucimoney_0")
+            ),
+            tools = RemToolDefinitions.ALL_TOOLS.take(2),
+            toolChoice = "auto",
+            json = Json { ignoreUnknownKeys = true }
+        )
+
+        val root = json.parseToJsonElement(raw).jsonObject
+        val toolsArr = root["tools"]!!.jsonArray
+        assertEquals(2, toolsArr.size)
+        assertEquals("function", toolsArr[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("function", toolsArr[1].jsonObject["type"]!!.jsonPrimitive.content)
+
+        val assistantMsg = root["messages"]!!.jsonArray[1].jsonObject
+        val tcObj = assistantMsg["tool_calls"]!!.jsonArray[0].jsonObject
+        assertEquals("function", tcObj["type"]!!.jsonPrimitive.content)
+        assertTrue(tcObj["id"]!!.jsonPrimitive.content.isNotBlank())
+        val fnObj = tcObj["function"]!!.jsonObject
+        assertEquals("manage_cucimoney", fnObj["name"]!!.jsonPrimitive.content)
+        assertEquals("{}", fnObj["arguments"]!!.jsonPrimitive.content)
+    }
 }
+

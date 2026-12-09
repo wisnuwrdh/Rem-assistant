@@ -170,6 +170,13 @@ object RemSkillSelector {
         RegexOption.IGNORE_CASE
     )
 
+    private val SKILL_OPT_OUT_REGEX = Regex(
+        """\b((jangan|jngn|gak|ga|nggak|ndak|tak|tidak|usah)\s+(pakai|pake|gunakan|aktifkan|nyalakan)|tanpa|nonaktifkan|matikan|lepas|hapus|keluarkan|stop)\s+(semua\s+|apapun\s+)?(skill|keahlian)\b|\bskill\s+(apapun\s+)?(jangan|jngn|tidak\s+usah|off|mati)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+
     private val DEVICE_COMMAND_REGEX = Regex(
         """^(pasang alarm|set alarm|pasang timer|set timer|pasang pengingat)\b""",
         RegexOption.IGNORE_CASE
@@ -184,6 +191,171 @@ object RemSkillSelector {
         """\b(skill|keahlian|referensi|lanjut|lanjutkan|teruskan|pakai|gunakan|ingat|inget|cek|buat|bikin|buatin|tolong|bantu)\b""",
         RegexOption.IGNORE_CASE
     )
+
+    private val EXPLICIT_SKILL_INVOKE_REGEX = Regex(
+        """\b(pakai|pake|gunakan|aktifkan|nyalakan|buka)\s+(skill|keahlian)\b|\b(skill|keahlian)\s+([a-z0-9_-]+)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val MANAGE_SKILL_INTENT_REGEX = Regex(
+        """\b(buat|buatkan|bikin|buatin|edit|ubah|perbarui|update|tambah|tambahkan|simpan|hapus|rangkum|sarikan|masukkan)\b.*\b(skill|keahlian|referensi)\b|\b(skill|keahlian|referensi)\b.*\b(baru|buat|bikin|edit|ubah|perbarui|update|tambah|simpan|hapus)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    internal fun stripUrlsForMatching(raw: String): String = URL_REGEX.replace(raw, " ")
+
+    fun isExplicitSkillDismissal(userMessage: String): Boolean {
+        val cleaned = stripUrlsForMatching(userMessage).trim()
+        if (cleaned.isEmpty()) return false
+        return CANCEL_OR_RESET_REGEX.containsMatchIn(cleaned) ||
+            SKILL_OPT_OUT_REGEX.containsMatchIn(cleaned)
+    }
+
+    fun shouldIncludeManageSkill(activeSkillIds: List<String>, userMessage: String): Boolean {
+        if (SKILL_ARCHITECT in activeSkillIds) return true
+        val cleaned = stripUrlsForMatching(userMessage).trim().lowercase(Locale.ROOT)
+        if (cleaned.isEmpty()) return false
+        return matchesSkillArchitect(cleaned, sessionTitle = null, includePhraseList = true) ||
+            MANAGE_SKILL_INTENT_REGEX.containsMatchIn(cleaned)
+    }
+
+    fun detectMessageTargetModules(userMessage: String): Set<String> {
+        val text = stripUrlsForMatching(userMessage).trim().lowercase(Locale.ROOT)
+        if (text.isEmpty()) return emptySet()
+        val found = linkedSetOf<String>()
+        if (Regex("""\b(cucimoney|transaksi|pengeluaran|pemasukan|dompet|saldo|budget|anggaran|transfer|wishlist)\b""").containsMatchIn(text)) {
+            found.add("cuci")
+        }
+        if (Regex("""\b(kronik|jurnal|diary|mood)\b""").containsMatchIn(text)) {
+            found.add("kronik")
+        }
+        if (Regex("""\b(dailyos|daily os|habit|kebiasaan|to-do|todo)\b""").containsMatchIn(text)) {
+            found.add("dailyos")
+        }
+        if (Regex("""\b(ideku|ide baru|parkir ide)\b""").containsMatchIn(text)) {
+            found.add("ideku")
+        }
+        if (Regex("""\b(linkku|bookmark|tautan)\b""").containsMatchIn(text) || URL_REGEX.containsMatchIn(userMessage)) {
+            found.add("linkku")
+        }
+        if (Regex("""\b(kontenku|reels|tiktok|shorts|carousel|hook|skrip|naskah konten)\b""").containsMatchIn(text)) {
+            found.add("kontenku")
+        }
+        return found
+    }
+
+    fun shouldDecayStickySkills(
+        userMessage: String,
+        activeStickySkills: List<SkillEntity>,
+        idleTurns: Int
+    ): Boolean {
+        if (activeStickySkills.isEmpty()) return false
+        if (isExplicitSkillDismissal(userMessage)) return true
+        val cleaned = stripUrlsForMatching(userMessage).trim().lowercase(Locale.ROOT)
+        if (cleaned.isNotEmpty() && isCasualOrDeviceTurn(cleaned)) return true
+        if (idleTurns >= 2) return true
+
+        val msgModules = detectMessageTargetModules(userMessage)
+        if (msgModules.isNotEmpty()) {
+            val allDisjoint = activeStickySkills.all { skill ->
+                if (skill.id == SKILL_WEEKLY_REVIEW || skill.id == SKILL_ARCHITECT) return@all false
+                val skillModules = SkillJsonListCodec.decode(skill.modulesJson)
+                    .map { it.lowercase(Locale.ROOT) }
+                    .filter { it.isNotBlank() && it != "none" }
+                    .toSet()
+                skillModules.isNotEmpty() && skillModules.none { it in msgModules }
+            }
+            if (allDisjoint) return true
+        }
+        return false
+    }
+
+    fun selectSkillsProgressive(
+        userMessage: String,
+        sessionTitle: String?,
+        isKenaliAku: Boolean,
+        sessionActiveSkillIds: List<String>,
+        pinnedSkillIds: Set<String> = emptySet(),
+        idleTurns: Int = 0,
+        candidates: List<SkillEntity>,
+        maxSkills: Int = 2
+    ): List<SkillEntity> {
+        if (maxSkills <= 0 || candidates.isEmpty()) return emptyList()
+
+        if (isKenaliAku || sessionTitle?.contains("Kenali Aku", ignoreCase = true) == true) {
+            val digitalTwin = candidates.firstOrNull { it.id == SKILL_DIGITAL_TWIN && it.enabled }
+            return listOfNotNull(digitalTwin)
+        }
+
+        val activePool = candidates.filter { it.enabled && !it.isExclusive }
+        if (activePool.isEmpty()) return emptyList()
+
+        val rawTrimmed = userMessage.trim()
+        val text = stripUrlsForMatching(rawTrimmed).trim().lowercase(Locale.ROOT)
+        val textNorm = normalizeSpaces(text)
+        val queryTokens = IndonesianQueryExpander.extractQueryTokens(text)
+        val queryTokenSet = queryTokens.toSet()
+        val queryCanon = IndonesianQueryExpander.semanticTokens(text)
+
+        val eligiblePool = activePool.filterNot { skill ->
+            matchesNegativeTrigger(
+                text = text,
+                textNorm = textNorm,
+                queryTokenSet = queryTokenSet,
+                queryCanon = queryCanon,
+                negativeTriggers = extractNegativeTriggers(skill)
+            )
+        }
+        if (eligiblePool.isEmpty()) return emptyList()
+        val byId = eligiblePool.associateBy { it.id }
+
+        val pinnedList = pinnedSkillIds.mapNotNull { byId[it] }
+        val isDismissal = isExplicitSkillDismissal(text)
+
+        val selected = linkedSetOf<SkillEntity>()
+        selected.addAll(pinnedList)
+
+        val isGuidedArchitectSession = sessionTitle?.equals("Buat Skill Baru", ignoreCase = true) == true
+        val hasStickyArchitect = SKILL_ARCHITECT in sessionActiveSkillIds
+        val explicitStrongOverride = WEEKLY_REVIEW_PHRASES.any { text.contains(it) } ||
+            text.startsWith("catat ") ||
+            isCasualOrDeviceTurn(text)
+
+        if ((isGuidedArchitectSession || (hasStickyArchitect && !explicitStrongOverride)) && !isDismissal) {
+            byId[SKILL_ARCHITECT]?.let { selected.add(it) }
+        }
+
+        if (isDismissal) {
+            return selected.take(maxSkills)
+        }
+
+        if (rawTrimmed.isNotEmpty() && text.isNotEmpty()) {
+            val hasExplicitSkillInvoke = EXPLICIT_SKILL_INVOKE_REGEX.containsMatchIn(text) ||
+                matchesSkillArchitect(text, sessionTitle, includePhraseList = true)
+            if (hasExplicitSkillInvoke) {
+                eligiblePool.forEach { skill ->
+                    val slugNorm = normalizeSpaces(skill.id.replace('-', ' '))
+                    val titleNorm = normalizeSpaces(skill.title)
+                    val matchedByName = (slugNorm.length >= 3 && containsWholePhrase(textNorm, slugNorm)) ||
+                        (titleNorm.length >= 3 && containsWholePhrase(textNorm, titleNorm))
+                    val matchedArch = skill.id == SKILL_ARCHITECT &&
+                        matchesSkillArchitect(text, sessionTitle, includePhraseList = true)
+                    if (matchedByName || matchedArch) {
+                        selected.add(skill)
+                    }
+                }
+            }
+        }
+
+        val nonPinnedSticky = sessionActiveSkillIds
+            .filter { it !in pinnedSkillIds && it != SKILL_ARCHITECT }
+            .mapNotNull { byId[it] }
+        if (nonPinnedSticky.isNotEmpty() && !shouldDecayStickySkills(rawTrimmed, nonPinnedSticky, idleTurns)) {
+            selected.addAll(nonPinnedSticky)
+        }
+
+        return selected.take(maxSkills)
+    }
 
     private fun isCasualOrDeviceTurn(text: String): Boolean {
         if (DEVICE_COMMAND_REGEX.containsMatchIn(text)) return true
@@ -230,8 +402,9 @@ object RemSkillSelector {
         if (isKenaliAku || sessionTitle?.contains("Kenali Aku", ignoreCase = true) == true) {
             return listOf(SKILL_DIGITAL_TWIN)
         }
-        val text = userMessage.trim().lowercase(Locale.ROOT)
+        val text = stripUrlsForMatching(userMessage).trim().lowercase(Locale.ROOT)
         if (text.isEmpty() || maxSkills <= 0) return emptyList()
+        if (isExplicitSkillDismissal(text)) return emptyList()
 
         val selected = mutableListOf<String>()
         if (matchesSkillArchitect(text, sessionTitle)) {
@@ -273,7 +446,8 @@ object RemSkillSelector {
         val activePool = candidates.filter { it.enabled && !it.isExclusive }
         if (activePool.isEmpty()) return emptyList()
 
-        val text = userMessage.trim().lowercase(Locale.ROOT)
+        val rawTrimmed = userMessage.trim()
+        val text = stripUrlsForMatching(rawTrimmed).trim().lowercase(Locale.ROOT)
         val textNorm = normalizeSpaces(text)
         val queryTokens = IndonesianQueryExpander.extractQueryTokens(text)
         val queryTokenSet = queryTokens.toSet()
@@ -293,14 +467,14 @@ object RemSkillSelector {
         }
         if (eligiblePool.isEmpty()) return emptyList()
 
-        if (text.isEmpty()) {
+        if (rawTrimmed.isEmpty()) {
             if (sessionTitle?.equals("Buat Skill Baru", ignoreCase = true) == true) {
                 return listOfNotNull(eligiblePool.firstOrNull { it.id == SKILL_ARCHITECT })
             }
             return emptyList()
         }
 
-        val isCancelOrTopicReset = CANCEL_OR_RESET_REGEX.containsMatchIn(text)
+        val isCancelOrTopicReset = isExplicitSkillDismissal(text)
         val hasStickyArchitect = SKILL_ARCHITECT in sessionActiveSkillIds
         val explicitStrongOverride = WEEKLY_REVIEW_PHRASES.any { text.contains(it) } ||
             text.startsWith("catat ") ||
@@ -748,19 +922,35 @@ class RemSkillRegistry(
         sessionTitle: String?,
         isKenaliAku: Boolean,
         sessionActiveSkillIds: List<String> = emptyList(),
+        pinnedSkillIds: Set<String> = emptySet(),
+        idleTurns: Int = 0,
+        progressiveMode: Boolean = false,
         maxSkills: Int = 2,
         maxTotalChars: Int = 2600
     ): List<ActiveRemSkill> {
         ensureBuiltinsSeeded()
         val allSkills = skillDao.getAllSkills()
-        val chosen = RemSkillSelector.selectSkillsDynamic(
-            userMessage = userMessage,
-            sessionTitle = sessionTitle,
-            isKenaliAku = isKenaliAku,
-            sessionActiveSkillIds = sessionActiveSkillIds,
-            candidates = allSkills,
-            maxSkills = maxSkills
-        )
+        val chosen = if (progressiveMode) {
+            RemSkillSelector.selectSkillsProgressive(
+                userMessage = userMessage,
+                sessionTitle = sessionTitle,
+                isKenaliAku = isKenaliAku,
+                sessionActiveSkillIds = sessionActiveSkillIds,
+                pinnedSkillIds = pinnedSkillIds,
+                idleTurns = idleTurns,
+                candidates = allSkills,
+                maxSkills = maxSkills
+            )
+        } else {
+            RemSkillSelector.selectSkillsDynamic(
+                userMessage = userMessage,
+                sessionTitle = sessionTitle,
+                isKenaliAku = isKenaliAku,
+                sessionActiveSkillIds = sessionActiveSkillIds,
+                candidates = allSkills,
+                maxSkills = maxSkills
+            )
+        }
         if (chosen.isEmpty()) return emptyList()
 
         return RemSkillSelector.allocateSkillBodies(chosen = chosen, maxTotalChars = maxTotalChars)
