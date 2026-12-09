@@ -277,6 +277,10 @@ object RemToolDefinitions {
     )
 
     val READ_ONLY_TOOLS: List<LlmToolDefinitionDto> = ALL_TOOLS.filter {
+        it.function.name == "search_archive" || it.function.name == "read_url"
+    }
+
+    private val TEMPORARY_TOOLS: List<LlmToolDefinitionDto> = ALL_TOOLS.filter {
         it.function.name == "search_archive" ||
             it.function.name == "read_url" ||
             it.function.name == "load_skill"
@@ -286,7 +290,7 @@ object RemToolDefinitions {
         isTemporary: Boolean,
         includeManageSkill: Boolean
     ): List<LlmToolDefinitionDto> {
-        if (isTemporary) return READ_ONLY_TOOLS
+        if (isTemporary) return TEMPORARY_TOOLS
         return if (includeManageSkill) {
             ALL_TOOLS
         } else {

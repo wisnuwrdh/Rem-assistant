@@ -123,9 +123,9 @@ class RemActionTargetResolutionTest {
             maxTokens = 1800,
             isStageHidden = true
         )
-        assertTrue(baseSnapshot.suppressChatAudio)
-        val overlaySnapshot = baseSnapshot.copy(suppressChatAudio = false)
-        org.junit.Assert.assertFalse(overlaySnapshot.suppressChatAudio)
+        org.junit.Assert.assertFalse(baseSnapshot.suppressChatAudio)
+        val suppressedSnapshot = baseSnapshot.copy(suppressChatAudio = true)
+        assertTrue(suppressedSnapshot.suppressChatAudio)
 
         val defaultDispatch = ActionDispatchResult()
         org.junit.Assert.assertFalse(defaultDispatch.didLaunchExternalIntent)
