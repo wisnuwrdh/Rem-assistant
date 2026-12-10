@@ -7,7 +7,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 object SseTagParser {
     private val skillJson = Json { ignoreUnknownKeys = true }
@@ -31,6 +33,17 @@ object SseTagParser {
     private val DEVICE_REGEX = Regex("""\[DEVICE:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
     private val KG_REGEX = Regex("""\[KG:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
     private val KONTEN_REGEX = Regex("""\[KONTEN:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
+    private val DSML_BLOCK_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*calls>[\s\S]*?(?:</\s*[|｜]\s*DSML\s*[|｜]\s*calls>|$)""", RegexOption.IGNORE_CASE)
+    private val DSML_TAG_REGEX = Regex("""</?\s*[|｜]\s*DSML\s*[|｜][^>\r\n]*>""", RegexOption.IGNORE_CASE)
+    private val DSML_INVOKE_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s+name\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)</\s*[|｜]\s*DSML\s*[|｜]\s*invoke>""", RegexOption.IGNORE_CASE)
+    private val DSML_PARAM_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*parameter\s+name\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)</\s*[|｜]\s*DSML\s*[|｜]\s*parameter>""", RegexOption.IGNORE_CASE)
+    private val HARMONY_PRE_FINAL_REGEX = Regex("""<\|channel\|>\s*(?:analysis|commentary)[\s\S]*?(?=<\|channel\|>\s*final|<\|message\|>)""", RegexOption.IGNORE_CASE)
+    private val HARMONY_TAIL_CHANNEL_REGEX = Regex("""<\|channel\|>\s*(?:analysis|commentary)[\s\S]*?(?:<\|call\|>|<\|return\|>|<\|end\|>|$)""", RegexOption.IGNORE_CASE)
+    private val HARMONY_CONTROL_TOKEN_REGEX = Regex("""<\|(?:start\|>[^<\n]*|end\|>|channel\|>[^<\s]*|constrain\|>[^<\s]*|message\|>|call\|>|return\|>)""", RegexOption.IGNORE_CASE)
+    private val HARMONY_COMMENTARY_FN_REGEX = Regex("""<\|channel\|>\s*commentary[\s\S]*?to\s*=\s*(?:functions\.)?([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
+    private val XML_TOOL_CALL_STREAM_REGEX = Regex("""<(?:tool_call|function_calls)>[\s\S]*?(?:</(?:tool_call|function_calls)>|$)""", RegexOption.IGNORE_CASE)
+    private val XML_TOOL_CALL_COMPLETE_REGEX = Regex("""<tool_call>([\s\S]*?)</tool_call>""", RegexOption.IGNORE_CASE)
+    private val TRAILING_PARTIAL_MODEL_TAG_REGEX = Regex("""<(?:$|\s*[|｜][^>\r\n]*$|/?(?:tool_call|function_calls)[^>\r\n]*$)""", RegexOption.IGNORE_CASE)
 
     private val VALID_EXPRS = setOf(
         "happy", "smile", "shame", "sad", "cry", "angry",
@@ -389,7 +402,17 @@ object SseTagParser {
             .replace(EM_DASH_MID_REGEX, ", ")
     }
 
-    private fun stripHiddenNonSpeechTags(raw: String): String = raw
+    fun stripLeakedModelMarkup(raw: String): String {
+        return raw
+            .replace(DSML_BLOCK_REGEX, "")
+            .replace(DSML_TAG_REGEX, "")
+            .replace(XML_TOOL_CALL_STREAM_REGEX, "")
+            .replace(HARMONY_PRE_FINAL_REGEX, "")
+            .replace(HARMONY_TAIL_CHANNEL_REGEX, "")
+            .replace(HARMONY_CONTROL_TOKEN_REGEX, "")
+    }
+
+    private fun stripHiddenNonSpeechTags(raw: String): String = stripLeakedModelMarkup(raw)
         .replace(JA_REGEX, "")
         .replace(TTS_OVERRIDE_STREAM_REGEX, "")
         .replace(SKILL_SAVE_STREAM_REGEX, "")
@@ -408,11 +431,12 @@ object SseTagParser {
         .replace(DEVICE_REGEX, "")
 
     private fun stripTrailingUnclosedBracket(text: String): String {
-        val openBracket = text.lastIndexOf('[')
-        return if (openBracket != -1 && !text.substring(openBracket).contains(']')) {
-            text.substring(0, openBracket)
+        val withoutPartialTag = text.replace(TRAILING_PARTIAL_MODEL_TAG_REGEX, "")
+        val openBracket = withoutPartialTag.lastIndexOf('[')
+        return if (openBracket != -1 && !withoutPartialTag.substring(openBracket).contains(']')) {
+            withoutPartialTag.substring(0, openBracket)
         } else {
-            text
+            withoutPartialTag
         }
     }
 
@@ -569,6 +593,118 @@ object SseTagParser {
             deviceActions = deviceActions,
             skillActions = skillActions
         )
+    }
+
+    fun extractLeakedToolCalls(raw: String): List<LlmToolCallDto> {
+        if (raw.isBlank()) return emptyList()
+        val out = mutableListOf<LlmToolCallDto>()
+
+        fun addCall(name: String, argsJson: String) {
+            val cleanName = name.trim()
+            if (cleanName.isEmpty()) return
+            out.add(
+                LlmToolCallDto(
+                    id = "leaked_${cleanName}_${out.size}",
+                    type = "function",
+                    function = LlmToolCallFunctionDto(
+                        name = cleanName,
+                        arguments = argsJson.ifBlank { "{}" }
+                    )
+                )
+            )
+        }
+
+        DSML_INVOKE_REGEX.findAll(raw).forEach { invMatch ->
+            val invName = invMatch.groupValues[1].trim()
+            val body = invMatch.groupValues[2]
+            val params = linkedMapOf<String, String>()
+            DSML_PARAM_REGEX.findAll(body).forEach { pm ->
+                val k = pm.groupValues[1].trim()
+                val v = pm.groupValues[2].trim()
+                if (k.isNotEmpty()) params[k] = v
+            }
+            if (invName.equals("tool_call", ignoreCase = true)) {
+                val fnName = params["name"]?.trim().orEmpty()
+                val args = params["arguments"]?.trim()?.ifBlank { "{}" } ?: "{}"
+                if (fnName.isNotEmpty()) addCall(fnName, args)
+            } else if (invName.isNotEmpty()) {
+                val obj = buildJsonObject {
+                    params.forEach { (k, v) -> put(k, v) }
+                }
+                addCall(invName, obj.toString())
+            }
+        }
+
+        HARMONY_COMMENTARY_FN_REGEX.findAll(raw).forEach { match ->
+            val targetFn = match.groupValues[1].trim()
+            val braceStart = raw.indexOf('{', match.range.last + 1)
+            if (braceStart >= 0) {
+                val jsonText = extractFirstBalancedJsonObject(raw, braceStart)
+                if (jsonText != null) {
+                    if (targetFn.equals("tool_call", ignoreCase = true)) {
+                        parseWrappedToolCallJson(jsonText)?.let { (n, a) -> addCall(n, a) }
+                    } else {
+                        addCall(targetFn, jsonText)
+                    }
+                }
+            }
+        }
+
+        XML_TOOL_CALL_COMPLETE_REGEX.findAll(raw).forEach { match ->
+            val inner = match.groupValues[1].trim()
+            val braceStart = inner.indexOf('{')
+            if (braceStart >= 0) {
+                val jsonText = extractFirstBalancedJsonObject(inner, braceStart)
+                if (jsonText != null) {
+                    parseWrappedToolCallJson(jsonText)?.let { (n, a) -> addCall(n, a) }
+                }
+            }
+        }
+
+        return out
+    }
+
+    private fun parseWrappedToolCallJson(jsonText: String): Pair<String, String>? {
+        val obj = runCatching { skillJson.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return null
+        val name = (obj["name"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        if (name.isEmpty()) return null
+        val args = when (val argsEl = obj["arguments"]) {
+            is JsonPrimitive -> argsEl.content.trim().ifBlank { "{}" }
+            is JsonObject -> argsEl.toString()
+            else -> "{}"
+        }
+        return name to args
+    }
+
+    private fun extractFirstBalancedJsonObject(text: String, startIndex: Int): String? {
+        if (startIndex < 0 || startIndex >= text.length || text[startIndex] != '{') return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in startIndex until text.length) {
+            val ch = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            return text.substring(startIndex, i + 1)
+                        }
+                    }
+                }
+            }
+        }
+        return null
     }
 
     internal fun parseSkillActionJson(obj: JsonObject): SkillChatAction? {

@@ -86,9 +86,9 @@ class ChatDocumentProcessorTest {
         assertTrue(directSection.contains("Omzet naik 22%"))
 
         val hugeBody = buildString {
-            for (i in 1..40) {
+            for (i in 1..100) {
                 append("## Bagian $i\n")
-                append("Analisis mendalam untuk segmen $i. ".repeat(35))
+                append("Analisis mendalam untuk segmen $i. ".repeat(40))
                 append("\n\n")
             }
         }
@@ -102,6 +102,12 @@ class ChatDocumentProcessorTest {
         assertTrue(overviewSection.contains("[bagian=1]"))
         assertTrue(overviewSection.contains("read_document"))
         assertTrue(overviewSection.length < hugeBody.length / 2)
+
+        val compactSection = ChatDocumentProcessor.buildActiveTurnDocumentSection(
+            docs = listOf(hugeDoc),
+            maxDirectTotalChars = ChatDocumentProcessor.COMPACT_FALLBACK_MAX_CHARS
+        )
+        assertTrue(compactSection.contains("[LAMPIRAN DOKUMEN PANJANG: laporan_besar.md"))
     }
 
     @Test

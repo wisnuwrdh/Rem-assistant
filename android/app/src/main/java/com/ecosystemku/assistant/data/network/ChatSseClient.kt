@@ -43,7 +43,9 @@ data class ChatTurnDto(
     @Transient
     val attachedDocumentFilenames: List<String> = emptyList(),
     @Transient
-    val rawUserText: String? = null
+    val rawUserText: String? = null,
+    @Transient
+    val maxContentChars: Int? = null
 )
 
 sealed interface ChatStreamEvent {
@@ -60,7 +62,8 @@ sealed interface ChatStreamEvent {
         val message: String,
         val toolsUnsupported: Boolean = false,
         val isEmptyResponse: Boolean = false,
-        val hitTokenLimit: Boolean = false
+        val hitTokenLimit: Boolean = false,
+        val contextTooLong: Boolean = false
     ) : ChatStreamEvent
 }
 
@@ -266,7 +269,14 @@ class ChatSseClient {
                         if (finished.compareAndSet(false, true)) {
                             val errText = parsedChunk.streamError
                             val toolsRejected = hasTools && isToolsUnsupportedError(payload, errText)
-                            trySend(ChatStreamEvent.Error(errText, toolsUnsupported = toolsRejected))
+                            val tooLong = !toolsRejected && isContextLengthError(payload, errText)
+                            trySend(
+                                ChatStreamEvent.Error(
+                                    message = errText,
+                                    toolsUnsupported = toolsRejected,
+                                    contextTooLong = tooLong
+                                )
+                            )
                             close()
                             eventSource.cancel()
                         }
@@ -340,6 +350,9 @@ class ChatSseClient {
                     hasVisionInputs &&
                     (code == 400 || code == 422) &&
                     VisionPayloadHelper.isVisionUnsupportedError(rawBody, upstreamErr)
+                val tooLong = !toolsRejected && !visionRejected &&
+                    (code == 400 || code == 413 || code == 422) &&
+                    isContextLengthError(rawBody, upstreamErr)
                 val message = when {
                     visionRejected ->
                         "Model aktif (${config.model}) belum mendukung input gambar/vision. Pilih model vision atau isi Model Vision khusus di Setelan."
@@ -352,7 +365,13 @@ class ChatSseClient {
                     response != null -> "AI provider error (HTTP $code)"
                     else -> t?.message ?: "Gagal menghubungi LLM provider"
                 }
-                trySend(ChatStreamEvent.Error(message, toolsUnsupported = toolsRejected))
+                trySend(
+                    ChatStreamEvent.Error(
+                        message = message,
+                        toolsUnsupported = toolsRejected,
+                        contextTooLong = tooLong
+                    )
+                )
                 close()
             }
 
@@ -530,6 +549,21 @@ class ChatSseClient {
             return mentionsTools && mentionsUnsupported
         }
 
+        internal fun isContextLengthError(rawBody: String, parsedMsg: String?): Boolean {
+            val hay = "$rawBody ${parsedMsg.orEmpty()}".lowercase()
+            return hay.contains("context length") ||
+                hay.contains("context_length") ||
+                hay.contains("maximum context") ||
+                hay.contains("max_context") ||
+                hay.contains("too many tokens") ||
+                hay.contains("token limit") ||
+                hay.contains("prompt is too long") ||
+                hay.contains("input is too long") ||
+                hay.contains("exceeds the limit") ||
+                hay.contains("request too large") ||
+                hay.contains("context window")
+        }
+
         fun trimConversationWindow(messages: List<ChatTurnDto>, maxTurns: Int = 16): List<ChatTurnDto> {
             val mapped = messages
                 .filter {
@@ -544,12 +578,14 @@ class ChatSseClient {
                         "tool" -> "tool"
                         else -> "user"
                     }
+                    val contentLimit = it.maxContentChars ?: if (safeRole == "tool") 16_000 else 4_500
                     ChatTurnDto(
                         role = safeRole,
-                        content = it.content.take(4500),
+                        content = it.content.take(contentLimit),
                         tool_calls = it.tool_calls,
                         tool_call_id = it.tool_call_id,
-                        imageDataUrls = it.imageDataUrls
+                        imageDataUrls = it.imageDataUrls,
+                        maxContentChars = it.maxContentChars
                     )
                 }
                 .toMutableList()
@@ -583,14 +619,16 @@ class ChatSseClient {
                     turn.tool_calls.isNullOrEmpty()
 
                 if (canMergeUsers || canMergeAssistants) {
-                    val mergedContent = listOf(prev!!.content.trim(), turn.content.trim())
+                    val mergeLimit = maxOf(6_000, prev!!.maxContentChars ?: 0, turn.maxContentChars ?: 0)
+                    val mergedContent = listOf(prev.content.trim(), turn.content.trim())
                         .filter { it.isNotEmpty() }
                         .joinToString("\n\n")
-                        .take(6000)
+                        .take(mergeLimit)
                     val mergedImages = (prev.imageDataUrls + turn.imageDataUrls).distinct()
                     result[result.lastIndex] = prev.copy(
                         content = mergedContent,
-                        imageDataUrls = mergedImages
+                        imageDataUrls = mergedImages,
+                        maxContentChars = mergeLimit.takeIf { it > 6_000 }
                     )
                 } else {
                     result.add(turn)

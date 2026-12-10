@@ -123,7 +123,10 @@ class RemChatOrchestrator(
         asistenPrefs.edit().putBoolean(key, true).apply()
     }
 
-    suspend fun buildHistoryTurns(messages: List<ChatMessageEntity>): List<ChatTurnDto> {
+    suspend fun buildHistoryTurns(
+        messages: List<ChatMessageEntity>,
+        directInjectMaxChars: Int = com.ecosystemku.assistant.data.local.ChatDocumentProcessor.DIRECT_INJECT_MAX_CHARS
+    ): List<ChatTurnDto> {
         val decodedAttachments = messages.map {
             com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(it.attachmentsJson)
         }
@@ -137,6 +140,7 @@ class RemChatOrchestrator(
             .filter { imageFilesPerMsg[it].isNotEmpty() }
             .takeLast(2)
             .toSet()
+        val lastDocTurnIdx = docFilesPerMsg.indexOfLast { it.isNotEmpty() }
 
         return messages.mapIndexed { idx, msg ->
             val imageFiles = imageFilesPerMsg[idx]
@@ -152,9 +156,12 @@ class RemChatOrchestrator(
                 emptyList()
             }
 
-            val isActiveUserTurn = idx == messages.lastIndex && msg.role == "user"
+            val isActiveDocTurn = docFiles.isNotEmpty() &&
+                idx == lastDocTurnIdx &&
+                (messages.lastIndex - idx) <= 4 &&
+                msg.role == "user"
             val docSection = if (docFiles.isNotEmpty()) {
-                if (isActiveUserTurn) {
+                if (isActiveDocTurn) {
                     val preparedDocs = docFiles.mapNotNull { filename ->
                         com.ecosystemku.assistant.data.local.ChatAttachmentStorage.readPreparedDocument(
                             appContext,
@@ -162,7 +169,10 @@ class RemChatOrchestrator(
                         )
                     }
                     if (preparedDocs.isNotEmpty()) {
-                        com.ecosystemku.assistant.data.local.ChatDocumentProcessor.buildActiveTurnDocumentSection(preparedDocs)
+                        com.ecosystemku.assistant.data.local.ChatDocumentProcessor.buildActiveTurnDocumentSection(
+                            docs = preparedDocs,
+                            maxDirectTotalChars = directInjectMaxChars
+                        )
                     } else {
                         docFiles.joinToString("\n") { filename ->
                             "[Lampiran dokumen tidak dapat dibaca: ${com.ecosystemku.assistant.data.local.ChatAttachmentStorage.displayNameForAttachment(filename)}]"
@@ -185,7 +195,7 @@ class RemChatOrchestrator(
 
             val effectiveContent = when {
                 docSection.isNotEmpty() && msg.content.isBlank() -> {
-                    if (isActiveUserTurn) {
+                    if (isActiveDocTurn) {
                         "Tolong baca dan analisis dokumen terlampir ini.\n\n$docSection"
                     } else {
                         docSection
@@ -201,7 +211,12 @@ class RemChatOrchestrator(
                 content = effectiveContent,
                 imageDataUrls = dataUrls,
                 attachedDocumentFilenames = docFiles,
-                rawUserText = msg.content
+                rawUserText = msg.content,
+                maxContentChars = if (docSection.isNotEmpty() && isActiveDocTurn) {
+                    maxOf(16_000, effectiveContent.length + 512)
+                } else {
+                    null
+                }
             )
         }
     }
@@ -231,9 +246,10 @@ class RemChatOrchestrator(
 
         val snap0 = callbacks.getSnapshot()
         val isVoiceSuppressed = snap0.isMuted || (snap0.suppressChatAudio && !isCallMode)
-        val baseRecent = historyOverride ?: buildHistoryTurns(
+        val rawSourceMessages = if (historyOverride == null) {
             chatDao.getRecentBySessionDesc(sessionId, 10).reversed()
-        )
+        } else null
+        var baseRecent = historyOverride ?: buildHistoryTurns(rawSourceMessages.orEmpty())
         val hasVisionInputs = baseRecent.any { it.imageDataUrls.isNotEmpty() }
 
         val dbSessionDocFiles = if (!isTemporaryChat && sessionId > 0L) {
@@ -268,6 +284,7 @@ class RemChatOrchestrator(
 
         val conversationTurns = baseRecent.toMutableList()
         val accumulatedSearch = StringBuilder()
+        var docContextFallbackUsed = false
         var actionRetryCorrection: String? = null
         var parsedResult: SseTagParser.ParsedFinal? = null
         var finalDoneTts = ""
@@ -385,6 +402,7 @@ class RemChatOrchestrator(
             var toolsRejected = false
             var isEmptyResponseErr = false
             var hitTokenLimitErr = false
+            var contextTooLongErr = false
 
             val hasToolHistoryInTurns = conversationTurns.any {
                 !it.tool_calls.isNullOrEmpty() || it.role == "tool"
@@ -394,13 +412,24 @@ class RemChatOrchestrator(
                     activeSkillIds = (sessionSkillIds + snap.pinnedSkillIds).distinct(),
                     userMessage = lastUserText.orEmpty()
                 )
-            val activeTools = if (useNativeTools && (executedWriteRoundResult == null || hasToolHistoryInTurns)) {
+            val maxAllowedSearchRounds = if (hasSessionDocuments) 5 else 3
+            val rawToolsForTurn = if (useNativeTools && (executedWriteRoundResult == null || hasToolHistoryInTurns)) {
                 RemToolDefinitions.toolsForContext(
                     isTemporary = isTemporaryChat,
                     includeManageSkill = includeManageSkill,
                     includeReadDocument = hasSessionDocuments
                 )
             } else null
+            val activeTools = if (rawToolsForTurn != null && searchRound >= maxAllowedSearchRounds) {
+                rawToolsForTurn.filterNot {
+                    it.function.name == "search_archive" ||
+                        it.function.name == "read_url" ||
+                        it.function.name == "load_skill" ||
+                        it.function.name == "read_document"
+                }.takeIf { it.isNotEmpty() && hasToolHistoryInTurns }
+            } else {
+                rawToolsForTurn
+            }
 
             val preStepStatus = when {
                 recoveryAttempts > 0 -> "Mencoba ulang koneksi..."
@@ -460,11 +489,29 @@ class RemChatOrchestrator(
                         toolsRejected = event.toolsUnsupported
                         isEmptyResponseErr = event.isEmptyResponse
                         hitTokenLimitErr = event.hitTokenLimit
+                        contextTooLongErr = event.contextTooLong
                     }
                 }
             }
 
             if (streamErr != null) {
+                if (contextTooLongErr &&
+                    hasSessionDocuments &&
+                    !docContextFallbackUsed &&
+                    rawSourceMessages != null
+                ) {
+                    docContextFallbackUsed = true
+                    baseRecent = buildHistoryTurns(
+                        messages = rawSourceMessages,
+                        directInjectMaxChars = com.ecosystemku.assistant.data.local.ChatDocumentProcessor.COMPACT_FALLBACK_MAX_CHARS
+                    )
+                    conversationTurns.clear()
+                    conversationTurns.addAll(baseRecent)
+                    resetCallStreamForRetry()
+                    callbacks.setStreamingText("")
+                    callbacks.setThinkingStatus("Menyesuaikan ukuran dokumen untuk konteks model...")
+                    continue
+                }
                 if (toolsRejected && snap.toolCallMode == ToolCallMode.AUTO && useNativeTools) {
                     markToolsUnsupported(forVision = hasVisionInputs)
                     useNativeTools = false
@@ -554,9 +601,15 @@ class RemChatOrchestrator(
                 }
             }
 
-            val fallbackRaw = SseTagParser.visibleTextDuringStream(rawAcc.toString())
-            val textParsed = SseTagParser.parseFinal(finalDoneText.ifBlank { fallbackRaw })
-            val mappedTools = ToolCallMapper.mapToolCalls(doneToolCalls)
+            val rawCombinedText = finalDoneText.ifBlank { rawAcc.toString() }
+            val textParsed = SseTagParser.parseFinal(rawCombinedText)
+            val leakedToolCalls = if (doneToolCalls.isEmpty()) {
+                SseTagParser.extractLeakedToolCalls(rawCombinedText)
+            } else {
+                emptyList()
+            }
+            val effectiveToolCalls = if (doneToolCalls.isNotEmpty()) doneToolCalls else leakedToolCalls
+            val mappedTools = ToolCallMapper.mapToolCalls(effectiveToolCalls)
             val candidateParsed = ToolCallMapper.mergeIntoParsedFinal(textParsed, mappedTools)
 
             val searchActs = candidateParsed.searchActions
@@ -642,8 +695,8 @@ class RemChatOrchestrator(
                             }
                         }
                         val section = "### Pencarian [${searchAct.scope} | \"${searchAct.query}\"]\n$searchOutput\n\n"
-                        val maxAccChars = if (hasSessionDocuments) 12_000 else 6_500
-                        val keepTailChars = if (hasSessionDocuments) 6_000 else 2_500
+                        val maxAccChars = if (hasSessionDocuments) 32_000 else 6_500
+                        val keepTailChars = if (hasSessionDocuments) 16_000 else 2_500
                         if (accumulatedSearch.length + section.length > maxAccChars) {
                             val trimmedPrev = accumulatedSearch.toString().takeLast(keepTailChars)
                             accumulatedSearch.setLength(0)
@@ -701,7 +754,7 @@ class RemChatOrchestrator(
             }
 
             // Jika LLM hanya memanggil tool mutasi tanpa teks jawaban akhir, eksekusi sekarang lalu minta balasan teks natural (diblokir di Mode Temporary).
-            val nonSearchToolCalls = doneToolCalls.filter {
+            val nonSearchToolCalls = effectiveToolCalls.filter {
                 it.function.name != "search_archive" &&
                     it.function.name != "read_url" &&
                     it.function.name != "load_skill" &&
@@ -751,15 +804,15 @@ class RemChatOrchestrator(
                     }
                 }
                 writeToolSummaryForPrompt = "Hasil eksekusi aksi barusan: $toolSummaryText. JANGAN panggil tool lagi; langsung sampaikan jawaban akhir yang natural untuk Tuan."
-                if (useNativeTools) {
+                if (useNativeTools && doneToolCalls.isNotEmpty()) {
                     conversationTurns.add(
                         ChatTurnDto(
                             role = "assistant",
                             content = "",
-                            tool_calls = nonSearchToolCalls
+                            tool_calls = nonSearchToolCalls.filter { tc -> doneToolCalls.any { it.id == tc.id } }
                         )
                     )
-                    nonSearchToolCalls.forEach { tc ->
+                    nonSearchToolCalls.filter { tc -> doneToolCalls.any { it.id == tc.id } }.forEach { tc ->
                         conversationTurns.add(
                             ChatTurnDto(
                                 role = "tool",

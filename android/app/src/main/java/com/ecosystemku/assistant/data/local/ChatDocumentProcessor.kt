@@ -42,9 +42,10 @@ data class DocumentQueryResult(
 )
 
 object ChatDocumentProcessor {
-    const val DIRECT_INJECT_MAX_CHARS = 24_000
-    const val DEFAULT_CHUNK_CHARS = 2_400
-    const val MAX_READ_OUTPUT_CHARS = 4_500
+    const val DIRECT_INJECT_MAX_CHARS = 120_000
+    const val COMPACT_FALLBACK_MAX_CHARS = 16_000
+    const val DEFAULT_CHUNK_CHARS = 6_000
+    const val MAX_READ_OUTPUT_CHARS = 14_000
     private const val DOC_PREFIX = "doc_"
     private const val NAME_SEPARATOR = "__"
 
@@ -232,7 +233,7 @@ object ChatDocumentProcessor {
                 val canInjectFull = if (singleSmallDoc) {
                     true
                 } else {
-                    doc.formattedText.length <= remainingBudget && doc.formattedText.length <= 12_000
+                    doc.formattedText.length <= remainingBudget && doc.formattedText.length <= 60_000
                 }
                 if (canInjectFull) {
                     remainingBudget -= doc.formattedText.length
@@ -273,8 +274,8 @@ object ChatDocumentProcessor {
             }
             if (firstChunk != null) {
                 append("\nCuplikan Bagian 1 (${firstChunk.title}):\n")
-                append(firstChunk.content.take(2_200))
-                if (firstChunk.content.length > 2_200) {
+                append(firstChunk.content.take(4_000))
+                if (firstChunk.content.length > 4_000) {
                     append("\n... [sisa bagian 1 dipotong; panggil read_document dengan chunk=\"1\" atau \"2\"]")
                 }
                 append("\n")
