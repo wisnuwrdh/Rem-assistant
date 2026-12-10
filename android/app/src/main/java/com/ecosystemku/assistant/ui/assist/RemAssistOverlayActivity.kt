@@ -426,18 +426,15 @@ private fun AssistOverlaySheet(
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
+            AnimatedVisibility(
+                visible = showCard,
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth(),
-                contentAlignment = Alignment.BottomCenter
+                enter = fadeIn() + slideInVertically(initialOffsetY = { it / 3 }),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 3 })
             ) {
-                AnimatedVisibility(
-                    visible = showCard,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 3 }),
-                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 3 })
-                ) {
-                    Surface(
+                Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
@@ -591,7 +588,6 @@ private fun AssistOverlaySheet(
                         }
                     }
                 }
-            }
 
             // Quick Action Chips
             Row(

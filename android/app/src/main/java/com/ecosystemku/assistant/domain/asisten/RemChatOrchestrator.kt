@@ -169,7 +169,7 @@ class RemChatOrchestrator(
                         }
                     }
                 } else {
-                    docFiles.joinToString("\n") { filename ->
+                    docFiles.map { filename ->
                         val prepared = com.ecosystemku.assistant.data.local.ChatAttachmentStorage.readPreparedDocument(
                             appContext,
                             filename
@@ -179,7 +179,7 @@ class RemChatOrchestrator(
                         } else {
                             "[Lampiran dokumen sebelumnya: ${com.ecosystemku.assistant.data.local.ChatAttachmentStorage.displayNameForAttachment(filename)}]"
                         }
-                    }
+                    }.joinToString("\n")
                 }
             } else ""
 
