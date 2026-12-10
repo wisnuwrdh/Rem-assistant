@@ -1436,11 +1436,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 }
                 audioManager.stop()
                 _temporaryMessages.value = tempMsgs.take(idx)
+                val tempDocs = tempMsgs.take(idx).flatMap {
+                    ChatAttachmentsCodec.decode(it.attachmentsJson)
+                        .filter(ChatAttachmentStorage::isDocumentAttachment)
+                }
                 streamAssistantReply(
                     sessionId = 0L,
                     sourceUserMsgId = prevUser.id,
                     historyOverride = chatOrchestrator.buildHistoryTurns(tempMsgs.take(idx).takeLast(10)),
-                    isTemporaryChat = true
+                    isTemporaryChat = true,
+                    docFilesOverride = tempDocs
                 )
                 return@launch
             }
@@ -4694,8 +4699,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun addPendingImageUris(uris: List<Uri>) {
         if (uris.isEmpty() || _uiState.value.isThinking) return
-        val currentCount = _uiState.value.pendingAttachments.size
-        val remainingSlots = (ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE - currentCount).coerceAtLeast(0)
+        val remainingSlots = ChatAttachmentStorage.remainingImageSlots(_uiState.value.pendingAttachments)
         if (remainingSlots <= 0) {
             showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
             return
@@ -4708,9 +4712,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             if (saved.isNotEmpty()) {
                 _uiState.update { state ->
-                    val merged = (state.pendingAttachments + saved)
-                        .distinct()
-                        .take(ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE)
+                    val merged = (state.pendingAttachments + saved).distinct()
                     state.copy(pendingAttachments = merged)
                 }
             } else {
@@ -4718,6 +4720,39 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             if (skipped) {
                 showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+            }
+        }
+    }
+
+    fun addPendingDocumentUris(uris: List<Uri>) {
+        if (uris.isEmpty() || _uiState.value.isThinking) return
+        val remainingSlots = ChatAttachmentStorage.remainingDocumentSlots(_uiState.value.pendingAttachments)
+        if (remainingSlots <= 0) {
+            showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
+            return
+        }
+        val toProcess = uris.take(remainingSlots)
+        val skipped = uris.size > remainingSlots
+        viewModelScope.launch {
+            val saved = mutableListOf<String>()
+            var firstError: String? = null
+            toProcess.forEach { uri ->
+                when (val res = ChatAttachmentStorage.saveDocumentFromUri(getApplication(), uri)) {
+                    is com.ecosystemku.assistant.data.local.DocumentSaveResult.Success -> saved.add(res.filename)
+                    is com.ecosystemku.assistant.data.local.DocumentSaveResult.Error -> {
+                        if (firstError == null) firstError = res.message
+                    }
+                }
+            }
+            if (saved.isNotEmpty()) {
+                _uiState.update { state ->
+                    val merged = (state.pendingAttachments + saved).distinct()
+                    state.copy(pendingAttachments = merged)
+                }
+            }
+            when {
+                firstError != null -> showBannerMessage(firstError!!)
+                skipped -> showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
             }
         }
     }
@@ -4810,12 +4845,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     )
                     val updatedMsgs = _temporaryMessages.value + userMsg
                     _temporaryMessages.value = updatedMsgs
+                    val tempDocs = updatedMsgs.flatMap {
+                        ChatAttachmentsCodec.decode(it.attachmentsJson)
+                            .filter(ChatAttachmentStorage::isDocumentAttachment)
+                    }
                     streamAssistantReply(
                         sessionId = 0L,
                         sourceUserMsgId = userMsgId,
                         historyOverride = chatOrchestrator.buildHistoryTurns(updatedMsgs.takeLast(10)),
                         isCallMode = isCallMode,
-                        isTemporaryChat = true
+                        isTemporaryChat = true,
+                        docFilesOverride = tempDocs
                     )
                 } else {
                     var sid = _activeSessionId.value
@@ -4841,7 +4881,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                         val autoTitle = when {
                             cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
                             cleanTitle.isNotBlank() -> cleanTitle
-                            attachments.isNotEmpty() -> "Lampiran Gambar"
+                            attachments.isNotEmpty() -> ChatAttachmentStorage.autoTitleForAttachments(attachments)
                             else -> "Obrolan"
                         }
                         chatDao.updateSession(sid, autoTitle, nowTs)
@@ -4868,14 +4908,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         sourceUserMsgId: Long,
         historyOverride: List<ChatTurnDto>? = null,
         isCallMode: Boolean = false,
-        isTemporaryChat: Boolean = false
+        isTemporaryChat: Boolean = false,
+        docFilesOverride: List<String> = emptyList()
     ) {
         chatOrchestrator.streamReply(
             sessionId = sessionId,
             sourceUserMsgId = sourceUserMsgId,
             historyOverride = historyOverride,
             isCallMode = isCallMode,
-            isTemporaryChat = isTemporaryChat
+            isTemporaryChat = isTemporaryChat,
+            docFilesOverride = docFilesOverride
         )
     }
 

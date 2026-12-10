@@ -6,20 +6,65 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 
+sealed interface DocumentSaveResult {
+    data class Success(
+        val filename: String,
+        val displayName: String,
+        val byteSize: Long
+    ) : DocumentSaveResult
+
+    data class Error(val message: String) : DocumentSaveResult
+}
+
 object ChatAttachmentStorage {
     const val MAX_ATTACHMENTS_PER_MESSAGE = 2
+    const val MAX_DOCUMENTS_PER_MESSAGE = 2
+    const val MAX_DOCUMENT_BYTES = 5L * 1024L * 1024L
+    val SUPPORTED_DOCUMENT_MIME_TYPES = arrayOf(
+        "application/json",
+        "text/markdown",
+        "text/x-markdown",
+        "text/plain",
+        "application/octet-stream"
+    )
     private const val MAX_DIMENSION_PX = 1280
     private const val JPEG_QUALITY = 80
     private const val ATTACHMENTS_DIR = "chat_attachments"
     private const val CAMERA_TEMP_DIR = "camera_temp"
+
+    fun isDocumentAttachment(filename: String): Boolean =
+        ChatDocumentProcessor.isDocumentAttachment(filename)
+
+    fun isImageAttachment(filename: String): Boolean =
+        ChatDocumentProcessor.isImageAttachment(filename)
+
+    fun displayNameForAttachment(filename: String): String =
+        ChatDocumentProcessor.displayNameForAttachment(filename)
+
+    fun remainingImageSlots(pending: List<String>): Int =
+        (MAX_ATTACHMENTS_PER_MESSAGE - pending.count(::isImageAttachment)).coerceAtLeast(0)
+
+    fun remainingDocumentSlots(pending: List<String>): Int =
+        (MAX_DOCUMENTS_PER_MESSAGE - pending.count(::isDocumentAttachment)).coerceAtLeast(0)
+
+    fun autoTitleForAttachments(attachments: List<String>): String {
+        val firstDoc = attachments.firstOrNull(::isDocumentAttachment)
+        if (firstDoc != null) {
+            val label = "Dokumen: ${displayNameForAttachment(firstDoc)}"
+            return if (label.length > 42) label.take(42) + "..." else label
+        }
+        return "Lampiran Gambar"
+    }
 
     fun attachmentsDir(context: Context): File {
         return File(context.filesDir, ATTACHMENTS_DIR).apply { mkdirs() }
@@ -39,6 +84,82 @@ object ChatAttachmentStorage {
             tempFile
         )
         return uri to tempFile
+    }
+
+    suspend fun saveDocumentFromUri(context: Context, uri: Uri): DocumentSaveResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            var queriedName: String? = null
+            var queriedSize: Long = -1L
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0) queriedName = cursor.getString(nameIdx)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) queriedSize = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+
+            if (queriedSize > MAX_DOCUMENT_BYTES) {
+                return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal 5 MB)")
+            }
+
+            val displayName = queriedName ?: uri.lastPathSegment?.substringAfterLast('/')
+            val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
+            val resolvedExt = ChatDocumentProcessor.normalizeExtensionFromNameOrMime(displayName, mimeType)
+                ?: return@withContext DocumentSaveResult.Error("Format didukung hanya .json dan .md")
+
+            val rawBytes = resolver.openInputStream(uri)?.use { input ->
+                val baos = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_DOCUMENT_BYTES) {
+                        return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal 5 MB)")
+                    }
+                    baos.write(buf, 0, read)
+                }
+                baos.toByteArray()
+            } ?: return@withContext DocumentSaveResult.Error("Gagal membuka file dari penyimpanan")
+
+            val decodedText = ChatDocumentProcessor.decodeUtf8Text(rawBytes)
+                ?: return@withContext DocumentSaveResult.Error("File kosong atau bukan teks UTF-8 valid")
+
+            val storageFilename = ChatDocumentProcessor.buildDocumentStorageFilename(
+                originalName = displayName,
+                resolvedExt = resolvedExt
+            )
+            val outFile = fileFor(context, storageFilename)
+            outFile.writeText(decodedText, Charsets.UTF_8)
+
+            DocumentSaveResult.Success(
+                filename = storageFilename,
+                displayName = ChatDocumentProcessor.displayNameForAttachment(storageFilename),
+                byteSize = outFile.length()
+            )
+        }.getOrElse { err ->
+            DocumentSaveResult.Error("Gagal membaca file: ${err.message?.take(60) ?: "Error tidak diketahui"}")
+        }
+    }
+
+    suspend fun readPreparedDocument(context: Context, filename: String): PreparedDocument? = withContext(Dispatchers.IO) {
+        if (!isDocumentAttachment(filename)) return@withContext null
+        runCatching {
+            val file = fileFor(context, filename)
+            if (!file.exists() || file.length() <= 0L) return@runCatching null
+            val text = file.readText(Charsets.UTF_8)
+            if (text.isBlank()) return@runCatching null
+            ChatDocumentProcessor.prepareDocument(
+                storageFilename = filename,
+                rawText = text,
+                rawByteSize = file.length()
+            )
+        }.getOrNull()
     }
 
     suspend fun compressAndSaveFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {

@@ -414,6 +414,7 @@ fun EcosystemKuShell(
                         onInputChanged = asistenViewModel::onInputChanged,
                         onSend = asistenViewModel::sendMessage,
                         onAddImageUris = asistenViewModel::addPendingImageUris,
+                        onAddDocumentUris = asistenViewModel::addPendingDocumentUris,
                         onRemovePendingAttachment = asistenViewModel::removePendingAttachment,
                         onCancelGeneration = asistenViewModel::cancelGeneration,
                         onStageDragDelta = asistenViewModel::onStageDragDelta,

@@ -637,12 +637,17 @@ object SseTagParser {
             "skills", "skill", "keahlian", "referensi" -> "skills"
             "device", "perangkat", "hp", "android", "calendar", "kalender", "battery", "baterai", "location", "lokasi", "reminder", "reminders", "pengingat" -> "device"
             "url", "web", "page", "baca_url", "read_url" -> "url"
+            "doc", "docs", "dokumen", "file", "lampiran" -> "doc"
             "chat", "obrolan", "sessions", "sesi", "log" -> "chat"
             "all", "semua" -> "all"
             else -> null
         }
         return if (normalizedScope != null) {
-            val maxLen = if (normalizedScope == "url") 500 else 160
+            val maxLen = when (normalizedScope) {
+                "url" -> 500
+                "doc" -> 240
+                else -> 160
+            }
             val tail = parts.drop(1).joinToString("|").trim().take(maxLen)
             val q = if (normalizedScope == "device" && rawScope in setOf("calendar", "kalender", "battery", "baterai", "location", "lokasi", "reminder", "reminders", "pengingat")) {
                 listOf(rawScope, tail).filter { it.isNotBlank() }.joinToString(" ").take(160)

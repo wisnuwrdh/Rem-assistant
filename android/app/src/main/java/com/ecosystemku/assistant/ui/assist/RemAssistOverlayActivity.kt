@@ -24,6 +24,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,16 +33,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +62,7 @@ import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -185,6 +191,7 @@ class RemAssistOverlayActivity : FragmentActivity() {
                     onInputChanged = viewModel::onInputChanged,
                     onToggleVoiceAutoSend = viewModel::toggleVoiceAutoSend,
                     onAddImageUris = viewModel::addPendingImageUris,
+                    onAddDocumentUris = viewModel::addPendingDocumentUris,
                     onRemovePendingAttachment = viewModel::removePendingAttachment,
                     onSend = viewModel::sendMessage,
                     onCancelGeneration = viewModel::cancelGeneration,
@@ -252,6 +259,7 @@ private fun AssistOverlaySheet(
     onInputChanged: (String) -> Unit,
     onToggleVoiceAutoSend: (Boolean) -> Unit,
     onAddImageUris: (List<Uri>) -> Unit,
+    onAddDocumentUris: (List<Uri>) -> Unit,
     onRemovePendingAttachment: (String) -> Unit,
     onSend: () -> Unit,
     onCancelGeneration: () -> Unit,
@@ -277,6 +285,14 @@ private fun AssistOverlaySheet(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onAddImageUris(uris)
+        }
+    }
+
+    val documentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onAddDocumentUris(uris)
         }
     }
 
@@ -400,8 +416,8 @@ private fun AssistOverlaySheet(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = 14.dp, vertical = 12.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -410,157 +426,165 @@ private fun AssistOverlaySheet(
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AnimatedVisibility(
-                visible = showCard,
-                enter = fadeIn() + slideInVertically(initialOffsetY = { it / 3 }),
-                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 3 })
+            Box(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.BottomCenter
             ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
-                    shape = RoundedCornerShape(24.dp),
-                    color = SecondarySurface,
-                    shadowElevation = 12.dp
+                AnimatedVisibility(
+                    visible = showCard,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 3 }),
+                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 3 })
                 ) {
-                    Column(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
+                        shape = RoundedCornerShape(24.dp),
+                        color = SecondarySurface,
+                        shadowElevation = 12.dp
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.rem_chat_avatar),
-                                    contentDescription = "Rem",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .border(1.dp, BorderLight, CircleShape)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Rem",
-                                        fontFamily = UiSans,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = TextPrimary
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.rem_chat_avatar),
+                                        contentDescription = "Rem",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .border(1.dp, BorderLight, CircleShape)
                                     )
-                                    val sub = when {
-                                        uiState.isSpeaking -> "Berbicara..."
-                                        uiState.isThinking -> thinkingStatus.ifBlank { "Menyusun jawaban..." }
-                                        uiState.showRecentPreview && uiState.overlayStartUserMsgId == null -> "Obrolan terbaru"
-                                        else -> "Siap membantu"
-                                    }
-                                    Text(
-                                        text = sub,
-                                        fontFamily = UiSans,
-                                        fontSize = 11.sp,
-                                        color = TextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = onCollapseCard,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Tutup kartu",
-                                    tint = TextMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        uiState.errorMessage?.let { err ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 200.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(SemanticDanger.copy(alpha = 0.14f))
-                                    .border(1.dp, SemanticDanger.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = err,
-                                    fontFamily = UiSans,
-                                    fontSize = 12.sp,
-                                    color = SemanticDanger
-                                )
-                            }
-                        }
-
-                        uiState.bannerMessage?.let { banner ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(SemanticWarning.copy(alpha = 0.14f))
-                                    .border(1.dp, SemanticWarning.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = banner,
-                                    fontFamily = UiSans,
-                                    fontSize = 12.sp,
-                                    color = TextPrimary
-                                )
-                            }
-                        }
-
-                        if (displayedMessages.isNotEmpty() || streamingText.isNotEmpty() || uiState.isThinking) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
-                                    .verticalScroll(scrollState),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                displayedMessages.forEach { msg ->
-                                    OverlayMessageItem(
-                                        msg = msg,
-                                        isThinking = uiState.isThinking,
-                                        onSelectChoices = { picked -> onSelectChoices(msg.id, picked) }
-                                    )
-                                }
-                                if (streamingText.isNotEmpty()) {
-                                    Text(
-                                        text = streamingText,
-                                        fontFamily = UiSans,
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
-                                        color = TextPrimary
-                                    )
-                                } else if (uiState.isThinking) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = AccentBlue
-                                        )
+                                    Column {
                                         Text(
-                                            text = thinkingStatus.ifBlank { "Rem sedang berpikir..." },
+                                            text = "Rem",
                                             fontFamily = UiSans,
-                                            fontSize = 13.sp,
-                                            color = TextMuted
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary
                                         )
+                                        val sub = when {
+                                            uiState.isSpeaking -> "Berbicara..."
+                                            uiState.isThinking -> thinkingStatus.ifBlank { "Menyusun jawaban..." }
+                                            uiState.showRecentPreview && uiState.overlayStartUserMsgId == null -> "Obrolan terbaru"
+                                            else -> "Siap membantu"
+                                        }
+                                        Text(
+                                            text = sub,
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            color = TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onCollapseCard,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Tutup kartu",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            uiState.errorMessage?.let { err ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 120.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(SemanticDanger.copy(alpha = 0.14f))
+                                        .border(1.dp, SemanticDanger.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = err,
+                                        fontFamily = UiSans,
+                                        fontSize = 12.sp,
+                                        color = SemanticDanger
+                                    )
+                                }
+                            }
+
+                            uiState.bannerMessage?.let { banner ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(SemanticWarning.copy(alpha = 0.14f))
+                                        .border(1.dp, SemanticWarning.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = banner,
+                                        fontFamily = UiSans,
+                                        fontSize = 12.sp,
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
+
+                            if (displayedMessages.isNotEmpty() || streamingText.isNotEmpty() || uiState.isThinking) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(scrollState),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    displayedMessages.forEach { msg ->
+                                        OverlayMessageItem(
+                                            msg = msg,
+                                            isThinking = uiState.isThinking,
+                                            onSelectChoices = { picked -> onSelectChoices(msg.id, picked) }
+                                        )
+                                    }
+                                    if (streamingText.isNotEmpty()) {
+                                        Text(
+                                            text = streamingText,
+                                            fontFamily = UiSans,
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp,
+                                            color = TextPrimary
+                                        )
+                                    } else if (uiState.isThinking) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = AccentBlue
+                                            )
+                                            Text(
+                                                text = thinkingStatus.ifBlank { "Rem sedang berpikir..." },
+                                                fontFamily = UiSans,
+                                                fontSize = 13.sp,
+                                                color = TextMuted
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -598,12 +622,20 @@ private fun AssistOverlaySheet(
 
             // Pending attachment pills
             if (uiState.pendingAttachments.isNotEmpty()) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     uiState.pendingAttachments.forEachIndexed { idx, filename ->
+                        val isDoc = ChatAttachmentStorage.isDocumentAttachment(filename)
+                        val pillLabel = if (isDoc) {
+                            ChatAttachmentStorage.displayNameForAttachment(filename)
+                        } else {
+                            "Gambar ${idx + 1}"
+                        }
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = SecondarySurface,
@@ -614,15 +646,26 @@ private fun AssistOverlaySheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                if (isDoc) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = AccentBlue,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                                 Text(
-                                    text = "Gambar ${idx + 1}",
+                                    text = pillLabel,
                                     fontFamily = UiSans,
                                     fontSize = 12.sp,
-                                    color = TextPrimary
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 180.dp)
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Hapus gambar",
+                                    contentDescription = "Hapus lampiran",
                                     tint = TextMuted,
                                     modifier = Modifier
                                         .size(15.dp)
@@ -638,8 +681,9 @@ private fun AssistOverlaySheet(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, BorderLight, RoundedCornerShape(28.dp)),
-                shape = RoundedCornerShape(28.dp),
+                    .heightIn(min = 50.dp, max = 148.dp)
+                    .border(1.dp, BorderLight, RoundedCornerShape(26.dp)),
+                shape = RoundedCornerShape(26.dp),
                 color = SecondarySurface,
                 shadowElevation = 10.dp
             ) {
@@ -647,7 +691,7 @@ private fun AssistOverlaySheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Bottom
                 ) {
                     Box {
                         IconButton(
@@ -703,6 +747,20 @@ private fun AssistOverlaySheet(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text("Dokumen (.json / .md)", fontFamily = UiSans) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Description, contentDescription = null)
+                                },
+                                onClick = {
+                                    showPlusMenu = false
+                                    runCatching {
+                                        documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
+                                    }.onFailure {
+                                        onBannerMessage("Pemilih dokumen tidak dapat dibuka di perangkat ini")
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Obrolan Baru", fontFamily = UiSans) },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.AddComment, contentDescription = null)
@@ -718,7 +776,8 @@ private fun AssistOverlaySheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                            .heightIn(min = 38.dp, max = 116.dp)
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (inputText.isEmpty()) {
@@ -732,9 +791,11 @@ private fun AssistOverlaySheet(
                         BasicTextField(
                             value = inputText,
                             onValueChange = onInputChanged,
+                            singleLine = false,
                             textStyle = TextStyle(
                                 fontFamily = UiSans,
                                 fontSize = 15.sp,
+                                lineHeight = 20.sp,
                                 color = TextPrimary
                             ),
                             cursorBrush = SolidColor(AccentBlue),
@@ -806,7 +867,7 @@ private fun AssistOverlaySheet(
                     if (uiState.isThinking) {
                         Box(
                             modifier = Modifier
-                                .padding(start = 2.dp)
+                                .padding(start = 2.dp, bottom = 1.dp)
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(SemanticDanger.copy(alpha = 0.16f))
@@ -824,7 +885,7 @@ private fun AssistOverlaySheet(
                     } else if (inputText.isNotBlank() || uiState.pendingAttachments.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .padding(start = 2.dp)
+                                .padding(start = 2.dp, bottom = 1.dp)
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(AccentBlue)
@@ -870,12 +931,22 @@ private fun OverlayMessageItem(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (attachments.isNotEmpty()) {
+                    val imgCount = attachments.count { ChatAttachmentStorage.isImageAttachment(it) }
+                    val docNames = attachments
+                        .filter { ChatAttachmentStorage.isDocumentAttachment(it) }
+                        .map { ChatAttachmentStorage.displayNameForAttachment(it) }
+                    val summaryLabel = buildList {
+                        if (imgCount > 0) add("$imgCount gambar")
+                        if (docNames.isNotEmpty()) add(docNames.joinToString(", "))
+                    }.joinToString(" · ")
                     Text(
-                        text = "${attachments.size} lampiran gambar",
+                        text = summaryLabel,
                         fontFamily = UiSans,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = AccentBlue
+                        color = AccentBlue,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (msg.content.isNotBlank()) {

@@ -45,6 +45,7 @@ object ToolCallMapper {
                 "search_archive" -> mapSearch(args)?.let(searchActions::add)
                 "read_url" -> mapReadUrl(args)?.let(searchActions::add)
                 "load_skill" -> mapLoadSkill(args)?.let(searchActions::add)
+                "read_document" -> mapReadDocument(args)?.let(searchActions::add)
                 "manage_cucimoney" -> mapCuci(args)?.let(cuciActions::add)
                 "manage_dailyos" -> mapDailyOs(args)?.let(dailyOsActions::add)
                 "manage_kronik" -> mapKronik(args)?.let(kronikActions::add)
@@ -151,6 +152,19 @@ object ToolCallMapper {
         val q = args.str("query").ifBlank { args.str("q") }
         val payload = if (q.isNotBlank()) "skill=$skillId;q=$q" else "skill=$skillId"
         return SseTagParser.SearchQueryAction(scope = "skills", query = payload.take(500))
+    }
+
+    private fun mapReadDocument(args: JsonObject): SseTagParser.SearchQueryAction {
+        val file = args.str("file").ifBlank { args.str("filename") }.ifBlank { args.str("dokumen") }
+        val chunk = args.str("chunk").ifBlank { args.str("part") }.ifBlank { args.str("bagian") }.ifBlank { args.str("section") }
+        val q = args.str("query").ifBlank { args.str("q") }
+        val parts = buildList {
+            if (file.isNotBlank()) add("file=${file.replace(';', ' ').trim()}")
+            if (chunk.isNotBlank()) add("chunk=${chunk.replace(';', ' ').trim()}")
+            if (q.isNotBlank()) add("q=${q.replace(';', ' ').trim()}")
+        }
+        val payload = if (parts.isEmpty()) "outline" else parts.joinToString(";")
+        return SseTagParser.SearchQueryAction(scope = "doc", query = payload.take(240))
     }
 
     private fun mapCuci(args: JsonObject): SseTagParser.CuciChatAction? {

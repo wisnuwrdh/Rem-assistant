@@ -39,7 +39,11 @@ data class ChatTurnDto(
     val tool_calls: List<LlmToolCallDto>? = null,
     val tool_call_id: String? = null,
     @Transient
-    val imageDataUrls: List<String> = emptyList()
+    val imageDataUrls: List<String> = emptyList(),
+    @Transient
+    val attachedDocumentFilenames: List<String> = emptyList(),
+    @Transient
+    val rawUserText: String? = null
 )
 
 sealed interface ChatStreamEvent {

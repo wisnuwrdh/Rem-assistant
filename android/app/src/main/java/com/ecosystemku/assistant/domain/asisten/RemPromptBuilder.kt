@@ -58,6 +58,7 @@ data class PromptBuildRequest(
     val isTemporaryReadOnly: Boolean = false,
     val currentUserTextOverride: String? = null,
     val currentAttachmentsOverride: List<String> = emptyList(),
+    val sessionDocumentDisplayNames: List<String> = emptyList(),
     val temporarySkillIds: List<String> = emptyList(),
     val pinnedSkillIds: Set<String> = emptySet(),
     val skillIdleTurns: Int = 0
@@ -223,10 +224,18 @@ class RemPromptBuilder(
             if (profileName.isNotBlank()) {
                 append("\n\nNama pengguna (Tuan): $profileName")
             }
-            if (currentAttachments.isNotEmpty()) {
+            val imageAttachments = currentAttachments.filter {
+                com.ecosystemku.assistant.data.local.ChatAttachmentStorage.isImageAttachment(it)
+            }
+            val currentDocDisplayNames = currentAttachments
+                .filter { com.ecosystemku.assistant.data.local.ChatAttachmentStorage.isDocumentAttachment(it) }
+                .map { com.ecosystemku.assistant.data.local.ChatAttachmentStorage.displayNameForAttachment(it) }
+            val allSessionDocs = (currentDocDisplayNames + req.sessionDocumentDisplayNames).distinct()
+
+            if (imageAttachments.isNotEmpty()) {
                 append(
                     "\n\n## Konteks Lampiran Gambar\n" +
-                        "Tuan melampirkan ${currentAttachments.size} gambar pada pesan ini. " +
+                        "Tuan melampirkan ${imageAttachments.size} gambar pada pesan ini. " +
                         "Perhatikan isi gambar dengan teliti:\n" +
                         if (req.isTemporaryReadOnly) {
                             "- Mode Temporary bersifat Read-Only: ekstrak, baca, dan jelaskan isi gambar/struk/jadwal dengan akurat tanpa mencatat atau mengubah data."
@@ -236,6 +245,22 @@ class RemPromptBuilder(
                                 "- Jika berupa screenshot insight/analitik performa konten, bedah metriknya dalam format Keep/Stop/Iterate dan tawarkan catat pembelajaran lewat `[KONTEN:LOG_LEARNING|...]` atau `[KONTEN:LOG_REVIEW|...]`.\n" +
                                 "- Jika berupa gambar/foto/dokumen lain, jawab langsung dan natural sesuai isi gambar."
                         }
+                )
+            }
+
+            if (allSessionDocs.isNotEmpty()) {
+                val docListText = allSessionDocs.joinToString(", ")
+                val docInstruction = if (req.useNativeTools) {
+                    "Gunakan tool `read_document` (`file`, `chunk`, `query`) jika dokumen panjang atau jika butuh mengecek bagian/kata kunci tertentu dari file di sesi ini."
+                } else {
+                    "Gunakan tag `[SEARCH:doc|file=nama_file;chunk=2]` atau `[SEARCH:doc|file=nama_file;q=kata_kunci]` jika dokumen panjang atau jika butuh membaca bagian lain."
+                }
+                append(
+                    "\n\n## Konteks Lampiran Dokumen (.json / .md)\n" +
+                        "Dokumen terlampir di sesi ini: $docListText.\n" +
+                        "- Untuk file kecil/sedang, isi penuhnya disisipkan langsung di pesan Tuan.\n" +
+                        "- Untuk file panjang, peta daftar bagian dan cuplikan awal disisipkan; $docInstruction\n" +
+                        "- Baca dan analisis data/fakta sesuai isi file tanpa mengarang bagian yang belum dibaca. Tetap jawab dalam teks biasa (plain text) sesuai aturan cara bicara."
                 )
             }
             if (req.memoryProfile.sections.isNotEmpty()) {

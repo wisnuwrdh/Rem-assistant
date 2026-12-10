@@ -258,6 +258,15 @@ object RemToolDefinitions {
             put("query", stringProp("Opsional: kata kunci atau nama file referensi untuk mengambil cuplikan referensi relevan"))
         },
         tool(
+            name = "read_document",
+            description = "Baca bagian lanjutan, daftar isi, atau cari kata kunci di dalam file lampiran .json atau .md yang diunggah Tuan pada obrolan ini.",
+            required = emptyList()
+        ) {
+            put("file", stringProp("Nama file lampiran (.json atau .md). Opsional jika hanya ada 1 dokumen."))
+            put("chunk", stringProp("Nomor bagian 1-based atau rentang singkat (mis. '2' atau '2-3') untuk membaca lanjutan dokumen panjang."))
+            put("query", stringProp("Kata kunci atau topik yang ingin dicari di dalam isi dokumen."))
+        },
+        tool(
             name = "manage_skill",
             description = "Buat atau perbarui skill Rem (SKILL.md) beserta file referensi Markdown-nya (references/*.md), atau tambahkan bagian referensi baru ke skill yang sudah ada.",
             required = listOf("action")
@@ -283,18 +292,26 @@ object RemToolDefinitions {
     private val TEMPORARY_TOOLS: List<LlmToolDefinitionDto> = ALL_TOOLS.filter {
         it.function.name == "search_archive" ||
             it.function.name == "read_url" ||
-            it.function.name == "load_skill"
+            it.function.name == "load_skill" ||
+            it.function.name == "read_document"
     }
 
     fun toolsForContext(
         isTemporary: Boolean,
-        includeManageSkill: Boolean
+        includeManageSkill: Boolean,
+        includeReadDocument: Boolean = false
     ): List<LlmToolDefinitionDto> {
-        if (isTemporary) return TEMPORARY_TOOLS
-        return if (includeManageSkill) {
+        val base = if (isTemporary) {
+            TEMPORARY_TOOLS
+        } else if (includeManageSkill) {
             ALL_TOOLS
         } else {
             ALL_TOOLS.filter { it.function.name != "manage_skill" }
+        }
+        return if (includeReadDocument) {
+            base
+        } else {
+            base.filter { it.function.name != "read_document" }
         }
     }
 }

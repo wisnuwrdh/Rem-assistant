@@ -555,8 +555,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
 
     fun addPendingImageUris(uris: List<Uri>) {
         if (uris.isEmpty() || _uiState.value.isThinking) return
-        val remaining = (ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE - _uiState.value.pendingAttachments.size)
-            .coerceAtLeast(0)
+        val remaining = ChatAttachmentStorage.remainingImageSlots(_uiState.value.pendingAttachments)
         if (remaining <= 0) {
             showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
             return
@@ -568,13 +567,44 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
             }
             if (saved.isNotEmpty()) {
                 _uiState.update { st ->
-                    val merged = (st.pendingAttachments + saved)
-                        .distinct()
-                        .take(ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE)
+                    val merged = (st.pendingAttachments + saved).distinct()
                     st.copy(pendingAttachments = merged)
                 }
             } else {
                 showBannerMessage("Gagal memproses gambar")
+            }
+        }
+    }
+
+    fun addPendingDocumentUris(uris: List<Uri>) {
+        if (uris.isEmpty() || _uiState.value.isThinking) return
+        val remaining = ChatAttachmentStorage.remainingDocumentSlots(_uiState.value.pendingAttachments)
+        if (remaining <= 0) {
+            showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
+            return
+        }
+        val toProcess = uris.take(remaining)
+        val skipped = uris.size > remaining
+        viewModelScope.launch {
+            val saved = mutableListOf<String>()
+            var firstError: String? = null
+            toProcess.forEach { uri ->
+                when (val res = ChatAttachmentStorage.saveDocumentFromUri(getApplication(), uri)) {
+                    is com.ecosystemku.assistant.data.local.DocumentSaveResult.Success -> saved.add(res.filename)
+                    is com.ecosystemku.assistant.data.local.DocumentSaveResult.Error -> {
+                        if (firstError == null) firstError = res.message
+                    }
+                }
+            }
+            if (saved.isNotEmpty()) {
+                _uiState.update { st ->
+                    val merged = (st.pendingAttachments + saved).distinct()
+                    st.copy(pendingAttachments = merged)
+                }
+            }
+            when {
+                firstError != null -> showBannerMessage(firstError!!)
+                skipped -> showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
             }
         }
     }
@@ -719,7 +749,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                     val autoTitle = when {
                         cleanTitle.length > 42 -> cleanTitle.take(42) + "..."
                         cleanTitle.isNotBlank() -> cleanTitle
-                        attachments.isNotEmpty() -> "Lampiran Gambar"
+                        attachments.isNotEmpty() -> ChatAttachmentStorage.autoTitleForAttachments(attachments)
                         else -> "Obrolan"
                     }
                     chatDao.updateSession(sid, autoTitle, nowTs)

@@ -25,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -47,10 +48,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
@@ -115,6 +118,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -133,8 +137,10 @@ import com.ecosystemku.assistant.data.local.ChatChoicesData
 import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
 import com.ecosystemku.assistant.data.local.ChatContextTraceData
 import com.ecosystemku.assistant.data.local.ChatContextTraceItem
+import com.ecosystemku.assistant.data.local.ChatDocumentProcessor
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
+import com.ecosystemku.assistant.data.local.PreparedDocument
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.skills.SkillUiItem
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
@@ -176,6 +182,7 @@ fun AsistenScreen(
     onInputChanged: (String) -> Unit,
     onSend: () -> Unit,
     onAddImageUris: (List<Uri>) -> Unit = {},
+    onAddDocumentUris: (List<Uri>) -> Unit = {},
     onRemovePendingAttachment: (String) -> Unit = {},
     onCancelGeneration: () -> Unit = {},
     onStageDragDelta: (Float) -> Unit,
@@ -858,6 +865,7 @@ fun AsistenScreen(
                 }
 
                 var previewImageFilename by remember { mutableStateOf<String?>(null) }
+                var previewDocumentFilename by remember { mutableStateOf<String?>(null) }
 
                 // Daftar Pesan Chat (Room Persistent + Live Streaming terisolasi)
                 ChatMessageList(
@@ -870,6 +878,7 @@ fun AsistenScreen(
                     onDeleteMessage = onDeleteMessage,
                     onRegenerateMessage = onRegenerateMessage,
                     onPreviewImage = { previewImageFilename = it },
+                    onPreviewDocument = { previewDocumentFilename = it },
                     onOpenModule = onOpenModule,
                     modifier = Modifier
                         .weight(1f)
@@ -961,7 +970,9 @@ fun AsistenScreen(
                     onToggleVoiceAutoSend = onToggleVoiceAutoSend,
                     onInputChanged = onInputChanged,
                     onAddImageUris = onAddImageUris,
+                    onAddDocumentUris = onAddDocumentUris,
                     onRemovePendingAttachment = onRemovePendingAttachment,
+                    onPreviewDocument = { previewDocumentFilename = it },
                     onSend = onSend,
                     onCancelGeneration = onCancelGeneration,
                     onStartCall = onStartCall
@@ -971,6 +982,13 @@ fun AsistenScreen(
                     ImageZoomPreviewDialog(
                         filename = filename,
                         onDismiss = { previewImageFilename = null }
+                    )
+                }
+
+                previewDocumentFilename?.let { filename ->
+                    DocumentPreviewDialog(
+                        filename = filename,
+                        onDismiss = { previewDocumentFilename = null }
                     )
                 }
             }
@@ -1092,6 +1110,206 @@ private fun ImageZoomPreviewDialog(
     }
 }
 
+@Composable
+private fun ChatDocumentCard(
+    filename: String,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val displayName = remember(filename) { ChatAttachmentStorage.displayNameForAttachment(filename) }
+    val extLabel = remember(filename) {
+        ChatDocumentProcessor.documentExtension(filename).uppercase(Locale.ROOT).ifEmpty { "DOC" }
+    }
+    val metaLabel by produceState(initialValue = extLabel, key1 = filename) {
+        val doc = ChatAttachmentStorage.readPreparedDocument(context, filename)
+        value = if (doc != null) {
+            "${ChatDocumentProcessor.formatFileSize(doc.rawByteSize)} · ${doc.chunks.size} bagian"
+        } else {
+            extLabel
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(SecondarySurface)
+            .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 8.dp else 9.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (compact) 30.dp else 34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AccentBlue.copy(alpha = 0.14f))
+                .border(1.dp, AccentBlue.copy(alpha = 0.25f), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = extLabel,
+                fontFamily = UiSans,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = AccentBlue
+            )
+        }
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            Text(
+                text = displayName,
+                fontFamily = UiSans,
+                fontSize = if (compact) 11.5.sp else 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = metaLabel,
+                fontFamily = UiSans,
+                fontSize = 10.sp,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun DocumentPreviewDialog(
+    filename: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val remToast = LocalRemToast.current
+    val displayName = remember(filename) { ChatAttachmentStorage.displayNameForAttachment(filename) }
+    val prepared by produceState<PreparedDocument?>(initialValue = null, key1 = filename) {
+        value = ChatAttachmentStorage.readPreparedDocument(context, filename)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 28.dp)
+                .heightIn(min = 240.dp, max = 640.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(ElevatedSurface)
+                .border(1.dp, BorderLight, RoundedCornerShape(18.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Description,
+                    contentDescription = null,
+                    tint = AccentBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayName,
+                        fontFamily = UiSans,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = prepared?.let { doc ->
+                        "${doc.extension.uppercase(Locale.ROOT)} · ${ChatDocumentProcessor.formatFileSize(doc.rawByteSize)} · ${doc.lineCount} baris · ${doc.chunks.size} bagian"
+                    } ?: "Memuat dokumen..."
+                    Text(
+                        text = subtitle,
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
+                if (prepared != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = "Salin Isi Dokumen",
+                        tint = AccentBlue,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable {
+                                clipboardManager.setText(AnnotatedString(prepared!!.formattedText))
+                                remToast?.success("Isi dokumen disalin")
+                            }
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Tutup",
+                    tint = TextMuted,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clickable(onClick = onDismiss)
+                )
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+            val doc = prepared
+            if (doc == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.dp,
+                        color = AccentBlue
+                    )
+                }
+            } else {
+                val maxPreviewChars = 80_000
+                val previewText = remember(doc) {
+                    if (doc.formattedText.length > maxPreviewChars) {
+                        doc.formattedText.take(maxPreviewChars) +
+                            "\n\n... [Pratinjau dibatasi 80.000 karakter pertama dari ${doc.formattedText.length} karakter. Rem tetap bisa membaca seluruh bagian lewat pencarian dokumen.]"
+                    } else {
+                        doc.formattedText
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = previewText,
+                        fontFamily = if (doc.extension == "json") FontFamily.Monospace else UiSans,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = TextPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubbleRow(
@@ -1107,6 +1325,7 @@ private fun ChatBubbleRow(
     onDeleteMessage: (() -> Unit)? = null,
     onRegenerateMessage: (() -> Unit)? = null,
     onPreviewImage: (String) -> Unit = {},
+    onPreviewDocument: (String) -> Unit = {},
     onOpenModule: (String) -> Unit = {}
 ) {
     var bubbleMenuExpanded by remember { mutableStateOf(false) }
@@ -1221,18 +1440,36 @@ private fun ChatBubbleRow(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (attachments.isNotEmpty()) {
+                    val imageAttachments = remember(attachments) {
+                        attachments.filter { ChatAttachmentStorage.isImageAttachment(it) }
+                    }
+                    val docAttachments = remember(attachments) {
+                        attachments.filter { ChatAttachmentStorage.isDocumentAttachment(it) }
+                    }
+                    if (imageAttachments.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            attachments.forEach { filename ->
+                            imageAttachments.forEach { filename ->
                                 ChatAttachmentThumbnail(
                                     filename = filename,
                                     modifier = Modifier
-                                        .size(if (attachments.size == 1) 168.dp else 112.dp)
+                                        .size(if (imageAttachments.size == 1) 168.dp else 112.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
                                         .clickable { onPreviewImage(filename) }
+                                )
+                            }
+                        }
+                    }
+                    if (docAttachments.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            docAttachments.forEach { filename ->
+                                ChatDocumentCard(
+                                    filename = filename,
+                                    compact = false,
+                                    onClick = { onPreviewDocument(filename) },
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -1645,6 +1882,7 @@ private fun ChatMessageList(
     onDeleteMessage: (Long) -> Unit,
     onRegenerateMessage: (Long) -> Unit,
     onPreviewImage: (String) -> Unit,
+    onPreviewDocument: (String) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -1706,6 +1944,7 @@ private fun ChatMessageList(
                 onDeleteMessage = { onDeleteMessage(msg.id) },
                 onRegenerateMessage = { onRegenerateMessage(msg.id) },
                 onPreviewImage = onPreviewImage,
+                onPreviewDocument = onPreviewDocument,
                 onOpenModule = onOpenModule
             )
         }
@@ -1736,7 +1975,9 @@ private fun ChatInputCapsule(
     onToggleVoiceAutoSend: (Boolean) -> Unit,
     onInputChanged: (String) -> Unit,
     onAddImageUris: (List<Uri>) -> Unit,
+    onAddDocumentUris: (List<Uri>) -> Unit = {},
     onRemovePendingAttachment: (String) -> Unit,
+    onPreviewDocument: (String) -> Unit = {},
     onSend: () -> Unit,
     onCancelGeneration: () -> Unit = {},
     onStartCall: () -> Unit = {}
@@ -1755,6 +1996,14 @@ private fun ChatInputCapsule(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onAddImageUris(uris)
+        }
+    }
+
+    val documentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onAddDocumentUris(uris)
         }
     }
 
@@ -1849,37 +2098,69 @@ private fun ChatInputCapsule(
     ) {
         if (pendingAttachments.isNotEmpty()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 pendingAttachments.forEach { filename ->
-                    Box(modifier = Modifier.size(64.dp)) {
-                        ChatAttachmentThumbnail(
-                            filename = filename,
-                            maxSizePx = 256,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(3.dp)
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(DominantBg.copy(alpha = 0.85f))
-                                .border(1.dp, BorderLight, CircleShape)
-                                .clickable(enabled = !isThinking) { onRemovePendingAttachment(filename) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Hapus Lampiran",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(12.dp)
+                    if (ChatAttachmentStorage.isDocumentAttachment(filename)) {
+                        Box(modifier = Modifier.widthIn(min = 148.dp, max = 216.dp)) {
+                            ChatDocumentCard(
+                                filename = filename,
+                                compact = true,
+                                onClick = { onPreviewDocument(filename) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 6.dp, top = 4.dp)
                             )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(DominantBg.copy(alpha = 0.92f))
+                                    .border(1.dp, BorderLight, CircleShape)
+                                    .clickable(enabled = !isThinking) { onRemovePendingAttachment(filename) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Hapus Lampiran",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Box(modifier = Modifier.size(64.dp)) {
+                            ChatAttachmentThumbnail(
+                                filename = filename,
+                                maxSizePx = 256,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(3.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(DominantBg.copy(alpha = 0.85f))
+                                    .border(1.dp, BorderLight, CircleShape)
+                                    .clickable(enabled = !isThinking) { onRemovePendingAttachment(filename) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Hapus Lampiran",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1896,10 +2177,11 @@ private fun ChatInputCapsule(
                 .padding(start = 7.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            // Tombol + (Lampirkan Gambar dari Galeri / Kamera)
+            // Tombol + (Lampirkan Gambar atau Dokumen .json/.md)
             Box {
-                val canAttach = !isThinking &&
-                    pendingAttachments.size < ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE
+                val imgSlotsLeft = ChatAttachmentStorage.remainingImageSlots(pendingAttachments)
+                val docSlotsLeft = ChatAttachmentStorage.remainingDocumentSlots(pendingAttachments)
+                val canAttach = !isThinking && (imgSlotsLeft > 0 || docSlotsLeft > 0)
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -1911,7 +2193,7 @@ private fun ChatInputCapsule(
                             role = Role.Button,
                             onClick = {
                                 if (!canAttach) {
-                                    remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+                                    remToast?.warning("Batas lampiran gambar & dokumen per pesan sudah penuh")
                                 } else {
                                     showAttachMenu = true
                                 }
@@ -1921,7 +2203,7 @@ private fun ChatInputCapsule(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = "Lampirkan Gambar",
+                        contentDescription = "Lampirkan File atau Gambar",
                         tint = if (canAttach) TextPrimary else TextSubtle,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1938,25 +2220,29 @@ private fun ChatInputCapsule(
                                 text = "Galeri",
                                 fontFamily = UiSans,
                                 fontSize = 13.sp,
-                                color = TextPrimary
+                                color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
                             )
                         },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.PhotoLibrary,
                                 contentDescription = null,
-                                tint = AccentBlue,
+                                tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
                                 modifier = Modifier.size(18.dp)
                             )
                         },
                         onClick = {
                             showAttachMenu = false
-                            runCatching {
-                                galleryLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }.onFailure {
-                                remToast?.warning("Gagal membuka galeri")
+                            if (imgSlotsLeft <= 0) {
+                                remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+                            } else {
+                                runCatching {
+                                    galleryLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }.onFailure {
+                                    remToast?.warning("Gagal membuka galeri")
+                                }
                             }
                         }
                     )
@@ -1966,26 +2252,60 @@ private fun ChatInputCapsule(
                                 text = "Kamera",
                                 fontFamily = UiSans,
                                 fontSize = 13.sp,
-                                color = TextPrimary
+                                color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
                             )
                         },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.CameraAlt,
                                 contentDescription = null,
-                                tint = AccentBlue,
+                                tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
                                 modifier = Modifier.size(18.dp)
                             )
                         },
                         onClick = {
                             showAttachMenu = false
-                            runCatching {
-                                val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
-                                pendingCameraUri = uri
-                                pendingCameraFile = file
-                                cameraLauncher.launch(uri)
-                            }.onFailure {
-                                remToast?.warning("Kamera tidak tersedia di perangkat ini")
+                            if (imgSlotsLeft <= 0) {
+                                remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+                            } else {
+                                runCatching {
+                                    val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
+                                    pendingCameraUri = uri
+                                    pendingCameraFile = file
+                                    cameraLauncher.launch(uri)
+                                }.onFailure {
+                                    remToast?.warning("Kamera tidak tersedia di perangkat ini")
+                                }
+                            }
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Dokumen (.json / .md)",
+                                fontFamily = UiSans,
+                                fontSize = 13.sp,
+                                color = if (docSlotsLeft > 0) TextPrimary else TextSubtle
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = null,
+                                tint = if (docSlotsLeft > 0) AccentBlue else TextSubtle,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showAttachMenu = false
+                            if (docSlotsLeft <= 0) {
+                                remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
+                            } else {
+                                runCatching {
+                                    documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
+                                }.onFailure {
+                                    remToast?.warning("Gagal membuka pemilih dokumen")
+                                }
                             }
                         }
                     )
@@ -2002,8 +2322,10 @@ private fun ChatInputCapsule(
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (inputText.isEmpty()) {
+                    val hasPendingDocs = pendingAttachments.any { ChatAttachmentStorage.isDocumentAttachment(it) }
                     Text(
                         text = when {
+                            hasPendingDocs -> "Tanya atau minta analisis file (opsional)..."
                             pendingAttachments.isNotEmpty() -> "Tambah keterangan (opsional)..."
                             isTemporaryChat -> "Ketik pesan temporary (Read-Only)..."
                             else -> "Ketik pesan..."

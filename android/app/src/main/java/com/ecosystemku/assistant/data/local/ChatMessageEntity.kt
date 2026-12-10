@@ -116,6 +116,7 @@ object ChatContextTraceCodec {
         "dailyos" -> "Daily OS"
         "kg" -> "Otak Digital"
         "url" -> "URL"
+        "doc" -> "Dokumen"
         "chat" -> "Riwayat Chat"
         "device" -> "Perangkat"
         else -> kind.replaceFirstChar { it.uppercase() }
