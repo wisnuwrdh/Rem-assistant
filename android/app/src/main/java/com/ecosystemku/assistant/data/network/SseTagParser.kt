@@ -37,7 +37,7 @@ object SseTagParser {
     private val DSML_TAG_REGEX = Regex("""</?\s*[|｜]\s*DSML\s*[|｜][^>\r\n]*>""", RegexOption.IGNORE_CASE)
     private val DSML_INVOKE_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s+name\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)</\s*[|｜]\s*DSML\s*[|｜]\s*invoke>""", RegexOption.IGNORE_CASE)
     private val DSML_PARAM_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*parameter\s+name\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)</\s*[|｜]\s*DSML\s*[|｜]\s*parameter>""", RegexOption.IGNORE_CASE)
-    private val HARMONY_PRE_FINAL_REGEX = Regex("""<\|channel\|>\s*(?:analysis|commentary)[\s\S]*?(?=<\|channel\|>\s*final|<\|message\|>)""", RegexOption.IGNORE_CASE)
+    private val HARMONY_PRE_FINAL_REGEX = Regex("""<\|channel\|>\s*(?:analysis|commentary)[\s\S]*?(?=<\|channel\|>\s*final)""", RegexOption.IGNORE_CASE)
     private val HARMONY_TAIL_CHANNEL_REGEX = Regex("""<\|channel\|>\s*(?:analysis|commentary)[\s\S]*?(?:<\|call\|>|<\|return\|>|<\|end\|>|$)""", RegexOption.IGNORE_CASE)
     private val HARMONY_CONTROL_TOKEN_REGEX = Regex("""<\|(?:start\|>[^<\n]*|end\|>|channel\|>[^<\s]*|constrain\|>[^<\s]*|message\|>|call\|>|return\|>)""", RegexOption.IGNORE_CASE)
     private val HARMONY_COMMENTARY_FN_REGEX = Regex("""<\|channel\|>\s*commentary[\s\S]*?to\s*=\s*(?:functions\.)?([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
