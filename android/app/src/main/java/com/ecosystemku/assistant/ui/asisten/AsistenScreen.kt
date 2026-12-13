@@ -327,29 +327,6 @@ fun AsistenScreen(
                         }
                     }
 
-                    // Header Editorial Kiri Atas
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 14.dp)
-                    ) {
-                        Text(
-                            text = "Rem",
-                            fontFamily = EditorialSerif,
-                            fontSize = 36.sp,
-                            lineHeight = 38.sp,
-                            color = TextPrimary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "AI Companion",
-                            fontFamily = UiSans,
-                            fontSize = 13.sp,
-                            color = TextMuted
-                        )
-                    }
-
                     // Idle / Touch Thought Bubble (terisolasi StateFlow-nya sendiri)
                     IdleThoughtBubble(
                         idleBubbleTextFlow = idleBubbleTextFlow,
