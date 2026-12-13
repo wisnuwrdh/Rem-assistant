@@ -30,7 +30,9 @@ object ChatAttachmentStorage {
     const val MAX_ATTACHMENTS_PER_MESSAGE = 2
     const val MAX_DOCUMENTS_PER_MESSAGE = 2
     const val MAX_DOCUMENT_BYTES = 5L * 1024L * 1024L
+    const val MAX_PDF_INPUT_BYTES = 25L * 1024L * 1024L
     val SUPPORTED_DOCUMENT_MIME_TYPES = arrayOf(
+        "application/pdf",
         "application/json",
         "text/markdown",
         "text/x-markdown",
@@ -102,14 +104,16 @@ object ChatAttachmentStorage {
                 }
             }
 
-            if (queriedSize > MAX_DOCUMENT_BYTES) {
-                return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal 5 MB)")
-            }
-
             val displayName = queriedName ?: uri.lastPathSegment?.substringAfterLast('/')
             val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
             val resolvedExt = ChatDocumentProcessor.normalizeExtensionFromNameOrMime(displayName, mimeType)
-                ?: return@withContext DocumentSaveResult.Error("Format didukung hanya .json dan .md")
+                ?: return@withContext DocumentSaveResult.Error("Format didukung: .pdf, .md, .txt, .json")
+
+            val maxInputBytes = if (resolvedExt == "pdf") MAX_PDF_INPUT_BYTES else MAX_DOCUMENT_BYTES
+            if (queriedSize > maxInputBytes) {
+                val maxMb = maxInputBytes / (1024L * 1024L)
+                return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal $maxMb MB)")
+            }
 
             val rawBytes = resolver.openInputStream(uri)?.use { input ->
                 val baos = ByteArrayOutputStream()
@@ -119,16 +123,30 @@ object ChatAttachmentStorage {
                     val read = input.read(buf)
                     if (read <= 0) break
                     total += read
-                    if (total > MAX_DOCUMENT_BYTES) {
-                        return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal 5 MB)")
+                    if (total > maxInputBytes) {
+                        val maxMb = maxInputBytes / (1024L * 1024L)
+                        return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal $maxMb MB)")
                     }
                     baos.write(buf, 0, read)
                 }
                 baos.toByteArray()
             } ?: return@withContext DocumentSaveResult.Error("Gagal membuka file dari penyimpanan")
 
-            val decodedText = ChatDocumentProcessor.decodeUtf8Text(rawBytes)
-                ?: return@withContext DocumentSaveResult.Error("File kosong atau bukan teks UTF-8 valid")
+            val decodedText = if (resolvedExt == "pdf") {
+                val extractedRes = PdfTextExtractor.extractText(context, rawBytes.inputStream())
+                val extracted = extractedRes.getOrElse { err ->
+                    return@withContext DocumentSaveResult.Error(
+                        err.message?.takeIf { it.isNotBlank() } ?: "Gagal mengekstrak teks PDF"
+                    )
+                }
+                if (extracted.toByteArray(Charsets.UTF_8).size > MAX_DOCUMENT_BYTES) {
+                    return@withContext DocumentSaveResult.Error("Teks PDF hasil ekstrak terlalu besar (maksimal 5 MB)")
+                }
+                extracted
+            } else {
+                ChatDocumentProcessor.decodeUtf8Text(rawBytes)
+                    ?: return@withContext DocumentSaveResult.Error("File kosong atau bukan teks UTF-8 valid")
+            }
 
             val storageFilename = ChatDocumentProcessor.buildDocumentStorageFilename(
                 originalName = displayName,

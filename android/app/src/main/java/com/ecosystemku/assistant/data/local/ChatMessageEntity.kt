@@ -119,6 +119,7 @@ object ChatContextTraceCodec {
         "doc" -> "Dokumen"
         "chat" -> "Riwayat Chat"
         "device" -> "Perangkat"
+        "stress_test" -> "Stress Test"
         else -> kind.replaceFirstChar { it.uppercase() }
     }
 

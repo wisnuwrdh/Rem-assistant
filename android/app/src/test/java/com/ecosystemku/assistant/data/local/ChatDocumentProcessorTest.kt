@@ -28,7 +28,42 @@ class ChatDocumentProcessorTest {
         assertEquals("json", ChatDocumentProcessor.normalizeExtensionFromNameOrMime("data.JSON", null))
         assertEquals("md", ChatDocumentProcessor.normalizeExtensionFromNameOrMime("notes.markdown", "text/plain"))
         assertEquals("json", ChatDocumentProcessor.normalizeExtensionFromNameOrMime("export", "application/json"))
-        assertNull(ChatDocumentProcessor.normalizeExtensionFromNameOrMime("report.pdf", "application/pdf"))
+        assertEquals("pdf", ChatDocumentProcessor.normalizeExtensionFromNameOrMime("report.pdf", "application/pdf"))
+        assertEquals("txt", ChatDocumentProcessor.normalizeExtensionFromNameOrMime("catatan.txt", "text/plain"))
+        assertNull(ChatDocumentProcessor.normalizeExtensionFromNameOrMime("archive.zip", "application/zip"))
+
+        val storedPdf = ChatDocumentProcessor.buildDocumentStorageFilename(
+            originalName = "Buku Panduan.pdf",
+            resolvedExt = "pdf",
+            nowMs = 1700000000001L,
+            uuid8 = "ef567890"
+        )
+        assertEquals("doc_1700000000001_ef567890__Buku Panduan.pdf", storedPdf)
+        assertTrue(ChatDocumentProcessor.isDocumentAttachment(storedPdf))
+        assertEquals("pdf", ChatDocumentProcessor.documentExtension(storedPdf))
+    }
+
+    @Test
+    fun formatExtractedPagesSkipsBlankPagesAndPreparesPdfChunks() {
+        val formatted = PdfTextExtractor.formatExtractedPages(
+            listOf(
+                1 to "   \n  ",
+                2 to "Pendahu-\nluan buku ini sangat penting.",
+                3 to "Bab selanjutnya membahas praktik."
+            )
+        )
+        assertFalse(formatted.contains("Halaman 1"))
+        assertTrue(formatted.contains("## Halaman 2"))
+        assertTrue(formatted.contains("Pendahuluan buku ini sangat penting."))
+        assertTrue(formatted.contains("## Halaman 3"))
+
+        val prepared = ChatDocumentProcessor.prepareDocument(
+            storageFilename = "doc_1_ab__ebook.pdf",
+            rawText = formatted,
+            maxChunkChars = 60
+        )
+        assertEquals("pdf", prepared.extension)
+        assertTrue(prepared.chunks.size >= 2)
     }
 
     @Test

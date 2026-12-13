@@ -177,6 +177,7 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.session)
     implementation(libs.androidx.work.runtime.ktx)
 
     implementation(libs.play.services.auth)
@@ -187,6 +188,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.biometric)
     implementation(libs.bcprov)
+    implementation(libs.pdfbox.android)
     implementation(files(sherpaOnnxAarFile) { builtBy(ensureSherpaOnnxAar) })
 
     testImplementation(libs.junit)

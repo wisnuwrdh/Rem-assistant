@@ -21,7 +21,7 @@ data class DocumentChunk(
 data class PreparedDocument(
     val storageFilename: String,
     val displayName: String,
-    val extension: String, // "json" | "md"
+    val extension: String, // "json" | "md" | "txt" | "pdf"
     val formattedText: String,
     val rawByteSize: Long,
     val lineCount: Int,
@@ -63,7 +63,7 @@ object ChatDocumentProcessor {
 
     fun isDocumentAttachment(filename: String): Boolean {
         val ext = documentExtension(filename)
-        return ext == "json" || ext == "md"
+        return ext == "json" || ext == "md" || ext == "txt" || ext == "pdf"
     }
 
     fun isImageAttachment(filename: String): Boolean {
@@ -75,6 +75,8 @@ object ChatDocumentProcessor {
         return when {
             clean.endsWith(".json") -> "json"
             clean.endsWith(".md") || clean.endsWith(".markdown") -> "md"
+            clean.endsWith(".txt") -> "txt"
+            clean.endsWith(".pdf") -> "pdf"
             else -> ""
         }
     }
@@ -86,6 +88,8 @@ object ChatDocumentProcessor {
         return when {
             mime == "application/json" || mime.endsWith("+json") -> "json"
             mime == "text/markdown" || mime == "text/x-markdown" -> "md"
+            mime == "application/pdf" -> "pdf"
+            mime == "text/plain" -> "txt"
             else -> null
         }
     }
@@ -105,16 +109,24 @@ object ChatDocumentProcessor {
         nowMs: Long = System.currentTimeMillis(),
         uuid8: String = UUID.randomUUID().toString().replace("-", "").take(8)
     ): String {
-        val ext = if (resolvedExt == "json") "json" else "md"
+        val ext = when (resolvedExt.lowercase(Locale.ROOT)) {
+            "json" -> "json"
+            "pdf" -> "pdf"
+            "txt" -> "txt"
+            else -> "md"
+        }
         val rawBase = originalName
             ?.substringAfterLast('/')
             ?.substringAfterLast('\\')
             ?.trim()
             .orEmpty()
+        val lowerRaw = rawBase.lowercase(Locale.ROOT)
         val withoutExt = when {
-            rawBase.lowercase(Locale.ROOT).endsWith(".json") -> rawBase.dropLast(5)
-            rawBase.lowercase(Locale.ROOT).endsWith(".markdown") -> rawBase.dropLast(9)
-            rawBase.lowercase(Locale.ROOT).endsWith(".md") -> rawBase.dropLast(3)
+            lowerRaw.endsWith(".json") -> rawBase.dropLast(5)
+            lowerRaw.endsWith(".markdown") -> rawBase.dropLast(9)
+            lowerRaw.endsWith(".md") -> rawBase.dropLast(3)
+            lowerRaw.endsWith(".txt") -> rawBase.dropLast(4)
+            lowerRaw.endsWith(".pdf") -> rawBase.dropLast(4)
             else -> rawBase
         }
         val safeBase = withoutExt
@@ -193,6 +205,11 @@ object ChatDocumentProcessor {
         }
 
         val mdDrafts = MarkdownReferenceChunker.chunk(normalized, displayName, maxChunkChars)
+        val fallbackBaseTitle = displayName
+            .removeSuffix(".md")
+            .removeSuffix(".txt")
+            .removeSuffix(".pdf")
+            .ifBlank { "Dokumen" }
         val chunks = if (mdDrafts.isNotEmpty()) {
             mdDrafts.mapIndexed { idx, d ->
                 DocumentChunk(
@@ -203,13 +220,13 @@ object ChatDocumentProcessor {
                 )
             }
         } else {
-            chunkByLines(normalized, displayName.removeSuffix(".md").ifBlank { "Dokumen" }, maxChunkChars)
+            chunkByLines(normalized, fallbackBaseTitle, maxChunkChars)
         }
 
         return PreparedDocument(
             storageFilename = storageFilename,
             displayName = displayName,
-            extension = "md",
+            extension = ext,
             formattedText = normalized,
             rawByteSize = rawByteSize,
             lineCount = normalized.lines().size,
