@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -100,6 +101,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -249,15 +251,18 @@ fun AsistenScreen(
             // BAGIAN ATAS (~56-58%): Panggung Live2D + Aura Biru + Editorial
             // Tetap terpasang (0.dp saat hidden) agar WebView tidak reload.
             // ══════════════════════════════════════════════════════════════
-            val stageBoxModifier = if (stageWeight > 0.005f) {
+            val isStageCollapsed = stageWeight <= 0.005f
+            val stageBoxModifier = if (!isStageCollapsed) {
                 Modifier
                     .fillMaxWidth()
                     .weight(stageWeight)
+                    .clipToBounds()
                     .background(DominantBg)
             } else {
                 Modifier
                     .fillMaxWidth()
                     .height(0.dp)
+                    .clipToBounds()
             }
             Box(modifier = stageBoxModifier) {
                 // Aura cahaya radial biru neon fallback sebelum WebView siap
@@ -280,7 +285,17 @@ fun AsistenScreen(
                 // Kanvas Live2D Offline (tetap terpasang saat hidden / Mode Telepon tanpa reload ulang)
                 key(uiState.stageGeneration) {
                     AndroidView(
-                        factory = { ctx -> stageController.createWebView(ctx) },
+                        factory = { ctx ->
+                            stageController.createWebView(ctx).apply {
+                                visibility = if (isStageCollapsed) View.INVISIBLE else View.VISIBLE
+                            }
+                        },
+                        update = { wv ->
+                            val targetVisibility = if (isStageCollapsed) View.INVISIBLE else View.VISIBLE
+                            if (wv.visibility != targetVisibility) {
+                                wv.visibility = targetVisibility
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
