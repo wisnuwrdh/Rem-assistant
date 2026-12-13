@@ -188,7 +188,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.biometric)
     implementation(libs.bcprov)
-    implementation(libs.pdfbox.android)
+    implementation(libs.pdfbox.android) {
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
+    }
     implementation(files(sherpaOnnxAarFile) { builtBy(ensureSherpaOnnxAar) })
 
     testImplementation(libs.junit)
