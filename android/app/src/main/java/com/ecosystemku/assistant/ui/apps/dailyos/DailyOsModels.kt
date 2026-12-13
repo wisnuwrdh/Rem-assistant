@@ -55,6 +55,13 @@ import kotlin.math.roundToInt
 
 enum class DailyOsTab { HABIT, TODO, STATS, AI, SETTINGS }
 
+enum class DailyOsTodoViewMode { LIST, CALENDAR }
+
+data class DailyOsTodoDot(
+    val priority: String,
+    val done: Boolean
+)
+
 @Serializable
 data class DailyOsSubTask(
     val id: String,
@@ -398,6 +405,37 @@ object DailyOsHelpers {
     fun isOverdue(deadline: String, today: String = todayStr()): Boolean {
         if (deadline.isBlank()) return false
         return deadline < today
+    }
+
+    private fun priorityRank(priority: String): Int = when (priority) {
+        "urgent" -> 0
+        "soon" -> 1
+        else -> 2
+    }
+
+    fun todosForDate(todos: List<DailyOsTodoEntity>, dateStr: String): List<DailyOsTodoEntity> {
+        val clean = dateStr.trim()
+        if (clean.isEmpty()) return emptyList()
+        return todos
+            .filter { it.deadline.trim() == clean }
+            .sortedWith(compareBy<DailyOsTodoEntity>({ it.done }, { priorityRank(it.priority) }, { it.sortOrder }))
+    }
+
+    fun unscheduledActiveTodos(todos: List<DailyOsTodoEntity>): List<DailyOsTodoEntity> {
+        return todos
+            .filter { !it.done && it.deadline.isBlank() }
+            .sortedWith(compareBy<DailyOsTodoEntity>({ priorityRank(it.priority) }, { it.sortOrder }))
+    }
+
+    fun todoCalendarDots(
+        todos: List<DailyOsTodoEntity>,
+        dateStr: String,
+        maxDots: Int = 3
+    ): List<DailyOsTodoDot> {
+        if (maxDots <= 0) return emptyList()
+        return todosForDate(todos, dateStr)
+            .take(maxDots)
+            .map { DailyOsTodoDot(priority = it.priority, done = it.done) }
     }
 
     fun parseActiveDays(raw: String): List<Int> {

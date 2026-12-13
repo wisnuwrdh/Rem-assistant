@@ -507,6 +507,7 @@ fun HabitEditorModal(
 fun TodoEditorModal(
     pal: DailyOsThemePalette,
     editTodo: DailyOsTodoEntity?,
+    initialDeadline: String = "",
     onDismiss: () -> Unit,
     onSave: (
         editId: String?,
@@ -518,7 +519,7 @@ fun TodoEditorModal(
 ) {
     var title by remember(editTodo) { mutableStateOf(editTodo?.title ?: "") }
     var priority by remember(editTodo) { mutableStateOf(editTodo?.priority?.ifBlank { "normal" } ?: "normal") }
-    var deadline by remember(editTodo) { mutableStateOf(editTodo?.deadline ?: "") }
+    var deadline by remember(editTodo, initialDeadline) { mutableStateOf(editTodo?.deadline ?: initialDeadline) }
     var showDatePicker by remember { mutableStateOf(false) }
     val subtaskTexts = remember(editTodo) {
         mutableStateListOf<String>().apply {

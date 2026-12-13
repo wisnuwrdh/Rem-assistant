@@ -9,7 +9,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
+import java.io.IOException
 
 @Serializable
 data class ExistingFactDto(
@@ -64,18 +69,28 @@ class MemoryClient(
         temperature: Double,
         maxTokens: Int
     ): Result<String> = llmRequestMutex.withLock {
+        val backoffs = listOf(1200L, 2500L)
         var lastResult = DirectLlmClient.complete(
             httpClient = httpClient,
             messages = messages,
             temperature = temperature,
             maxTokens = maxTokens
         )
-        val errMsg = lastResult.exceptionOrNull()?.message.orEmpty()
-        val isTransient = errMsg.contains("quota", ignoreCase = true) ||
-            errMsg.contains("Respons AI kosong", ignoreCase = true) ||
-            errMsg.contains("AI provider error (5", ignoreCase = true)
-        if (lastResult.isFailure && isTransient) {
-            delay(1200L)
+        for (waitMs in backoffs) {
+            if (lastResult.isSuccess) break
+            val ex = lastResult.exceptionOrNull()
+            val errMsg = ex?.message.orEmpty()
+            val isTransient = ex is IOException ||
+                errMsg.contains("quota", ignoreCase = true) ||
+                errMsg.contains("429") ||
+                errMsg.contains("Respons AI kosong", ignoreCase = true) ||
+                errMsg.contains("AI provider error (5", ignoreCase = true) ||
+                errMsg.contains("timeout", ignoreCase = true) ||
+                errMsg.contains("timed out", ignoreCase = true) ||
+                errMsg.contains("reset", ignoreCase = true) ||
+                errMsg.contains("eof", ignoreCase = true)
+            if (!isTransient) break
+            delay(waitMs)
             lastResult = DirectLlmClient.complete(
                 httpClient = httpClient,
                 messages = messages,
@@ -264,13 +279,14 @@ Aturan ketat:
 
         val userPayload = "Fakta personal pengguna:\n$factsText\n\nRangkuman sesi percakapan:\n$sumText"
 
+        val requestMessages = listOf(
+            ChatTurnDto("system", systemPrompt),
+            ChatTurnDto("user", userPayload)
+        )
         val llmRes = completeWithRetry(
-            messages = listOf(
-                ChatTurnDto("system", systemPrompt),
-                ChatTurnDto("user", userPayload)
-            ),
+            messages = requestMessages,
             temperature = 0.25,
-            maxTokens = 1800
+            maxTokens = 2800
         )
         val rawContent = llmRes.getOrElse { err ->
             val msg = err.message.orEmpty()
@@ -282,8 +298,14 @@ Aturan ketat:
             return Result.failure(IllegalStateException(friendly))
         }
 
-        val rawSections = parseProfileSections(rawContent)
-            ?: return Result.failure(IllegalStateException("Respons AI bukan format JSON ringkasan yang valid"))
+        val rawSections = parseProfileSections(rawContent) ?: run {
+            val retryRaw = completeWithRetry(
+                messages = requestMessages,
+                temperature = 0.15,
+                maxTokens = 3400
+            ).getOrNull()
+            retryRaw?.let(::parseProfileSections)
+        } ?: return Result.failure(IllegalStateException("Respons AI bukan format JSON ringkasan yang valid"))
 
         val sections = rawSections
             .mapNotNull { s ->
@@ -306,21 +328,126 @@ Aturan ketat:
         )
     }
 
-    private fun parseProfileSections(rawContent: String): List<MemoryProfileSectionDto>? {
-        val objectJson = DirectLlmClient.stripJsonObjectFences(rawContent)
+    internal fun parseProfileSections(rawContent: String): List<MemoryProfileSectionDto>? {
+        val clean = DirectLlmClient.unwrapThinkAndCodeFence(rawContent)
+        if (clean.isBlank()) return null
+
+        val objectJson = DirectLlmClient.stripJsonObjectFences(clean)
         runCatching {
             json.decodeFromString<MemoryProfileData>(objectJson)
         }.getOrNull()?.let { obj ->
             if (obj.sections.isNotEmpty()) return obj.sections
         }
 
-        val genericJson = DirectLlmClient.stripJsonFences(rawContent)
+        val genericJson = DirectLlmClient.stripJsonFences(clean)
         runCatching {
             json.decodeFromString<List<MemoryProfileSectionDto>>(genericJson)
         }.getOrNull()?.let { list ->
             if (list.isNotEmpty()) return list
         }
-        return null
+
+        DirectLlmClient.extractFirstValidJsonElement(clean, json)?.let { el ->
+            extractSectionsFromJsonElement(el, depth = 0)?.let { return it }
+        }
+
+        recoverTruncatedJsonSections(clean)?.let { return it }
+
+        return parseMarkdownHeadingSections(clean)
+    }
+
+    private fun extractSectionsFromJsonElement(element: JsonElement, depth: Int): List<MemoryProfileSectionDto>? {
+        if (depth > 2) return null
+        return when (element) {
+            is JsonArray -> element.mapNotNull { parseSingleSectionElement(it) }.takeIf { it.isNotEmpty() }
+            is JsonObject -> {
+                val arrayKeys = listOf("sections", "ringkasan", "bagian", "items", "profile")
+                for (key in arrayKeys) {
+                    val found = element.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+                    if (found is JsonArray) {
+                        val list = found.mapNotNull { parseSingleSectionElement(it) }
+                        if (list.isNotEmpty()) return list
+                    }
+                }
+                val wrapperKeys = listOf("data", "profile", "result")
+                for (key in wrapperKeys) {
+                    val nested = element.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+                    if (nested is JsonObject) {
+                        extractSectionsFromJsonElement(nested, depth + 1)?.let { return it }
+                    }
+                }
+                parseSingleSectionElement(element)?.let { listOf(it) }
+            }
+            else -> null
+        }
+    }
+
+    private fun parseSingleSectionElement(element: JsonElement): MemoryProfileSectionDto? {
+        val obj = element as? JsonObject ?: return null
+        fun pickText(vararg keys: String): String {
+            for (k in keys) {
+                val value = obj.entries.firstOrNull { it.key.equals(k, ignoreCase = true) }?.value
+                val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+                if (text.isNotEmpty()) return text
+            }
+            return ""
+        }
+        val title = pickText("title", "judul", "heading", "name", "bagian", "topic")
+        val body = pickText("body", "content", "isi", "text", "summary", "ringkasan", "description")
+        if (title.isBlank() || body.isBlank()) return null
+        return MemoryProfileSectionDto(title = title, body = body)
+    }
+
+    private fun recoverTruncatedJsonSections(text: String): List<MemoryProfileSectionDto>? {
+        val recovered = mutableListOf<MemoryProfileSectionDto>()
+        var idx = 0
+        while (idx < text.length) {
+            val start = text.indexOf('{', startIndex = idx)
+            if (start == -1) break
+            val slice = DirectLlmClient.extractBalancedJsonSlice(text, start)
+            if (slice == null) {
+                idx = start + 1
+                continue
+            }
+            val parsedObj = runCatching { json.parseToJsonElement(slice) }.getOrNull()
+            val sec = parsedObj?.let(::parseSingleSectionElement)
+            if (sec != null) {
+                recovered.add(sec)
+                idx = start + slice.length
+            } else {
+                idx = start + 1
+            }
+        }
+        return recovered.takeIf { it.isNotEmpty() }
+    }
+
+    private fun parseMarkdownHeadingSections(text: String): List<MemoryProfileSectionDto>? {
+        val headingRegex = Regex("""^#{1,3}\s+(.+)$""")
+        val sections = mutableListOf<MemoryProfileSectionDto>()
+        var currentTitle = ""
+        val bodyBuf = StringBuilder()
+
+        fun flush() {
+            val t = sanitizePlainText(currentTitle)
+            val b = sanitizePlainText(bodyBuf.toString())
+            if (t.isNotBlank() && b.length >= 20) {
+                sections.add(MemoryProfileSectionDto(title = t, body = b))
+            }
+            bodyBuf.setLength(0)
+        }
+
+        text.lines().forEach { line ->
+            val trimmed = line.trim()
+            val m = headingRegex.matchEntire(trimmed)
+            if (m != null) {
+                flush()
+                currentTitle = m.groupValues[1].trim()
+            } else if (currentTitle.isNotBlank() && trimmed.isNotEmpty()) {
+                if (bodyBuf.isNotEmpty()) bodyBuf.append(' ')
+                bodyBuf.append(trimmed)
+            }
+        }
+        flush()
+        return sections.takeIf { it.isNotEmpty() }
     }
 
     suspend fun compactSessionMessages(

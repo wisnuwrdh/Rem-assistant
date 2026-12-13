@@ -200,9 +200,31 @@
   let handSwitchTimer = 0;
   let hasPlayedMotion = false;
   const HAND_SWITCH_DELAY_SEC = 0.22;
+  const IDLE_HAND_SWITCH_DELAY_SEC = 0.36;
   let armOrderRIdx = -1;
   let armOrderLIdx = -1;
   let faceParamEntries = [];
+
+  const SPECIAL_FADE_DEFS = [
+    { name: 'PARAM_SWEAT', activeFor: (m) => m === 'nervous' },
+    { name: 'PARAM_EYE_SCALE', activeFor: (m) => m === 'nervous' },
+    { name: 'PARAM_FACE_SHADOW', activeFor: (m) => m === 'angry' },
+    { name: 'PARAM_MOUTH_SCALE', activeFor: (m) => m === 'angry' },
+  ];
+  const RESIDUAL_IDLE_ZERO_PARAMS = [
+    'PARAM_BROW_R_X', 'PARAM_BROW_L_X',
+    'PARAM_BROW_R_Y', 'PARAM_BROW_L_Y',
+    'PARAM_BROW_R_ANGLE', 'PARAM_BROW_L_ANGLE',
+    'PARAM_MOUTH_POS_Y', 'PARAM_MOUTH_SCALE_Y',
+    'PARAM_POSITION_Y', 'PARAM_BAST_SHAKE',
+  ];
+  const RESIDUAL_HAIR_PARAMS = [
+    'PARAM_HAIR_FRONT', 'PARAM_HAIR_SIDE',
+    'PARAM_HAIR_BACK_01', 'PARAM_HAIR_BACK_02', 'PARAM_FLUFFY',
+  ];
+  let specialFadeEntries = [];
+  let residualIdleEntries = [];
+  let residualHairEntries = [];
 
   function getParamIdx(name) {
     let idx = paramIndexCache[name];
@@ -250,7 +272,7 @@
     return true;
   }
 
-  function updateActiveHandPairs(immediate) {
+  function updateActiveHandPairs(immediate, delaySec) {
     const nextPairs = buildHandPairsFromMap(remCurrentHandMap);
     if (immediate || !hasPlayedMotion || activeHandPairs.length === 0) {
       activeHandPairs = nextPairs;
@@ -264,9 +286,15 @@
       remCurrentArmOrder = pendingArmOrder;
       handSwitchTimer = 0;
     } else {
-      // Tunda pergantian sprite tangan sampai pertengahan crossfade lengan (~220ms) agar jari tidak snap sebelum lengan bergerak
-      handSwitchTimer = HAND_SWITCH_DELAY_SEC;
+      // Tunda pergantian sprite tangan sampai pertengahan crossfade lengan agar jari tidak snap sebelum lengan bergerak
+      handSwitchTimer = delaySec || HAND_SWITCH_DELAY_SEC;
     }
+  }
+
+  function createFadeEntries(names, extrasFn) {
+    return names
+      .map((name) => ({ idx: getParamIdx(name), value: 0, needsFade: false, ...(extrasFn ? extrasFn(name) : {}) }))
+      .filter((entry) => entry.idx >= 0);
   }
 
   function buildParamCache() {
@@ -280,6 +308,12 @@
     faceParamEntries = Object.entries(remFaceParams)
       .map(([name, state]) => [getParamIdx(name), state])
       .filter(([idx]) => idx >= 0);
+    specialFadeEntries = createFadeEntries(
+      SPECIAL_FADE_DEFS.map((d) => d.name),
+      (name) => ({ activeFor: SPECIAL_FADE_DEFS.find((d) => d.name === name).activeFor })
+    );
+    residualIdleEntries = createFadeEntries(RESIDUAL_IDLE_ZERO_PARAMS);
+    residualHairEntries = createFadeEntries(RESIDUAL_HAIR_PARAMS);
     updateActiveHandPairs(true);
   }
 
@@ -415,8 +449,11 @@
   }
 
   let currentMotion = 'idle';
-  const curPose = { angleX: 0, angleY: 0, angleZ: 0, bodyX: 0, breath: 0 };
+  let currentIdleIndex = 0;
+  const curPose = { angleX: 0, angleY: 0, angleZ: 0, bodyX: 0, breath: 0, eyeX: 0, eyeY: 0, eyeOpen: 1 };
   let poseNeedsBlend = false;
+  let eyeFollowNeedsBlend = false;
+  let eyeOpenNeedsBlend = false;
   let lastTickDt = 1 / 60;
 
   function readCoreParam(name, fallback) {
@@ -424,27 +461,82 @@
     return idx >= 0 && cachedCore ? cachedCore.getParameterValueByIndex(idx) : fallback;
   }
 
+  function updateFadeEntry(entry, isActive, writeWhenInactive, fadeAlpha) {
+    if (isActive) {
+      entry.value = cachedCore.getParameterValueByIndex(entry.idx);
+      entry.needsFade = Math.abs(entry.value) > 0.001;
+      return;
+    }
+    if (entry.needsFade) {
+      entry.value += (0 - entry.value) * fadeAlpha;
+      if (Math.abs(entry.value) < 0.002) {
+        entry.value = 0;
+        entry.needsFade = false;
+      }
+      cachedCore.setParameterValueByIndex(entry.idx, entry.value, 1.0);
+    } else if (writeWhenInactive) {
+      cachedCore.setParameterValueByIndex(entry.idx, 0, 1.0);
+    }
+  }
+
   function applyModelParams() {
     if (!model || !cachedCore) return;
     const angleX = (smoothCX - 0.5) * 40;
     const angleY = (0.5 - smoothCY) * 30;
-    const isMotionActive = currentMotion !== 'idle' || (currentExpr !== 'none' && currentExpr !== 'idle');
+    const isMotionActive = currentMotion !== 'idle';
+    const fadeAlpha = 1 - Math.exp(-7 * lastTickDt);
+    const fastFadeAlpha = 1 - Math.exp(-9 * lastTickDt);
 
-    if (currentMotion !== 'sleepy' && currentMotion !== 'bow') {
+    if (currentMotion === 'sleepy' || currentMotion === 'bow') {
+      curPose.eyeOpen = readCoreParam(P.eyeL, curPose.eyeOpen);
+      eyeOpenNeedsBlend = true;
+    } else if (eyeOpenNeedsBlend) {
+      curPose.eyeOpen += (blinkEyeVal - curPose.eyeOpen) * fastFadeAlpha;
+      if (Math.abs(blinkEyeVal - curPose.eyeOpen) < 0.005) {
+        curPose.eyeOpen = blinkEyeVal;
+        eyeOpenNeedsBlend = false;
+      }
+      setCoreParam(P.eyeR, curPose.eyeOpen);
+      setCoreParam(P.eyeL, curPose.eyeOpen);
+    } else {
+      curPose.eyeOpen = blinkEyeVal;
       setCoreParam(P.eyeR, blinkEyeVal);
       setCoreParam(P.eyeL, blinkEyeVal);
     }
-    if (currentMotion !== 'nervous' && currentMotion !== 'thinking') {
-      setCoreParam(P.eyeX, (smoothCX - 0.5) * 2);
-      setCoreParam(P.eyeY, (0.5 - smoothCY) * 1.2);
+
+    const targetEyeX = (smoothCX - 0.5) * 2;
+    const targetEyeY = (0.5 - smoothCY) * 1.2;
+    if (currentMotion === 'nervous' || currentMotion === 'thinking') {
+      curPose.eyeX = readCoreParam(P.eyeX, curPose.eyeX);
+      curPose.eyeY = readCoreParam(P.eyeY, curPose.eyeY);
+      eyeFollowNeedsBlend = true;
+    } else if (eyeFollowNeedsBlend) {
+      curPose.eyeX += (targetEyeX - curPose.eyeX) * fadeAlpha;
+      curPose.eyeY += (targetEyeY - curPose.eyeY) * fadeAlpha;
+      if (Math.abs(targetEyeX - curPose.eyeX) < 0.005 && Math.abs(targetEyeY - curPose.eyeY) < 0.005) {
+        curPose.eyeX = targetEyeX;
+        curPose.eyeY = targetEyeY;
+        eyeFollowNeedsBlend = false;
+      }
+      setCoreParam(P.eyeX, curPose.eyeX);
+      setCoreParam(P.eyeY, curPose.eyeY);
+    } else {
+      curPose.eyeX = targetEyeX;
+      curPose.eyeY = targetEyeY;
+      setCoreParam(P.eyeX, targetEyeX);
+      setCoreParam(P.eyeY, targetEyeY);
     }
-    if (currentMotion !== 'nervous') {
-      setCoreParam('PARAM_SWEAT', 0);
-      setCoreParam('PARAM_EYE_SCALE', 0);
+
+    for (let i = 0; i < specialFadeEntries.length; i++) {
+      const entry = specialFadeEntries[i];
+      updateFadeEntry(entry, entry.activeFor(currentMotion), true, fastFadeAlpha);
     }
-    if (currentMotion !== 'angry') {
-      setCoreParam('PARAM_FACE_SHADOW', 0);
-      setCoreParam('PARAM_MOUTH_SCALE', 0);
+    for (let i = 0; i < residualIdleEntries.length; i++) {
+      updateFadeEntry(residualIdleEntries[i], isMotionActive, true, fadeAlpha);
+    }
+    const hairDrivenByMotion = isMotionActive || currentIdleIndex === 0 || petActive || petIntensity >= 0.001;
+    for (let i = 0; i < residualHairEntries.length; i++) {
+      updateFadeEntry(residualHairEntries[i], hairDrivenByMotion, !hairDrivenByMotion, fadeAlpha);
     }
 
     if (isMotionActive) {
@@ -458,12 +550,11 @@
       const targetAngleZ = idleAngleZ + (petIntensity >= 0.001 ? petIntensity * (4 + Math.sin(petHairT * 1.3) * 1.8) : 0);
       const targetBodyX = angleX * 0.12;
       if (poseNeedsBlend) {
-        const alpha = 1 - Math.exp(-7 * lastTickDt);
-        curPose.angleX += (angleX - curPose.angleX) * alpha;
-        curPose.angleY += (angleY - curPose.angleY) * alpha;
-        curPose.angleZ += (targetAngleZ - curPose.angleZ) * alpha;
-        curPose.bodyX += (targetBodyX - curPose.bodyX) * alpha;
-        curPose.breath += (idleBreathVal - curPose.breath) * alpha;
+        curPose.angleX += (angleX - curPose.angleX) * fadeAlpha;
+        curPose.angleY += (angleY - curPose.angleY) * fadeAlpha;
+        curPose.angleZ += (targetAngleZ - curPose.angleZ) * fadeAlpha;
+        curPose.bodyX += (targetBodyX - curPose.bodyX) * fadeAlpha;
+        curPose.breath += (idleBreathVal - curPose.breath) * fadeAlpha;
         if (
           Math.abs(angleX - curPose.angleX) < 0.05 &&
           Math.abs(angleY - curPose.angleY) < 0.05 &&
@@ -541,17 +632,32 @@
     model.update(app.ticker.deltaMS);
   }
 
+  function syncHandForMotion(name, idx) {
+    remCurrentHandMap = REM_HAND_MAP[name]?.[idx] ?? {};
+    pendingArmOrder = REM_ARM_ORDER_MAP[name]?.[idx] ?? { r: 1, l: 1 };
+    updateActiveHandPairs(false, name === 'idle' ? IDLE_HAND_SWITCH_DELAY_SEC : HAND_SWITCH_DELAY_SEC);
+  }
+
+  function onMotionStart(group, idx) {
+    if (group === 'idle') {
+      currentIdleIndex = typeof idx === 'number' ? idx : 0;
+      if (currentMotion !== 'idle') {
+        currentMotion = 'idle';
+        syncHandForMotion('idle', currentIdleIndex);
+      }
+    }
+  }
+
   function playRemMotion(name) {
     if (!model) return;
     const count = REM_MOTION_MAP[name];
     if (!count) return;
     currentMotion = name;
     const idx = Math.floor(Math.random() * count);
-    remCurrentHandMap = REM_HAND_MAP[name]?.[idx] ?? {};
-    pendingArmOrder = REM_ARM_ORDER_MAP[name]?.[idx] ?? { r: 1, l: 1 };
-    updateActiveHandPairs(false);
+    if (name === 'idle') currentIdleIndex = idx;
+    syncHandForMotion(name, idx);
     hasPlayedMotion = true;
-    // Gunakan MotionPriority.FORCE (3) agar motion baru langsung menggantikan motion sebelumnya (termasuk motion yang Loop=true)
+    // Gunakan MotionPriority.FORCE (3) agar motion baru langsung menggantikan motion sebelumnya
     try {
       model.motion(name, idx, 3);
     } catch (_) {
@@ -575,6 +681,11 @@
         return;
       }
       currentExpr = nextExpr;
+      if (nextExpr === 'none' && currentMotion === 'idle') {
+        // Motion sudah otomatis kembali ke idle saat durasinya habis; cukup fade-out ekspresi wajah
+        setRemFace('none');
+        return;
+      }
       playRemMotion(currentExpr === 'none' ? 'idle' : currentExpr);
       setRemFace(currentExpr);
     },
@@ -723,8 +834,8 @@
     try {
       const { Live2DModel } = PIXI.live2d;
       if (PIXI.live2d.config) {
-        // Samakan durasi fade idle dengan motion lain (500ms) agar transisi puzzle -> idle tidak turun ke pose default 0
-        PIXI.live2d.config.idleMotionFadingDuration = PIXI.live2d.config.motionFadingDuration || 500;
+        // Gunakan fade idle 900ms agar kembalinya pose ekspresi ekstrem (mis. ±28° di akhir motion bawaan) terasa rileks dan tidak menyentak
+        PIXI.live2d.config.idleMotionFadingDuration = 900;
       }
       if (typeof Live2DModel.registerTicker === 'function') {
         Live2DModel.registerTicker(PIXI.Ticker);
@@ -760,14 +871,18 @@
       if (model) {
         try { app.stage.removeChild(model); } catch (_) {}
         try { model.internalModel?.off?.('beforeModelUpdate', applyModelParams); } catch (_) {}
+        try { model.internalModel?.motionManager?.off?.('motionStart', onMotionStart); } catch (_) {}
         try { model.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
         model = null;
         cachedCore = null;
         poseNeedsBlend = false;
+        eyeFollowNeedsBlend = false;
+        eyeOpenNeedsBlend = false;
       }
 
       hasPlayedMotion = false;
       handSwitchTimer = 0;
+      currentIdleIndex = 0;
       currentMotion = currentExpr === 'none' ? 'idle' : currentExpr;
       model = nextModel;
       currentCostume = normalized;
@@ -775,6 +890,7 @@
       buildParamCache();
       app.stage.addChild(model);
       model.internalModel.on('beforeModelUpdate', applyModelParams);
+      model.internalModel.motionManager?.on?.('motionStart', onMotionStart);
       resizeStage(true);
       playRemMotion(currentExpr === 'none' ? 'idle' : currentExpr);
       setRemFace(currentExpr);

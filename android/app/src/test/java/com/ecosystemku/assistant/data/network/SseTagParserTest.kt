@@ -508,4 +508,46 @@ class SseTagParserTest {
             SseTagParser.extractPlainSpeechText(raw)
         )
     }
+
+    @Test
+    fun multilineKronikAndIdekuTagsAreParsedAndStrippedCleanly() {
+        val raw = """
+            Betul, Tuan, Rem tulis ulang jadi bernomor.
+
+            [KRONIK:EDIT|mxkkmivn43e||1. Loss aversion
+            Rasa rugi terasa lebih kuat.
+
+            2. Framing
+            Fokus pada satu langkah jelas.|||]
+
+            Kalau nanti ide baru muncul, bilang saja. [EXPR:smile]
+        """.trimIndent()
+
+        val streamed = SseTagParser.visibleTextDuringStream(raw)
+        assertFalse(streamed.contains("[KRONIK:"))
+        assertTrue(streamed.contains("Betul, Tuan, Rem tulis ulang jadi bernomor."))
+        assertTrue(streamed.contains("Kalau nanti ide baru muncul, bilang saja."))
+
+        val parsed = SseTagParser.parseFinal(raw)
+        assertEquals(
+            "Betul, Tuan, Rem tulis ulang jadi bernomor.\n\n\n\nKalau nanti ide baru muncul, bilang saja.",
+            parsed.cleanText
+        )
+        assertEquals("smile", parsed.expression)
+        val edit = parsed.kronikActions.single() as SseTagParser.KronikChatAction.EditEntry
+        assertEquals("mxkkmivn43e", edit.target)
+        assertTrue(edit.content.contains("1. Loss aversion\nRasa rugi terasa lebih kuat."))
+        assertTrue(edit.content.contains("2. Framing"))
+    }
+
+    @Test
+    fun truncatedTrailingActionTagDoesNotLeakIntoFinalCleanText() {
+        val raw = "Baik, Tuan. Rem catat sekarang.\n\n[KRONIK:EDIT|mxkkmivn43e||1. Loss aversion\nRasa rugi terasa"
+        val parsed = SseTagParser.parseFinal(raw)
+        assertEquals("Baik, Tuan. Rem catat sekarang.", parsed.cleanText)
+        assertTrue(parsed.kronikActions.isEmpty())
+
+        val proseBracket = SseTagParser.parseFinal("Catatan [sementara")
+        assertEquals("Catatan [sementara", proseBracket.cleanText)
+    }
 }

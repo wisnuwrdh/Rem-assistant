@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -115,11 +116,18 @@ fun DailyOsScreen(
     val pal = remember(uiState.isDarkTheme) { DailyOsHelpers.palette(uiState.isDarkTheme) }
 
     var activeTab by remember { mutableStateOf(DailyOsTab.HABIT) }
+    var previousMainTab by remember { mutableStateOf(DailyOsTab.HABIT) }
     var editingHabit by remember { mutableStateOf<DailyOsHabitEntity?>(null) }
     var showHabitModal by remember { mutableStateOf(false) }
     var editingTodo by remember { mutableStateOf<DailyOsTodoEntity?>(null) }
     var showTodoModal by remember { mutableStateOf(false) }
+    var todoInitialDeadline by remember { mutableStateOf("") }
     var confirmReq by remember { mutableStateOf<ConfirmRequest?>(null) }
+
+    // To-Do calendar state
+    var todoViewMode by remember { mutableStateOf(DailyOsTodoViewMode.LIST) }
+    var todoCalMonth by remember { mutableStateOf(YearMonth.now()) }
+    var selectedTodoDate by remember { mutableStateOf(DailyOsHelpers.todayStr()) }
 
     // Stats state
     var chartRangeDays by remember { mutableIntStateOf(7) }
@@ -142,7 +150,13 @@ fun DailyOsScreen(
     var notifHabitInput by remember(uiState.notifHabitTime) { mutableStateOf(uiState.notifHabitTime) }
     var notifTodoInput by remember(uiState.notifTodoTime) { mutableStateOf(uiState.notifTodoTime) }
 
-    BackHandler { onClose() }
+    BackHandler {
+        if (activeTab == DailyOsTab.SETTINGS) {
+            activeTab = previousMainTab
+        } else {
+            onClose()
+        }
+    }
 
     fun fetchCoach() {
         if (coachLoading) return
@@ -225,7 +239,13 @@ fun DailyOsScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(pal.surface2)
                             .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                            .clickable(onClick = onClose),
+                            .clickable {
+                                if (activeTab == DailyOsTab.SETTINGS) {
+                                    activeTab = previousMainTab
+                                } else {
+                                    onClose()
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali", tint = pal.text, modifier = Modifier.size(18.dp))
@@ -240,7 +260,7 @@ fun DailyOsScreen(
                             letterSpacing = (-0.4).sp
                         )
                         Text(
-                            text = DailyOsHelpers.formatTopDate(),
+                            text = if (activeTab == DailyOsTab.SETTINGS) "Pengaturan" else DailyOsHelpers.formatTopDate(),
                             fontFamily = UiSans,
                             fontSize = 11.5.sp,
                             color = pal.text2
@@ -248,21 +268,51 @@ fun DailyOsScreen(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pal.surface2)
-                        .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                        .clickable { actions.onToggleTheme() },
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (uiState.isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                        contentDescription = "Ganti Tema",
-                        tint = pal.text2,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    val isSettingsOpen = activeTab == DailyOsTab.SETTINGS
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSettingsOpen) pal.accent else pal.surface2)
+                            .border(1.dp, if (isSettingsOpen) pal.accent else pal.border, RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (isSettingsOpen) {
+                                    activeTab = previousMainTab
+                                } else {
+                                    previousMainTab = activeTab
+                                    activeTab = DailyOsTab.SETTINGS
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Pengaturan",
+                            tint = if (isSettingsOpen) pal.accentFg else pal.text2,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.surface2)
+                            .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                            .clickable { actions.onToggleTheme() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                            contentDescription = "Ganti Tema",
+                            tint = pal.text2,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = pal.border)
@@ -292,11 +342,30 @@ fun DailyOsScreen(
                         todos = uiState.todos,
                         doneSectionOpen = uiState.doneSectionOpen,
                         today = today,
+                        viewMode = todoViewMode,
+                        onChangeViewMode = { todoViewMode = it },
+                        calMonth = todoCalMonth,
+                        onChangeMonth = { delta -> todoCalMonth = todoCalMonth.plusMonths(delta.toLong()) },
+                        selectedDate = selectedTodoDate,
+                        onSelectDate = { selectedTodoDate = it },
+                        onAddTodoForDate = { ds ->
+                            editingTodo = null
+                            todoInitialDeadline = ds
+                            showTodoModal = true
+                        },
+                        onQuickScheduleTodo = { todo, ds ->
+                            scope.launch {
+                                val subs = DailyOsHelpers.parseTodoSubtasks(todo.subtasksJson).map { it.text }
+                                actions.onSaveTodo(todo.id, todo.title, todo.priority, ds, subs)
+                                remToast?.success("Dijadwalkan ke ${DailyOsHelpers.formatShortDate(ds)}")
+                            }
+                        },
                         onToggleTodo = { tid -> scope.launch { actions.onToggleTodo(tid) } },
                         onToggleSubtask = { tid, sid -> scope.launch { actions.onToggleTodoSubtask(tid, sid) } },
                         onToggleDoneOpen = actions.onToggleDoneSectionOpen,
                         onEditTodo = { t ->
                             editingTodo = t
+                            todoInitialDeadline = ""
                             showTodoModal = true
                         },
                         onMoveTodo = { tid, delta -> scope.launch { actions.onMoveTodo(tid, delta) } },
@@ -435,6 +504,7 @@ fun DailyOsScreen(
                                     showHabitModal = true
                                 } else {
                                     editingTodo = null
+                                    todoInitialDeadline = if (todoViewMode == DailyOsTodoViewMode.CALENDAR) selectedTodoDate else ""
                                     showTodoModal = true
                                 }
                             },
@@ -445,7 +515,7 @@ fun DailyOsScreen(
                 }
             }
 
-            // Internal Bottom Nav Bar (5 tabs)
+            // Internal Bottom Nav Bar (4 tabs; Settings moved to Top Bar)
             HorizontalDivider(thickness = 1.dp, color = pal.border)
             Row(
                 modifier = Modifier
@@ -459,8 +529,7 @@ fun DailyOsScreen(
                     Triple(DailyOsTab.HABIT, "Habit", Icons.Outlined.CheckBox),
                     Triple(DailyOsTab.TODO, "To-Do", Icons.AutoMirrored.Outlined.FormatListBulleted),
                     Triple(DailyOsTab.STATS, "Statistik", Icons.Outlined.BarChart),
-                    Triple(DailyOsTab.AI, "AI", Icons.Outlined.AutoAwesome),
-                    Triple(DailyOsTab.SETTINGS, "Setting", Icons.Outlined.Settings)
+                    Triple(DailyOsTab.AI, "AI", Icons.Outlined.AutoAwesome)
                 )
                 navItems.forEach { (tab, label, icon) ->
                     val active = activeTab == tab
@@ -468,7 +537,10 @@ fun DailyOsScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { activeTab = tab }
+                            .clickable {
+                                activeTab = tab
+                                previousMainTab = tab
+                            }
                             .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -511,11 +583,16 @@ fun DailyOsScreen(
         TodoEditorModal(
             pal = pal,
             editTodo = editingTodo,
-            onDismiss = { showTodoModal = false },
+            initialDeadline = todoInitialDeadline,
+            onDismiss = {
+                showTodoModal = false
+                todoInitialDeadline = ""
+            },
             onSave = { editId, title, priority, deadline, subtaskTexts ->
                 scope.launch {
                     actions.onSaveTodo(editId, title, priority, deadline, subtaskTexts)
                     showTodoModal = false
+                    todoInitialDeadline = ""
                 }
             }
         )
@@ -895,6 +972,14 @@ private fun TodoTabContent(
     todos: List<DailyOsTodoEntity>,
     doneSectionOpen: Boolean,
     today: String,
+    viewMode: DailyOsTodoViewMode,
+    onChangeViewMode: (DailyOsTodoViewMode) -> Unit,
+    calMonth: YearMonth,
+    onChangeMonth: (Int) -> Unit,
+    selectedDate: String,
+    onSelectDate: (String) -> Unit,
+    onAddTodoForDate: (String) -> Unit,
+    onQuickScheduleTodo: (DailyOsTodoEntity, String) -> Unit,
     onToggleTodo: (String) -> Unit,
     onToggleSubtask: (String, String) -> Unit,
     onToggleDoneOpen: () -> Unit,
@@ -903,8 +988,10 @@ private fun TodoTabContent(
     onDeleteTodo: (DailyOsTodoEntity) -> Unit
 ) {
     val openMap = remember { mutableMapOf<String, Boolean>() }
+    var unscheduledOpen by remember { mutableStateOf(false) }
     val pending = remember(todos) { todos.filter { !it.done } }
     val completed = remember(todos) { todos.filter { it.done } }
+    val unscheduled = remember(todos) { DailyOsHelpers.unscheduledActiveTodos(todos) }
     val groups = remember(pending) {
         listOf(
             "urgent" to "Hari Ini",
@@ -919,9 +1006,49 @@ private fun TodoTabContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (todos.isEmpty()) {
+        item(key = "todo_mode_switch") {
+            TodoViewModeSwitch(
+                pal = pal,
+                viewMode = viewMode,
+                onChangeViewMode = onChangeViewMode
+            )
+        }
+
+        if (viewMode == DailyOsTodoViewMode.CALENDAR) {
+            item(key = "todo_calendar_card") {
+                TodoCalendarCard(
+                    pal = pal,
+                    todos = todos,
+                    calMonth = calMonth,
+                    today = today,
+                    selectedDate = selectedDate,
+                    onChangeMonth = onChangeMonth,
+                    onSelectDate = onSelectDate,
+                    onAddTodoForDate = onAddTodoForDate,
+                    openMap = openMap,
+                    onToggleTodo = onToggleTodo,
+                    onToggleSubtask = onToggleSubtask,
+                    onEditTodo = onEditTodo,
+                    onMoveTodo = onMoveTodo,
+                    onDeleteTodo = onDeleteTodo
+                )
+            }
+
+            if (unscheduled.isNotEmpty()) {
+                item(key = "todo_unscheduled_card") {
+                    UnscheduledTodosCard(
+                        pal = pal,
+                        unscheduled = unscheduled,
+                        selectedDate = selectedDate,
+                        expanded = unscheduledOpen,
+                        onToggleExpand = { unscheduledOpen = !unscheduledOpen },
+                        onQuickSchedule = { todo -> onQuickScheduleTodo(todo, selectedDate) }
+                    )
+                }
+            }
+        } else if (todos.isEmpty()) {
             item {
                 DailyOsEmptyState(
                     pal = pal,
@@ -939,7 +1066,7 @@ private fun TodoTabContent(
                         fontWeight = FontWeight.SemiBold,
                         color = pal.text3,
                         letterSpacing = 0.8.sp,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 2.dp)
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp, start = 2.dp)
                     )
                 }
                 items(groupItems, key = { it.id }) { todo ->
@@ -1001,6 +1128,250 @@ private fun TodoTabContent(
                             onMoveDown = { onMoveTodo(todo.id, 1) },
                             onDelete = { onDeleteTodo(todo) }
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodoViewModeSwitch(
+    pal: DailyOsThemePalette,
+    viewMode: DailyOsTodoViewMode,
+    onChangeViewMode: (DailyOsTodoViewMode) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.surface2)
+            .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        listOf(
+            DailyOsTodoViewMode.LIST to "Daftar",
+            DailyOsTodoViewMode.CALENDAR to "Kalender"
+        ).forEach { (mode, label) ->
+            val active = viewMode == mode
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (active) pal.accent else Color.Transparent)
+                    .clickable { onChangeViewMode(mode) }
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontFamily = UiSans,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) pal.accentFg else pal.text2
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodoCalendarCard(
+    pal: DailyOsThemePalette,
+    todos: List<DailyOsTodoEntity>,
+    calMonth: YearMonth,
+    today: String,
+    selectedDate: String,
+    onChangeMonth: (Int) -> Unit,
+    onSelectDate: (String) -> Unit,
+    onAddTodoForDate: (String) -> Unit,
+    openMap: MutableMap<String, Boolean>,
+    onToggleTodo: (String) -> Unit,
+    onToggleSubtask: (String, String) -> Unit,
+    onEditTodo: (DailyOsTodoEntity) -> Unit,
+    onMoveTodo: (String, Int) -> Unit,
+    onDeleteTodo: (DailyOsTodoEntity) -> Unit
+) {
+    val dayTodos = remember(todos, selectedDate) { DailyOsHelpers.todosForDate(todos, selectedDate) }
+
+    MonthlyCalendarShell(
+        pal = pal,
+        title = "Kalender Jadwal",
+        calMonth = calMonth,
+        today = today,
+        selectedDate = selectedDate,
+        onChangeMonth = onChangeMonth,
+        onSelectDate = onSelectDate,
+        dayDotsProvider = { ds, isSel ->
+            DailyOsHelpers.todoCalendarDots(todos, ds).map { dot ->
+                when {
+                    isSel -> pal.accentFg
+                    dot.done -> pal.text3
+                    dot.priority == "urgent" -> pal.urgent
+                    dot.priority == "soon" -> pal.soon
+                    else -> pal.normal
+                }
+            }
+        }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = DailyOsHelpers.formatFullDate(selectedDate),
+                    fontFamily = UiSans,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = pal.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (selectedDate == today) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(pal.surface2)
+                            .border(1.dp, pal.border, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("Hari Ini", fontFamily = UiSans, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = pal.text2)
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(pal.accent)
+                    .clickable { onAddTodoForDate(selectedDate) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Text("+ Jadwalkan", fontFamily = UiSans, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = pal.accentFg)
+            }
+        }
+
+        if (dayTodos.isEmpty()) {
+            Text("Belum ada jadwal untuk tanggal ini.", fontFamily = UiSans, fontSize = 12.sp, color = pal.text3)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                dayTodos.forEach { todo ->
+                    TodoCard(
+                        pal = pal,
+                        todo = todo,
+                        today = today,
+                        subOpenState = openMap[todo.id] ?: false,
+                        onToggleSubOpen = { openMap[todo.id] = !(openMap[todo.id] ?: false) },
+                        onToggleTodo = { onToggleTodo(todo.id) },
+                        onToggleSubtask = { sid -> onToggleSubtask(todo.id, sid) },
+                        onEdit = { onEditTodo(todo) },
+                        onMoveUp = { onMoveTodo(todo.id, -1) },
+                        onMoveDown = { onMoveTodo(todo.id, 1) },
+                        onDelete = { onDeleteTodo(todo) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnscheduledTodosCard(
+    pal: DailyOsThemePalette,
+    unscheduled: List<DailyOsTodoEntity>,
+    selectedDate: String,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onQuickSchedule: (DailyOsTodoEntity) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(pal.surface)
+            .border(1.dp, pal.border, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = pal.text3,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "BELUM DIJADWALKAN (${unscheduled.size})",
+                    fontFamily = UiSans,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = pal.text2,
+                    letterSpacing = 0.6.sp
+                )
+            }
+            Text(
+                text = "Tap ke ${DailyOsHelpers.formatShortDate(selectedDate)}",
+                fontFamily = UiSans,
+                fontSize = 11.sp,
+                color = pal.text3
+            )
+        }
+
+        if (expanded) {
+            HorizontalDivider(thickness = 1.dp, color = pal.border)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                unscheduled.forEach { todo ->
+                    val dotColor = when (todo.priority) {
+                        "urgent" -> pal.urgent
+                        "soon" -> pal.soon
+                        else -> pal.normal
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(pal.surface2)
+                            .border(1.dp, pal.border, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                        Text(
+                            text = todo.title,
+                            fontFamily = UiSans,
+                            fontSize = 12.5.sp,
+                            color = pal.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(pal.surface)
+                                .border(1.dp, pal.border, RoundedCornerShape(6.dp))
+                                .clickable { onQuickSchedule(todo) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("Taruh Tgl Ini", fontFamily = UiSans, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = pal.text)
+                        }
                     }
                 }
             }
@@ -1457,23 +1828,21 @@ private fun ConsistencyTrendCanvas(
 }
 
 @Composable
-private fun CalendarCard(
+private fun MonthlyCalendarShell(
     pal: DailyOsThemePalette,
-    allHabits: List<DailyOsHabitEntity>,
+    title: String,
     calMonth: YearMonth,
     today: String,
     selectedDate: String,
     onChangeMonth: (Int) -> Unit,
     onSelectDate: (String) -> Unit,
-    onRequestClearDay: (String) -> Unit
+    dayDotsProvider: (dateStr: String, isSelected: Boolean) -> List<Color>,
+    detailContent: @Composable ColumnScope.() -> Unit
 ) {
     val idLocale = remember { Locale("in", "ID") }
     val monthTitle = remember(calMonth) {
         calMonth.atDay(1).format(DateTimeFormatter.ofPattern("MMMM yyyy", idLocale))
             .replaceFirstChar { it.uppercase(idLocale) }
-    }
-    val parsedHistories = remember(allHabits) {
-        allHabits.map { h -> h to DailyOsHelpers.parseHistory(h.historyJson) }
     }
 
     val firstDay = calMonth.atDay(1)
@@ -1497,7 +1866,7 @@ private fun CalendarCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Kalender Bulanan", fontFamily = UiSans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.text)
+            Text(title, fontFamily = UiSans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.text)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
@@ -1545,9 +1914,7 @@ private fun CalendarCard(
                             val ds = calMonth.atDay(dayNum).toString()
                             val isToday = ds == today
                             val isSel = ds == selectedDate
-                            val activeColors = parsedHistories.mapNotNull { (h, hist) ->
-                                if (hist[ds].orEmpty().isNotEmpty()) h.color.ifBlank { "#1A1917" } else null
-                            }.take(3)
+                            val dotColors = dayDotsProvider(ds, isSel)
 
                             Column(
                                 modifier = Modifier
@@ -1571,9 +1938,12 @@ private fun CalendarCard(
                                     fontWeight = if (isToday || isSel) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (isSel) pal.accentFg else pal.text
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.height(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    activeColors.forEach { hex ->
-                                        val dotColor = if (isSel) pal.accentFg else DailyOsHelpers.parseColor(hex)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.height(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    dotColors.forEach { dotColor ->
                                         Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(dotColor))
                                     }
                                 }
@@ -1584,62 +1954,95 @@ private fun CalendarCard(
             }
         }
 
-        // Selected Day Detail
-        val dayActivities = parsedHistories.mapNotNull { (h, hist) ->
+        HorizontalDivider(thickness = 1.dp, color = pal.border)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = detailContent)
+    }
+}
+
+@Composable
+private fun CalendarCard(
+    pal: DailyOsThemePalette,
+    allHabits: List<DailyOsHabitEntity>,
+    calMonth: YearMonth,
+    today: String,
+    selectedDate: String,
+    onChangeMonth: (Int) -> Unit,
+    onSelectDate: (String) -> Unit,
+    onRequestClearDay: (String) -> Unit
+) {
+    val parsedHistories = remember(allHabits) {
+        allHabits.map { h -> h to DailyOsHelpers.parseHistory(h.historyJson) }
+    }
+    val dayActivities = remember(parsedHistories, selectedDate) {
+        parsedHistories.mapNotNull { (h, hist) ->
             val logs = hist[selectedDate].orEmpty()
             if (logs.isEmpty()) null else Triple(h, logs, DailyOsHelpers.parseSubTasks(h.subTasksJson))
         }
+    }
 
-        HorizontalDivider(thickness = 1.dp, color = pal.border)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = DailyOsHelpers.formatFullDate(selectedDate),
-                    fontFamily = UiSans,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = pal.text
-                )
-                if (dayActivities.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(pal.urgentBg)
-                            .border(1.dp, pal.urgent.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
-                            .clickable { onRequestClearDay(selectedDate) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text("Hapus Data Hari Ini", fontFamily = UiSans, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = pal.urgent)
-                    }
+    MonthlyCalendarShell(
+        pal = pal,
+        title = "Kalender Bulanan",
+        calMonth = calMonth,
+        today = today,
+        selectedDate = selectedDate,
+        onChangeMonth = onChangeMonth,
+        onSelectDate = onSelectDate,
+        dayDotsProvider = { ds, isSel ->
+            parsedHistories.mapNotNull { (h, hist) ->
+                if (hist[ds].orEmpty().isNotEmpty()) {
+                    if (isSel) pal.accentFg else DailyOsHelpers.parseColor(h.color.ifBlank { "#1A1917" })
+                } else null
+            }.take(3)
+        }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = DailyOsHelpers.formatFullDate(selectedDate),
+                fontFamily = UiSans,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = pal.text
+            )
+            if (dayActivities.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(pal.urgentBg)
+                        .border(1.dp, pal.urgent.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                        .clickable { onRequestClearDay(selectedDate) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text("Hapus Data Hari Ini", fontFamily = UiSans, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = pal.urgent)
                 }
             }
+        }
 
-            if (dayActivities.isEmpty()) {
-                Text("Tidak ada aktivitas.", fontFamily = UiSans, fontSize = 12.sp, color = pal.text3)
-            } else {
-                dayActivities.forEach { (habit, logs, curSubs) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        val dotCol = if (!pal.isDark && DailyOsHelpers.isLightColor(habit.color)) pal.text else DailyOsHelpers.parseColor(habit.color)
-                        Box(modifier = Modifier.padding(top = 5.dp).size(8.dp).clip(CircleShape).background(dotCol))
-                        Column(modifier = Modifier.weight(1f)) {
-                            val title = if (habit.archived) "${habit.name} (dihapus)" else habit.name
-                            Text(title, fontFamily = UiSans, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = pal.text)
-                            if (logs.any { it.id != "main" }) {
-                                logs.forEach { l ->
-                                    val label = l.text.ifBlank { curSubs.firstOrNull { it.id == l.id }?.text ?: habit.name }
-                                    Text("· $label", fontFamily = UiSans, fontSize = 11.sp, color = pal.text2)
-                                }
-                            } else {
-                                Text("Selesai", fontFamily = UiSans, fontSize = 11.sp, color = pal.text2)
+        if (dayActivities.isEmpty()) {
+            Text("Tidak ada aktivitas.", fontFamily = UiSans, fontSize = 12.sp, color = pal.text3)
+        } else {
+            dayActivities.forEach { (habit, logs, curSubs) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    val dotCol = if (!pal.isDark && DailyOsHelpers.isLightColor(habit.color)) pal.text else DailyOsHelpers.parseColor(habit.color)
+                    Box(modifier = Modifier.padding(top = 5.dp).size(8.dp).clip(CircleShape).background(dotCol))
+                    Column(modifier = Modifier.weight(1f)) {
+                        val title = if (habit.archived) "${habit.name} (dihapus)" else habit.name
+                        Text(title, fontFamily = UiSans, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = pal.text)
+                        if (logs.any { it.id != "main" }) {
+                            logs.forEach { l ->
+                                val label = l.text.ifBlank { curSubs.firstOrNull { it.id == l.id }?.text ?: habit.name }
+                                Text("· $label", fontFamily = UiSans, fontSize = 11.sp, color = pal.text2)
                             }
+                        } else {
+                            Text("Selesai", fontFamily = UiSans, fontSize = 11.sp, color = pal.text2)
                         }
                     }
                 }

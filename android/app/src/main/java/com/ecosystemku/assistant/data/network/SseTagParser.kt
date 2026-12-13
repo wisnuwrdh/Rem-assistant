@@ -22,17 +22,22 @@ object SseTagParser {
     private val SKILL_SAVE_COMPLETE_REGEX = Regex("""\[SKILL_SAVE]([\s\S]*?)\[/SKILL_SAVE]""", RegexOption.IGNORE_CASE)
     private val EXPR_REGEX = Regex("""\[EXPR:([a-z]+)]""", RegexOption.IGNORE_CASE)
     private val OPEN_REGEX = Regex("""\[OPEN:([a-z0-9-]+)]""", RegexOption.IGNORE_CASE)
-    private val CHOICES_REGEX = Regex("""\[(?:CHOICES|OPTIONS):([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val SEARCH_REGEX = Regex("""\[SEARCH:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val MEMORY_REGEX = Regex("""\[MEMORY:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val KRONIK_REGEX = Regex("""\[KRONIK:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val LINKKU_REGEX = Regex("""\[LINKKU:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val CUCI_REGEX = Regex("""\[CUCI:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val IDEKU_REGEX = Regex("""\[IDEKU:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val DAILYOS_REGEX = Regex("""\[DAILYOS:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val DEVICE_REGEX = Regex("""\[DEVICE:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val KG_REGEX = Regex("""\[KG:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
-    private val KONTEN_REGEX = Regex("""\[KONTEN:([^\]\r\n]+)]""", RegexOption.IGNORE_CASE)
+    private const val ACTION_TAG_BODY = """((?:(?!\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS|TTS_SEG|JA|SKILL_SAVE|/?TTS_SEG|/?SKILL_SAVE|/?TTS|/?JA)(?::|]))[^\]])+)"""
+    private val CHOICES_REGEX = Regex("""\[(?:CHOICES|OPTIONS):$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val SEARCH_REGEX = Regex("""\[SEARCH:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val MEMORY_REGEX = Regex("""\[MEMORY:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val KRONIK_REGEX = Regex("""\[KRONIK:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val LINKKU_REGEX = Regex("""\[LINKKU:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val CUCI_REGEX = Regex("""\[CUCI:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val IDEKU_REGEX = Regex("""\[IDEKU:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val DAILYOS_REGEX = Regex("""\[DAILYOS:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val DEVICE_REGEX = Regex("""\[DEVICE:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val KG_REGEX = Regex("""\[KG:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val KONTEN_REGEX = Regex("""\[KONTEN:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val TRAILING_UNCLOSED_SYSTEM_TAG_REGEX = Regex(
+        """\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS_SEG|SKILL_SAVE)(?::[^\]]*)?$""",
+        RegexOption.IGNORE_CASE
+    )
     private val DSML_BLOCK_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*calls>[\s\S]*?(?:</\s*[|｜]\s*DSML\s*[|｜]\s*calls>|$)""", RegexOption.IGNORE_CASE)
     private val DSML_TAG_REGEX = Regex("""</?\s*[|｜]\s*DSML\s*[|｜][^>\r\n]*>""", RegexOption.IGNORE_CASE)
     private val DSML_INVOKE_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s+name\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)</\s*[|｜]\s*DSML\s*[|｜]\s*invoke>""", RegexOption.IGNORE_CASE)
@@ -429,6 +434,7 @@ object SseTagParser {
         .replace(DAILYOS_REGEX, "")
         .replace(KONTEN_REGEX, "")
         .replace(DEVICE_REGEX, "")
+        .replace(TRAILING_UNCLOSED_SYSTEM_TAG_REGEX, "")
 
     private fun stripTrailingUnclosedBracket(text: String): String {
         val withoutPartialTag = text.replace(TRAILING_PARTIAL_MODEL_TAG_REGEX, "")

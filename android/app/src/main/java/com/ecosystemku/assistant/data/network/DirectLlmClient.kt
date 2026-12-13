@@ -260,7 +260,7 @@ object DirectLlmClient {
     private val STRICT_JSON_NUMBER_REGEX =
         Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?""")
 
-    private fun extractBalancedJsonSlice(raw: String, startIdx: Int): String? {
+    internal fun extractBalancedJsonSlice(raw: String, startIdx: Int): String? {
         val openChar = raw[startIdx]
         val closeChar = if (openChar == '[') ']' else '}'
         var depth = 0
@@ -292,9 +292,11 @@ object DirectLlmClient {
         return null
     }
 
-    private fun unwrapThinkAndCodeFence(raw: String): String {
-        val noThink = raw
+    internal fun unwrapThinkAndCodeFence(raw: String): String {
+        val withoutClosedThink = raw
             .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
+        val noThink = withoutClosedThink
+            .replace(Regex("""^[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
             .trim()
         val fenceMatch = Regex("""```(?:json)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE).find(noThink)
         if (fenceMatch != null) {
