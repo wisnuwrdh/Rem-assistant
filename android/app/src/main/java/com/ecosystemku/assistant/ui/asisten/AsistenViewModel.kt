@@ -10,6 +10,11 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ecosystemku.assistant.assist.AssistTriggerAction
+import com.ecosystemku.assistant.call.RemCallCoordinator
+import com.ecosystemku.assistant.call.RemCallSessionState
+import com.ecosystemku.assistant.call.TemporaryCallDelegate
+import com.ecosystemku.assistant.data.audio.BluetoothCallAudioMode
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
@@ -297,6 +302,8 @@ data class AsistenUiState(
     val isCallMicMuted: Boolean = false,
     val isCallSpeakerOn: Boolean = true,
     val callAudioRoute: CallAudioRoute = CallAudioRoute.SPEAKER,
+    val bluetoothCallAudioMode: BluetoothCallAudioMode = BluetoothCallAudioMode.CLEAR_AUDIO_PHONE_MIC,
+    val assistTriggerAction: AssistTriggerAction = AssistTriggerAction.QUICK_OVERLAY,
     val isCallAudioBusy: Boolean = false,
     val callEngineLabel: String = "Klip Bawaan",
     val pendingOpenApp: String? = null,
@@ -330,14 +337,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val cuciPrefs = application.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
     private val idekuPrefs = application.getSharedPreferences("ideku_prefs", Context.MODE_PRIVATE)
     private val dailyOsPrefs = application.getSharedPreferences("dailyos_prefs", Context.MODE_PRIVATE)
-    private val sseClient = ChatSseClient()
+    private val sseClient = RemCallCoordinator.getSseClient()
     private val memoryClient = MemoryClient(sseClient.httpClient)
     private val kronikMoodClient = KronikMoodClient(sseClient.httpClient)
     private val linkkuMetaClient = LinkkuMetaClient(sseClient.httpClient)
     private val idekuAiClient = IdekuAiClient(sseClient.httpClient)
     private val dailyOsAiClient = DailyOsAiClient(sseClient.httpClient)
     private val kontenKuAiClient = KontenKuAiClient(sseClient.httpClient)
-    private val audioManager = TtsAudioManager(application, sseClient.httpClient)
+    private val audioManager = RemCallCoordinator.getAudioManager(application)
     private val backupRepository = EcosystemBackupRepository(application)
     private val googleDriveClient = GoogleDriveBackupClient(application, sseClient.httpClient)
 
@@ -346,6 +353,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val _uiState = MutableStateFlow(AsistenUiState())
     val uiState: StateFlow<AsistenUiState> = _uiState.asStateFlow()
 
+    val callState: StateFlow<RemCallSessionState> = RemCallCoordinator.state
     val mouthLevel: StateFlow<Float> = audioManager.mouthLevel
 
     private val _deviceEvents = MutableSharedFlow<DeviceActionEvent>(extraBufferCapacity = 8)
@@ -440,33 +448,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         searchEngine = searchEngine,
         actionDispatcher = actionDispatcher,
         callbacks = object : OrchestratorUiCallbacks {
-            override fun getSnapshot(): OrchestratorSnapshot {
-                val st = _uiState.value
-                return OrchestratorSnapshot(
-                    profileName = st.profileName,
-                    memoryProfile = st.memoryProfile,
-                    isMuted = st.isMuted,
-                    autoLearnMemory = st.autoLearnMemory,
-                    kgMicroQuestionsEnabled = st.kgMicroQuestionsEnabled,
-                    skillsEnabled = st.skillsEnabled,
-                    currentExpression = st.currentExpression,
-                    totalKronikCount = st.kronikEntries.size,
-                    cuciMoneyState = st.cuciMoneyState,
-                    linkkuState = st.linkkuState,
-                    idekuState = st.idekuState,
-                    dailyOsState = st.dailyOsState,
-                    kontenKuState = st.kontenKuState,
-                    deviceLocationOptIn = st.deviceLocationOptIn,
-                    toolCallMode = st.toolCallMode,
-                    maxTokens = st.maxTokensPreset.tokens,
-                    ttsEngineMode = st.ttsEngineMode,
-                    isStageHidden = st.isStageHidden,
-                    suppressChatAudio = false,
-                    isTemporaryChat = st.isTemporaryChat,
-                    temporaryActiveSkillIds = st.temporaryActiveSkillIds,
-                    pinnedSkillIds = if (st.isTemporaryChat) st.temporaryPinnedSkillIds else st.pinnedSkillIds
-                )
-            }
+            override fun getSnapshot(): OrchestratorSnapshot = buildOrchestratorSnapshot()
             override fun setThinking(thinking: Boolean) {
                 _uiState.update { it.copy(isThinking = thinking) }
             }
@@ -559,9 +541,42 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         BubbleLine("💙 Rem… jadi malu.", "leg_3.mp3"),
     )
 
+    private fun buildOrchestratorSnapshot(): OrchestratorSnapshot {
+        val st = _uiState.value
+        return OrchestratorSnapshot(
+            profileName = st.profileName,
+            memoryProfile = st.memoryProfile,
+            isMuted = st.isMuted,
+            autoLearnMemory = st.autoLearnMemory,
+            kgMicroQuestionsEnabled = st.kgMicroQuestionsEnabled,
+            skillsEnabled = st.skillsEnabled,
+            currentExpression = st.currentExpression,
+            totalKronikCount = st.kronikEntries.size,
+            cuciMoneyState = st.cuciMoneyState,
+            linkkuState = st.linkkuState,
+            idekuState = st.idekuState,
+            dailyOsState = st.dailyOsState,
+            kontenKuState = st.kontenKuState,
+            deviceLocationOptIn = st.deviceLocationOptIn,
+            toolCallMode = st.toolCallMode,
+            maxTokens = st.maxTokensPreset.tokens,
+            ttsEngineMode = st.ttsEngineMode,
+            isStageHidden = st.isStageHidden,
+            suppressChatAudio = false,
+            isTemporaryChat = st.isTemporaryChat,
+            temporaryActiveSkillIds = st.temporaryActiveSkillIds,
+            pinnedSkillIds = if (st.isTemporaryChat) st.temporaryPinnedSkillIds else st.pinnedSkillIds
+        )
+    }
+
     init {
         com.ecosystemku.assistant.data.local.ApiKeyStore.init(application)
-        audioManager.onTtsError = { msg -> showBannerMessage(TtsAudioManager.formatErrorBanner(msg)) }
+        RemCallCoordinator.setChatTtsErrorListener { msg ->
+            if (!RemCallCoordinator.isCallActive()) {
+                showBannerMessage(TtsAudioManager.formatErrorBanner(msg))
+            }
+        }
+        RemCallCoordinator.attachUiSnapshotProvider(::buildOrchestratorSnapshot)
         refreshAsistenPrefsIntoState()
         startObservers()
     }
@@ -595,6 +610,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val toolMode = ToolCallMode.fromKey(asistenPrefs.getString("asisten_tool_call_mode", ToolCallMode.AUTO.key))
         val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
         val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
+        val btCallAudioMode = BluetoothCallAudioMode.fromKey(
+            asistenPrefs.getString(BluetoothCallAudioMode.PREF_KEY, BluetoothCallAudioMode.CLEAR_AUDIO_PHONE_MIC.key)
+        )
+        val assistTrigger = AssistTriggerAction.fromKey(
+            asistenPrefs.getString(AssistTriggerAction.PREF_KEY, AssistTriggerAction.QUICK_OVERLAY.key)
+        )
         val voiceAutoSend = asistenPrefs.getBoolean("asisten_voice_auto_send", false)
         val frac = asistenPrefs.getFloat("asisten_stage_fraction", 0.56f).coerceIn(0.35f, 0.70f)
         val stageHidden = asistenPrefs.getBoolean("asisten_stage_hidden", false)
@@ -621,6 +642,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
+        audioManager.setBluetoothAudioMode(btCallAudioMode)
         audioManager.prewarmLocalPiperIfReady()
         audioManager.setChatAudioSuppressed(false)
         val localPiperSnap = audioManager.getLocalPiperStatus()
@@ -681,6 +703,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 toolCallMode = toolMode,
                 maxTokensPreset = maxTok,
                 ttsEngineMode = ttsMode,
+                bluetoothCallAudioMode = btCallAudioMode,
+                assistTriggerAction = assistTrigger,
                 inspectedTtsProvider = nextInspected,
                 localPiperStatus = localPiperSnap,
                 callEngineLabel = callLabel,
@@ -789,20 +813,60 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        // Sinkronisasi state panggilan dari RemCallCoordinator agar UI tetap selaras
+        // baik saat panggilan dimulai dari UI maupun dari gesture TWS / layar mati.
         viewModelScope.launch {
-            audioManager.isCallAudioBusy.collect { busy ->
-                _uiState.update { it.copy(isCallAudioBusy = busy) }
+            var prevCallActive = RemCallCoordinator.isCallActive()
+            RemCallCoordinator.state.collect { cs ->
+                _uiState.update {
+                    it.copy(
+                        isCallModeActive = cs.isCallActive,
+                        isCallMicMuted = cs.isMicMuted,
+                        isCallAudioBusy = cs.isCallAudioBusy,
+                        callAudioRoute = cs.callAudioRoute,
+                        isCallSpeakerOn = cs.callAudioRoute == CallAudioRoute.SPEAKER,
+                        callEngineLabel = cs.callEngineLabel,
+                        bluetoothCallAudioMode = cs.bluetoothAudioMode
+                    )
+                }
+                if (cs.isCallActive && !cs.isTemporaryChat && cs.activeSessionId > 0L && cs.activeSessionId != _activeSessionId.value) {
+                    _activeSessionId.value = cs.activeSessionId
+                    _uiState.update { it.copy(currentSessionId = cs.activeSessionId) }
+                }
+                if (cs.isCallActive != prevCallActive) {
+                    prevCallActive = cs.isCallActive
+                    if (cs.isCallActive) {
+                        idleTimerJob?.cancel()
+                        idleTimerJob = null
+                        hideIdleBubble()
+                    } else {
+                        resetIdleTimer()
+                    }
+                    syncStageActive()
+                }
             }
         }
 
         viewModelScope.launch {
-            audioManager.callAudioRoute.collect { route ->
+            RemCallCoordinator.bannerMessages.collect { msg ->
+                showBannerMessage(msg)
+            }
+        }
+
+        viewModelScope.launch {
+            RemCallCoordinator.errorMessages.collect { err ->
                 _uiState.update {
                     it.copy(
-                        callAudioRoute = route,
-                        isCallSpeakerOn = route == CallAudioRoute.SPEAKER
+                        errorMessage = err,
+                        lastErrorDetail = err
                     )
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            RemCallCoordinator.deviceEvents.collect { ev ->
+                _deviceEvents.tryEmit(ev)
             }
         }
 
@@ -1786,6 +1850,19 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 ttsStatusMessage = null
             )
         }
+    }
+
+    fun setBluetoothCallAudioMode(mode: BluetoothCallAudioMode) {
+        asistenPrefs.edit().putString(BluetoothCallAudioMode.PREF_KEY, mode.key).apply()
+        RemCallCoordinator.setBluetoothAudioMode(getApplication(), mode)
+        _uiState.update { it.copy(bluetoothCallAudioMode = mode) }
+        showBannerMessage("Mode audio Bluetooth: ${mode.label}")
+    }
+
+    fun setAssistTriggerAction(action: AssistTriggerAction) {
+        asistenPrefs.edit().putString(AssistTriggerAction.PREF_KEY, action.key).apply()
+        _uiState.update { it.copy(assistTriggerAction = action) }
+        showBannerMessage("Aksi gesture Asisten/TWS: ${action.label}")
     }
 
     fun selectInspectedTtsProvider(providerId: TtsProviderId) {
@@ -4602,76 +4679,63 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startCallMode() {
-        if (_uiState.value.isCallModeActive) return
-        if (!ApiKeyStore.isLlmConfigured(getApplication())) {
-            _uiState.update {
-                it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
-            }
-            return
-        }
+        if (RemCallCoordinator.isCallActive()) return
         cancelGeneration()
         idleTimerJob?.cancel()
         idleTimerJob = null
         hideIdleBubble()
-
         stageController.setActive(false)
-        audioManager.enterCallMode(preferSpeakerWhenNoExternal = true)
-        val initialRoute = audioManager.callAudioRoute.value
-        _uiState.update {
-            it.copy(
-                isCallModeActive = true,
-                isCallMicMuted = false,
-                callAudioRoute = initialRoute,
-                isCallSpeakerOn = initialRoute == CallAudioRoute.SPEAKER,
-                isCallAudioBusy = false,
-                callEngineLabel = audioManager.getCallEngineLabel()
-            )
-        }
-        if (_uiState.value.isMuted) {
-            showBannerMessage("Suara TTS Rem sedang dibisukan — nyalakan ikon speaker di chat agar Rem bersuara")
+
+        val st = _uiState.value
+        val tempDelegate = if (st.isTemporaryChat) {
+            object : TemporaryCallDelegate {
+                override fun getSnapshot(): OrchestratorSnapshot = buildOrchestratorSnapshot()
+                override fun getHistoryMessages(): List<ChatMessageEntity> = _temporaryMessages.value
+                override fun appendUserMessage(message: ChatMessageEntity) {
+                    val withLocalId = message.copy(id = nextTempMsgId.getAndDecrement())
+                    _temporaryMessages.update { it + withLocalId }
+                }
+                override fun appendAssistantMessage(message: ChatMessageEntity) {
+                    val withLocalId = message.copy(id = nextTempMsgId.getAndDecrement())
+                    _temporaryMessages.update { it + withLocalId }
+                }
+                override fun updateActiveSkills(skillIds: List<String>) {
+                    _uiState.update { it.copy(temporaryActiveSkillIds = skillIds) }
+                }
+            }
+        } else null
+
+        val lastAssistant = st.messages.lastOrNull { it.role == "assistant" }?.content.orEmpty()
+        val started = RemCallCoordinator.startCallFromUi(
+            context = getApplication(),
+            sessionId = _activeSessionId.value,
+            temporaryCallDelegate = tempDelegate,
+            initialLastAssistant = lastAssistant
+        )
+        if (!started) {
+            syncStageActive()
+            resetIdleTimer()
         }
     }
 
     fun endCallMode() {
-        if (!_uiState.value.isCallModeActive) return
-        cancelGeneration()
-        audioManager.exitCallMode()
-        _uiState.update {
-            it.copy(
-                isCallModeActive = false,
-                isCallMicMuted = false,
-                isCallAudioBusy = false
-            )
-        }
-        syncStageActive()
-        resetIdleTimer()
+        RemCallCoordinator.endCall()
     }
 
     fun toggleCallMicMute() {
-        if (!_uiState.value.isCallModeActive) return
-        _uiState.update { it.copy(isCallMicMuted = !it.isCallMicMuted) }
+        RemCallCoordinator.toggleMicMute()
     }
 
     fun toggleCallSpeaker() {
-        if (!_uiState.value.isCallModeActive) return
-        audioManager.toggleCallOutputRoute()
+        RemCallCoordinator.toggleSpeaker()
     }
 
     fun bargeInCall() {
-        if (!_uiState.value.isCallModeActive) return
-        cancelGeneration()
-        _uiState.update {
-            it.copy(
-                isCallMicMuted = false,
-                isCallAudioBusy = false
-            )
-        }
+        RemCallCoordinator.bargeIn()
     }
 
     fun sendCallMessage(spokenText: String) {
-        val st = _uiState.value
-        if (!st.isCallModeActive || st.isThinking || st.isSpeaking || st.isCallAudioBusy) return
-        sendMessageInternal(overrideText = spokenText, isCallMode = true)
+        RemCallCoordinator.sendCallMessage(spokenText)
     }
 
     /** Buat ulang WebView Live2D (dipakai tombol "Muat Ulang" saat model gagal tampil). */
@@ -4990,7 +5054,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             delay(450)
             val greetMotion = if ((0..1).random() == 0) "wave" else "bow"
             stageController.playMotion(greetMotion)
-            delay(3_400)
+            delay(4_900)
             if (_uiState.value.currentExpression == "none") {
                 stageController.playMotion("idle")
             }
@@ -5033,6 +5097,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
-        audioManager.release()
+        RemCallCoordinator.setChatTtsErrorListener(null)
+        RemCallCoordinator.attachUiSnapshotProvider(null)
+        if (!RemCallCoordinator.isCallActive()) {
+            audioManager.stop()
+        }
     }
 }

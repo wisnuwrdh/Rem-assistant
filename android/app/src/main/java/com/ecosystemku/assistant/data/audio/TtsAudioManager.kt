@@ -128,6 +128,11 @@ class TtsAudioManager(
     val isCallAudioBusy: StateFlow<Boolean> = _isCallAudioBusy.asStateFlow()
 
     val callAudioRoute: StateFlow<CallAudioRoute> = callAudioRouter.currentRoute
+    val bluetoothAudioMode: StateFlow<BluetoothCallAudioMode> = callAudioRouter.bluetoothMode
+    val isBluetoothScoActive: StateFlow<Boolean> = callAudioRouter.isBluetoothScoActive
+
+    @Volatile
+    private var lastHybridA2dpSwitchMs: Long = 0L
 
     var onTtsError: ((String) -> Unit)? = null
 
@@ -415,12 +420,56 @@ class TtsAudioManager(
         }
     }
 
-    fun enterCallMode(preferSpeakerWhenNoExternal: Boolean = true) {
+    fun enterCallMode(
+        preferSpeakerWhenNoExternal: Boolean = true,
+        bluetoothMode: BluetoothCallAudioMode = callAudioRouter.bluetoothMode.value,
+        initialPhase: CallAudioPhase = CallAudioPhase.LISTENING
+    ) {
         scope.launch {
             isCallModeActive = true
             stopImmediateInternal()
-            callAudioRouter.enterCallMode(preferSpeakerWhenNoExternal)
+            callAudioRouter.enterCallMode(
+                preferSpeakerWhenNoExternal = preferSpeakerWhenNoExternal,
+                bluetoothMode = bluetoothMode,
+                initialPhase = initialPhase
+            )
             applyPlayerAudioUsage(inCall = true)
+        }
+    }
+
+    fun setBluetoothAudioMode(mode: BluetoothCallAudioMode) {
+        callAudioRouter.setBluetoothMode(mode)
+        if (isCallModeActive) {
+            applyPlayerAudioUsage(inCall = true)
+        }
+    }
+
+    fun setCallAudioPhase(phase: CallAudioPhase): Boolean {
+        val transitioned = callAudioRouter.setCallPhase(phase)
+        if (transitioned && phase == CallAudioPhase.SPEAKING) {
+            lastHybridA2dpSwitchMs = android.os.SystemClock.elapsedRealtime()
+        }
+        if (isCallModeActive) {
+            applyPlayerAudioUsage(inCall = true)
+        }
+        return transitioned
+    }
+
+    fun isBluetoothMicAvailable(): Boolean = callAudioRouter.isBluetoothMicAvailable()
+
+    suspend fun playCallCueTone(isConnectChime: Boolean = false) {
+        callAudioRouter.playCueTone(isConnectChime = isConnectChime)
+    }
+
+    private suspend fun awaitHybridA2dpSettlingIfNeeded(inCall: Boolean) {
+        if (!inCall || !isCallModeActive) return
+        if (callAudioRouter.bluetoothMode.value != BluetoothCallAudioMode.HYBRID_AUTO_SWITCH) return
+        val switchedAt = lastHybridA2dpSwitchMs
+        if (switchedAt <= 0L) return
+        val elapsed = android.os.SystemClock.elapsedRealtime() - switchedAt
+        val remaining = CallAudioRouter.HYBRID_TRANSITION_DELAY_MS - elapsed
+        if (remaining > 0L) {
+            delay(remaining)
         }
     }
 
@@ -440,6 +489,7 @@ class TtsAudioManager(
 
     fun exitCallMode() {
         isCallModeActive = false
+        lastHybridA2dpSwitchMs = 0L
         scope.launch {
             stopImmediateInternal()
             applyPlayerAudioUsage(inCall = false)
@@ -557,6 +607,9 @@ class TtsAudioManager(
                                 if (!hasSpeakableContent(sub)) continue
                                 val res = synthesizeWithFailover(sub, seg.languageCode)
                                 res.onSuccess { payload ->
+                                    if (memChunkIdx == 0) {
+                                        awaitHybridA2dpSettlingIfNeeded(inCall)
+                                    }
                                     if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                                         enqueueInMemoryAudioChunk(
                                             gen = myGen,
@@ -1113,6 +1166,13 @@ class TtsAudioManager(
                 if (audio.samples.isEmpty()) continue
 
                 if (track == null || currentRate != audio.sampleRate) {
+                    if (track == null) {
+                        awaitHybridA2dpSettlingIfNeeded(inCall)
+                        if (shouldAbort()) {
+                            interrupted = true
+                            break
+                        }
+                    }
                     val oldTrack = track
                     if (oldTrack != null) {
                         drainAndReleaseTrack(
@@ -1354,6 +1414,9 @@ class TtsAudioManager(
                 if (!hasSpeakableContent(chunk)) continue
                 val res = synthesizeWithFailover(chunk, seg.languageCode)
                 res.onSuccess { payload ->
+                    if (chunkIdx == 0) {
+                        awaitHybridA2dpSettlingIfNeeded(inCall)
+                    }
                     if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                         enqueueInMemoryAudioChunk(
                             gen = myGen,

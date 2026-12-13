@@ -133,7 +133,15 @@ import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
 import com.ecosystemku.assistant.ui.components.RemTimePickerDialog
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ecosystemku.assistant.BuildConfig
+import com.ecosystemku.assistant.assist.AssistTriggerAction
+import com.ecosystemku.assistant.data.audio.BluetoothCallAudioMode
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
@@ -201,6 +209,8 @@ fun SetelanScreen(
     toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
+    bluetoothCallAudioMode: BluetoothCallAudioMode = BluetoothCallAudioMode.CLEAR_AUDIO_PHONE_MIC,
+    assistTriggerAction: AssistTriggerAction = AssistTriggerAction.QUICK_OVERLAY,
     inspectedTtsProvider: TtsProviderId = TtsProviderId.ELEVENLABS,
     isTestingTts: Boolean = false,
     ttsStatusOk: Boolean = false,
@@ -253,6 +263,8 @@ fun SetelanScreen(
     onSetToolCallMode: (ToolCallMode) -> Unit = {},
     onSetMaxTokensPreset: (MaxTokensPreset) -> Unit = {},
     onSetTtsEngineMode: (TtsEngineMode) -> Unit = {},
+    onSetBluetoothCallAudioMode: (BluetoothCallAudioMode) -> Unit = {},
+    onSetAssistTriggerAction: (AssistTriggerAction) -> Unit = {},
     onSelectInspectedTtsProvider: (TtsProviderId) -> Unit = {},
     onGetTtsFieldValue: (TtsProviderId, TtsFieldKind) -> String = { _, _ -> "" },
     onSaveTtsFieldValue: (TtsProviderId, TtsFieldKind, String) -> Unit = { _, _, _ -> },
@@ -413,10 +425,38 @@ fun SetelanScreen(
     var hasLocPerm by remember {
         mutableStateOf(AndroidDeviceBridge.hasLocationPermission(context))
     }
+    var hasMicPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
     var isDefaultAssist by remember {
         mutableStateOf(AndroidDeviceBridge.isDefaultDigitalAssistant(context))
     }
+    var isBatteryUnrestricted by remember {
+        mutableStateOf(AndroidDeviceBridge.isIgnoringBatteryOptimizations(context))
+    }
     var pendingTestAfterPerm by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPerm = DailyOsNotificationHelper.hasNotificationPermission(context)
+                hasCalPerm = AndroidDeviceBridge.hasCalendarPermission(context)
+                hasLocPerm = AndroidDeviceBridge.hasLocationPermission(context)
+                hasMicPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                isDefaultAssist = AndroidDeviceBridge.isDefaultDigitalAssistant(context)
+                isBatteryUnrestricted = AndroidDeviceBridge.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -449,6 +489,16 @@ fun SetelanScreen(
             onSetDeviceLocationOptIn(false)
             onShowBanner("Izin lokasi ditolak di perangkat")
         }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPerm = granted
+        onShowBanner(
+            if (granted) "Izin mikrofon aktif untuk Mode Telepon & gesture TWS"
+            else "Izin mikrofon diperlukan untuk Auto-Call TWS"
+        )
     }
 
     val assistRoleLauncher = rememberLauncherForActivityResult(
@@ -2267,6 +2317,52 @@ fun SetelanScreen(
                             }
                         }
 
+                        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Mode Audio Bluetooth (Mode Telepon)",
+                                fontFamily = UiSans,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextMuted
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                BluetoothCallAudioMode.entries.forEach { mode ->
+                                    val active = bluetoothCallAudioMode == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
+                                            .border(
+                                                1.dp,
+                                                if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { onSetBluetoothCallAudioMode(mode) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) AccentBlue else TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = bluetoothCallAudioMode.description,
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                color = TextSubtle
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2873,6 +2969,154 @@ fun SetelanScreen(
                                 ) {
                                     Text(
                                         if (isDefaultAssist) "Setelan" else "Atur",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = AccentBlue
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Saat dipanggil lewat Asisten / TWS",
+                                fontFamily = UiSans,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AssistTriggerAction.entries.forEach { option ->
+                                    val active = assistTriggerAction == option
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
+                                            .border(
+                                                1.dp,
+                                                if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { onSetAssistTriggerAction(option) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = option.label,
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) AccentBlue else TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = assistTriggerAction.description,
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                color = TextSubtle
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Izin Mikrofon", fontFamily = UiSans, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                                Text(
+                                    if (hasMicPerm) "Aktif • Diperlukan untuk Mode Telepon & Auto-Call lewat gesture TWS"
+                                    else "Wajib diizinkan agar gesture TWS bisa langsung menelepon Rem",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    color = TextMuted
+                                )
+                            }
+                            if (hasMicPerm) {
+                                NestedPill {
+                                    Text("Diizinkan", fontFamily = UiSans, fontSize = 11.sp, color = SemanticSuccess, fontWeight = FontWeight.Medium)
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ElevatedSurface)
+                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Izinkan", fontFamily = UiSans, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = AccentBlue)
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    "Izin Baterai (Panggilan Layar Mati)",
+                                    fontFamily = UiSans,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    if (isBatteryUnrestricted) {
+                                        "Tidak Dibatasi • Panggilan Mode Telepon & gesture TWS aman berjalan saat layar mati."
+                                    } else {
+                                        "Disarankan atur Baterai aplikasi ke \"Tidak Dibatasi\" (Info Aplikasi -> Baterai -> Tidak Dibatasi) agar panggilan tidak diputus sistem saat layar mati."
+                                    },
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    color = TextMuted
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isBatteryUnrestricted) {
+                                    NestedPill {
+                                        Text(
+                                            "Tidak Dibatasi",
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            color = SemanticSuccess,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ElevatedSurface)
+                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            val err = AndroidDeviceBridge.openAppBatterySettings(context)
+                                            if (!err.isNullOrBlank()) {
+                                                onShowBanner(err)
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        if (isBatteryUnrestricted) "Setelan" else "Atur",
                                         fontFamily = UiSans,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium,
