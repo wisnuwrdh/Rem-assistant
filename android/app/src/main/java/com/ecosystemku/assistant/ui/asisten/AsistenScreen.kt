@@ -57,6 +57,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
@@ -70,7 +71,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Headset
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -1215,7 +1216,7 @@ private fun ChatDocumentCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Headphones,
+                    imageVector = Icons.Outlined.Headset,
                     contentDescription = "Dengarkan Dokumen",
                     tint = AccentBlue,
                     modifier = Modifier.size(16.dp)
@@ -1292,7 +1293,7 @@ private fun DocumentPreviewDialog(
                 }
                 if (prepared != null && onListenClick != null) {
                     Icon(
-                        imageVector = Icons.Outlined.Headphones,
+                        imageVector = Icons.Outlined.Headset,
                         contentDescription = "Dengarkan Dokumen",
                         tint = AccentBlue,
                         modifier = Modifier
@@ -2209,7 +2210,7 @@ private fun ChatInputCapsule(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.MenuBook,
+                    imageVector = Icons.AutoMirrored.Outlined.MenuBook,
                     contentDescription = null,
                     tint = AccentBlue,
                     modifier = Modifier.size(18.dp)
