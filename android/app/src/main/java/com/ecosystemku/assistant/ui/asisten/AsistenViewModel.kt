@@ -10,8 +10,14 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ecosystemku.assistant.data.audio.BookBookmarkStore
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
+import com.ecosystemku.assistant.data.audio.DocumentBookPlayerHelpers
+import com.ecosystemku.assistant.data.audio.ListeningPlayerState
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
+import com.ecosystemku.assistant.data.audio.PlaybackSource
+import com.ecosystemku.assistant.data.audio.RemMediaControllerHost
+import com.ecosystemku.assistant.data.audio.SleepTimerPreset
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
@@ -80,6 +86,7 @@ import com.ecosystemku.assistant.data.network.RepurposeDraftResult
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.domain.asisten.AsistenPipelineFactory
+import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
@@ -257,6 +264,8 @@ data class AsistenUiState(
     val isCallAudioBusy: Boolean = false,
     val callEngineLabel: String = "Klip Bawaan",
     val pendingOpenApp: String? = null,
+    val showListeningPlayer: Boolean = false,
+    val requestDocumentPickerForListening: Boolean = false,
     val errorMessage: String? = null,
     val lastErrorDetail: String? = null
 )
@@ -277,6 +286,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val kgDao = db.knowledgeGraphDao()
     private val skillDao = db.skillDao()
     private val asistenPrefs = application.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
+    private val bookBookmarkStore = BookBookmarkStore(asistenPrefs)
     private val externalSkillSyncManager = ExternalSkillSyncManager(application, asistenPrefs, skillDao)
     private val linkkuPrefs = application.getSharedPreferences("linkku_prefs", Context.MODE_PRIVATE)
     private val cuciPrefs = application.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
@@ -295,6 +305,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<AsistenUiState> = _uiState.asStateFlow()
 
     val mouthLevel: StateFlow<Float> = audioManager.mouthLevel
+    val listeningPlayerState: StateFlow<ListeningPlayerState> = RemMediaControllerHost.state
+    private var pendingListeningAfterUpload: Boolean = false
 
     private val _deviceEvents = MutableSharedFlow<DeviceActionEvent>(extraBufferCapacity = 8)
     val deviceEvents: SharedFlow<DeviceActionEvent> = _deviceEvents.asSharedFlow()
@@ -1328,6 +1340,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val pendingRefs = _uiState.value.pendingAttachments.toSet()
         val toDelete = filenames.filter { it !in remainingRefs && it !in pendingRefs }
         if (toDelete.isNotEmpty()) {
+            toDelete.forEach { filename ->
+                RemMediaControllerHost.clearIfMatching(filename)
+                bookBookmarkStore.remove(filename)
+            }
             withContext(Dispatchers.IO) {
                 ChatAttachmentStorage.deleteFiles(getApplication(), toDelete)
             }
@@ -1450,6 +1466,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 chatDao.clearAll()
                 chatDao.clearAllSessions()
+                RemMediaControllerHost.stopAndClear()
+                bookBookmarkStore.pruneMissing(emptySet())
                 withContext(Dispatchers.IO) {
                     ChatAttachmentStorage.deleteAll(getApplication())
                 }
@@ -2603,6 +2621,50 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    suspend fun buildStressTestSnapshot(bookIdOverride: Long? = null): com.ecosystemku.assistant.domain.stresstest.StressTestSnapshot {
+        val state = _uiState.value
+        val kronikEntries = withContext(Dispatchers.IO) { db.kronikDao().getVisibleEntries(200) }
+        val kgTriples = withContext(Dispatchers.IO) { kgRepository.getActiveTriples(40) }
+        return com.ecosystemku.assistant.domain.stresstest.StressTestSnapshot(
+            today = LocalDate.now(),
+            currentBookId = bookIdOverride ?: state.cuciMoneyState.currentBookId,
+            books = state.cuciMoneyState.books,
+            accounts = state.cuciMoneyState.accounts,
+            transactions = state.cuciMoneyState.transactions,
+            masterBudgets = state.cuciMoneyState.masterBudgets,
+            wishlists = state.cuciMoneyState.wishlists,
+            habits = state.dailyOsState.habits,
+            todos = state.dailyOsState.todos,
+            ideas = state.idekuState.ideas,
+            kontenItems = state.kontenKuState.items,
+            kronikEntries = kronikEntries,
+            kgTriples = kgTriples
+        )
+    }
+
+    fun startStressTestHandoffSession(
+        report: com.ecosystemku.assistant.domain.stresstest.StressTestReport,
+        scenario: com.ecosystemku.assistant.domain.stresstest.StressTestScenario
+    ): Boolean {
+        if (_uiState.value.isThinking) {
+            showBannerMessage("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
+            return false
+        }
+        val cleanTitle = scenario.title.trim().take(36).ifBlank { "Keputusan" }
+        val formatted = com.ecosystemku.assistant.domain.stresstest.FutureStressTestEngine.formatForLlm(report)
+        val starterText = buildString {
+            append("Rem, aku baru menjalankan simulasi Uji Dampak untuk keputusan \"$cleanTitle\". ")
+            append("Berikut hasil hitungan deterministik dari data lokalku:\n\n")
+            append(formatted)
+            append("\n\nMenurutmu bagaimana putusan paling bijak dan langkah konkretnya?")
+        }
+        return startGuidedSession(
+            sessionTitle = "Stress Test: $cleanTitle",
+            starterText = starterText,
+            initialActiveSkills = listOf(RemSkillSelector.SKILL_STRESS_TEST)
+        )
+    }
+
     suspend fun syncKontenScheduleToDailyOs(item: ContentItemEntity) {
         val persisted = if (item.id > 0L) {
             kontenKuDao.getItemById(item.id) ?: item
@@ -3321,15 +3383,207 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             if (saved.isNotEmpty()) {
-                _uiState.update { state ->
-                    val merged = (state.pendingAttachments + saved).distinct()
-                    state.copy(pendingAttachments = merged)
+                if (pendingListeningAfterUpload) {
+                    pendingListeningAfterUpload = false
+                    val commandText = _inputText.value.trim().ifBlank { ListeningCommandHelper.COMMAND_LISTENING_BOOK }
+                    _inputText.value = ""
+                    persistUserMessageWithoutLlm(commandText, saved)
+                    startListeningBook(saved.first())
+                } else {
+                    _uiState.update { state ->
+                        val merged = (state.pendingAttachments + saved).distinct()
+                        state.copy(pendingAttachments = merged)
+                    }
                 }
+            } else if (firstError != null) {
+                pendingListeningAfterUpload = false
             }
             when {
                 firstError != null -> showBannerMessage(firstError!!)
                 skipped -> showBannerMessage("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
             }
+        }
+    }
+
+    fun consumeListeningDocumentPickerRequest() {
+        if (_uiState.value.requestDocumentPickerForListening) {
+            _uiState.update { it.copy(requestDocumentPickerForListening = false) }
+        }
+    }
+
+    fun cancelPendingListeningUpload() {
+        pendingListeningAfterUpload = false
+    }
+
+    fun openListeningPlayer() {
+        if (RemMediaControllerHost.state.value.isActive) {
+            _uiState.update { it.copy(showListeningPlayer = true) }
+        }
+    }
+
+    fun minimizeListeningPlayer() {
+        _uiState.update { it.copy(showListeningPlayer = false) }
+    }
+
+    fun toggleListeningPlayPause() = RemMediaControllerHost.togglePlayPause()
+
+    fun nextListeningSection() = RemMediaControllerHost.nextSection()
+
+    fun previousListeningSection() = RemMediaControllerHost.previousSection()
+
+    fun stepListeningSentence(delta: Int) = RemMediaControllerHost.stepSentence(delta)
+
+    fun seekListeningFraction(fraction: Float) = RemMediaControllerHost.seekToSentenceFraction(fraction)
+
+    fun seekListeningSection(index: Int) = RemMediaControllerHost.seekToSection(index)
+
+    fun cycleListeningSpeed() {
+        val next = DocumentBookPlayerHelpers.nextSpeedPreset(RemMediaControllerHost.state.value.playbackSpeed)
+        RemMediaControllerHost.setSpeed(next)
+    }
+
+    fun selectListeningSleepTimer(preset: SleepTimerPreset) = RemMediaControllerHost.setSleepTimer(preset)
+
+    fun stopAndDismissListeningPlayer() {
+        RemMediaControllerHost.stopAndClear()
+        _uiState.update { it.copy(showListeningPlayer = false) }
+    }
+
+    fun deleteListeningDocument(storageFilename: String) {
+        if (storageFilename.isBlank()) return
+        val displayName = ChatAttachmentStorage.displayNameForAttachment(storageFilename)
+        RemMediaControllerHost.clearIfMatching(storageFilename)
+        bookBookmarkStore.remove(storageFilename)
+        _uiState.update { state ->
+            state.copy(
+                showListeningPlayer = false,
+                pendingAttachments = state.pendingAttachments.filterNot { it == storageFilename }
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            ChatAttachmentStorage.deleteFiles(getApplication(), listOf(storageFilename))
+        }
+        showBannerMessage("Dokumen \"$displayName\" dihapus")
+    }
+
+    fun startListeningBook(filename: String) {
+        if (filename.isBlank() || !ChatAttachmentStorage.isDocumentAttachment(filename)) return
+        if (!audioManager.getLocalPiperStatus().isInstalled) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Model Piper lokal belum terpasang. Pasang di Setelan → AI & Suara untuk mendengarkan gratis offline."
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val prepared = withContext(Dispatchers.IO) {
+                ChatAttachmentStorage.readPreparedDocument(getApplication(), filename)
+            }
+            if (prepared == null || prepared.chunks.isEmpty()) {
+                showBannerMessage("Dokumen tidak dapat dibaca untuk didengarkan")
+                return@launch
+            }
+            RemMediaControllerHost.playDocument(
+                context = getApplication(),
+                source = PlaybackSource.Document(
+                    storageFilename = prepared.storageFilename,
+                    title = prepared.displayName,
+                    extension = prepared.extension,
+                    chunks = prepared.chunks
+                )
+            )
+            _uiState.update { it.copy(showListeningPlayer = true) }
+        }
+    }
+
+    private fun handleListeningBookCommand(
+        text: String,
+        attachments: List<String>,
+        isFromInput: Boolean
+    ) {
+        if (!audioManager.getLocalPiperStatus().isInstalled) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Model Piper lokal belum terpasang. Pasang di Setelan → AI & Suara untuk mendengarkan gratis offline."
+                )
+            }
+            return
+        }
+        val pendingDocs = attachments.filter(ChatAttachmentStorage::isDocumentAttachment)
+        if (pendingDocs.isNotEmpty()) {
+            if (isFromInput) {
+                _inputText.value = ""
+                _uiState.update { it.copy(pendingAttachments = emptyList()) }
+            }
+            viewModelScope.launch {
+                persistUserMessageWithoutLlm(text.ifBlank { ListeningCommandHelper.COMMAND_LISTENING_BOOK }, attachments)
+                startListeningBook(pendingDocs.first())
+            }
+            return
+        }
+
+        val latestSessionDoc = _uiState.value.messages
+            .asReversed()
+            .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson).asReversed() }
+            .firstOrNull(ChatAttachmentStorage::isDocumentAttachment)
+        if (latestSessionDoc != null) {
+            if (isFromInput) {
+                _inputText.value = ""
+            }
+            viewModelScope.launch {
+                persistUserMessageWithoutLlm(text.ifBlank { ListeningCommandHelper.COMMAND_LISTENING_BOOK }, emptyList())
+                startListeningBook(latestSessionDoc)
+            }
+            return
+        }
+
+        pendingListeningAfterUpload = true
+        _uiState.update { it.copy(requestDocumentPickerForListening = true) }
+    }
+
+    private suspend fun persistUserMessageWithoutLlm(text: String, attachments: List<String>) {
+        val nowTs = System.currentTimeMillis()
+        if (_uiState.value.isTemporaryChat) {
+            val userMsgId = nextTempMsgId.getAndDecrement()
+            val userMsg = ChatMessageEntity(
+                id = userMsgId,
+                sessionId = 0L,
+                role = "user",
+                content = text,
+                createdAt = nowTs,
+                attachmentsJson = ChatAttachmentsCodec.encode(attachments)
+            )
+            _temporaryMessages.value = _temporaryMessages.value + userMsg
+            return
+        }
+        var sid = _activeSessionId.value
+        if (sid <= 0L || chatDao.getSessionById(sid) == null) {
+            sid = createSessionWithGreeting()
+            lastRegularSessionId = sid
+            asistenPrefs.edit().putLong("asisten_current_session_id", sid).apply()
+            _activeSessionId.value = sid
+            _uiState.update { it.copy(currentSessionId = sid) }
+        }
+        chatDao.insert(
+            ChatMessageEntity(
+                sessionId = sid,
+                role = "user",
+                content = text,
+                createdAt = nowTs,
+                attachmentsJson = ChatAttachmentsCodec.encode(attachments)
+            )
+        )
+        val session = chatDao.getSessionById(sid)
+        if (session != null && session.title == "Obrolan Baru") {
+            val autoTitle = if (attachments.isNotEmpty()) {
+                ChatAttachmentStorage.autoTitleForAttachments(attachments)
+            } else {
+                "Bacaan Rem"
+            }
+            chatDao.updateSession(sid, autoTitle, nowTs)
+        } else {
+            chatDao.touchSession(sid, nowTs)
         }
     }
 
@@ -3388,6 +3642,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val text = (overrideText ?: _inputText.value).trim()
         val attachments = if (isFromInput) _uiState.value.pendingAttachments else emptyList()
         if ((text.isEmpty() && attachments.isEmpty()) || _uiState.value.isThinking) return
+        if (!isCallMode && ListeningCommandHelper.isListeningBookCommand(text)) {
+            handleListeningBookCommand(text = text, attachments = attachments, isFromInput = isFromInput)
+            return
+        }
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {
             _uiState.update {
                 it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")

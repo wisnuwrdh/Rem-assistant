@@ -717,59 +717,61 @@ private fun AssistOverlaySheet(
                                 showReasoningChoices = false
                             }
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Galeri Foto", fontFamily = UiSans) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
-                                },
-                                onClick = {
-                                    showPlusMenu = false
-                                    showReasoningChoices = false
-                                    runCatching {
-                                        galleryLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }.onFailure {
-                                        onBannerMessage("Galeri tidak dapat dibuka di perangkat ini")
+                            if (!showReasoningChoices) {
+                                DropdownMenuItem(
+                                    text = { Text("Galeri Foto", fontFamily = UiSans) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showPlusMenu = false
+                                        showReasoningChoices = false
+                                        runCatching {
+                                            galleryLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }.onFailure {
+                                            onBannerMessage("Galeri tidak dapat dibuka di perangkat ini")
+                                        }
                                     }
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Ambil Foto", fontFamily = UiSans) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.CameraAlt, contentDescription = null)
-                                },
-                                onClick = {
-                                    showPlusMenu = false
-                                    showReasoningChoices = false
-                                    runCatching {
-                                        val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
-                                        pendingCameraUri = uri
-                                        pendingCameraFile = file
-                                        cameraLauncher.launch(uri)
-                                    }.onFailure {
-                                        pendingCameraUri = null
-                                        runCatching { pendingCameraFile?.delete() }
-                                        pendingCameraFile = null
-                                        onBannerMessage("Kamera tidak dapat dibuka di perangkat ini")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Ambil Foto", fontFamily = UiSans) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.CameraAlt, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showPlusMenu = false
+                                        showReasoningChoices = false
+                                        runCatching {
+                                            val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
+                                            pendingCameraUri = uri
+                                            pendingCameraFile = file
+                                            cameraLauncher.launch(uri)
+                                        }.onFailure {
+                                            pendingCameraUri = null
+                                            runCatching { pendingCameraFile?.delete() }
+                                            pendingCameraFile = null
+                                            onBannerMessage("Kamera tidak dapat dibuka di perangkat ini")
+                                        }
                                     }
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Dokumen (.json / .md)", fontFamily = UiSans) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Description, contentDescription = null)
-                                },
-                                onClick = {
-                                    showPlusMenu = false
-                                    showReasoningChoices = false
-                                    runCatching {
-                                        documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
-                                    }.onFailure {
-                                        onBannerMessage("Pemilih dokumen tidak dapat dibuka di perangkat ini")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Dokumen (.pdf / .md / .txt / .json)", fontFamily = UiSans) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Description, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showPlusMenu = false
+                                        showReasoningChoices = false
+                                        runCatching {
+                                            documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
+                                        }.onFailure {
+                                            onBannerMessage("Pemilih dokumen tidak dapat dibuka di perangkat ini")
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Obrolan Baru", fontFamily = UiSans) },
                                 leadingIcon = {

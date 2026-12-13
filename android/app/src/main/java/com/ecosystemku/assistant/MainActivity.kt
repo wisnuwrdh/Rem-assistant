@@ -45,6 +45,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ecosystemku.assistant.data.audio.RemMediaPlaybackService
 import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
@@ -60,6 +61,7 @@ import com.ecosystemku.assistant.ui.apps.linkku.LinkkuScreen
 import com.ecosystemku.assistant.ui.asisten.AsistenScreen
 import com.ecosystemku.assistant.ui.asisten.AsistenUiState
 import com.ecosystemku.assistant.ui.asisten.AsistenViewModel
+import com.ecosystemku.assistant.ui.asisten.ListeningPlayerSheet
 import com.ecosystemku.assistant.ui.asisten.RemCallScreen
 import com.ecosystemku.assistant.ui.components.LocalRemToast
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
@@ -98,6 +100,11 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun extractLaunchAction(intent: Intent?) {
+        if (intent?.getBooleanExtra(RemMediaPlaybackService.EXTRA_OPEN_LISTENING_PLAYER, false) == true) {
+            intent.removeExtra(RemMediaPlaybackService.EXTRA_OPEN_LISTENING_PLAYER)
+            pendingLaunchAction = RemMediaPlaybackService.EXTRA_OPEN_LISTENING_PLAYER
+            return
+        }
         val action = intent?.getStringExtra(DailyOsNotificationHelper.EXTRA_LAUNCH_ACTION)
         if (!action.isNullOrBlank()) {
             intent.removeExtra(DailyOsNotificationHelper.EXTRA_LAUNCH_ACTION)
@@ -123,6 +130,7 @@ fun EcosystemKuShell(
     var showKontenKu by rememberSaveable { mutableStateOf(false) }
     var showKnowledgeGraph by rememberSaveable { mutableStateOf(false) }
     val asistenState by asistenViewModel.uiState.collectAsStateWithLifecycle()
+    val listeningState by asistenViewModel.listeningPlayerState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pendingPermissionLabel by remember { mutableStateOf("") }
     val devicePermLauncher = rememberLauncherForActivityResult(
@@ -166,12 +174,16 @@ fun EcosystemKuShell(
                 }
             )
         }
+        var activeStressTestSeed by remember {
+            mutableStateOf<Pair<com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario>?>(null)
+        }
         val blockerInteraction = remember { MutableInteractionSource() }
         val lifecycleOwner = LocalLifecycleOwner.current
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
         val isAsistenActive = selectedTab == AppTab.ASISTEN &&
             !asistenState.isCallModeActive &&
+            !asistenState.showListeningPlayer &&
             !showKronik && !showLinkku && !showCuciMoney && !showIdeku &&
             !showDailyOs && !showHesych && !showKontenKu && !showKnowledgeGraph
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -295,6 +307,12 @@ fun EcosystemKuShell(
                     closeAllModuleOverlays()
                     selectedTab = AppTab.ASISTEN
                 }
+                RemMediaPlaybackService.EXTRA_OPEN_LISTENING_PLAYER -> {
+                    onConsumeLaunchAction()
+                    closeAllModuleOverlays()
+                    selectedTab = AppTab.ASISTEN
+                    asistenViewModel.openListeningPlayer()
+                }
                 DailyOsNotificationHelper.ACTION_START_CALL -> {
                     onConsumeLaunchAction()
                     closeAllModuleOverlays()
@@ -407,6 +425,7 @@ fun EcosystemKuShell(
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     AsistenTabHost(
                         asistenState = asistenState,
+                        listeningState = listeningState,
                         asistenViewModel = asistenViewModel,
                         onOpenSettings = {
                             closeAllModuleOverlays()
@@ -514,6 +533,36 @@ fun EcosystemKuShell(
             }
         }
 
+        if (asistenState.showListeningPlayer && listeningState.isActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(32f)
+                    .background(DominantBg)
+                    .clickable(interactionSource = blockerInteraction, indication = null) {}
+            ) {
+                ListeningPlayerSheet(
+                    state = listeningState,
+                    onMinimize = asistenViewModel::minimizeListeningPlayer,
+                    onTogglePlayPause = asistenViewModel::toggleListeningPlayPause,
+                    onPreviousSection = asistenViewModel::previousListeningSection,
+                    onNextSection = asistenViewModel::nextListeningSection,
+                    onStepSentence = asistenViewModel::stepListeningSentence,
+                    onSeekFraction = asistenViewModel::seekListeningFraction,
+                    onSelectSection = asistenViewModel::seekListeningSection,
+                    onCycleSpeed = asistenViewModel::cycleListeningSpeed,
+                    onSelectSleepTimer = asistenViewModel::selectListeningSleepTimer,
+                    onDeleteDocument = asistenViewModel::deleteListeningDocument,
+                    onOpenSettings = {
+                        asistenViewModel.minimizeListeningPlayer()
+                        closeAllModuleOverlays()
+                        selectedTab = AppTab.SETELAN
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
         if (showKronik) {
             Box(
                 modifier = Modifier
@@ -560,7 +609,8 @@ fun EcosystemKuShell(
                 CuciMoneyScreen(
                     uiState = asistenState.cuciMoneyState,
                     actions = cuciMoneyActions,
-                    onBack = { showCuciMoney = false }
+                    onBack = { showCuciMoney = false },
+                    onOpenStressTest = { mode, scenario -> activeStressTestSeed = mode to scenario }
                 )
             }
         }
@@ -578,6 +628,7 @@ fun EcosystemKuShell(
                     actions = idekuActions,
                     onClose = { showIdeku = false },
                     onPromoteToKontenKu = asistenViewModel::promoteIdekuToKontenKu,
+                    onOpenStressTest = { mode, scenario -> activeStressTestSeed = mode to scenario },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -635,6 +686,7 @@ fun EcosystemKuShell(
                     onRepurposeContent = asistenViewModel::repurposeKontenContent,
                     onPlanWeeklySchedule = asistenViewModel::planKontenWeeklySchedule,
                     onSuggestPillars = asistenViewModel::suggestKontenPillars,
+                    onOpenStressTest = { mode, scenario -> activeStressTestSeed = mode to scenario },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -682,6 +734,30 @@ fun EcosystemKuShell(
             }
         }
 
+        activeStressTestSeed?.let { (stressMode, stressScenario) ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(16f)
+            ) {
+                com.ecosystemku.assistant.ui.components.StressTestPreviewSheet(
+                    initialScenario = stressScenario,
+                    mode = stressMode,
+                    snapshotProvider = { asistenViewModel.buildStressTestSnapshot() },
+                    onDiscussWithRem = { report, activeScenario ->
+                        if (asistenViewModel.uiState.value.isThinking) {
+                            toastController.warning("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
+                        } else if (asistenViewModel.startStressTestHandoffSession(report, activeScenario)) {
+                            activeStressTestSeed = null
+                            closeAllModuleOverlays()
+                            selectedTab = AppTab.ASISTEN
+                        }
+                    },
+                    onDismiss = { activeStressTestSeed = null }
+                )
+            }
+        }
+
             RemToastHost(
                 controller = toastController,
                 modifier = Modifier.zIndex(50f)
@@ -711,6 +787,7 @@ fun EcosystemKuShell(
 @Composable
 private fun AsistenTabHost(
     asistenState: AsistenUiState,
+    listeningState: com.ecosystemku.assistant.data.audio.ListeningPlayerState,
     asistenViewModel: AsistenViewModel,
     onOpenSettings: () -> Unit,
     onOpenModule: (String) -> Unit,
@@ -754,6 +831,13 @@ private fun AsistenTabHost(
         onTogglePinSkill = asistenViewModel::togglePinSkillInSession,
         onSetReasoningEffortPreset = asistenViewModel::setReasoningEffortPreset,
         onOpenModule = onOpenModule,
+        listeningState = listeningState,
+        onOpenListeningPlayer = asistenViewModel::openListeningPlayer,
+        onToggleListeningPlayPause = asistenViewModel::toggleListeningPlayPause,
+        onStopListeningPlayer = asistenViewModel::stopAndDismissListeningPlayer,
+        onListenDocument = asistenViewModel::startListeningBook,
+        onConsumeListeningPickerRequest = asistenViewModel::consumeListeningDocumentPickerRequest,
+        onCancelPendingListeningUpload = asistenViewModel::cancelPendingListeningUpload,
         modifier = modifier
     )
 }

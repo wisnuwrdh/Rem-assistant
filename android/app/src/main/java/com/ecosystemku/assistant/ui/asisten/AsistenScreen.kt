@@ -70,6 +70,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -132,6 +133,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ecosystemku.assistant.R
+import com.ecosystemku.assistant.data.audio.ListeningPlayerState
 import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
@@ -146,6 +148,7 @@ import com.ecosystemku.assistant.data.local.PreparedDocument
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.data.skills.SkillUiItem
+import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.ui.components.LocalRemToast
 import com.ecosystemku.assistant.ui.components.ReasoningEffortMenuSection
@@ -214,6 +217,13 @@ fun AsistenScreen(
     onTogglePinSkill: (String) -> Unit = {},
     onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
+    listeningState: ListeningPlayerState = ListeningPlayerState(),
+    onOpenListeningPlayer: () -> Unit = {},
+    onToggleListeningPlayPause: () -> Unit = {},
+    onStopListeningPlayer: () -> Unit = {},
+    onListenDocument: (String) -> Unit = {},
+    onConsumeListeningPickerRequest: () -> Unit = {},
+    onCancelPendingListeningUpload: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lightTheme = isEcosystemLightTheme
@@ -862,6 +872,15 @@ fun AsistenScreen(
                 var previewImageFilename by remember { mutableStateOf<String?>(null) }
                 var previewDocumentFilename by remember { mutableStateOf<String?>(null) }
 
+                if (listeningState.isActive && !uiState.showListeningPlayer) {
+                    ListeningNowPlayingMiniBar(
+                        state = listeningState,
+                        onOpenPlayer = onOpenListeningPlayer,
+                        onTogglePlayPause = onToggleListeningPlayPause,
+                        onDismissStop = onStopListeningPlayer
+                    )
+                }
+
                 // Daftar Pesan Chat (Room Persistent + Live Streaming terisolasi)
                 ChatMessageList(
                     messages = uiState.messages,
@@ -874,6 +893,7 @@ fun AsistenScreen(
                     onRegenerateMessage = onRegenerateMessage,
                     onPreviewImage = { previewImageFilename = it },
                     onPreviewDocument = { previewDocumentFilename = it },
+                    onListenDocument = onListenDocument,
                     onOpenModule = onOpenModule,
                     modifier = Modifier
                         .weight(1f)
@@ -963,6 +983,9 @@ fun AsistenScreen(
                     profileName = uiState.profileName,
                     voiceAutoSendEnabled = uiState.voiceAutoSendEnabled,
                     reasoningEffortPreset = uiState.reasoningEffortPreset,
+                    requestDocumentPickerForListening = uiState.requestDocumentPickerForListening,
+                    onConsumeListeningPickerRequest = onConsumeListeningPickerRequest,
+                    onCancelPendingListeningUpload = onCancelPendingListeningUpload,
                     onToggleVoiceAutoSend = onToggleVoiceAutoSend,
                     onSetReasoningEffortPreset = onSetReasoningEffortPreset,
                     onInputChanged = onInputChanged,
@@ -985,6 +1008,10 @@ fun AsistenScreen(
                 previewDocumentFilename?.let { filename ->
                     DocumentPreviewDialog(
                         filename = filename,
+                        onListenClick = {
+                            previewDocumentFilename = null
+                            onListenDocument(filename)
+                        },
                         onDismiss = { previewDocumentFilename = null }
                     )
                 }
@@ -1112,6 +1139,7 @@ private fun ChatDocumentCard(
     filename: String,
     compact: Boolean = false,
     onClick: () -> Unit,
+    onListenClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1176,21 +1204,43 @@ private fun ChatDocumentCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (onListenClick != null && !compact) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(AccentBlue.copy(alpha = 0.15f))
+                    .border(1.dp, AccentBlue.copy(alpha = 0.30f), CircleShape)
+                    .clickable(onClick = onListenClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Headphones,
+                    contentDescription = "Dengarkan Dokumen",
+                    tint = AccentBlue,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun DocumentPreviewDialog(
     filename: String,
+    onListenClick: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val remToast = LocalRemToast.current
     val displayName = remember(filename) { ChatAttachmentStorage.displayNameForAttachment(filename) }
-    val prepared by produceState<PreparedDocument?>(initialValue = null, key1 = filename) {
-        value = ChatAttachmentStorage.readPreparedDocument(context, filename)
+    val loadState by produceState<Pair<Boolean, PreparedDocument?>>(initialValue = false to null, key1 = filename) {
+        val loaded = ChatAttachmentStorage.readPreparedDocument(context, filename)
+        value = true to loaded
     }
+    val isLoaded = loadState.first
+    val prepared = loadState.second
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1228,14 +1278,26 @@ private fun DocumentPreviewDialog(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val subtitle = prepared?.let { doc ->
-                        "${doc.extension.uppercase(Locale.ROOT)} · ${ChatDocumentProcessor.formatFileSize(doc.rawByteSize)} · ${doc.lineCount} baris · ${doc.chunks.size} bagian"
-                    } ?: "Memuat dokumen..."
+                    val subtitle = when {
+                        prepared != null -> "${prepared.extension.uppercase(Locale.ROOT)} · ${ChatDocumentProcessor.formatFileSize(prepared.rawByteSize)} · ${prepared.lineCount} baris · ${prepared.chunks.size} bagian"
+                        !isLoaded -> "Memuat dokumen..."
+                        else -> "Dokumen tidak tersedia"
+                    }
                     Text(
                         text = subtitle,
                         fontFamily = UiSans,
                         fontSize = 11.sp,
                         color = TextMuted
+                    )
+                }
+                if (prepared != null && onListenClick != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.Headphones,
+                        contentDescription = "Dengarkan Dokumen",
+                        tint = AccentBlue,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable(onClick = onListenClick)
                     )
                 }
                 if (prepared != null) {
@@ -1246,7 +1308,7 @@ private fun DocumentPreviewDialog(
                         modifier = Modifier
                             .size(20.dp)
                             .clickable {
-                                clipboardManager.setText(AnnotatedString(prepared!!.formattedText))
+                                clipboardManager.setText(AnnotatedString(prepared.formattedText))
                                 remToast?.success("Isi dokumen disalin")
                             }
                     )
@@ -1264,7 +1326,7 @@ private fun DocumentPreviewDialog(
             HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
             val doc = prepared
-            if (doc == null) {
+            if (!isLoaded) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1275,6 +1337,21 @@ private fun DocumentPreviewDialog(
                         modifier = Modifier.size(24.dp),
                         strokeWidth = 2.dp,
                         color = AccentBlue
+                    )
+                }
+            } else if (doc == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Dokumen tidak ditemukan atau sudah dihapus dari penyimpanan.",
+                        fontFamily = UiSans,
+                        fontSize = 12.5.sp,
+                        color = TextMuted
                     )
                 }
             } else {
@@ -1323,6 +1400,7 @@ private fun ChatBubbleRow(
     onRegenerateMessage: (() -> Unit)? = null,
     onPreviewImage: (String) -> Unit = {},
     onPreviewDocument: (String) -> Unit = {},
+    onListenDocument: (String) -> Unit = {},
     onOpenModule: (String) -> Unit = {}
 ) {
     var bubbleMenuExpanded by remember { mutableStateOf(false) }
@@ -1466,6 +1544,7 @@ private fun ChatBubbleRow(
                                     filename = filename,
                                     compact = false,
                                     onClick = { onPreviewDocument(filename) },
+                                    onListenClick = { onListenDocument(filename) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -1880,6 +1959,7 @@ private fun ChatMessageList(
     onRegenerateMessage: (Long) -> Unit,
     onPreviewImage: (String) -> Unit,
     onPreviewDocument: (String) -> Unit = {},
+    onListenDocument: (String) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -1942,6 +2022,7 @@ private fun ChatMessageList(
                 onRegenerateMessage = { onRegenerateMessage(msg.id) },
                 onPreviewImage = onPreviewImage,
                 onPreviewDocument = onPreviewDocument,
+                onListenDocument = onListenDocument,
                 onOpenModule = onOpenModule
             )
         }
@@ -1970,6 +2051,9 @@ private fun ChatInputCapsule(
     profileName: String,
     voiceAutoSendEnabled: Boolean,
     reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
+    requestDocumentPickerForListening: Boolean = false,
+    onConsumeListeningPickerRequest: () -> Unit = {},
+    onCancelPendingListeningUpload: () -> Unit = {},
     onToggleVoiceAutoSend: (Boolean) -> Unit,
     onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit = {},
     onInputChanged: (String) -> Unit,
@@ -2004,6 +2088,20 @@ private fun ChatInputCapsule(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onAddDocumentUris(uris)
+        } else {
+            onCancelPendingListeningUpload()
+        }
+    }
+
+    LaunchedEffect(requestDocumentPickerForListening) {
+        if (requestDocumentPickerForListening) {
+            onConsumeListeningPickerRequest()
+            runCatching {
+                documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
+            }.onFailure {
+                onCancelPendingListeningUpload()
+                remToast?.warning("Gagal membuka pemilih dokumen")
+            }
         }
     }
 
@@ -2096,6 +2194,44 @@ private fun ChatInputCapsule(
             .padding(bottom = 12.dp, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (ListeningCommandHelper.shouldShowMentionSuggestion(inputText) && !isThinking) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ElevatedSurface)
+                    .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        onInputChanged(ListeningCommandHelper.applyListeningBookMention(inputText))
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MenuBook,
+                    contentDescription = null,
+                    tint = AccentBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = ListeningCommandHelper.COMMAND_LISTENING_BOOK,
+                        fontFamily = UiSans,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AccentBlue
+                    )
+                    Text(
+                        text = "Bacakan dokumen PDF/MD offline (gratis, tanpa LLM)",
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
+            }
+        }
+
         if (pendingAttachments.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -2213,104 +2349,106 @@ private fun ChatInputCapsule(
                     },
                     modifier = Modifier.background(ElevatedSurface)
                 ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Galeri",
-                                fontFamily = UiSans,
-                                fontSize = 13.sp,
-                                color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.PhotoLibrary,
-                                contentDescription = null,
-                                tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        onClick = {
-                            showAttachMenu = false
-                            showReasoningChoices = false
-                            if (imgSlotsLeft <= 0) {
-                                remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
-                            } else {
-                                runCatching {
-                                    galleryLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }.onFailure {
-                                    remToast?.warning("Gagal membuka galeri")
+                    if (!showReasoningChoices) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Galeri",
+                                    fontFamily = UiSans,
+                                    fontSize = 13.sp,
+                                    color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.PhotoLibrary,
+                                    contentDescription = null,
+                                    tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showAttachMenu = false
+                                showReasoningChoices = false
+                                if (imgSlotsLeft <= 0) {
+                                    remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+                                } else {
+                                    runCatching {
+                                        galleryLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }.onFailure {
+                                        remToast?.warning("Gagal membuka galeri")
+                                    }
                                 }
                             }
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Kamera",
-                                fontFamily = UiSans,
-                                fontSize = 13.sp,
-                                color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.CameraAlt,
-                                contentDescription = null,
-                                tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        onClick = {
-                            showAttachMenu = false
-                            showReasoningChoices = false
-                            if (imgSlotsLeft <= 0) {
-                                remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
-                            } else {
-                                runCatching {
-                                    val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
-                                    pendingCameraUri = uri
-                                    pendingCameraFile = file
-                                    cameraLauncher.launch(uri)
-                                }.onFailure {
-                                    remToast?.warning("Kamera tidak tersedia di perangkat ini")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Kamera",
+                                    fontFamily = UiSans,
+                                    fontSize = 13.sp,
+                                    color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.CameraAlt,
+                                    contentDescription = null,
+                                    tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showAttachMenu = false
+                                showReasoningChoices = false
+                                if (imgSlotsLeft <= 0) {
+                                    remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+                                } else {
+                                    runCatching {
+                                        val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
+                                        pendingCameraUri = uri
+                                        pendingCameraFile = file
+                                        cameraLauncher.launch(uri)
+                                    }.onFailure {
+                                        remToast?.warning("Kamera tidak tersedia di perangkat ini")
+                                    }
                                 }
                             }
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Dokumen (.json / .md)",
-                                fontFamily = UiSans,
-                                fontSize = 13.sp,
-                                color = if (docSlotsLeft > 0) TextPrimary else TextSubtle
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Description,
-                                contentDescription = null,
-                                tint = if (docSlotsLeft > 0) AccentBlue else TextSubtle,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        onClick = {
-                            showAttachMenu = false
-                            showReasoningChoices = false
-                            if (docSlotsLeft <= 0) {
-                                remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
-                            } else {
-                                runCatching {
-                                    documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
-                                }.onFailure {
-                                    remToast?.warning("Gagal membuka pemilih dokumen")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Dokumen (.pdf / .md / .txt / .json)",
+                                    fontFamily = UiSans,
+                                    fontSize = 13.sp,
+                                    color = if (docSlotsLeft > 0) TextPrimary else TextSubtle
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Description,
+                                    contentDescription = null,
+                                    tint = if (docSlotsLeft > 0) AccentBlue else TextSubtle,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showAttachMenu = false
+                                showReasoningChoices = false
+                                if (docSlotsLeft <= 0) {
+                                    remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
+                                } else {
+                                    runCatching {
+                                        documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
+                                    }.onFailure {
+                                        remToast?.warning("Gagal membuka pemilih dokumen")
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                     ReasoningEffortMenuSection(
                         selected = reasoningEffortPreset,
                         expanded = showReasoningChoices,
@@ -2319,7 +2457,8 @@ private fun ChatInputCapsule(
                             onSetReasoningEffortPreset(preset)
                             showReasoningChoices = false
                             showAttachMenu = false
-                        }
+                        },
+                        showTopDivider = !showReasoningChoices
                     )
                 }
             }

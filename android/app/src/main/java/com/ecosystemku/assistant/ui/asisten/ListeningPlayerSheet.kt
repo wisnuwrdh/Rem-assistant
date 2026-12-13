@@ -1,0 +1,1019 @@
+package com.ecosystemku.assistant.ui.asisten
+
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.BluetoothAudio
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.ecosystemku.assistant.R
+import com.ecosystemku.assistant.data.audio.DocumentBookPlayerHelpers
+import com.ecosystemku.assistant.data.audio.DocumentSpeechPlanner
+import com.ecosystemku.assistant.data.audio.ListeningPlayerState
+import com.ecosystemku.assistant.data.audio.SleepTimerPreset
+import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
+import com.ecosystemku.assistant.data.local.PreparedDocument
+import com.ecosystemku.assistant.ui.components.RemAlertDialog
+import com.ecosystemku.assistant.ui.components.RemAlertTone
+import com.ecosystemku.assistant.ui.theme.AccentBlue
+import com.ecosystemku.assistant.ui.theme.BorderLight
+import com.ecosystemku.assistant.ui.theme.BorderSubtle
+import com.ecosystemku.assistant.ui.theme.DominantBg
+import com.ecosystemku.assistant.ui.theme.EditorialSerif
+import com.ecosystemku.assistant.ui.theme.ElevatedSurface
+import com.ecosystemku.assistant.ui.theme.SecondarySurface
+import com.ecosystemku.assistant.ui.theme.SemanticDanger
+import com.ecosystemku.assistant.ui.theme.SemanticWarning
+import com.ecosystemku.assistant.ui.theme.StatusOnline
+import com.ecosystemku.assistant.ui.theme.TextMuted
+import com.ecosystemku.assistant.ui.theme.TextPrimary
+import com.ecosystemku.assistant.ui.theme.TextSubtle
+import com.ecosystemku.assistant.ui.theme.UiSans
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ListeningPlayerSheet(
+    state: ListeningPlayerState,
+    onMinimize: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPreviousSection: () -> Unit,
+    onNextSection: () -> Unit,
+    onStepSentence: (Int) -> Unit,
+    onSeekFraction: (Float) -> Unit,
+    onSelectSection: (Int) -> Unit,
+    onCycleSpeed: () -> Unit,
+    onSelectSleepTimer: (SleepTimerPreset) -> Unit,
+    onDeleteDocument: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler { onMinimize() }
+
+    val context = LocalContext.current
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showSectionsSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showSectionTextDialog by remember { mutableStateOf(false) }
+    var confirmDeleteDoc by remember { mutableStateOf(false) }
+
+    val pulseTransition = rememberInfiniteTransition(label = "listeningPulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.035f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "coverPulse"
+    )
+
+    val bgBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF132238),
+                Color(0xFF0E131B),
+                Color(0xFF090A0D)
+            )
+        )
+    }
+
+    val totalSentences = state.totalSentencesInSection.coerceAtLeast(1)
+    val baseFraction = if (totalSentences <= 1) {
+        0f
+    } else {
+        (state.currentSentenceIndex.toFloat() / (totalSentences - 1).toFloat()).coerceIn(0f, 1f)
+    }
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(baseFraction) }
+    val sliderFraction = if (dragging) dragFraction else baseFraction
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bgBrush)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // ── Top Bar ──────────────────────────────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onMinimize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = "Perkecil Player",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "MEMAINKAN DARI DOKUMEN",
+                        fontFamily = UiSans,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp,
+                        color = Color.White.copy(alpha = 0.70f)
+                    )
+                    Text(
+                        text = state.documentTitle.ifBlank { "Bacaan Rem" },
+                        fontFamily = UiSans,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { showOverflowMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "Opsi Dokumen",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        modifier = Modifier.background(ElevatedSurface)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Lihat teks bagian ini",
+                                    fontFamily = UiSans,
+                                    fontSize = 13.sp,
+                                    color = TextPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Description,
+                                    contentDescription = null,
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                showSectionTextDialog = true
+                            }
+                        )
+                        if (state.storageFilename.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Hapus dokumen",
+                                        fontFamily = UiSans,
+                                        fontSize = 13.sp,
+                                        color = SemanticDanger
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = SemanticDanger,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    confirmDeleteDoc = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(0.55f))
+
+            // ── Hero Artwork Card ────────────────────────────────────────
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .aspectRatio(1f)
+                    .scale(if (state.isPlaying) pulseScale else 1f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF19273D))
+                    .border(
+                        width = if (state.isPlaying) 1.5.dp else 1.dp,
+                        color = if (state.isPlaying) AccentBlue.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(22.dp)
+                    )
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.rem_chat_avatar),
+                    contentDescription = "Rem Reader",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.58f)
+                                )
+                            )
+                        )
+                )
+
+                val extBadge = state.documentExtension.uppercase(Locale.ROOT).ifBlank { "DOC" }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(14.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "$extBadge · OFFLINE",
+                        fontFamily = UiSans,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Rem Voice Reader",
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                    if (state.currentSentenceText.isNotBlank()) {
+                        Text(
+                            text = state.currentSentenceText,
+                            fontFamily = UiSans,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                            color = Color.White,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(0.55f))
+
+            // ── Error Banner (e.g., Piper missing) ───────────────────────
+            val err = state.errorMessage
+            if (!err.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SemanticWarning.copy(alpha = 0.16f))
+                        .border(1.dp, SemanticWarning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenSettings)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = err,
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Setelan",
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AccentBlue
+                    )
+                }
+            }
+
+            // ── Section Title & Metadata ─────────────────────────────────
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = state.sectionTitle.ifBlank { "Memuat bagian..." },
+                    fontFamily = EditorialSerif,
+                    fontSize = 21.sp,
+                    lineHeight = 25.sp,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val sectionMeta = if (state.totalSections > 0) {
+                    "Bagian ${state.currentSectionIndex + 1} dari ${state.totalSections} · Kalimat ${state.currentSentenceIndex + 1}/$totalSentences · Sisa ~${DocumentSpeechPlanner.formatDurationLabel(state.remainingDocumentMs)}"
+                } else {
+                    state.documentTitle
+                }
+                Text(
+                    text = sectionMeta,
+                    fontFamily = UiSans,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // ── Progress Slider ──────────────────────────────────────────
+            Slider(
+                value = sliderFraction,
+                onValueChange = { next ->
+                    dragging = true
+                    dragFraction = next
+                },
+                onValueChangeFinished = {
+                    val target = dragFraction
+                    dragging = false
+                    onSeekFraction(target)
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = DocumentSpeechPlanner.formatDurationLabel(state.elapsedInSectionMs),
+                    fontFamily = UiSans,
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.68f)
+                )
+                Text(
+                    text = DocumentSpeechPlanner.formatDurationLabel(state.totalSectionDurationMs),
+                    fontFamily = UiSans,
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.68f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // ── Main Transport Controls ──────────────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val speedLabel = String.format(Locale.US, "%.1fx", state.playbackSpeed)
+                    .replace(".0x", "x")
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(onClick = onCycleSpeed)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = speedLabel,
+                        fontFamily = UiSans,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (kotlin.math.abs(state.playbackSpeed - 1.0f) > 0.05f) StatusOnline else Color.White
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onPreviousSection),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Bagian Sebelumnya",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .clickable(onClick = onTogglePlayPause),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.isBuffering && state.isPlaying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = Color(0xFF0E131B)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (state.isPlaying) "Jeda" else "Putar",
+                            tint = Color(0xFF0E131B),
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onNextSection),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Bagian Berikutnya",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+
+                val timerActive = state.sleepTimerPreset != SleepTimerPreset.OFF
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (timerActive) StatusOnline.copy(alpha = 0.2f)
+                            else Color.Transparent
+                        )
+                        .clickable { showSleepTimerSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Timer,
+                            contentDescription = "Timer Tidur",
+                            tint = if (timerActive) StatusOnline else Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        if (state.sleepTimerPreset == SleepTimerPreset.END_OF_SECTION) {
+                            Text(
+                                text = "Bab",
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusOnline
+                            )
+                        } else if (state.sleepTimerRemainingMs > 0L) {
+                            Text(
+                                text = DocumentSpeechPlanner.formatDurationLabel(state.sleepTimerRemainingMs),
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusOnline
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ── Sentence Stepper Row ─────────────────────────────────────
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onStepSentence(-1) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronLeft,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Kalimat sblm",
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
+                }
+                Spacer(modifier = Modifier.width(18.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onStepSentence(1) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Kalimat brikut",
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(0.45f))
+
+            // ── Bottom Utility Row (Read-Only Audio Output & Outline) ────
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            runCatching {
+                                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    Intent(Settings.Panel.ACTION_VOLUME)
+                                } else {
+                                    Intent(Settings.ACTION_SOUND_SETTINGS)
+                                }
+                                context.startActivity(intent)
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (state.isBluetoothOutput) {
+                            Icons.Outlined.BluetoothAudio
+                        } else {
+                            Icons.AutoMirrored.Outlined.VolumeUp
+                        },
+                        contentDescription = "Perangkat Output",
+                        tint = if (state.isBluetoothOutput) StatusOnline else Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = state.audioOutputLabel,
+                        fontFamily = UiSans,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (state.isBluetoothOutput) StatusOnline else Color.White.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable { showSectionsSheet = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.QueueMusic,
+                        contentDescription = "Daftar Bagian",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showSectionsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSectionsSheet = false },
+            containerColor = ElevatedSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = "Daftar Bagian (${state.sectionTitles.size})",
+                    fontFamily = UiSans,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(state.sectionTitles) { index, title ->
+                        val active = index == state.currentSectionIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (active) AccentBlue.copy(alpha = 0.16f) else SecondarySurface
+                                )
+                                .border(
+                                    1.dp,
+                                    if (active) AccentBlue.copy(alpha = 0.45f) else BorderSubtle,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    showSectionsSheet = false
+                                    onSelectSection(index)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "${index + 1}.",
+                                fontFamily = UiSans,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) AccentBlue else TextMuted
+                            )
+                            Text(
+                                text = title,
+                                fontFamily = UiSans,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) AccentBlue else TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSleepTimerSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSleepTimerSheet = false },
+            containerColor = ElevatedSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Timer Tidur",
+                    fontFamily = UiSans,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                SleepTimerPreset.entries.forEach { preset ->
+                    val active = state.sleepTimerPreset == preset
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) AccentBlue.copy(alpha = 0.16f) else SecondarySurface)
+                            .border(
+                                1.dp,
+                                if (active) AccentBlue.copy(alpha = 0.45f) else BorderSubtle,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                showSleepTimerSheet = false
+                                onSelectSleepTimer(preset)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = preset.label,
+                            fontFamily = UiSans,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) AccentBlue else TextPrimary
+                        )
+                        if (active) {
+                            Text(
+                                text = "Aktif",
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentBlue
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSectionTextDialog && state.storageFilename.isNotBlank()) {
+        val prepared by produceState<PreparedDocument?>(initialValue = null, key1 = state.storageFilename) {
+            value = ChatAttachmentStorage.readPreparedDocument(context, state.storageFilename)
+        }
+        val activeChunk = prepared?.chunks?.getOrNull(state.currentSectionIndex)
+        Dialog(
+            onDismissRequest = { showSectionTextDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 28.dp)
+                    .heightIn(min = 240.dp, max = 560.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(ElevatedSurface)
+                    .border(1.dp, BorderLight, RoundedCornerShape(18.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = state.sectionTitle.ifBlank { state.documentTitle },
+                        fontFamily = UiSans,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Tutup",
+                        tint = TextMuted,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clickable { showSectionTextDialog = false }
+                    )
+                }
+                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = activeChunk?.content ?: "Memuat teks bagian ini...",
+                        fontFamily = UiSans,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
+                        color = TextPrimary
+                    )
+                }
+            }
+        }
+    }
+
+    if (confirmDeleteDoc && state.storageFilename.isNotBlank()) {
+        RemAlertDialog(
+            title = "Hapus Dokumen Ini?",
+            description = "Pemutaran akan dihentikan dan teks hasil ekstrak '${state.documentTitle}' akan dihapus dari penyimpanan app.",
+            confirmText = "Hapus",
+            dismissText = "Batal",
+            tone = RemAlertTone.DANGER,
+            onConfirm = {
+                confirmDeleteDoc = false
+                onDeleteDocument(state.storageFilename)
+            },
+            onDismiss = { confirmDeleteDoc = false }
+        )
+    }
+}
+
+@Composable
+fun ListeningNowPlayingMiniBar(
+    state: ListeningPlayerState,
+    onOpenPlayer: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onDismissStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (!state.isActive) return
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SecondarySurface)
+            .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenPlayer)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AccentBlue.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.MenuBook,
+                contentDescription = null,
+                tint = AccentBlue,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = state.documentTitle,
+                fontFamily = UiSans,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (state.totalSections > 0) {
+                    "Bagian ${state.currentSectionIndex + 1}/${state.totalSections} · ${state.sectionTitle}"
+                } else {
+                    state.sectionTitle
+                },
+                fontFamily = UiSans,
+                fontSize = 10.5.sp,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(AccentBlue.copy(alpha = 0.18f))
+                .clickable(onClick = onTogglePlayPause),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (state.isPlaying) "Jeda" else "Putar",
+                tint = AccentBlue,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onDismissStop),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Hentikan",
+                tint = TextMuted,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
