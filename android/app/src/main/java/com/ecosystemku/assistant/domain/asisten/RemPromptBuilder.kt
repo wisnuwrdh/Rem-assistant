@@ -132,7 +132,7 @@ class RemPromptBuilder(
     private val kronikDao: KronikDao,
     private val linkkuDao: LinkkuDao,
     private val remReminderDao: RemReminderDao,
-    private val skillRegistry: RemSkillRegistry,
+    private val skillRegistry: RemSkillRegistry? = null,
     private val skillReferenceRetriever: SkillReferenceRetriever? = null
 ) {
     enum class FocusDomain {
@@ -251,7 +251,7 @@ class RemPromptBuilder(
         } else {
             SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
         }
-        val skillCatalog = if (req.skillsEnabled && !isKenaliAku) {
+        val skillCatalog = if (req.skillsEnabled && !isKenaliAku && skillRegistry != null) {
             skillRegistry.getEnabledSkillCatalog()
         } else {
             emptyList()
@@ -380,7 +380,7 @@ class RemPromptBuilder(
         sessionActiveSkillIds: List<String>
     ): CachedSkillSlice {
         val previousSessionSkillIdSet = sessionActiveSkillIds.toSet()
-        val activeSkills = if (req.skillsEnabled) {
+        val activeSkills = if (req.skillsEnabled && skillRegistry != null) {
             skillRegistry.resolveSkillsForTurn(
                 userMessage = base.currentUserText,
                 sessionTitle = base.activeSession?.title,

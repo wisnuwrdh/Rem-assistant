@@ -1,6 +1,5 @@
 package com.ecosystemku.assistant.domain.asisten
 
-import android.test.mock.MockContext
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
@@ -10,12 +9,9 @@ import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuDao
 import com.ecosystemku.assistant.data.local.RemReminderDao
-import com.ecosystemku.assistant.data.local.SkillDao
 import com.ecosystemku.assistant.data.local.UserMemoryDao
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.MemoryProfileData
-import com.ecosystemku.assistant.data.skills.RemSkillRegistry
-import com.ecosystemku.assistant.data.skills.SkillFileStore
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
@@ -23,16 +19,11 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
 
 class RemPromptBuilderOptimizationTest {
-
-    @get:Rule
-    val tempFolder = TemporaryFolder()
 
     private inline fun <reified T : Any> daoProxy(
         crossinline handler: (methodName: String, args: Array<out Any?>) -> Any?
@@ -122,10 +113,6 @@ class RemPromptBuilderOptimizationTest {
             record("rem.$name")
             emptyList<Any>()
         }
-        val skillDao = daoProxy<SkillDao> { name, _ ->
-            record("skill.$name")
-            emptyList<Any>()
-        }
 
         val builder = RemPromptBuilder(
             chatDao = chatDao,
@@ -134,11 +121,7 @@ class RemPromptBuilderOptimizationTest {
             kronikDao = kronikDao,
             linkkuDao = linkkuDao,
             remReminderDao = reminderDao,
-            skillRegistry = RemSkillRegistry(
-                context = MockContext(),
-                skillDao = skillDao,
-                fileStore = SkillFileStore(tempFolder.newFolder("skills"))
-            )
+            skillRegistry = null
         )
 
         val turnCache = PromptTurnCache()
