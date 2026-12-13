@@ -114,7 +114,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_cucimoney",
-            description = "Catat, ubah, hapus, atau transfer antar-akun transaksi CuciMoney+, serta setor atau realisasikan tabungan wishlist.",
+            description = "Catat, ubah, hapus, atau transfer antar-akun transaksi CuciMoney+, serta setor atau realisasikan tabungan wishlist. Aksi 'add' boleh otomatis saat user melaporkan transaksi nyata yang sudah terjadi; JANGAN catat saat user hanya simulasi/bertanya rencana beli; untuk edit/del/transfer/wishlist wajib perintah jelas.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi", listOf("add", "edit", "del", "transfer", "save_wishlist", "realize_wishlist")))
@@ -131,7 +131,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_dailyos",
-            description = "Kelola habit dan to-do di Daily OS: tambah habit/todo, ubah detail & jadwal hari aktif habit, centang/batal centang (termasuk sub-task checklist), ubah atau hapus todo, arsip/hapus habit.",
+            description = "Kelola habit dan to-do di Daily OS. Aksi 'check' boleh langsung dijalankan saat user menyatakan sudah menyelesaikan habit/to-do hari ini; JANGAN memanggil add/edit/archive/del habit atau to-do secara otomatis dari wacana biasa tanpa perintah eksplisit.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi", listOf("add_habit", "add_todo", "check", "uncheck", "edit_todo", "del_todo", "edit_habit", "archive_habit", "del_habit")))
@@ -146,7 +146,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_kronik",
-            description = "Tambah, ubah, arsipkan, gabungkan, atau hapus entri jurnal Kronik (isi jurnal wajib sudut pandang orang pertama 'aku').",
+            description = "Tambah, ubah, arsipkan, gabungkan, atau hapus entri jurnal Kronik (isi jurnal wajib sudut pandang orang pertama 'aku'). HANYA panggil jika user eksplisit meminta mencatat/mengubah jurnal; JANGAN menyimpan otomatis saat user sekadar curhat atau bercerita.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi", listOf("add", "edit", "del", "archive", "merge")))
@@ -159,7 +159,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_ideku",
-            description = "Kelola Idea (gagasan/proyek) dan Wishlist (barang impian) di IdeKu.",
+            description = "Kelola Idea (gagasan/proyek) dan Wishlist (barang impian) di IdeKu. HANYA panggil jika user eksplisit meminta mencatat/mengubah/mengelola; JANGAN memanggil otomatis saat user masih membahas konsep atau brainstorming ide.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi", listOf("add", "status", "edit", "archive", "merge", "del")))
@@ -176,7 +176,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_linkku",
-            description = "Simpan, ubah, atau hapus bookmark URL publik di LinkKu (bookmark privat tidak dapat diakses).",
+            description = "Simpan, ubah, atau hapus bookmark URL publik di LinkKu (bookmark privat tidak dapat diakses). HANYA panggil jika user eksplisit meminta menyimpan/mengubah/menghapus link; JANGAN simpan otomatis saat user sekadar mengirim URL untuk dibahas/dirangkum.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi", listOf("add", "edit", "del")))
@@ -189,7 +189,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_konten",
-            description = "Kelola modul KontenKu: buat draf konten baru, ubah naskah/hook/body/CTA/pilar/funnel draf, ubah status (IDEA/SCRIPTING/READY/PUBLISHED), jadwalkan tanggal tayang, simpan hook ke Bank Hook, catat learning & performa pasca-tayang, atau simpan evaluasi mingguan Keep/Stop/Iterate.",
+            description = "Kelola modul KontenKu: draf konten, status (IDEA/SCRIPTING/READY/PUBLISHED), jadwal tayang, Bank Hook, learning pasca-tayang, atau review Keep/Stop/Iterate. HANYA panggil jika user eksplisit meminta menyimpan/mengubah ke KontenKu; saat masih brainstorming, bahas dulu lalu tawarkan.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi KontenKu", listOf("add_draft", "edit_draft", "set_status", "schedule", "add_hook", "log_learning", "log_review")))
@@ -217,7 +217,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_memory_kg",
-            description = "Simpan/hapus memori personal, susun ulang Ringkasan Memori naratif di halaman Memori, atau perbarui/arsipkan/gabungkan simpul Otak Digital (Knowledge Graph).",
+            description = "Simpan/hapus memori personal, susun ulang Ringkasan Memori naratif di halaman Memori, atau perbarui/arsipkan/gabungkan simpul Otak Digital (Knowledge Graph). HANYA panggil jika user secara eksplisit meminta atau mengonfirmasi perubahan tersebut.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi", listOf("memory_set", "memory_del", "memory_summarize", "kg_update", "kg_archive", "kg_merge")))
@@ -233,7 +233,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "device_action",
-            description = "Jalankan aksi perangkat Android: pasang alarm/timer, pengingat lokal Rem, batalkan pengingat, tambah acara kalender, buka aplikasi terpasang, buka setelan sistem, buka URL, atau bagikan teks.",
+            description = "Jalankan aksi perangkat Android (alarm/timer, pengingat lokal Rem, batalkan pengingat, acara kalender, buka app, setelan sistem, buka URL, bagikan teks). HANYA panggil jika user secara eksplisit memerintahkan aksi perangkat; JANGAN dijalankan saat user sekadar bercerita jam/jadwal rencana.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "open_url", "share")))
@@ -268,7 +268,7 @@ object RemToolDefinitions {
         },
         tool(
             name = "manage_skill",
-            description = "Buat atau perbarui skill Rem (SKILL.md) beserta file referensi Markdown-nya (references/*.md), atau tambahkan bagian referensi baru ke skill yang sudah ada.",
+            description = "Buat atau perbarui skill Rem (SKILL.md) beserta file referensi Markdown-nya (references/*.md), atau tambahkan bagian referensi baru ke skill yang sudah ada. HANYA panggil setelah rancangan disetujui atau diminta eksplisit menyimpan referensi.",
             required = listOf("action")
         ) {
             put("action", stringProp("Jenis aksi skill", listOf("create_skill", "update_skill", "append_reference", "replace_reference")))

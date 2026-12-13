@@ -25,23 +25,16 @@ import com.ecosystemku.assistant.data.local.TtsFieldKind
 import com.ecosystemku.assistant.data.backup.EcosystemBackupRepository
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
 import com.ecosystemku.assistant.data.cloud.CloudAuthResult
-import com.ecosystemku.assistant.data.cloud.CloudBackupCrypto
 import com.ecosystemku.assistant.data.cloud.CloudBackupPrefsKeys
 import com.ecosystemku.assistant.data.cloud.CloudBackupScheduler
 import com.ecosystemku.assistant.data.cloud.CloudBackupUiState
 import com.ecosystemku.assistant.data.cloud.CloudRestoreFetchResult
-import com.ecosystemku.assistant.data.cloud.CloudSyncResult
 import com.ecosystemku.assistant.data.cloud.GoogleDriveBackupClient
-import com.ecosystemku.assistant.data.kg.BehavioralSignalSync
-import com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers
-import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.kg.SimilarityBenchmark
 import com.ecosystemku.assistant.data.kg.SimilarityRunReport
 import com.ecosystemku.assistant.data.skills.ExternalSkillSyncManager
 import com.ecosystemku.assistant.data.skills.MarkdownImportCandidate
-import com.ecosystemku.assistant.data.skills.RemSkillRegistry
 import com.ecosystemku.assistant.data.skills.RemSkillSelector
-import com.ecosystemku.assistant.data.skills.SkillFileStore
 import com.ecosystemku.assistant.data.skills.SkillMarkdownParser
 import com.ecosystemku.assistant.data.skills.SkillReferenceFileUiItem
 import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
@@ -65,55 +58,32 @@ import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.local.CuciCategoryEntity
-import com.ecosystemku.assistant.data.local.CuciMasterBudgetEntity
 import com.ecosystemku.assistant.data.local.CuciMemberEntity
-import com.ecosystemku.assistant.data.local.CuciSavingsHistoryDto
-import com.ecosystemku.assistant.data.local.CuciTransactionEntity
-import com.ecosystemku.assistant.data.local.CuciWishlistEntity
-import com.ecosystemku.assistant.data.local.DailyOsHabitEntity
 import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
 import com.ecosystemku.assistant.data.local.KgEdgeEntity
 import com.ecosystemku.assistant.data.local.KgNodeEntity
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
-import com.ecosystemku.assistant.data.local.LinkkuBackupWrapperDto
-import com.ecosystemku.assistant.data.local.LinkkuCategoryEntity
-import com.ecosystemku.assistant.data.local.LinkkuEncryptedPrivatePayloadDto
 import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
-import com.ecosystemku.assistant.data.local.RemReminderEntity
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
-import com.ecosystemku.assistant.data.network.ChatSseClient
-import com.ecosystemku.assistant.data.network.ChatStreamEvent
 import com.ecosystemku.assistant.data.network.ChatTurnDto
 import com.ecosystemku.assistant.data.network.DailyOsAiClient
 import com.ecosystemku.assistant.data.network.DailyOsAiResult
 import com.ecosystemku.assistant.data.network.DailyOsCoachMemoryDto
-import com.ecosystemku.assistant.data.network.DailyOsIdekuIdeaDto
-import com.ecosystemku.assistant.data.network.ExistingFactDto
-import com.ecosystemku.assistant.data.network.ExistingKgNodeDto
 import com.ecosystemku.assistant.data.network.HookVariationOption
 import com.ecosystemku.assistant.data.network.IdekuAiClient
 import com.ecosystemku.assistant.data.network.KontenKuAiClient
 import com.ecosystemku.assistant.data.network.KronikMoodClient
-import com.ecosystemku.assistant.data.network.LinkkuMetaClient
-import com.ecosystemku.assistant.data.network.MemoryClient
 import com.ecosystemku.assistant.data.network.MemoryNoiseFilter
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.network.MemoryProfileSectionDto
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.PlannedScheduleSuggestion
 import com.ecosystemku.assistant.data.network.RepurposeDraftResult
-import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.network.ToolCallMode
-import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
-import com.ecosystemku.assistant.domain.asisten.ActionWishlistCallbacks
-import com.ecosystemku.assistant.domain.asisten.LocalArchiveSearchEngine
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
-import com.ecosystemku.assistant.domain.asisten.RemActionDispatcher
-import com.ecosystemku.assistant.domain.asisten.RemChatOrchestrator
-import com.ecosystemku.assistant.domain.asisten.RemPromptBuilder
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
@@ -128,40 +98,24 @@ import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsActions
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
-import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHistoryLog
-import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsTodoSubtask
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuActions
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuHelpers
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuViewMode
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentCtaTemplateDto
 import com.ecosystemku.assistant.ui.apps.kontenku.ContentFunnel
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentPersonaDto
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentReviewEntryDto
 import com.ecosystemku.assistant.ui.apps.kontenku.ContentStage
 import com.ecosystemku.assistant.ui.apps.kontenku.HookPattern
 import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuActions
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuHelpers
 import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.kronik.KronikActions
-import com.ecosystemku.assistant.ui.apps.kronik.KronikHelpers
-import com.ecosystemku.assistant.ui.apps.kronik.KronikMood
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuActions
-import com.ecosystemku.assistant.ui.apps.linkku.LinkkuCrypto
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
-import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers.toEntity
-import com.ecosystemku.assistant.ui.apps.linkku.LinkkuImportResult
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
-import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Calendar
 import java.util.Date
@@ -185,7 +139,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
 sealed interface StageDragOutcome {
@@ -326,27 +279,18 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val remReminderDao = db.remReminderDao()
     private val kgDao = db.knowledgeGraphDao()
     private val skillDao = db.skillDao()
-    private val kgRepository = KnowledgeGraphRepository(kgDao)
-    private val behavioralSignalSync = BehavioralSignalSync(db, kgRepository)
     private val asistenPrefs = application.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
-    private val skillFileStore = SkillFileStore(application)
-    private val skillRegistry = RemSkillRegistry(application, skillDao, skillFileStore)
-    private val skillReferenceRetriever = SkillReferenceRetriever(skillDao)
     private val externalSkillSyncManager = ExternalSkillSyncManager(application, asistenPrefs, skillDao)
     private val linkkuPrefs = application.getSharedPreferences("linkku_prefs", Context.MODE_PRIVATE)
     private val cuciPrefs = application.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
     private val idekuPrefs = application.getSharedPreferences("ideku_prefs", Context.MODE_PRIVATE)
     private val dailyOsPrefs = application.getSharedPreferences("dailyos_prefs", Context.MODE_PRIVATE)
     private val sseClient = RemCallCoordinator.getSseClient()
-    private val memoryClient = MemoryClient(sseClient.httpClient)
     private val kronikMoodClient = KronikMoodClient(sseClient.httpClient)
-    private val linkkuMetaClient = LinkkuMetaClient(sseClient.httpClient)
     private val idekuAiClient = IdekuAiClient(sseClient.httpClient)
     private val dailyOsAiClient = DailyOsAiClient(sseClient.httpClient)
     private val kontenKuAiClient = KontenKuAiClient(sseClient.httpClient)
     private val audioManager = RemCallCoordinator.getAudioManager(application)
-    private val backupRepository = EcosystemBackupRepository(application)
-    private val googleDriveClient = GoogleDriveBackupClient(application, sseClient.httpClient)
 
     val stageController = WebViewLive2DStageController(this)
 
@@ -378,7 +322,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     private var streamJob: Job? = null
     private var memoryProfileJob: Job? = null
-    private var kronikSaveJob: Job? = null
     private var exprRevertJob: Job? = null
     private var idleBubbleJob: Job? = null
     private var idleTimerJob: Job? = null
@@ -386,67 +329,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var isForeground = true
     private var isAsistenTabActive = true
 
-    private val promptBuilder = RemPromptBuilder(
-        chatDao = chatDao,
-        userMemoryDao = userMemoryDao,
-        kgRepository = kgRepository,
-        kronikDao = kronikDao,
-        linkkuDao = linkkuDao,
-        remReminderDao = remReminderDao,
-        skillRegistry = skillRegistry,
-        skillReferenceRetriever = skillReferenceRetriever
-    )
-
-    private val searchEngine = LocalArchiveSearchEngine(
-        appContext = application,
-        kronikDao = kronikDao,
-        idekuDao = idekuDao,
-        chatDao = chatDao,
-        userMemoryDao = userMemoryDao,
-        remReminderDao = remReminderDao,
-        kgRepository = kgRepository,
-        linkkuMetaClient = linkkuMetaClient,
-        skillReferenceRetriever = skillReferenceRetriever,
-        kontenKuDao = kontenKuDao
-    )
-
-    private val actionDispatcher = RemActionDispatcher(
-        appContext = application,
-        backgroundScope = viewModelScope,
-        userMemoryDao = userMemoryDao,
-        kgRepository = kgRepository,
-        kronikDao = kronikDao,
-        linkkuDao = linkkuDao,
-        linkkuMetaClient = linkkuMetaClient,
-        cuciMoneyDao = cuciMoneyDao,
-        idekuDao = idekuDao,
-        dailyOsDao = dailyOsDao,
-        remReminderDao = remReminderDao,
-        wishlistCallbacks = RemSessionStore.createWishlistCallbacks(
-            cuciPrefs = cuciPrefs,
-            db = db,
-            onLastAccSaved = { refreshCuciPrefsIntoState() }
-        ),
-        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
-        skillRegistry = skillRegistry,
-        chatDao = chatDao,
-        kontenKuDao = kontenKuDao
-    )
-
-    private val chatOrchestrator = RemChatOrchestrator(
+    private val pipeline = AsistenPipelineFactory.create(
         appContext = application,
         scope = viewModelScope,
-        asistenPrefs = asistenPrefs,
-        chatDao = chatDao,
-        userMemoryDao = userMemoryDao,
-        kgRepository = kgRepository,
-        behavioralSignalSync = behavioralSignalSync,
         sseClient = sseClient,
-        memoryClient = memoryClient,
         audioManager = audioManager,
-        promptBuilder = promptBuilder,
-        searchEngine = searchEngine,
-        actionDispatcher = actionDispatcher,
         callbacks = object : OrchestratorUiCallbacks {
             override fun getSnapshot(): OrchestratorSnapshot = buildOrchestratorSnapshot()
             override fun setThinking(thinking: Boolean) {
@@ -497,6 +384,64 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             override fun hideIdleBubble() {
                 this@AsistenViewModel.hideIdleBubble()
             }
+        },
+        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
+        onLastCuciAccSaved = { refreshCuciPrefsIntoState() }
+    )
+    private val kgRepository = pipeline.kgRepository
+    private val behavioralSignalSync = pipeline.behavioralSignalSync
+    private val skillFileStore = pipeline.skillFileStore
+    private val skillRegistry = pipeline.skillRegistry
+    private val skillReferenceRetriever = pipeline.skillReferenceRetriever
+    private val memoryClient = pipeline.memoryClient
+    private val linkkuMetaClient = pipeline.linkkuMetaClient
+    private val actionDispatcher = pipeline.actionDispatcher
+    private val chatOrchestrator = pipeline.orchestrator
+    private val subAppActions = AsistenSubAppActions(
+        SubAppActionDeps(
+            scope = viewModelScope,
+            db = db,
+            dailyOsPrefs = dailyOsPrefs,
+            idekuPrefs = idekuPrefs,
+            cuciPrefs = cuciPrefs,
+            linkkuPrefs = linkkuPrefs,
+            dailyOsAiClient = dailyOsAiClient,
+            idekuAiClient = idekuAiClient,
+            kronikMoodClient = kronikMoodClient,
+            linkkuMetaClient = linkkuMetaClient,
+            currentUiState = { _uiState.value },
+            onRefreshDailyOsPrefs = ::refreshDailyOsPrefsIntoState,
+            onRefreshIdekuPrefs = ::refreshIdekuPrefsIntoState,
+            onRefreshCuciPrefs = ::refreshCuciPrefsIntoState,
+            onRefreshLinkkuPrefs = ::refreshLinkkuPrefsIntoState,
+            onRefreshCoachMemory = ::checkAndRefreshCoachMemoryInBackground,
+            onSyncKontenToDailyOs = ::syncKontenScheduleToDailyOs,
+            onStartKontenHandoff = ::startKontenHandoffSession,
+            onResetCuciMoney = ::resetCuciMoneyData,
+            onResetLinkku = ::resetLinkkuData,
+            onResetKronik = ::resetKronikData
+        )
+    )
+    private val cloudBackupDelegate = AsistenCloudBackupDelegate(
+        appContext = application,
+        asistenPrefs = asistenPrefs,
+        backupRepository = EcosystemBackupRepository(application),
+        googleDriveClient = GoogleDriveBackupClient(application, sseClient.httpClient),
+        onSyncSkillsAfterImport = {
+            withContext(Dispatchers.IO) {
+                skillRegistry.syncInternalFilesToDb()
+            }
+        },
+        onRefreshAfterZipImport = { latestSessionId ->
+            refreshAsistenPrefsIntoState()
+            refreshDailyOsPrefsIntoState()
+            refreshCuciPrefsIntoState()
+            refreshLinkkuPrefsIntoState()
+            _activeSessionId.value = latestSessionId ?: createSessionWithGreeting()
+        },
+        onRefreshAsistenPrefs = ::refreshAsistenPrefsIntoState,
+        updateCloudState = { transform ->
+            _uiState.update { it.copy(cloudState = transform(it.cloudState)) }
         }
     )
 
@@ -1281,13 +1226,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 cleanupTemporaryModeState()
             }
             val curId = _activeSessionId.value
-            if (curId > 0L) {
-                val curMsgs = chatDao.getBySessionAsc(curId)
-                if (curMsgs.none { it.role == "user" }) {
-                    _uiState.update { it.copy(currentSessionId = curId, isTemporaryChat = false) }
-                    showBannerMessage("Sesi baru sudah siap")
-                    return@launch
-                }
+            if (curId > 0L && chatDao.countBySessionAndRole(curId, "user") == 0) {
+                _uiState.update { it.copy(currentSessionId = curId, isTemporaryChat = false) }
+                showBannerMessage("Sesi baru sudah siap")
+                return@launch
             }
             val newId = createSessionWithGreeting()
             lastRegularSessionId = newId
@@ -1431,8 +1373,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun deleteUnreferencedAttachments(filenames: Collection<String>) {
         if (filenames.isEmpty()) return
-        val dbRefs = chatDao.getAll()
-            .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+        val dbRefs = chatDao.getAllAttachmentsJson()
+            .flatMap { ChatAttachmentsCodec.decode(it) }
         val tempRefs = _temporaryMessages.value
             .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
         val remainingRefs = (dbRefs + tempRefs).toSet()
@@ -1449,8 +1391,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         if (_uiState.value.isThinking) return
         viewModelScope.launch {
             audioManager.stop()
-            val sessionFiles = chatDao.getBySessionAsc(sessionId)
-                .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+            val sessionFiles = chatDao.getSessionAttachmentsJsonDesc(sessionId)
+                .flatMap { ChatAttachmentsCodec.decode(it) }
             chatDao.deleteBySession(sessionId)
             chatDao.deleteSessionById(sessionId)
             deleteUnreferencedAttachments(sessionFiles)
@@ -1551,8 +1493,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             val sid = _activeSessionId.value
             if (sid > 0L) {
-                val sessionFiles = chatDao.getBySessionAsc(sid)
-                    .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+                val sessionFiles = chatDao.getSessionAttachmentsJsonDesc(sid)
+                    .flatMap { ChatAttachmentsCodec.decode(it) }
                 chatDao.deleteBySession(sid)
                 deleteUnreferencedAttachments(sessionFiles)
                 chatDao.updateSession(sid, "Obrolan Baru", System.currentTimeMillis())
@@ -2893,7 +2835,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetKronikData() {
         viewModelScope.launch {
-            kronikSaveJob?.cancel()
+            subAppActions.cancelKronikSaveJob()
             kronikDao.clearAll()
             showBannerMessage("Data Kronik berhasil direset")
         }
@@ -3059,7 +3001,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun resetAllEcosystemData() {
         viewModelScope.launch {
             audioManager.stop()
-            kronikSaveJob?.cancel()
+            subAppActions.cancelKronikSaveJob()
             dailyOsDao.replaceAllData(emptyList(), emptyList())
             dailyOsPrefs.edit()
                 .remove("do_coach_memory")
@@ -3120,215 +3062,35 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    suspend fun buildEcosystemZipBytes(): ByteArray {
-        val bytes = backupRepository.buildEcosystemZipBytes(updateLocalStamp = true)
-        refreshAsistenPrefsIntoState()
-        return bytes
-    }
+    suspend fun buildEcosystemZipBytes(): ByteArray = cloudBackupDelegate.buildEcosystemZipBytes()
 
     suspend fun importEcosystemZipBytes(
         zipBytes: ByteArray,
         replaceAll: Boolean,
         linkkuPin: String? = null
-    ): EcosystemZipImportResult {
-        val res = backupRepository.importEcosystemZipBytes(zipBytes, replaceAll, linkkuPin)
-        if (res is EcosystemZipImportResult.Success) {
-            withContext(Dispatchers.IO) {
-                skillRegistry.syncInternalFilesToDb()
-            }
-            refreshAsistenPrefsIntoState()
-            refreshDailyOsPrefsIntoState()
-            refreshCuciPrefsIntoState()
-            refreshLinkkuPrefsIntoState()
-            _activeSessionId.value = res.latestSessionId ?: createSessionWithGreeting()
-        }
-        return res
-    }
+    ): EcosystemZipImportResult =
+        cloudBackupDelegate.importEcosystemZipBytes(zipBytes, replaceAll, linkkuPin)
 
-    suspend fun connectGoogleDrive(): CloudAuthResult {
-        val res = googleDriveClient.authorizeInteractive()
-        if (res is CloudAuthResult.Authorized) {
-            asistenPrefs.edit()
-                .putBoolean(CloudBackupPrefsKeys.PREF_CONNECTED, true)
-                .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Terhubung ke Google Drive")
-                .apply()
-            refreshAsistenPrefsIntoState()
-            refreshCloudRemoteInfo()
-        }
-        return res
-    }
+    suspend fun connectGoogleDrive(): CloudAuthResult = cloudBackupDelegate.connectGoogleDrive()
 
-    suspend fun handleGoogleDriveAuthIntent(data: Intent?): CloudAuthResult {
-        val res = googleDriveClient.extractTokenFromIntent(data)
-        if (res is CloudAuthResult.Authorized) {
-            asistenPrefs.edit()
-                .putBoolean(CloudBackupPrefsKeys.PREF_CONNECTED, true)
-                .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Terhubung ke Google Drive")
-                .apply()
-            refreshAsistenPrefsIntoState()
-            refreshCloudRemoteInfo()
-        } else if (res is CloudAuthResult.Failure) {
-            asistenPrefs.edit()
-                .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, res.message)
-                .apply()
-            refreshAsistenPrefsIntoState()
-        }
-        return res
-    }
+    suspend fun handleGoogleDriveAuthIntent(data: Intent?): CloudAuthResult =
+        cloudBackupDelegate.handleGoogleDriveAuthIntent(data)
 
-    fun disconnectGoogleDrive() {
-        asistenPrefs.edit()
-            .putBoolean(CloudBackupPrefsKeys.PREF_CONNECTED, false)
-            .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Terputus dari Google Drive")
-            .apply()
-        _uiState.update { it.copy(cloudState = it.cloudState.copy(remoteBackupInfo = null)) }
-        refreshAsistenPrefsIntoState()
-    }
+    fun disconnectGoogleDrive() = cloudBackupDelegate.disconnectGoogleDrive()
 
-    suspend fun refreshCloudRemoteInfo() {
-        _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = true)) }
-        when (val res = googleDriveClient.getRemoteBackupInfo()) {
-            is CloudSyncResult.Success -> {
-                _uiState.update {
-                    it.copy(
-                        cloudState = it.cloudState.copy(
-                            connected = true,
-                            remoteBackupInfo = res.data,
-                            isSyncing = false
-                        )
-                    )
-                }
-            }
-            CloudSyncResult.NeedsReauth -> {
-                asistenPrefs.edit()
-                    .putBoolean(CloudBackupPrefsKeys.PREF_CONNECTED, false)
-                    .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Perlu hubungkan ulang Google Drive")
-                    .apply()
-                _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = false)) }
-                refreshAsistenPrefsIntoState()
-            }
-            is CloudSyncResult.Failure -> {
-                asistenPrefs.edit()
-                    .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, res.message)
-                    .apply()
-                _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = false)) }
-                refreshAsistenPrefsIntoState()
-            }
-        }
-    }
+    suspend fun refreshCloudRemoteInfo() = cloudBackupDelegate.refreshCloudRemoteInfo()
 
-    suspend fun backupToCloudNow(): String {
-        _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = true)) }
-        return try {
-            val zipBytes = backupRepository.buildEcosystemZipBytes(updateLocalStamp = false)
-            val passphrase = ApiKeyStore.getCloudPassphrase(getApplication())
-            val (payload, encrypted) = if (passphrase.isNotEmpty()) {
-                CloudBackupCrypto.encrypt(zipBytes, passphrase) to true
-            } else {
-                zipBytes to false
-            }
+    suspend fun backupToCloudNow(): String = cloudBackupDelegate.backupToCloudNow()
 
-            when (val res = googleDriveClient.uploadBackup(payload, encrypted)) {
-                is CloudSyncResult.Success -> {
-                    val stamp = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("in", "ID")).format(Date())
-                    asistenPrefs.edit()
-                        .putBoolean(CloudBackupPrefsKeys.PREF_CONNECTED, true)
-                        .putString(CloudBackupPrefsKeys.PREF_LAST_BACKUP, stamp)
-                        .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Cadangan terakhir berhasil ($stamp)")
-                        .apply()
-                    _uiState.update {
-                        it.copy(cloudState = it.cloudState.copy(remoteBackupInfo = res.data, isSyncing = false))
-                    }
-                    refreshAsistenPrefsIntoState()
-                    "Cadangan berhasil diunggah ke Google Drive"
-                }
-                CloudSyncResult.NeedsReauth -> {
-                    asistenPrefs.edit()
-                        .putBoolean(CloudBackupPrefsKeys.PREF_CONNECTED, false)
-                        .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Izin Google Drive habis. Hubungkan ulang.")
-                        .apply()
-                    _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = false)) }
-                    refreshAsistenPrefsIntoState()
-                    "Izin Google Drive habis, silakan hubungkan ulang akun"
-                }
-                is CloudSyncResult.Failure -> {
-                    asistenPrefs.edit()
-                        .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, res.message)
-                        .apply()
-                    _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = false)) }
-                    refreshAsistenPrefsIntoState()
-                    res.message
-                }
-            }
-        } catch (t: Throwable) {
-            val msg = "Gagal membuat cadangan cloud: ${t.message}"
-            asistenPrefs.edit().putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, msg).apply()
-            _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = false)) }
-            refreshAsistenPrefsIntoState()
-            msg
-        }
-    }
-
-    suspend fun prepareCloudRestore(): CloudRestoreFetchResult {
-        _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = true)) }
-        return try {
-            val remoteInfo = when (val infoRes = googleDriveClient.getRemoteBackupInfo()) {
-                is CloudSyncResult.Success -> infoRes.data
-                CloudSyncResult.NeedsReauth -> {
-                    asistenPrefs.edit()
-                        .putBoolean(CloudBackupPrefsKeys.PREF_CONNECTED, false)
-                        .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Izin Google Drive habis. Hubungkan ulang.")
-                        .apply()
-                    refreshAsistenPrefsIntoState()
-                    return CloudRestoreFetchResult.NeedsReauth
-                }
-                is CloudSyncResult.Failure -> return CloudRestoreFetchResult.Error(infoRes.message)
-            } ?: return CloudRestoreFetchResult.Error("Belum ada file cadangan tersimpan di Google Drive")
-
-            _uiState.update { it.copy(cloudState = it.cloudState.copy(remoteBackupInfo = remoteInfo)) }
-
-            when (val dl = googleDriveClient.downloadBackup(remoteInfo.fileId)) {
-                is CloudSyncResult.Success -> {
-                    val rawBytes = dl.data
-                    if (CloudBackupCrypto.isEncrypted(rawBytes)) {
-                        val savedPass = ApiKeyStore.getCloudPassphrase(getApplication())
-                        if (savedPass.isNotEmpty()) {
-                            val dec = runCatching { CloudBackupCrypto.decrypt(rawBytes, savedPass) }.getOrNull()
-                            if (dec != null) {
-                                CloudRestoreFetchResult.Ready(dec)
-                            } else {
-                                CloudRestoreFetchResult.NeedsPassphrase(rawBytes, wrongSavedPassphrase = true)
-                            }
-                        } else {
-                            CloudRestoreFetchResult.NeedsPassphrase(rawBytes, wrongSavedPassphrase = false)
-                        }
-                    } else {
-                        CloudRestoreFetchResult.Ready(rawBytes)
-                    }
-                }
-                CloudSyncResult.NeedsReauth -> CloudRestoreFetchResult.NeedsReauth
-                is CloudSyncResult.Failure -> CloudRestoreFetchResult.Error(dl.message)
-            }
-        } finally {
-            _uiState.update { it.copy(cloudState = it.cloudState.copy(isSyncing = false)) }
-        }
-    }
+    suspend fun prepareCloudRestore(): CloudRestoreFetchResult = cloudBackupDelegate.prepareCloudRestore()
 
     fun decryptCloudBytesWithPassphrase(encryptedBytes: ByteArray, passphrase: String): Result<ByteArray> =
-        runCatching { CloudBackupCrypto.decrypt(encryptedBytes, passphrase) }
+        cloudBackupDelegate.decryptCloudBytesWithPassphrase(encryptedBytes, passphrase)
 
-    fun setCloudAutoSchedule(schedule: String, wifiOnly: Boolean) {
-        asistenPrefs.edit()
-            .putString(CloudBackupPrefsKeys.PREF_AUTO_SCHEDULE, schedule)
-            .putBoolean(CloudBackupPrefsKeys.PREF_WIFI_ONLY, wifiOnly)
-            .apply()
-        refreshAsistenPrefsIntoState()
-    }
+    fun setCloudAutoSchedule(schedule: String, wifiOnly: Boolean) =
+        cloudBackupDelegate.setCloudAutoSchedule(schedule, wifiOnly)
 
-    fun setCloudPassphrase(passphrase: String) {
-        ApiKeyStore.setCloudPassphrase(passphrase, getApplication())
-        refreshAsistenPrefsIntoState()
-    }
+    fun setCloudPassphrase(passphrase: String) = cloudBackupDelegate.setCloudPassphrase(passphrase)
 
     private fun checkAndRefreshCoachMemoryInBackground() {
         val state = _uiState.value.dailyOsState
@@ -3359,840 +3121,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun getIdekuInProgressDtos(): List<DailyOsIdekuIdeaDto> {
-        return _uiState.value.idekuState.ideas
-            .filter { it.type == "Idea" && it.status == "Proses" }
-            .map { DailyOsIdekuIdeaDto(title = it.title, category = it.category, notes = it.notes) }
-    }
+    fun createDailyOsActions(): DailyOsActions = subAppActions.createDailyOsActions()
 
-    fun createDailyOsActions() = DailyOsActions(
-        onSaveHabit = { editId, name, category, color, icon, activeDays, subTasks ->
-            val existing = editId?.let { dailyOsDao.getHabitById(it) }
-            val today = DailyOsHelpers.todayStr()
-            val updatedHistoryJson = if (existing != null) {
-                val oldSubs = DailyOsHelpers.parseSubTasks(existing.subTasksJson)
-                val oldHist = DailyOsHelpers.parseHistory(existing.historyJson)
-                val frozen = oldHist.mapValues { (_, list) ->
-                    list.map { item ->
-                        if (item.text.isNotBlank()) item
-                        else {
-                            val txt = if (item.id == "main") existing.name else oldSubs.firstOrNull { it.id == item.id }?.text ?: item.id
-                            item.copy(text = txt)
-                        }
-                    }
-                }
-                DailyOsHelpers.encodeHistory(frozen)
-            } else "{}"
+    fun createIdekuActions(): IdekuActions = subAppActions.createIdekuActions()
 
-            val allHabits = dailyOsDao.getAllHabits()
-            val entity = DailyOsHabitEntity(
-                id = existing?.id ?: "hab_${System.currentTimeMillis()}",
-                name = name.trim(),
-                category = category.ifBlank { "General" },
-                color = color.ifBlank { "#1A1917" },
-                icon = icon.ifBlank { "star" },
-                activeDaysJson = DailyOsHelpers.encodeActiveDays(activeDays),
-                subTasksJson = DailyOsHelpers.encodeSubTasks(subTasks),
-                historyJson = updatedHistoryJson,
-                collapsed = existing?.collapsed ?: false,
-                archived = existing?.archived ?: false,
-                createdAt = existing?.createdAt?.ifBlank { today } ?: today,
-                sortOrder = existing?.sortOrder ?: ((allHabits.maxOfOrNull { it.sortOrder } ?: -1) + 1)
-            )
-            dailyOsDao.upsertHabit(entity)
-        },
-        onDeleteHabit = { habitId ->
-            val existing = dailyOsDao.getHabitById(habitId) ?: return@DailyOsActions
-            dailyOsDao.upsertHabit(existing.copy(archived = true))
-        },
-        onToggleHabitCheck = { habitId, subId ->
-            val habit = dailyOsDao.getHabitById(habitId) ?: return@DailyOsActions
-            val today = DailyOsHelpers.todayStr()
-            if (!DailyOsHelpers.isHabitScheduled(habit, today)) return@DailyOsActions
-            val subs = DailyOsHelpers.parseSubTasks(habit.subTasksJson)
-            val labelText = if (subId == "main") habit.name else subs.firstOrNull { it.id == subId }?.text ?: subId
-            val hist = DailyOsHelpers.parseHistory(habit.historyJson).toMutableMap()
-            val todayLogs = hist[today].orEmpty().toMutableList()
-            val idx = todayLogs.indexOfFirst { it.id == subId }
-            if (idx >= 0) todayLogs.removeAt(idx)
-            else todayLogs.add(DailyOsHistoryLog(id = subId, text = labelText, completedAt = Instant.now().toString()))
-            hist[today] = todayLogs
-            dailyOsDao.upsertHabit(habit.copy(historyJson = DailyOsHelpers.encodeHistory(hist)))
-        },
-        onToggleHabitCollapse = { habitId ->
-            val habit = dailyOsDao.getHabitById(habitId) ?: return@DailyOsActions
-            dailyOsDao.upsertHabit(habit.copy(collapsed = !habit.collapsed))
-        },
-        onMoveHabit = { habitId, delta ->
-            val active = dailyOsDao.getAllHabits().filter { !it.archived }.sortedBy { it.sortOrder }
-            val idx = active.indexOfFirst { it.id == habitId }
-            val target = idx + delta
-            if (idx != -1 && target in active.indices) {
-                val a = active[idx]
-                val b = active[target]
-                dailyOsDao.upsertHabits(
-                    listOf(
-                        a.copy(sortOrder = b.sortOrder),
-                        b.copy(sortOrder = a.sortOrder)
-                    )
-                )
-            }
-        },
-        onSaveTodo = { editId, title, priority, deadline, subtaskTexts ->
-            val existing = editId?.let { dailyOsDao.getTodoById(it) }
-            val allTodos = dailyOsDao.getAllTodos()
-            val existingSubs = existing?.let { DailyOsHelpers.parseTodoSubtasks(it.subtasksJson) }.orEmpty()
-            val baseTs = System.currentTimeMillis()
-            val subs = subtaskTexts.mapIndexed { i, txt ->
-                val prev = existingSubs.firstOrNull { it.text.equals(txt, ignoreCase = true) }
-                DailyOsTodoSubtask(
-                    id = prev?.id ?: "ts_${baseTs}_$i",
-                    text = txt,
-                    done = prev?.done ?: false
-                )
-            }
-            val pri = if (priority in listOf("urgent", "soon", "normal")) priority else "normal"
-            val entity = DailyOsTodoEntity(
-                id = existing?.id ?: "todo_$baseTs",
-                title = title.trim(),
-                priority = pri,
-                deadline = deadline.trim(),
-                done = existing?.done ?: false,
-                completedAt = existing?.completedAt,
-                subtasksJson = DailyOsHelpers.encodeTodoSubtasks(subs),
-                sortOrder = existing?.sortOrder ?: ((allTodos.maxOfOrNull { it.sortOrder } ?: -1) + 1)
-            )
-            dailyOsDao.upsertTodo(entity)
-        },
-        onToggleTodo = { todoId ->
-            val todo = dailyOsDao.getTodoById(todoId) ?: return@DailyOsActions
-            val nextDone = !todo.done
-            dailyOsDao.upsertTodo(
-                todo.copy(
-                    done = nextDone,
-                    completedAt = if (nextDone) Instant.now().toString() else null
-                )
-            )
-        },
-        onToggleTodoSubtask = { todoId, subId ->
-            val todo = dailyOsDao.getTodoById(todoId) ?: return@DailyOsActions
-            val subs = DailyOsHelpers.parseTodoSubtasks(todo.subtasksJson).map {
-                if (it.id == subId) it.copy(done = !it.done) else it
-            }
-            dailyOsDao.upsertTodo(todo.copy(subtasksJson = DailyOsHelpers.encodeTodoSubtasks(subs)))
-        },
-        onDeleteTodo = { todoId ->
-            dailyOsDao.deleteTodoById(todoId)
-        },
-        onMoveTodo = { todoId, delta ->
-            val targetTodo = dailyOsDao.getTodoById(todoId) ?: return@DailyOsActions
-            val scoped = dailyOsDao.getAllTodos()
-                .filter { it.done == targetTodo.done && (it.done || it.priority == targetTodo.priority) }
-                .sortedBy { it.sortOrder }
-            val idx = scoped.indexOfFirst { it.id == todoId }
-            val targetIdx = idx + delta
-            if (idx != -1 && targetIdx in scoped.indices) {
-                val a = scoped[idx]
-                val b = scoped[targetIdx]
-                dailyOsDao.upsertTodos(
-                    listOf(
-                        a.copy(sortOrder = b.sortOrder),
-                        b.copy(sortOrder = a.sortOrder)
-                    )
-                )
-            }
-        },
-        onToggleDoneSectionOpen = {
-            val next = !_uiState.value.dailyOsState.doneSectionOpen
-            dailyOsPrefs.edit().putBoolean("do_done_open", next).apply()
-            refreshDailyOsPrefsIntoState()
-        },
-        onToggleTheme = {
-            val next = !_uiState.value.dailyOsState.isDarkTheme
-            dailyOsPrefs.edit().putBoolean("do_dark_theme", next).apply()
-            refreshDailyOsPrefsIntoState()
-        },
-        onClearDayHistory = { dateStr ->
-            val allHabits = dailyOsDao.getAllHabits()
-            var removed = 0
-            val changed = mutableListOf<DailyOsHabitEntity>()
-            allHabits.forEach { h ->
-                val hist = DailyOsHelpers.parseHistory(h.historyJson).toMutableMap()
-                val existingCount = hist[dateStr]?.size ?: 0
-                if (hist.remove(dateStr) != null) {
-                    removed += existingCount
-                    changed.add(h.copy(historyJson = DailyOsHelpers.encodeHistory(hist)))
-                }
-            }
-            if (changed.isNotEmpty()) dailyOsDao.upsertHabits(changed)
-            removed
-        },
-        onSaveNotifTimes = { habitTime, todoTime ->
-            dailyOsPrefs.edit()
-                .putString("do_notif_habit", habitTime.ifBlank { "07:00" })
-                .putString("do_notif_todo", todoTime.ifBlank { "15:00" })
-                .apply()
-            refreshDailyOsPrefsIntoState()
-        },
-        onGetAiCoach = {
-            checkAndRefreshCoachMemoryInBackground()
-            val today = DailyOsHelpers.todayStr()
-            val habits = dailyOsDao.getAllHabits()
-            val todos = dailyOsDao.getAllTodos()
-            val activeHabits = habits.filter { !it.archived }
-            val habitSummary = if (activeHabits.isEmpty()) "Belum ada habit." else activeHabits.joinToString("\n") { h ->
-                val scheduled = DailyOsHelpers.isHabitScheduled(h, today)
-                val subs = DailyOsHelpers.parseSubTasks(h.subTasksJson)
-                val tc = if (subs.isNotEmpty()) subs.size else 1
-                val done = DailyOsHelpers.parseHistory(h.historyJson)[today].orEmpty().size
-                val streak = DailyOsHelpers.calculateHabitStreak(h, today)
-                val st = when {
-                    !scheduled -> "tidak dijadwalkan hari ini"
-                    done >= tc -> "SELESAI"
-                    done > 0 -> "sebagian ($done/$tc)"
-                    else -> "belum"
-                }
-                "- ${h.name} (${h.category}): $st${if (streak > 0) ", streak $streak hari" else ""}"
-            }
-            val pendingTodos = todos.filter { !it.done }
-            val todoSummary = if (pendingTodos.isEmpty()) "Tidak ada task pending." else pendingTodos.joinToString("\n") { t ->
-                val ov = if (DailyOsHelpers.isOverdue(t.deadline, today)) " [OVERDUE]" else ""
-                "- [${t.priority}] ${t.title}${if (t.deadline.isNotBlank()) " (${t.deadline})" else ""}$ov"
-            }
-            dailyOsAiClient.getCoachBriefing(
-                todayLabel = DailyOsHelpers.formatFullDate(today),
-                habitSummary = habitSummary,
-                todoSummary = todoSummary,
-                memory = _uiState.value.dailyOsState.coachMemory,
-                idekuIdeas = getIdekuInProgressDtos()
-            )
-        },
-        onParseSmartTodo = { input ->
-            val today = DailyOsHelpers.todayStr()
-            dailyOsAiClient.parseSmartTodo(
-                todayLabel = DailyOsHelpers.formatFullDate(today),
-                input = input
-            )
-        },
-        onAddParsedTodos = { tasks ->
-            val existing = dailyOsDao.getAllTodos()
-            var nextSort = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
-            val baseTs = System.currentTimeMillis()
-            val newTodos = tasks.mapIndexed { idx, t ->
-                val subs = t.subtasks.mapIndexed { sIdx, st ->
-                    DailyOsTodoSubtask(id = "ts_${baseTs}_${idx}_$sIdx", text = st.trim(), done = false)
-                }
-                DailyOsTodoEntity(
-                    id = "todo_${baseTs}_$idx",
-                    title = t.judul.trim(),
-                    priority = if (t.priority in listOf("urgent", "soon", "normal")) t.priority else "normal",
-                    deadline = t.deadline.trim(),
-                    done = false,
-                    completedAt = null,
-                    subtasksJson = DailyOsHelpers.encodeTodoSubtasks(subs),
-                    sortOrder = nextSort++
-                )
-            }
-            if (newTodos.isNotEmpty()) dailyOsDao.upsertTodos(newTodos)
-        },
-        onGetAiRecommendations = {
-            val today = DailyOsHelpers.todayStr()
-            val habits = dailyOsDao.getAllHabits()
-            val todos = dailyOsDao.getAllTodos()
-            val stats = DailyOsHelpers.getHabitStats30Days(habits, today)
-            val existingHabitsText = habits.filter { !it.archived }.joinToString(", ") { "${it.name} (${it.category})" }.ifBlank { "Belum ada habit." }
-            val habitGapSummary = if (stats.isEmpty()) "Belum ada data habit." else stats.joinToString("\n") { s ->
-                "- \"${s.name}\" (${s.category}): ${s.completedCount}/${s.scheduledCount} hari (${s.completionRate}%), streak ${s.currentStreak}h, skip ${s.skipCount}x" +
-                    if (s.weakDays.isNotEmpty()) " (sering skip ${s.weakDays.joinToString(", ")})" else ""
-            }
-            val doneTodosText = todos.filter { it.done }.take(15).joinToString(", ") { it.title }.ifBlank { "Belum ada." }
-            val activeTodosText = todos.filter { !it.done }.joinToString("\n") { t ->
-                "- [${t.priority}] ${t.title}${if (t.deadline.isNotBlank()) " (deadline ${t.deadline})" else ""}"
-            }.ifBlank { "Tidak ada." }
-            dailyOsAiClient.getRecommendations(
-                todayLabel = DailyOsHelpers.formatFullDate(today),
-                existingHabitsText = existingHabitsText,
-                habitGapSummary = habitGapSummary,
-                doneTodosText = doneTodosText,
-                activeTodosText = activeTodosText,
-                memory = _uiState.value.dailyOsState.coachMemory,
-                idekuIdeas = getIdekuInProgressDtos()
-            )
-        },
-        onAddRecommendedTodos = { tasks ->
-            val existing = dailyOsDao.getAllTodos()
-            var nextSort = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
-            val baseTs = System.currentTimeMillis()
-            val newTodos = tasks.mapIndexed { idx, r ->
-                DailyOsTodoEntity(
-                    id = "todo_${baseTs}_$idx",
-                    title = r.judul.trim(),
-                    priority = if (r.priority in listOf("urgent", "soon", "normal")) r.priority else "soon",
-                    deadline = r.deadline.trim(),
-                    done = false,
-                    completedAt = null,
-                    subtasksJson = "[]",
-                    sortOrder = nextSort++
-                )
-            }
-            if (newTodos.isNotEmpty()) dailyOsDao.upsertTodos(newTodos)
-        },
-        onBuildExportJson = {
-            DailyOsHelpers.buildBackupJson(
-                habits = dailyOsDao.getAllHabits(),
-                todos = dailyOsDao.getAllTodos(),
-                coachMemory = _uiState.value.dailyOsState.coachMemory
-            )
-        },
-        onImportJson = { raw ->
-            runCatching {
-                val (habits, todos, mem) = DailyOsHelpers.parseBackupJson(raw)
-                dailyOsDao.replaceAllData(habits, todos)
-                if (mem != null) {
-                    dailyOsPrefs.edit()
-                        .putString("do_coach_memory", DailyOsHelpers.json.encodeToString(mem))
-                        .putString("do_memory_date", DailyOsHelpers.todayStr())
-                        .apply()
-                    refreshDailyOsPrefsIntoState()
-                }
-                habits.size to todos.size
-            }
-        },
-        onExportCsv = {
-            DailyOsHelpers.buildCsvExport(dailyOsDao.getAllHabits())
-        },
-        onBuildSummaryMarkdown = { kind, offset ->
-            DailyOsHelpers.buildSummaryMarkdown(
-                habits = dailyOsDao.getAllHabits(),
-                todos = dailyOsDao.getAllTodos(),
-                kind = kind,
-                offset = offset
-            )
-        },
-        onResetAll = {
-            dailyOsDao.replaceAllData(emptyList(), emptyList())
-            dailyOsPrefs.edit()
-                .remove("do_coach_memory")
-                .remove("do_memory_date")
-                .putBoolean("do_done_open", true)
-                .apply()
-            refreshDailyOsPrefsIntoState()
-        }
-    )
-
-    private suspend fun syncIdekuWishlistToCuciMoney(item: IdekuIdeaEntity) =
-        RemSessionStore.syncIdekuWishlistToCuciMoney(db, item)
-
-    fun createIdekuActions() = IdekuActions(
-        onSaveIdea = { editId, type, title, notes, category, priority, jalur, nextStep, price, image ->
-            val existing = if (editId != null) idekuDao.getById(editId) else null
-            val id = existing?.id ?: System.currentTimeMillis()
-            val entity = IdekuIdeaEntity(
-                id = id,
-                title = title.trim(),
-                notes = notes.trim(),
-                category = category.ifBlank { "Personal" },
-                jalur = if (type == "Wishlist") "" else jalur.trim(),
-                nextStep = existing?.nextStep ?: nextStep.trim(),
-                priority = if (priority in IdekuHelpers.PRIORITIES) priority else "Nanti",
-                status = existing?.status ?: "Belum",
-                type = if (type == "Wishlist") "Wishlist" else "Idea",
-                price = if (type == "Wishlist") price.coerceAtLeast(0L) else 0L,
-                image = if (type == "Wishlist") image.ifBlank { "bag" } else "bag",
-                createdAt = existing?.createdAt ?: id
-            )
-            idekuDao.upsert(entity)
-            if (entity.type == "Wishlist") {
-                syncIdekuWishlistToCuciMoney(entity)
-            }
-        },
-        onDeleteIdea = { id ->
-            idekuDao.deleteById(id)
-        },
-        onUpdateStatus = { id, status ->
-            val existing = idekuDao.getById(id) ?: return@IdekuActions
-            if (status in IdekuHelpers.STATUSES) {
-                val updated = existing.copy(status = status)
-                idekuDao.upsert(updated)
-                if (updated.type == "Wishlist") {
-                    syncIdekuWishlistToCuciMoney(updated)
-                }
-            }
-        },
-        onSwapFocus = { newId, parkId ->
-            val target = idekuDao.getById(newId)
-            val parked = idekuDao.getById(parkId)
-            if (parked != null) idekuDao.upsert(parked.copy(status = "Parkir"))
-            if (target != null) idekuDao.upsert(target.copy(status = "Proses"))
-        },
-        onUpdatePriority = { id, priority ->
-            val existing = idekuDao.getById(id) ?: return@IdekuActions
-            if (priority in IdekuHelpers.PRIORITIES) {
-                val updated = existing.copy(priority = priority)
-                idekuDao.upsert(updated)
-                if (updated.type == "Wishlist") {
-                    syncIdekuWishlistToCuciMoney(updated)
-                }
-            }
-        },
-        onUpdateMeta = { id, jalur, nextStep ->
-            val existing = idekuDao.getById(id) ?: return@IdekuActions
-            idekuDao.upsert(existing.copy(jalur = jalur.trim(), nextStep = nextStep.trim()))
-        },
-        onAddCategory = { raw ->
-            val clean = raw.trim()
-            val cur = _uiState.value.idekuState.categories
-            if (clean.isEmpty() || cur.any { it.equals(clean, ignoreCase = true) }) {
-                false
-            } else {
-                val next = cur + clean
-                idekuPrefs.edit().putString("ik_categories", IdekuHelpers.json.encodeToString(next)).apply()
-                refreshIdekuPrefsIntoState()
-                true
-            }
-        },
-        onDeleteCategory = { cat ->
-            val cur = _uiState.value.idekuState.categories
-            if (cur.size <= 1) {
-                false
-            } else {
-                val next = cur.filterNot { it == cat }
-                idekuPrefs.edit().putString("ik_categories", IdekuHelpers.json.encodeToString(next)).apply()
-                refreshIdekuPrefsIntoState()
-                true
-            }
-        },
-        onSetViewMode = { mode ->
-            idekuPrefs.edit().putString("ik_view_mode", mode.name).apply()
-            refreshIdekuPrefsIntoState()
-        },
-        onPerkayaIdea = { item ->
-            idekuAiClient.generate(
-                title = item.title,
-                notes = item.notes,
-                category = item.category,
-                priority = item.priority,
-                mode = "perkaya"
-            )
-        },
-        onBreakdownIdea = { item ->
-            idekuAiClient.generate(
-                title = item.title,
-                notes = item.notes,
-                category = item.category,
-                priority = item.priority,
-                mode = "breakdown"
-            )
-        },
-        onExportJson = {
-            IdekuHelpers.buildExportJson(idekuDao.getAll())
-        },
-        onImportJson = { raw ->
-            runCatching {
-                val imported = IdekuHelpers.parseImportJson(raw)
-                val existingIds = idekuDao.getAll().map { it.id }.toSet()
-                val fresh = imported.filter { it.id !in existingIds }
-                if (fresh.isNotEmpty()) {
-                    idekuDao.upsertAll(fresh)
-                    fresh.filter { it.type == "Wishlist" }.forEach { syncIdekuWishlistToCuciMoney(it) }
-                }
-                fresh.size
-            }
-        },
-        onDeleteAll = {
-            idekuDao.clearAll()
-        }
-    )
-
-    private fun saveLastAccForBook(bookId: Long, accId: Long) {
-        RemSessionStore.saveLastAccForBook(cuciPrefs, bookId, accId)
-        refreshCuciPrefsIntoState()
-    }
-
-    private suspend fun markMatchingIdekuWishlistDone(title: String, wishId: String) =
-        RemSessionStore.markMatchingIdekuWishlistDone(db, title, wishId)
-
-    private suspend fun depositToWishlistInternal(
-        wishId: String,
-        accountId: Long,
-        amount: Long,
-        bookIdOverride: Long?
-    ): String? = RemSessionStore.depositToWishlist(
-        cuciPrefs = cuciPrefs,
-        db = db,
-        wishId = wishId,
-        accountId = accountId,
-        amount = amount,
-        bookIdOverride = bookIdOverride ?: _uiState.value.cuciMoneyState.currentBookId
-    )
-
-    private suspend fun withdrawWishlistInternal(
-        wishId: String,
-        accountId: Long,
-        realize: Boolean,
-        markDone: Boolean,
-        bookIdOverride: Long?
-    ): String? = RemSessionStore.withdrawWishlist(
-        cuciPrefs = cuciPrefs,
-        db = db,
-        wishId = wishId,
-        accountId = accountId,
-        realize = realize,
-        markDone = markDone,
-        bookIdOverride = bookIdOverride ?: _uiState.value.cuciMoneyState.currentBookId
-    )
-
-    fun createCuciMoneyActions() = CuciMoneyActions(
-        onToggleVisibility = {
-            val next = !_uiState.value.cuciMoneyState.visibility
-            cuciPrefs.edit().putBoolean("cm_vis", next).apply()
-            refreshCuciPrefsIntoState()
-        },
-        onSelectBook = { bookId ->
-            cuciPrefs.edit().putLong("cm_book_id", bookId).apply()
-            refreshCuciPrefsIntoState()
-        },
-        onCreateBook = { name ->
-            val clean = name.trim()
-            if (clean.isEmpty()) false
-            else {
-                cuciMoneyDao.upsertBook(
-                    CuciBookEntity(
-                        id = CuciMoneyHelpers.generateId(),
-                        name = clean,
-                        accountIdsJson = "[]"
-                    )
-                )
-                true
-            }
-        },
-        onDeleteBook = { bookId ->
-            val books = cuciMoneyDao.getAllBooks()
-            val curBookId = _uiState.value.cuciMoneyState.currentBookId
-            val bookTrxs = cuciMoneyDao.getTransactionsByBook(bookId)
-            when {
-                books.size <= 1 -> "Minimal harus ada 1 buku"
-                bookId == curBookId -> "Tidak dapat menghapus buku yang sedang aktif"
-                bookTrxs.any { it.savingsPot != null } -> "Buku ini memiliki transaksi tabungan wishlist"
-                else -> {
-                    bookTrxs.forEach { t ->
-                        val rev = if (t.direction == "in") -t.amount else t.amount
-                        cuciMoneyDao.adjustAccountBalance(t.accountId, rev)
-                    }
-                    cuciMoneyDao.deleteTransactionsByBook(bookId)
-                    cuciMoneyDao.deleteMasterBudgetsByBook(bookId)
-                    cuciMoneyDao.deleteBookById(bookId)
-                    null
-                }
-            }
-        },
-        onToggleBudgetCollapsed = {
-            val next = !_uiState.value.cuciMoneyState.budgetCollapsed
-            cuciPrefs.edit().putBoolean("cm_budget_collapsed", next).apply()
-            refreshCuciPrefsIntoState()
-        },
-        onSaveTransaction = { editId, type, amount, title, categoryId, accountId, toAccountId, date, memberId ->
-            val bookId = _uiState.value.cuciMoneyState.currentBookId
-            if (amount <= 0L) return@CuciMoneyActions "Nominal harus lebih dari 0"
-
-            if (editId != null) {
-                val oldTrx = cuciMoneyDao.getTransactionById(editId)
-                if (oldTrx?.savingsPot != null) {
-                    return@CuciMoneyActions "Transaksi tabungan wishlist tidak dapat diedit"
-                }
-                if (oldTrx != null) {
-                    if (oldTrx.transferPair != null) {
-                        val pairs = cuciMoneyDao.getTransactionsByPair(oldTrx.transferPair)
-                        pairs.forEach { p ->
-                            val rev = if (p.direction == "in") -p.amount else p.amount
-                            cuciMoneyDao.adjustAccountBalance(p.accountId, rev)
-                        }
-                        cuciMoneyDao.deleteTransactionsByPair(oldTrx.transferPair)
-                    } else {
-                        val rev = if (oldTrx.direction == "in") -oldTrx.amount else oldTrx.amount
-                        cuciMoneyDao.adjustAccountBalance(oldTrx.accountId, rev)
-                        cuciMoneyDao.deleteTransactionById(oldTrx.id)
-                    }
-                }
-            }
-
-            if (type == "transfer") {
-                val targetId = toAccountId ?: return@CuciMoneyActions "Pilih akun tujuan"
-                if (targetId == accountId) return@CuciMoneyActions "Akun asal dan tujuan tidak boleh sama"
-                val pair = CuciMoneyHelpers.buildTransferPair(
-                    bookId = bookId,
-                    amount = amount,
-                    title = title,
-                    fromAccountId = accountId,
-                    toAccountId = targetId,
-                    date = date,
-                    memberId = memberId
-                )
-                cuciMoneyDao.executeTransferPair(pair.outTrx, pair.inTrx)
-                saveLastAccForBook(bookId, accountId)
-                null
-            } else {
-                val dir = if (type == "income") "in" else "out"
-                val trx = CuciTransactionEntity(
-                    id = CuciMoneyHelpers.generateId(),
-                    bookId = bookId,
-                    title = title,
-                    amount = amount,
-                    direction = dir,
-                    categoryId = categoryId,
-                    accountId = accountId,
-                    date = date,
-                    memberId = memberId,
-                    transferPair = null,
-                    createdAt = System.currentTimeMillis()
-                )
-                cuciMoneyDao.upsertTransaction(trx)
-                cuciMoneyDao.adjustAccountBalance(accountId, if (dir == "in") amount else -amount)
-                saveLastAccForBook(bookId, accountId)
-                null
-            }
-        },
-        onDeleteTransaction = { trxId ->
-            val trx = cuciMoneyDao.getTransactionById(trxId) ?: return@CuciMoneyActions "Transaksi tidak ditemukan"
-            if (trx.savingsPot != null) {
-                return@CuciMoneyActions "Transaksi tabungan wishlist hanya dapat dikelola di menu Tabungan"
-            }
-            if (trx.transferPair != null) {
-                val pairs = cuciMoneyDao.getTransactionsByPair(trx.transferPair)
-                pairs.forEach { p ->
-                    val rev = if (p.direction == "in") -p.amount else p.amount
-                    cuciMoneyDao.adjustAccountBalance(p.accountId, rev)
-                }
-                cuciMoneyDao.deleteTransactionsByPair(trx.transferPair)
-            } else {
-                val rev = if (trx.direction == "in") -trx.amount else trx.amount
-                cuciMoneyDao.adjustAccountBalance(trx.accountId, rev)
-                cuciMoneyDao.deleteTransactionById(trx.id)
-            }
-            null
-        },
-        onSaveAccount = { editId, name, type, icon, balance, notes, useInBook, includeAsset ->
-            if (name.isBlank()) return@CuciMoneyActions "Nama akun wajib diisi"
-            val activeBookId = _uiState.value.cuciMoneyState.currentBookId
-            val existing = editId?.let { cuciMoneyDao.getAccountById(it) }
-            val accId = existing?.id ?: CuciMoneyHelpers.generateId()
-            cuciMoneyDao.upsertAccount(
-                CuciAccountEntity(
-                    id = accId,
-                    name = name.trim(),
-                    type = type,
-                    icon = icon,
-                    balance = balance,
-                    notes = notes.trim(),
-                    useInBook = useInBook,
-                    includeAsset = includeAsset,
-                    isSavings = existing?.isSavings ?: false
-                )
-            )
-            val activeBook = cuciMoneyDao.getBookById(activeBookId)
-            if (activeBook != null) {
-                val ids = CuciMoneyHelpers.parseAccountIds(activeBook.accountIdsJson).toMutableList()
-                if (useInBook && accId !in ids) ids.add(accId)
-                else if (!useInBook) ids.removeAll { it == accId }
-                cuciMoneyDao.upsertBook(activeBook.copy(accountIdsJson = CuciMoneyHelpers.encodeAccountIds(ids)))
-            }
-            null
-        },
-        onDeleteAccount = { accId ->
-            val books = cuciMoneyDao.getAllBooks()
-            books.forEach { b ->
-                val ids = CuciMoneyHelpers.parseAccountIds(b.accountIdsJson)
-                if (accId in ids) {
-                    cuciMoneyDao.upsertBook(b.copy(accountIdsJson = CuciMoneyHelpers.encodeAccountIds(ids.filter { it != accId })))
-                }
-            }
-            cuciMoneyDao.deleteAccountById(accId)
-        },
-        onSaveCategory = { editId, name, emoji, type ->
-            val clean = name.trim()
-            if (clean.isEmpty()) return@CuciMoneyActions null
-            val existing = editId?.let { cuciMoneyDao.getCategoryById(it) }
-            val id = existing?.id ?: CuciMoneyHelpers.generateId()
-            val sortOrder = existing?.sortOrder ?: cuciMoneyDao.getAllCategories().size
-            cuciMoneyDao.upsertCategory(
-                CuciCategoryEntity(
-                    id = id,
-                    name = clean,
-                    type = existing?.type ?: type,
-                    emoji = emoji.ifBlank { "📌" },
-                    sortOrder = sortOrder
-                )
-            )
-            id
-        },
-        onDeleteCategory = { catId ->
-            cuciMoneyDao.deleteCategoryById(catId)
-        },
-        onMoveCategory = { id, delta, filterType ->
-            val all = cuciMoneyDao.getAllCategories().sortedBy { it.sortOrder }.toMutableList()
-            val filtered = all.filter { it.type == filterType || it.type == "both" }
-            val posInFiltered = filtered.indexOfFirst { it.id == id }
-            val targetPos = posInFiltered + delta
-            if (posInFiltered != -1 && targetPos in filtered.indices) {
-                val a = filtered[posInFiltered]
-                val b = filtered[targetPos]
-                cuciMoneyDao.upsertCategories(
-                    listOf(
-                        a.copy(sortOrder = b.sortOrder),
-                        b.copy(sortOrder = a.sortOrder)
-                    )
-                )
-            }
-        },
-        onSaveMember = { editId, name, emoji ->
-            val clean = name.trim()
-            if (clean.isNotEmpty()) {
-                val existing = editId?.let { cuciMoneyDao.getMemberById(it) }
-                val id = existing?.id ?: "m_${CuciMoneyHelpers.generateId()}"
-                val sortOrder = existing?.sortOrder ?: cuciMoneyDao.getAllMembers().size
-                cuciMoneyDao.upsertMember(
-                    CuciMemberEntity(
-                        id = id,
-                        name = clean,
-                        emoji = emoji.ifBlank { "😄" },
-                        sortOrder = sortOrder
-                    )
-                )
-            }
-        },
-        onDeleteMember = { memberId ->
-            if (memberId != "m1") {
-                cuciMoneyDao.deleteMemberById(memberId)
-            }
-        },
-        onMoveMember = { id, delta ->
-            val all = cuciMoneyDao.getAllMembers().sortedBy { it.sortOrder }
-            val idx = all.indexOfFirst { it.id == id }
-            val target = idx + delta
-            if (idx != -1 && target in all.indices) {
-                val a = all[idx]
-                val b = all[target]
-                cuciMoneyDao.upsertMembers(
-                    listOf(
-                        a.copy(sortOrder = b.sortOrder),
-                        b.copy(sortOrder = a.sortOrder)
-                    )
-                )
-            }
-        },
-        onSaveMasterBudget = { month, year, limitAmount, startDate, endDate, note ->
-            if (limitAmount <= 0L) return@CuciMoneyActions "Nominal budget harus lebih dari 0"
-            val bookId = _uiState.value.cuciMoneyState.currentBookId
-            val existing = cuciMoneyDao.getAllMasterBudgets().firstOrNull {
-                it.bookId == bookId && it.month == month && it.year == year
-            }
-            cuciMoneyDao.upsertMasterBudget(
-                CuciMasterBudgetEntity(
-                    id = existing?.id ?: CuciMoneyHelpers.generateId(),
-                    bookId = bookId,
-                    month = month,
-                    year = year,
-                    limitAmount = limitAmount,
-                    startDate = startDate,
-                    endDate = endDate,
-                    note = note
-                )
-            )
-            null
-        },
-        onDeleteMasterBudget = { month, year ->
-            val bookId = _uiState.value.cuciMoneyState.currentBookId
-            val existing = cuciMoneyDao.getAllMasterBudgets().firstOrNull {
-                it.bookId == bookId && it.month == month && it.year == year
-            }
-            if (existing != null) cuciMoneyDao.deleteMasterBudgetById(existing.id)
-        },
-        onSaveWishlist = { editId, title, price, priority, image ->
-            val existing = editId?.let { cuciMoneyDao.getWishlistById(it) }
-            val id = existing?.id ?: "wish_${CuciMoneyHelpers.generateId()}"
-            cuciMoneyDao.upsertWishlist(
-                CuciWishlistEntity(
-                    id = id,
-                    title = title.trim(),
-                    price = price,
-                    priority = priority,
-                    image = image,
-                    status = existing?.status ?: "Belum",
-                    saved = existing?.saved ?: 0L,
-                    realizedAt = existing?.realizedAt,
-                    realizedAmount = existing?.realizedAmount ?: 0L,
-                    historyJson = existing?.historyJson ?: "[]",
-                    createdAt = existing?.createdAt ?: System.currentTimeMillis()
-                )
-            )
-        },
-        onDeleteWishlist = { wishId ->
-            val wish = cuciMoneyDao.getWishlistById(wishId) ?: return@CuciMoneyActions "Wishlist tidak ditemukan"
-            if (wish.saved > 0L) {
-                return@CuciMoneyActions "Kembalikan saldo tabungan terlebih dahulu sebelum menghapus"
-            }
-            cuciMoneyDao.deleteWishlistById(wishId)
-            null
-        },
-        onDepositWishlist = { wishId, accountId, amount ->
-            depositToWishlistInternal(wishId, accountId, amount, null)
-        },
-        onWithdrawWishlist = { wishId, accountId, realize, markDone ->
-            withdrawWishlistInternal(wishId, accountId, realize, markDone, null)
-        },
-        onExportCsv = {
-            val state = _uiState.value.cuciMoneyState
-            val bookTrx = state.transactions.filter { it.bookId == state.currentBookId }
-            CuciMoneyHelpers.buildCsvExport(bookTrx, state.categories, state.accounts)
-        },
-        onExportBackupJson = {
-            CuciMoneyHelpers.buildBackupJson(_uiState.value.cuciMoneyState)
-        },
-        onImportBackupJson = { raw ->
-            runCatching {
-                val wrapper = CuciMoneyHelpers.parseBackupJson(raw)
-                val books = wrapper.db.books.map {
-                    CuciBookEntity(it.id, it.name, CuciMoneyHelpers.encodeAccountIds(it.accountIds))
-                }.ifEmpty { CuciMoneyHelpers.DEFAULT_BOOKS }
-                val accounts = wrapper.db.accounts.map {
-                    CuciAccountEntity(it.id, it.name, it.type, it.icon, it.balance, it.notes, it.useInBook, it.includeAsset, it.isSavings)
-                }.ifEmpty { CuciMoneyHelpers.DEFAULT_ACCOUNTS }
-                val categories = wrapper.db.categories.mapIndexed { idx, c ->
-                    CuciCategoryEntity(c.id, c.name, c.type, c.emoji, idx)
-                }.ifEmpty { CuciMoneyHelpers.DEFAULT_CATEGORIES }
-                val members = wrapper.db.members.mapIndexed { idx, m ->
-                    CuciMemberEntity(m.id, m.name, m.emoji, idx)
-                }.ifEmpty { CuciMoneyHelpers.DEFAULT_MEMBERS }
-                val transactions = wrapper.db.transactions.map {
-                    CuciTransactionEntity(it.id, it.bookId, it.title, it.amount, it.direction, it.categoryId, it.accountId, it.date, it.memberId, it.transferPair, it.savingsPot, it.createdAt)
-                }
-                val budgets = wrapper.masterBudgets.map {
-                    CuciMasterBudgetEntity(it.id, it.bookId, it.month, it.year, it.limit, it.startDate, it.endDate, it.note)
-                }
-                val wishlists = wrapper.savings.pots.values.map { p ->
-                    CuciWishlistEntity(
-                        id = p.wishId.ifBlank { "wish_${CuciMoneyHelpers.generateId()}" },
-                        title = p.snap?.title ?: "Wishlist",
-                        price = p.snap?.price ?: 0L,
-                        priority = "Nanti",
-                        image = p.snap?.image ?: "bag",
-                        status = if (p.realizedAt != null) "Selesai" else "Belum",
-                        saved = p.saved,
-                        realizedAt = p.realizedAt,
-                        realizedAmount = p.realizedAmount,
-                        historyJson = CuciMoneyHelpers.encodeWishlistHistory(p.history)
-                    )
-                }
-                cuciMoneyDao.replaceAllData(books, accounts, categories, members, transactions, budgets, wishlists)
-                cuciPrefs.edit().putLong("cm_book_id", books.first().id).apply()
-                refreshCuciPrefsIntoState()
-                transactions.size
-            }
-        },
-        onResetAllData = {
-            resetCuciMoneyData()
-        }
-    )
+    fun createCuciMoneyActions(): CuciMoneyActions = subAppActions.createCuciMoneyActions()
 
     private fun refreshLinkkuPrefsIntoState() {
         val hasPin = !linkkuPrefs.getString("lk_pin", null).isNullOrBlank()
@@ -4209,150 +3142,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createLinkkuActions() = LinkkuActions(
-        onSaveLink = { editId, url, title, note, catId, tags, isPrivate ->
-            val domain = LinkkuHelpers.extractDomain(url)
-            val resolvedTitle = title.ifBlank { domain }
-            val existing = if (editId != null) linkkuDao.getById(editId) else null
-            val initialThumb = existing?.thumb?.takeIf { it.isNotBlank() } ?: LinkkuHelpers.youtubeThumb(url)
-            val id = existing?.id ?: LinkkuHelpers.generateId()
-            val entity = LinkkuLinkEntity(
-                id = id,
-                url = url,
-                title = resolvedTitle,
-                note = note,
-                cat = if (isPrivate) "" else catId,
-                pcat = if (isPrivate) catId else "",
-                tagsJson = LinkkuHelpers.encodeTags(tags),
-                isPrivate = isPrivate,
-                thumb = initialThumb,
-                ts = existing?.ts ?: System.currentTimeMillis()
-            )
-            linkkuDao.upsertLink(entity)
-            if (existing == null) {
-                viewModelScope.launch {
-                    val meta = linkkuMetaClient.fetchMetadata(url)
-                    val cur = linkkuDao.getById(id) ?: return@launch
-                    val updatedTitle = if (title.isBlank() && meta.title.isNotBlank()) meta.title else cur.title
-                    val updatedThumb = meta.thumb.ifBlank { cur.thumb }
-                    if (updatedTitle != cur.title || updatedThumb != cur.thumb) {
-                        linkkuDao.upsertLink(cur.copy(title = updatedTitle, thumb = updatedThumb))
-                    }
-                }
-            }
-        },
-        onDeleteLink = { id ->
-            viewModelScope.launch { linkkuDao.deleteLinkById(id) }
-        },
-        onAddCategory = { name, isPrivate ->
-            val slug = name.trim().lowercase().replace(Regex("\\s+"), "-")
-            val prefix = if (isPrivate) "pc-" else ""
-            val id = "$prefix$slug-${LinkkuHelpers.generateId().take(4)}"
-            val count = linkkuDao.getAllCategories().count { it.isPrivate == isPrivate }
-            linkkuDao.upsertCategory(
-                LinkkuCategoryEntity(
-                    id = id,
-                    name = name.trim(),
-                    isPrivate = isPrivate,
-                    sortOrder = count
-                )
-            )
-        },
-        onDeleteCategory = { id, isPrivate ->
-            viewModelScope.launch {
-                linkkuDao.deleteCategoryById(id)
-                if (isPrivate) linkkuDao.clearCategoryFromPrivateLinks(id)
-                else linkkuDao.clearCategoryFromPublicLinks(id)
-            }
-        },
-        onAddExtraTag = { tag, isPrivate ->
-            val clean = tag.trim()
-            if (clean.isNotEmpty()) {
-                val key = if (isPrivate) "lk_tags_priv" else "lk_tags_normal"
-                val cur = LinkkuHelpers.parseTags(linkkuPrefs.getString(key, "[]").orEmpty())
-                if (clean !in cur) {
-                    linkkuPrefs.edit().putString(key, LinkkuHelpers.encodeTags(cur + clean)).apply()
-                    refreshLinkkuPrefsIntoState()
-                }
-            }
-        },
-        onDeleteTagGlobally = { tag, isPrivate ->
-            viewModelScope.launch {
-                val key = if (isPrivate) "lk_tags_priv" else "lk_tags_normal"
-                val curExtra = LinkkuHelpers.parseTags(linkkuPrefs.getString(key, "[]").orEmpty())
-                linkkuPrefs.edit().putString(key, LinkkuHelpers.encodeTags(curExtra.filter { it != tag })).apply()
-                val updatedLinks = linkkuDao.getAllLinks()
-                    .filter { it.isPrivate == isPrivate }
-                    .mapNotNull { link ->
-                        val tags = LinkkuHelpers.parseTags(link.tagsJson)
-                        if (tag in tags) link.copy(tagsJson = LinkkuHelpers.encodeTags(tags.filter { it != tag }))
-                        else null
-                    }
-                if (updatedLinks.isNotEmpty()) linkkuDao.upsertLinks(updatedLinks)
-                refreshLinkkuPrefsIntoState()
-            }
-        },
-        onFetchMeta = { url -> linkkuMetaClient.fetchMetadata(url) },
-        onLoadBitmap = { url -> linkkuMetaClient.loadBitmap(url) },
-        onVerifyPin = { pin ->
-            val savedHash = linkkuPrefs.getString("lk_pin", null)
-            !savedHash.isNullOrBlank() && LinkkuCrypto.hashPin(pin) == savedHash
-        },
-        onSetPin = { newPin ->
-            val hash = LinkkuCrypto.hashPin(newPin)
-            linkkuPrefs.edit().putString("lk_pin", hash).apply()
-            refreshLinkkuPrefsIntoState()
-        },
-        onExportJson = {
-            LinkkuHelpers.buildExportJson(
-                links = linkkuDao.getAllLinks(),
-                categories = linkkuDao.getAllCategories(),
-                pinHash = linkkuPrefs.getString("lk_pin", null)
-            )
-        },
-        onImportJson = { raw, rawPin ->
-            runCatching {
-                val wrapper = LinkkuHelpers.json.decodeFromString<LinkkuBackupWrapperDto>(raw)
-                val pubDtos = wrapper.L.ifEmpty { wrapper.links }
-                val hasPrivate = !wrapper.ep.isNullOrBlank()
-                if (hasPrivate && rawPin.isNullOrBlank()) {
-                    return@runCatching LinkkuImportResult.NeedsPin(raw)
-                }
-
-                var incomingLinks = pubDtos.map { it.toEntity() }
-                var incomingPrivCats = wrapper.PC.map {
-                    LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = true)
-                }
-
-                if (hasPrivate && !rawPin.isNullOrBlank()) {
-                    val pinHash = LinkkuCrypto.hashPin(rawPin)
-                    val decJson = LinkkuCrypto.decryptPrivatePayload(wrapper.ep!!, pinHash)
-                    val privPayload = LinkkuHelpers.json.decodeFromString<LinkkuEncryptedPrivatePayloadDto>(decJson)
-                    incomingLinks = incomingLinks + privPayload.links.map { it.toEntity() }
-                    incomingPrivCats = privPayload.cats.map {
-                        LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = true)
-                    }
-                    linkkuPrefs.edit().putString("lk_pin", pinHash).apply()
-                    refreshLinkkuPrefsIntoState()
-                }
-
-                val existingLinkIds = linkkuDao.getAllLinks().map { it.id }.toSet()
-                val newLinks = incomingLinks.filter { it.id !in existingLinkIds }
-                if (newLinks.isNotEmpty()) linkkuDao.upsertLinks(newLinks)
-
-                val existingCatIds = linkkuDao.getAllCategories().map { it.id }.toSet()
-                val pubCats = wrapper.C.ifEmpty { wrapper.cats }
-                    .map { LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = false) }
-                val newCats = (pubCats + incomingPrivCats).filter { it.id.isNotBlank() && it.id !in existingCatIds }
-                if (newCats.isNotEmpty()) linkkuDao.upsertCategories(newCats)
-
-                LinkkuImportResult.Success(newLinks.size)
-            }.getOrElse { err ->
-                LinkkuImportResult.Error("Gagal decrypt atau format JSON tidak valid: ${err.message}")
-            }
-        },
-        onResetLinkku = ::resetLinkkuData
-    )
+    fun createLinkkuActions(): LinkkuActions = subAppActions.createLinkkuActions()
 
     fun dismissKronikBanner() {
         _uiState.update { it.copy(kronikBannerMessage = null) }
@@ -4362,239 +3152,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(pendingOpenApp = null) }
     }
 
-    fun createKronikActions() = KronikActions(
-        onCreateEntry = {
-            val now = KronikHelpers.nowIsoStr()
-            val entry = KronikEntryEntity(
-                id = KronikHelpers.generateId(),
-                date = KronikHelpers.todayDateStr(),
-                title = "",
-                content = "",
-                sortOrder = 0,
-                source = "manual",
-                createdAt = now,
-                updatedAt = now
-            )
-            kronikDao.upsert(entry)
-            entry
-        },
-        onUpdateEntry = { id, title, content, date ->
-            kronikSaveJob?.cancel()
-            kronikSaveJob = viewModelScope.launch {
-                if (date == null) delay(450L)
-                val existing = kronikDao.getById(id) ?: return@launch
-                kronikDao.upsert(
-                    existing.copy(
-                        title = title ?: existing.title,
-                        content = content ?: existing.content,
-                        date = date ?: existing.date,
-                        updatedAt = KronikHelpers.nowIsoStr()
-                    )
-                )
-            }
-        },
-        onFlushEntry = { id, title, content, date ->
-            kronikSaveJob?.cancel()
-            viewModelScope.launch {
-                val existing = kronikDao.getById(id) ?: return@launch
-                if (existing.title != title || existing.content != content || existing.date != date) {
-                    kronikDao.upsert(
-                        existing.copy(
-                            title = title,
-                            content = content,
-                            date = date,
-                            updatedAt = KronikHelpers.nowIsoStr()
-                        )
-                    )
-                }
-            }
-        },
-        onTogglePin = { id ->
-            viewModelScope.launch {
-                val existing = kronikDao.getById(id) ?: return@launch
-                kronikDao.upsert(
-                    existing.copy(
-                        pinned = !existing.pinned,
-                        updatedAt = KronikHelpers.nowIsoStr()
-                    )
-                )
-            }
-        },
-        onArchiveEntry = { id ->
-            viewModelScope.launch {
-                val now = KronikHelpers.nowIsoStr()
-                kronikDao.archiveById(id = id, archivedAt = now, updatedAt = now)
-            }
-        },
-        onDeleteEntries = { ids ->
-            if (ids.isNotEmpty()) {
-                viewModelScope.launch {
-                    kronikDao.deleteByIds(ids.toList())
-                }
-            }
-        },
-        onSetMood = { id, mood ->
-            viewModelScope.launch {
-                val existing = kronikDao.getById(id) ?: return@launch
-                kronikDao.upsert(
-                    existing.copy(
-                        moodStatus = mood?.status,
-                        moodSvgKey = mood?.svgKey,
-                        updatedAt = KronikHelpers.nowIsoStr()
-                    )
-                )
-            }
-        },
-        onDetectMoodAi = { text -> kronikMoodClient.detectMood(text) },
-        onExportJson = {
-            KronikHelpers.buildExportJson(kronikDao.getAllEntries())
-        },
-        onImportJson = { raw ->
-            val imported = KronikHelpers.parseImportEntries(raw)
-            val existingIds = kronikDao.getAllEntries().map { it.id }.toSet()
-            val fresh = imported.filter { it.id !in existingIds }
-            if (fresh.isNotEmpty()) {
-                kronikDao.upsertAll(fresh)
-            }
-            fresh.size
-        },
-        onResetKronik = ::resetKronikData
-    )
+    fun createKronikActions(): KronikActions = subAppActions.createKronikActions()
 
-    fun createKontenKuActions() = KontenKuActions(
-        onSaveItem = { item ->
-            val now = System.currentTimeMillis()
-            val cleanPlatform = item.platform.trim().ifBlank { "TikTok" }
-            val cleanFormat = item.format.trim().ifBlank {
-                KontenKuHelpers.PLATFORM_FORMATS[cleanPlatform]?.firstOrNull() ?: "Video"
-            }
-            val cleanTitle = item.title.trim()
-            val normalized = item.copy(
-                title = cleanTitle.ifBlank { item.hook.trim().take(48).ifBlank { "Draf Konten" } },
-                platform = cleanPlatform,
-                format = cleanFormat,
-                status = ContentStage.fromKey(item.status).key,
-                pillar = item.pillar.trim(),
-                funnel = ContentFunnel.fromKey(item.funnel).key,
-                hook = item.hook.trim(),
-                body = item.body.trim(),
-                cta = item.cta.trim(),
-                scheduledDate = item.scheduledDate.trim(),
-                targetNote = item.targetNote.trim(),
-                actualNote = item.actualNote.trim(),
-                learningNote = item.learningNote.trim(),
-                origin = item.origin.trim().ifBlank { "manual" },
-                createdAt = if (item.id <= 0L) now else item.createdAt,
-                updatedAt = now
-            )
-            if (normalized.id > 0L) {
-                kontenKuDao.updateItem(normalized)
-                normalized.id
-            } else {
-                kontenKuDao.insertItem(normalized)
-            }
-        },
-        onDeleteItem = { id ->
-            kontenKuDao.deleteItemById(id)
-        },
-        onUpdateItemStage = { id, stage ->
-            val existing = kontenKuDao.getItemById(id) ?: return@KontenKuActions
-            kontenKuDao.updateItem(
-                existing.copy(
-                    status = stage.key,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        },
-        onUpdateItemSchedule = { id, scheduledDate ->
-            val existing = kontenKuDao.getItemById(id) ?: return@KontenKuActions
-            kontenKuDao.updateItem(
-                existing.copy(
-                    scheduledDate = scheduledDate.trim(),
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        },
-        onSaveProfile = { profile ->
-            val now = System.currentTimeMillis()
-            val cleanPillars = KontenKuHelpers.decodePillars(profile.pillarsJson)
-            val cleanPersonas = KontenKuHelpers.decodePersonas(profile.personasJson)
-                .mapIndexedNotNull { idx, p ->
-                    val name = p.name.trim()
-                    if (name.isEmpty()) null
-                    else ContentPersonaDto(
-                        id = p.id.trim().ifBlank { "persona_${idx}_$now" },
-                        name = name,
-                        ageRange = p.ageRange.trim(),
-                        painPoints = p.painPoints.map { it.trim() }.filter { it.isNotEmpty() },
-                        favoriteWords = p.favoriteWords.trim()
-                    )
-                }
-            val cleanCtas = KontenKuHelpers.decodeCtas(profile.ctaTemplatesJson)
-                .mapIndexedNotNull { idx, c ->
-                    val label = c.label.trim()
-                    val text = c.text.trim()
-                    if (label.isEmpty() && text.isEmpty()) null
-                    else ContentCtaTemplateDto(
-                        id = c.id.trim().ifBlank { "cta_${idx}_$now" },
-                        label = label.ifBlank { text.take(28) },
-                        funnel = ContentFunnel.fromKey(c.funnel).key,
-                        text = text
-                    )
-                }
-            val cleanReviews = KontenKuHelpers.decodeReviews(profile.reviewsJson)
-                .mapNotNull { r ->
-                    val summary = r.summary.trim()
-                    val kept = r.kept.map { it.trim() }.filter { it.isNotEmpty() }
-                    val stopped = r.stopped.map { it.trim() }.filter { it.isNotEmpty() }
-                    val iterate = r.iterate.map { it.trim() }.filter { it.isNotEmpty() }
-                    if (summary.isEmpty() && kept.isEmpty() && stopped.isEmpty() && iterate.isEmpty()) null
-                    else ContentReviewEntryDto(
-                        date = r.date.trim().ifBlank { LocalDate.now().toString() },
-                        kept = kept,
-                        stopped = stopped,
-                        iterate = iterate,
-                        summary = summary
-                    )
-                }
-            kontenKuDao.upsertProfile(
-                ContentProfileEntity(
-                    id = 1L,
-                    audienceSummary = profile.audienceSummary.trim(),
-                    brandTone = profile.brandTone.trim(),
-                    guardrails = profile.guardrails.trim(),
-                    pillarsJson = KontenKuHelpers.encodePillars(cleanPillars),
-                    personasJson = KontenKuHelpers.encodePersonas(cleanPersonas),
-                    ctaTemplatesJson = KontenKuHelpers.encodeCtas(cleanCtas),
-                    reviewsJson = KontenKuHelpers.encodeReviews(cleanReviews),
-                    updatedAt = now
-                )
-            )
-        },
-        onSaveHook = { hook ->
-            val cleanText = hook.hookText.trim()
-            if (cleanText.isEmpty()) return@KontenKuActions 0L
-            val now = System.currentTimeMillis()
-            kontenKuDao.insertHook(
-                hook.copy(
-                    patternType = HookPattern.fromKey(hook.patternType).key,
-                    hookText = cleanText,
-                    sourceUrl = hook.sourceUrl.trim(),
-                    notes = hook.notes.trim(),
-                    createdAt = if (hook.id <= 0L) now else hook.createdAt
-                )
-            )
-        },
-        onDeleteHook = { id ->
-            kontenKuDao.deleteHookById(id)
-        },
-        onSyncToDailyOs = { item ->
-            syncKontenScheduleToDailyOs(item)
-        },
-        onStartHandoff = { item, evaluateMode ->
-            startKontenHandoffSession(item, evaluateMode)
-        }
-    )
+    fun createKontenKuActions(): KontenKuActions = subAppActions.createKontenKuActions()
 
     suspend fun generateKontenHookVariations(item: ContentItemEntity): Result<List<HookVariationOption>> {
         return kontenKuAiClient.generateHookVariations(item, _uiState.value.kontenKuState.profile)

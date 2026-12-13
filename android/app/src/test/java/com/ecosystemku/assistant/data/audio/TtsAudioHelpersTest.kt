@@ -1,9 +1,13 @@
 package com.ecosystemku.assistant.data.audio
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 class TtsAudioHelpersTest {
 
@@ -283,5 +287,97 @@ class TtsAudioHelpersTest {
                 isLocalTrackActive = true
             )
         )
+    }
+
+    @Test
+    fun cloudTtsPipelinePrefetchesWithBoundedConcurrencyAndPreservesFifoOrder() = runBlocking {
+        val active = AtomicInteger(0)
+        val maxObserved = AtomicInteger(0)
+        val enqueuedTexts = mutableListOf<String>()
+        val inputs = listOf("satu", "dua", "tiga", "empat")
+
+        val res = CloudTtsPipeline.execute(
+            maxConcurrency = 2,
+            ioDispatcher = Dispatchers.Default,
+            isAborted = { false },
+            produceRequests = { emit ->
+                inputs.forEach { emit(CloudTtsChunkRequest(it, "id")) }
+            },
+            synthesize = { req ->
+                val cur = active.incrementAndGet()
+                maxObserved.updateAndGet { prev -> maxOf(prev, cur) }
+                try {
+                    // Chunk pertama sengaja lebih lambat dari chunk kedua untuk menguji urutan FIFO
+                    when (req.text) {
+                        "satu" -> delay(60L)
+                        "dua" -> delay(10L)
+                        else -> delay(20L)
+                    }
+                    Result.success(req.text)
+                } finally {
+                    active.decrementAndGet()
+                }
+            },
+            onChunkReady = { chunkIndex, _, payload ->
+                assertEquals(enqueuedTexts.size, chunkIndex)
+                enqueuedTexts.add(payload)
+                true
+            }
+        )
+
+        assertTrue(res.anyQueued)
+        assertFalse(res.abortedOnInitialFailure)
+        assertEquals(inputs, enqueuedTexts)
+        assertTrue("Expected concurrent prefetch (maxObserved=${maxObserved.get()})", maxObserved.get() in 2..2)
+    }
+
+    @Test
+    fun cloudTtsPipelineAbortsOnInitialFailureAndContinuesOnLaterChunkFailure() = runBlocking {
+        val initialFailRes = CloudTtsPipeline.execute(
+            maxConcurrency = 2,
+            ioDispatcher = Dispatchers.Default,
+            isAborted = { false },
+            produceRequests = { emit ->
+                emit(CloudTtsChunkRequest("awal", "id"))
+                emit(CloudTtsChunkRequest("kedua", "id"))
+            },
+            synthesize = { req ->
+                if (req.text == "awal") {
+                    Result.failure(IllegalStateException("offline"))
+                } else {
+                    delay(80L)
+                    Result.success(req.text)
+                }
+            },
+            onChunkReady = { _, _, _ -> true }
+        )
+
+        assertFalse(initialFailRes.anyQueued)
+        assertTrue(initialFailRes.abortedOnInitialFailure)
+        assertEquals("offline", initialFailRes.lastError?.message)
+
+        val enqueuedAfterFirst = mutableListOf<String>()
+        val midFailRes = CloudTtsPipeline.execute(
+            maxConcurrency = 2,
+            ioDispatcher = Dispatchers.Default,
+            isAborted = { false },
+            produceRequests = { emit ->
+                emit(CloudTtsChunkRequest("c0", "id"))
+                emit(CloudTtsChunkRequest("c1", "id"))
+                emit(CloudTtsChunkRequest("c2", "id"))
+            },
+            synthesize = { req ->
+                if (req.text == "c1") Result.failure(IllegalStateException("chunk1_err"))
+                else Result.success(req.text)
+            },
+            onChunkReady = { _, _, payload ->
+                enqueuedAfterFirst.add(payload)
+                true
+            }
+        )
+
+        assertTrue(midFailRes.anyQueued)
+        assertFalse(midFailRes.abortedOnInitialFailure)
+        assertEquals(listOf("c0", "c2"), enqueuedAfterFirst)
     }
 }

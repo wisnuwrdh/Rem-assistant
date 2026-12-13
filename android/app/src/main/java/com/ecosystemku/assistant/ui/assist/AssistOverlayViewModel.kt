@@ -108,18 +108,9 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
     private val remReminderDao = db.remReminderDao()
     private val kgDao = db.knowledgeGraphDao()
     private val skillDao = db.skillDao()
-    private val kgRepository = KnowledgeGraphRepository(kgDao)
-    private val behavioralSignalSync = BehavioralSignalSync(db, kgRepository)
-
     private val asistenPrefs = application.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
-    private val cuciPrefs = application.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
-    private val skillFileStore = SkillFileStore(application)
-    private val skillRegistry = RemSkillRegistry(application, skillDao, skillFileStore)
-    private val skillReferenceRetriever = SkillReferenceRetriever(skillDao)
 
     private val sseClient = ChatSseClient()
-    private val memoryClient = MemoryClient(sseClient.httpClient)
-    private val linkkuMetaClient = LinkkuMetaClient(sseClient.httpClient)
     private val audioManager = TtsAudioManager(application, sseClient.httpClient)
 
     private val _uiState = MutableStateFlow(AssistOverlayUiState())
@@ -141,63 +132,11 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
     private var streamJob: Job? = null
     private var memoryProfileJob: Job? = null
 
-    private val promptBuilder = RemPromptBuilder(
-        chatDao = chatDao,
-        userMemoryDao = userMemoryDao,
-        kgRepository = kgRepository,
-        kronikDao = kronikDao,
-        linkkuDao = linkkuDao,
-        remReminderDao = remReminderDao,
-        skillRegistry = skillRegistry,
-        skillReferenceRetriever = skillReferenceRetriever
-    )
-
-    private val searchEngine = LocalArchiveSearchEngine(
-        appContext = application,
-        kronikDao = kronikDao,
-        idekuDao = idekuDao,
-        chatDao = chatDao,
-        userMemoryDao = userMemoryDao,
-        remReminderDao = remReminderDao,
-        kgRepository = kgRepository,
-        linkkuMetaClient = linkkuMetaClient,
-        skillReferenceRetriever = skillReferenceRetriever,
-        kontenKuDao = kontenKuDao
-    )
-
-    private val actionDispatcher = RemActionDispatcher(
-        appContext = application,
-        backgroundScope = viewModelScope,
-        userMemoryDao = userMemoryDao,
-        kgRepository = kgRepository,
-        kronikDao = kronikDao,
-        linkkuDao = linkkuDao,
-        linkkuMetaClient = linkkuMetaClient,
-        cuciMoneyDao = cuciMoneyDao,
-        idekuDao = idekuDao,
-        dailyOsDao = dailyOsDao,
-        remReminderDao = remReminderDao,
-        wishlistCallbacks = RemSessionStore.createWishlistCallbacks(cuciPrefs, db),
-        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
-        skillRegistry = skillRegistry,
-        chatDao = chatDao,
-        kontenKuDao = kontenKuDao
-    )
-
-    private val chatOrchestrator = RemChatOrchestrator(
+    private val pipeline = AsistenPipelineFactory.create(
         appContext = application,
         scope = viewModelScope,
-        asistenPrefs = asistenPrefs,
-        chatDao = chatDao,
-        userMemoryDao = userMemoryDao,
-        kgRepository = kgRepository,
-        behavioralSignalSync = behavioralSignalSync,
         sseClient = sseClient,
-        memoryClient = memoryClient,
         audioManager = audioManager,
-        promptBuilder = promptBuilder,
-        searchEngine = searchEngine,
-        actionDispatcher = actionDispatcher,
         callbacks = object : OrchestratorUiCallbacks {
             override fun getSnapshot(): OrchestratorSnapshot {
                 val st = _uiState.value
@@ -268,8 +207,14 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
             override fun resetIdleTimer() = Unit
 
             override fun hideIdleBubble() = Unit
-        }
+        },
+        onDeviceEvent = { event -> _deviceEvents.tryEmit(event) }
     )
+    private val cuciPrefs = pipeline.cuciPrefs
+    private val kgRepository = pipeline.kgRepository
+    private val skillRegistry = pipeline.skillRegistry
+    private val memoryClient = pipeline.memoryClient
+    private val chatOrchestrator = pipeline.orchestrator
 
     init {
         ApiKeyStore.init(application)
@@ -615,8 +560,8 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
             st.copy(pendingAttachments = st.pendingAttachments.filterNot { it == filename })
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val referenced = chatDao.getAll()
-                .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson) }
+            val referenced = chatDao.getAllAttachmentsJson()
+                .flatMap { ChatAttachmentsCodec.decode(it) }
                 .toSet()
             if (filename !in referenced) {
                 ChatAttachmentStorage.deleteFiles(getApplication(), listOf(filename))
@@ -643,8 +588,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         if (_uiState.value.isThinking) cancelGeneration()
         viewModelScope.launch {
             val curId = _activeSessionId.value
-            val curMsgs = if (curId > 0L) chatDao.getBySessionAsc(curId) else emptyList()
-            if (curId > 0L && curMsgs.none { it.role == "user" }) {
+            if (curId > 0L && chatDao.countBySessionAndRole(curId, "user") == 0) {
                 _uiState.update {
                     it.copy(
                         overlayStartUserMsgId = null,

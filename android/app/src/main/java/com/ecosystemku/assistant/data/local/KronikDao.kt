@@ -27,6 +27,9 @@ interface KronikDao {
     )
     suspend fun getVisibleEntries(limit: Int = 20): List<KronikEntryEntity>
 
+    @Query("SELECT COUNT(*) FROM kronik_entries WHERE isArchived = 0")
+    suspend fun countVisible(): Int
+
     @Query("SELECT * FROM kronik_entries ORDER BY pinned DESC, date DESC, updatedAt DESC")
     suspend fun getAllEntries(): List<KronikEntryEntity>
 

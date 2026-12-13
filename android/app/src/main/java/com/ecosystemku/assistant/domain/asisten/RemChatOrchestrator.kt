@@ -253,10 +253,9 @@ class RemChatOrchestrator(
         val hasVisionInputs = baseRecent.any { it.imageDataUrls.isNotEmpty() }
 
         val dbSessionDocFiles = if (!isTemporaryChat && sessionId > 0L) {
-            chatDao.getBySessionAsc(sessionId)
-                .asReversed()
-                .flatMap { msg ->
-                    com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(msg.attachmentsJson)
+            chatDao.getSessionAttachmentsJsonDesc(sessionId)
+                .flatMap { raw ->
+                    com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(raw)
                         .filter { com.ecosystemku.assistant.data.local.ChatAttachmentStorage.isDocumentAttachment(it) }
                 }
         } else {
@@ -336,6 +335,7 @@ class RemChatOrchestrator(
             ?.let { it.rawUserText ?: it.content }
         val explicitSkillDismissal = com.ecosystemku.assistant.data.skills.RemSkillSelector
             .isExplicitSkillDismissal(lastUserText.orEmpty())
+        val promptTurnCache = PromptTurnCache()
 
         for (step in 0..8) {
             val snap = callbacks.getSnapshot()
@@ -368,7 +368,9 @@ class RemChatOrchestrator(
                     sessionDocumentDisplayNames = sessionDocDisplayNames,
                     temporarySkillIds = if (isTemporaryChat) sessionSkillIds.toList() else emptyList(),
                     pinnedSkillIds = snap.pinnedSkillIds,
-                    skillIdleTurns = initialSkillIdleTurns
+                    skillIdleTurns = initialSkillIdleTurns,
+                    activeSkillIdsOverride = if (loadedSkillViaTool) sessionSkillIds.toList() else null,
+                    turnCache = promptTurnCache
                 )
             )
             if (step == 0) {
@@ -1178,6 +1180,7 @@ class RemChatOrchestrator(
         if (sessionId <= 0L || !ApiKeyStore.isLlmConfigured(appContext)) return
         scope.launch {
             runCatching {
+                if (chatDao.countBySession(sessionId) <= 10) return@launch
                 val allMsgs = chatDao.getBySessionAsc(sessionId)
                 if (allMsgs.size <= 10) return@launch
                 val overflowMsgs = allMsgs.dropLast(10)

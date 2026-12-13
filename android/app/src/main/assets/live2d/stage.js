@@ -18,14 +18,15 @@
     reportError(e?.reason?.message || e?.reason || 'unhandled_rejection');
   });
 
+  const dpr = window.devicePixelRatio || 1;
   const app = new PIXI.Application({
     view: canvas,
     width: window.innerWidth || 390,
     height: window.innerHeight || 480,
     backgroundAlpha: 0,
-    antialias: true,
-    preserveDrawingBuffer: true,
-    resolution: Math.min(window.devicePixelRatio || 1, 3),
+    antialias: dpr < 2,
+    preserveDrawingBuffer: false,
+    resolution: Math.min(dpr, 2),
     autoDensity: true,
     powerPreference: 'default',
     sharedTicker: false,
@@ -36,9 +37,11 @@
     return;
   }
 
+  const ACTIVE_FPS = 60;
+  const IDLE_FPS = 24;
   app.renderer.gl.pixelStorei(app.renderer.gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  app.ticker.maxFPS = 60;
-  app.ticker.minFPS = 30;
+  app.ticker.minFPS = 12;
+  app.ticker.maxFPS = ACTIVE_FPS;
 
   let model = null;
   let currentExpr = 'none';
@@ -392,15 +395,18 @@
     smoothCY += (cursorY - smoothCY) * lerp;
   }
 
-  function tickLipSync() {
-    const speed = targetMouth > smoothMouth ? 0.42 : 0.12;
+  function tickLipSync(delta) {
+    const base = targetMouth > smoothMouth ? 0.42 : 0.12;
+    const speed = 1 - Math.pow(1 - base, Math.max(0.25, delta || 1));
     smoothMouth += (targetMouth - smoothMouth) * speed;
   }
 
-  function tickExpression() {
+  function tickExpression(delta) {
+    const stepScale = Math.max(0.25, delta || 1);
     for (const s of Object.values(remFaceParams)) {
       if (s.current !== s.target) {
-        const speed = Math.abs(s.target) > Math.abs(s.current) ? s.fadeIn : s.fadeOut;
+        const base = Math.abs(s.target) > Math.abs(s.current) ? s.fadeIn : s.fadeOut;
+        const speed = 1 - Math.pow(1 - base, stepScale);
         s.current += (s.target - s.current) * speed;
         if (Math.abs(s.current - s.target) < 0.001) s.current = s.target;
       }
@@ -619,17 +625,53 @@
     tickRemHand();
   }
 
+  let pausedByHost = false;
+
+  function hasActiveFaceTransition() {
+    for (const s of Object.values(remFaceParams)) {
+      if (s.current !== s.target) return true;
+    }
+    return false;
+  }
+
+  function needsActiveFps() {
+    return isSpeaking ||
+      targetMouth > 0.005 ||
+      smoothMouth > 0.005 ||
+      petActive ||
+      petIntensity > 0.002 ||
+      currentExpr !== 'none' ||
+      currentMotion !== 'idle' ||
+      handSwitchTimer > 0 ||
+      poseNeedsBlend ||
+      eyeFollowNeedsBlend ||
+      eyeOpenNeedsBlend ||
+      blinkState !== 'open' ||
+      nudgeUntil > 0 ||
+      Math.abs(cursorX - smoothCX) > 0.005 ||
+      Math.abs(cursorY - smoothCY) > 0.005 ||
+      hasActiveFaceTransition();
+  }
+
+  function updateDynamicFps(forceActive) {
+    const targetFps = (forceActive || needsActiveFps()) ? ACTIVE_FPS : IDLE_FPS;
+    if (app.ticker.maxFPS !== targetFps) {
+      app.ticker.maxFPS = targetFps;
+    }
+  }
+
   function onTick(delta) {
     if (!model) return;
     lastTickDt = Math.min(0.05, Math.max(0.001, (delta || 1) / 60));
     tickBlink(delta);
     tickIdle(delta);
     tickFollow(delta);
-    tickLipSync();
-    tickExpression();
+    tickLipSync(delta);
+    tickExpression(delta);
     tickPet(delta);
     // Satu ticker tunggal: update internalModel langsung sebelum app.render()
     model.update(app.ticker.deltaMS);
+    updateDynamicFps(false);
   }
 
   function syncHandForMotion(name, idx) {
@@ -675,6 +717,7 @@
   // API dipanggil dari Kotlin Live2DStageController
   window.StageAPI = {
     setExpression: function (name) {
+      updateDynamicFps(true);
       const nextExpr = name || 'none';
       if (nextExpr === 'none' && currentExpr === 'none' && currentMotion === 'idle') {
         setRemFace('none');
@@ -690,14 +733,19 @@
       setRemFace(currentExpr);
     },
     playMotion: function (name) {
+      updateDynamicFps(true);
       playRemMotion(name || 'idle');
     },
     setMouthOpen: function (level, speaking) {
       targetMouth = Math.max(0, Math.min(1, Number(level) || 0));
       isSpeaking = !!speaking;
+      if (isSpeaking || targetMouth > 0.005) {
+        updateDynamicFps(true);
+      }
     },
     triggerNudge: function () {
       nudgeUntil = performance.now() + 280;
+      updateDynamicFps(true);
     },
     resize: resizeStage,
   };
@@ -709,6 +757,7 @@
   const isLeg = (y, x) => y >= 0.75 && y < 0.95 && x > 0.20 && x < 0.80;
 
   canvas.addEventListener('pointerdown', (e) => {
+    updateDynamicFps(true);
     const rect = canvas.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
@@ -722,6 +771,7 @@
   });
 
   canvas.addEventListener('pointermove', (e) => {
+    updateDynamicFps(true);
     const rect = canvas.getBoundingClientRect();
     cursorX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     cursorY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
@@ -757,10 +807,29 @@
     window.location.reload();
   }, false);
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      try { app.ticker.stop(); } catch (_) {}
+    } else if (!pausedByHost && model && tickerStarted) {
+      try {
+        const gl = app.renderer.gl;
+        if (!gl || (gl.isContextLost && gl.isContextLost())) {
+          window.location.reload();
+          return;
+        }
+        resizeStage();
+        app.ticker.start();
+      } catch (_) {}
+    }
+  });
+
   window.StageAPI.pause = function () {
+    pausedByHost = true;
     try { app.ticker.stop(); } catch (_) {}
   };
   window.StageAPI.resume = function () {
+    pausedByHost = false;
+    if (document.hidden) return;
     try {
       const gl = app.renderer.gl;
       if (gl && gl.isContextLost && gl.isContextLost()) {
@@ -899,11 +968,16 @@
         app.ticker.add(onTick, null, 0);
         tickerStarted = true;
       }
+      updateDynamicFps(true);
       app.render();
-      requestAnimationFrame(() => {
-        resizeStage(false);
-        app.render();
-      });
+      if (pausedByHost || document.hidden) {
+        try { app.ticker.stop(); } catch (_) {}
+      } else {
+        requestAnimationFrame(() => {
+          resizeStage(false);
+          app.render();
+        });
+      }
 
       modelReadySent = true;
       bridge?.onModelReady?.();

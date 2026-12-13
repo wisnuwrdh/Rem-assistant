@@ -1,5 +1,6 @@
 package com.ecosystemku.assistant.domain.asisten
 
+import com.ecosystemku.assistant.data.network.RemToolDefinitions
 import com.ecosystemku.assistant.data.skills.ActiveRemSkill
 import com.ecosystemku.assistant.data.skills.RetrievedReferenceChunk
 import org.junit.Assert.assertFalse
@@ -143,6 +144,29 @@ class RemPromptBuilderSkillTest {
         assertFalse(compact.contains("pemicu:"))
         assertFalse(compact.contains("ref:"))
         assertFalse(compact.contains("kecuali:"))
+    }
+
+    @Test
+    fun basePromptEnforcesExplicitConsentExceptRealTransactionsAndDailyChecks() {
+        val prompt = RemPromptBuilder.BASE_SYSTEM_PROMPT
+        assertTrue(prompt.contains("ATURAN IZIN EKSPLISIT (ANTI-INISIATIF SIMPAN)"))
+        assertFalse(prompt.contains("Jika Tuan membagikan tautan/URL atau meminta menyimpan bookmark ke LinkKu"))
+        assertTrue(prompt.contains("laporan transaksi keuangan nyata yang sudah terjadi"))
+        assertTrue(prompt.contains("sudah menyelesaikan habit/to-do hari ini"))
+    }
+
+    @Test
+    fun writeToolDescriptionsReflectExplicitConsentAndAllowedExceptions() {
+        val byName = RemToolDefinitions.ALL_TOOLS.associate { it.function.name to it.function.description }
+        assertTrue(byName.getValue("manage_kronik").contains("HANYA panggil jika user eksplisit"))
+        assertTrue(byName.getValue("manage_ideku").contains("HANYA panggil jika user eksplisit"))
+        assertTrue(byName.getValue("manage_linkku").contains("HANYA panggil jika user eksplisit"))
+        assertTrue(byName.getValue("manage_konten").contains("HANYA panggil jika user eksplisit"))
+        assertTrue(byName.getValue("manage_memory_kg").contains("HANYA panggil jika user secara eksplisit"))
+        assertTrue(byName.getValue("manage_skill").contains("HANYA panggil setelah rancangan disetujui"))
+        assertTrue(byName.getValue("device_action").contains("HANYA panggil jika user secara eksplisit"))
+        assertTrue(byName.getValue("manage_cucimoney").contains("transaksi nyata"))
+        assertTrue(byName.getValue("manage_dailyos").contains("Aksi 'check' boleh langsung dijalankan"))
     }
 }
 

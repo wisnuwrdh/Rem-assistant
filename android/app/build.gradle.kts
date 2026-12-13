@@ -20,6 +20,7 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "1.3.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Keystore tetap (di-commit) supaya signature APK sama di setiap build/CI,
@@ -84,6 +85,14 @@ android {
             isReturnDefaultValues = true
         }
     }
+
+    sourceSets {
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 val sherpaOnnxAarFile = layout.projectDirectory.file("libs/sherpa-onnx-static-link-onnxruntime-1.12.20.aar").asFile
@@ -181,6 +190,9 @@ dependencies {
     implementation(files(sherpaOnnxAarFile) { builtBy(ensureSherpaOnnxAar) })
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
 
 tasks.matching {

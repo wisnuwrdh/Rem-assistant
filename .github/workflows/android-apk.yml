@@ -5,12 +5,6 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      api_base_url:
-        description: "Opsional: Override URL server backend (/api/chat & /api/tts)"
-        required: false
-        default: ""
-        type: string
 
 jobs:
   build-debug-apk:
@@ -46,8 +40,6 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android
-        env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.API_BASE_URL || '' }}
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK Artifact

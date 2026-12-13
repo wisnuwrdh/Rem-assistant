@@ -913,73 +913,12 @@ object RemCallCoordinator {
         val existing = callOrchestrator
         if (existing != null) return existing
 
-        val db = AssistantDatabase.getInstance(app)
-        val asistenPrefs = app.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
-        val cuciPrefs = app.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
         val client = getSseClient()
-        val skillFileStore = SkillFileStore(app)
-        val skillDao = db.skillDao()
-        val kgDao = db.knowledgeGraphDao()
-        val kgRepository = KnowledgeGraphRepository(kgDao)
-        val behavioralSignalSync = BehavioralSignalSync(db, kgRepository)
-        val skillRegistry = RemSkillRegistry(app, skillDao, skillFileStore)
-        val skillReferenceRetriever = SkillReferenceRetriever(skillDao)
-        val linkkuMetaClient = LinkkuMetaClient(client.httpClient)
-
-        val promptBuilder = RemPromptBuilder(
-            chatDao = db.chatDao(),
-            userMemoryDao = db.userMemoryDao(),
-            kgRepository = kgRepository,
-            kronikDao = db.kronikDao(),
-            linkkuDao = db.linkkuDao(),
-            remReminderDao = db.remReminderDao(),
-            skillRegistry = skillRegistry,
-            skillReferenceRetriever = skillReferenceRetriever
-        )
-        val searchEngine = LocalArchiveSearchEngine(
-            appContext = app,
-            kronikDao = db.kronikDao(),
-            idekuDao = db.idekuDao(),
-            chatDao = db.chatDao(),
-            userMemoryDao = db.userMemoryDao(),
-            remReminderDao = db.remReminderDao(),
-            kgRepository = kgRepository,
-            linkkuMetaClient = linkkuMetaClient,
-            skillReferenceRetriever = skillReferenceRetriever,
-            kontenKuDao = db.kontenKuDao()
-        )
-        val actionDispatcher = RemActionDispatcher(
-            appContext = app,
-            backgroundScope = scope,
-            userMemoryDao = db.userMemoryDao(),
-            kgRepository = kgRepository,
-            kronikDao = db.kronikDao(),
-            linkkuDao = db.linkkuDao(),
-            linkkuMetaClient = linkkuMetaClient,
-            cuciMoneyDao = db.cuciMoneyDao(),
-            idekuDao = db.idekuDao(),
-            dailyOsDao = db.dailyOsDao(),
-            remReminderDao = db.remReminderDao(),
-            wishlistCallbacks = RemSessionStore.createWishlistCallbacks(cuciPrefs, db),
-            onDeviceEvent = { event -> handleDeviceEventInCall(app, event) },
-            skillRegistry = skillRegistry,
-            chatDao = db.chatDao(),
-            kontenKuDao = db.kontenKuDao()
-        )
-        val created = RemChatOrchestrator(
+        val created = AsistenPipelineFactory.create(
             appContext = app,
             scope = scope,
-            asistenPrefs = asistenPrefs,
-            chatDao = db.chatDao(),
-            userMemoryDao = db.userMemoryDao(),
-            kgRepository = kgRepository,
-            behavioralSignalSync = behavioralSignalSync,
             sseClient = client,
-            memoryClient = MemoryClient(client.httpClient),
             audioManager = getAudioManager(app),
-            promptBuilder = promptBuilder,
-            searchEngine = searchEngine,
-            actionDispatcher = actionDispatcher,
             callbacks = object : OrchestratorUiCallbacks {
                 override fun getSnapshot(): OrchestratorSnapshot =
                     temporaryDelegate?.getSnapshot()
@@ -1037,8 +976,9 @@ object RemCallCoordinator {
                 override fun resetIdleTimer() = Unit
 
                 override fun hideIdleBubble() = Unit
-            }
-        )
+            },
+            onDeviceEvent = { event -> handleDeviceEventInCall(app, event) }
+        ).orchestrator
         callOrchestrator = created
         return created
     }

@@ -558,12 +558,14 @@ class TtsAudioManager(
             localPiperStore.readStatus().isInstalled
 
         callStreamJob = scope.launch {
-            var memChunkIdx = 0
             var anyAudioQueued = false
             var lastErrorMsg: String? = null
             var abortedOnInitialError = false
             var switchedToLocalFailover = false
             var pendingFailoverText = ""
+
+            fun isStreamAborted(): Boolean =
+                isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)
 
             try {
                 if (useLocalDirectly) {
@@ -579,69 +581,80 @@ class TtsAudioManager(
                             ?: "Gagal menyintesis suara Piper Lokal."
                     }
                 } else {
-                    for (firstSentence in channel) {
-                        if (abortedOnInitialError || switchedToLocalFailover || isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                        val batchBuilder = StringBuilder(firstSentence.trim())
-                        while (batchBuilder.length < 420) {
-                            val extra = channel.tryReceive().getOrNull()?.trim() ?: break
-                            if (extra.isNotBlank()) {
-                                if (batchBuilder.isNotEmpty()) batchBuilder.append(' ')
-                                batchBuilder.append(extra)
-                            }
-                        }
+                    val pulledBatches = java.util.Collections.synchronizedList(mutableListOf<String>())
+                    val pipelineRes = CloudTtsPipeline.execute(
+                        isAborted = ::isStreamAborted,
+                        produceRequests = { emit ->
+                            val defaultLang = getActiveLanguageCode()
+                            for (firstSentence in channel) {
+                                if (isStreamAborted()) break
+                                val batchBuilder = StringBuilder(firstSentence.trim())
+                                while (batchBuilder.length < 420) {
+                                    val extra = channel.tryReceive().getOrNull()?.trim() ?: break
+                                    if (extra.isNotBlank()) {
+                                        if (batchBuilder.isNotEmpty()) batchBuilder.append(' ')
+                                        batchBuilder.append(extra)
+                                    }
+                                }
+                                val batchText = batchBuilder.toString()
+                                if (batchText.isBlank()) continue
+                                pulledBatches.add(batchText)
 
-                        val defaultLang = getActiveLanguageCode()
-                        val segments = SseTagParser.extractSpeechSegments(batchBuilder.toString(), defaultLang)
-                        for (seg in segments) {
-                            if (abortedOnInitialError || switchedToLocalFailover || isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                            val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
-                            if (!hasSpeakableContent(normalized)) continue
-                            val subChunks = SseTagParser.splitForTts(
-                                text = normalized,
-                                minLen = 28,
-                                maxChunks = 16,
-                                maxTotalChars = 4000
-                            )
-                            for (sub in subChunks) {
-                                if (abortedOnInitialError || switchedToLocalFailover || isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                                if (!hasSpeakableContent(sub)) continue
-                                val res = synthesizeWithFailover(sub, seg.languageCode)
-                                res.onSuccess { payload ->
-                                    if (memChunkIdx == 0) {
-                                        awaitHybridA2dpSettlingIfNeeded(inCall)
-                                    }
-                                    if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
-                                        enqueueInMemoryAudioChunk(
-                                            gen = myGen,
-                                            chunkIndex = memChunkIdx,
-                                            bytes = payload.bytes,
-                                            ext = payload.extension,
-                                            replacePlaylist = memChunkIdx == 0
-                                        )
-                                        memChunkIdx++
-                                        anyAudioQueued = true
-                                    }
-                                }.onFailure { err ->
-                                    lastErrorMsg = err.message ?: "Gagal menyintesis suara Cloud TTS."
-                                    if (!anyAudioQueued) {
-                                        if (allowRuntimeFailover) {
-                                            switchedToLocalFailover = true
-                                            pendingFailoverText = batchBuilder.toString()
-                                        } else {
-                                            abortedOnInitialError = true
-                                        }
+                                val segments = SseTagParser.extractSpeechSegments(batchText, defaultLang)
+                                for (seg in segments) {
+                                    if (isStreamAborted()) break
+                                    val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
+                                    if (!hasSpeakableContent(normalized)) continue
+                                    val subChunks = SseTagParser.splitForTts(
+                                        text = normalized,
+                                        minLen = 28,
+                                        maxChunks = 16,
+                                        maxTotalChars = 4000
+                                    )
+                                    for (sub in subChunks) {
+                                        if (isStreamAborted()) break
+                                        if (!hasSpeakableContent(sub)) continue
+                                        emit(CloudTtsChunkRequest(text = sub, languageCode = seg.languageCode))
                                     }
                                 }
                             }
+                        },
+                        synthesize = { req -> synthesizeWithFailover(req.text, req.languageCode) },
+                        onChunkReady = { chunkIndex, _, payload ->
+                            if (chunkIndex == 0) {
+                                awaitHybridA2dpSettlingIfNeeded(inCall)
+                            }
+                            if (isStreamAborted()) {
+                                false
+                            } else {
+                                enqueueInMemoryAudioChunk(
+                                    gen = myGen,
+                                    chunkIndex = chunkIndex,
+                                    bytes = payload.bytes,
+                                    ext = payload.extension,
+                                    replacePlaylist = chunkIndex == 0
+                                )
+                                true
+                            }
                         }
-                        if (abortedOnInitialError || switchedToLocalFailover) break
+                    )
+
+                    anyAudioQueued = pipelineRes.anyQueued
+                    if (pipelineRes.lastError != null) {
+                        lastErrorMsg = pipelineRes.lastError.message ?: "Gagal menyintesis suara Cloud TTS."
+                    }
+                    if (pipelineRes.abortedOnInitialFailure) {
+                        if (allowRuntimeFailover) {
+                            switchedToLocalFailover = true
+                            pendingFailoverText = synchronized(pulledBatches) {
+                                pulledBatches.joinToString(" ")
+                            }
+                        } else {
+                            abortedOnInitialError = true
+                        }
                     }
 
-                    if (switchedToLocalFailover &&
-                        !isEffectiveTtsMuted(inCall) &&
-                        myGen == playbackGen.get() &&
-                        (!inCall || isCallModeActive)
-                    ) {
+                    if (switchedToLocalFailover && !isStreamAborted()) {
                         val localRes = streamChannelWithLocalPiper(
                             myGen = myGen,
                             inCall = inCall,
@@ -1400,47 +1413,57 @@ class TtsAudioManager(
         if (segments.isEmpty()) {
             return Result.failure(IllegalStateException("Teks TTS kosong."))
         }
-        var chunkIdx = 0
-        var anyQueued = false
-        var lastError: Throwable? = null
-
-        for (seg in segments) {
-            if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-            val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
-            if (!hasSpeakableContent(normalized)) continue
-            val chunks = SseTagParser.splitForTts(normalized, minLen = 28, maxChunks = 16, maxTotalChars = 4000)
-            for (chunk in chunks) {
-                if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                if (!hasSpeakableContent(chunk)) continue
-                val res = synthesizeWithFailover(chunk, seg.languageCode)
-                res.onSuccess { payload ->
-                    if (chunkIdx == 0) {
-                        awaitHybridA2dpSettlingIfNeeded(inCall)
-                    }
-                    if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
-                        enqueueInMemoryAudioChunk(
-                            gen = myGen,
-                            chunkIndex = chunkIdx,
-                            bytes = payload.bytes,
-                            ext = payload.extension,
-                            replacePlaylist = chunkIdx == 0
-                        )
-                        chunkIdx++
-                        anyQueued = true
-                    }
-                }.onFailure { err ->
-                    lastError = err
-                    if (!anyQueued) {
-                        return Result.failure(err)
+        val requests = buildList {
+            for (seg in segments) {
+                val normalized = IndonesianTtsNormalizer.normalizeForLanguage(seg.text, seg.languageCode)
+                if (!hasSpeakableContent(normalized)) continue
+                val chunks = SseTagParser.splitForTts(normalized, minLen = 28, maxChunks = 16, maxTotalChars = 4000)
+                for (chunk in chunks) {
+                    if (hasSpeakableContent(chunk)) {
+                        add(CloudTtsChunkRequest(text = chunk, languageCode = seg.languageCode))
                     }
                 }
             }
         }
+        if (requests.isEmpty()) {
+            return Result.failure(IllegalStateException("Teks TTS kosong."))
+        }
 
-        return if (anyQueued) {
+        fun isAborted(): Boolean =
+            isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)
+
+        val pipelineRes = CloudTtsPipeline.execute(
+            isAborted = ::isAborted,
+            produceRequests = { emit ->
+                for (req in requests) {
+                    if (isAborted()) break
+                    emit(req)
+                }
+            },
+            synthesize = { req -> synthesizeWithFailover(req.text, req.languageCode) },
+            onChunkReady = { chunkIdx, _, payload ->
+                if (chunkIdx == 0) {
+                    awaitHybridA2dpSettlingIfNeeded(inCall)
+                }
+                if (isAborted()) {
+                    false
+                } else {
+                    enqueueInMemoryAudioChunk(
+                        gen = myGen,
+                        chunkIndex = chunkIdx,
+                        bytes = payload.bytes,
+                        ext = payload.extension,
+                        replacePlaylist = chunkIdx == 0
+                    )
+                    true
+                }
+            }
+        )
+
+        return if (pipelineRes.anyQueued) {
             Result.success(Unit)
         } else {
-            Result.failure(lastError ?: IllegalStateException("Gagal memutar suara Cloud TTS."))
+            Result.failure(pipelineRes.lastError ?: IllegalStateException("Gagal memutar suara Cloud TTS."))
         }
     }
 

@@ -43,6 +43,33 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
     suspend fun getMessageById(id: Long): ChatMessageEntity?
 
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND role = :role ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getLatestBySessionAndRole(sessionId: Long, role: String): ChatMessageEntity?
+
+    @Query("SELECT contextTraceJson FROM chat_messages WHERE sessionId = :sessionId AND role = :role AND id != :excludeId ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getLatestContextTraceBySessionAndRoleExcludingId(sessionId: Long, role: String, excludeId: Long): String?
+
+    @Query("SELECT createdAt FROM chat_messages WHERE sessionId = :sessionId AND role = :role AND id != :excludeId ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getLatestCreatedAtBySessionAndRoleExcludingId(sessionId: Long, role: String, excludeId: Long): Long?
+
+    @Query("SELECT createdAt FROM chat_messages WHERE role = :role AND id != :excludeId ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getLatestCreatedAtByRoleExcludingId(role: String, excludeId: Long): Long?
+
+    @Query("SELECT MAX(createdAt) FROM chat_messages WHERE sessionId = :sessionId")
+    suspend fun getLatestCreatedAtBySession(sessionId: Long): Long?
+
+    @Query("SELECT COUNT(*) FROM chat_messages WHERE sessionId = :sessionId")
+    suspend fun countBySession(sessionId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM chat_messages WHERE sessionId = :sessionId AND role = :role")
+    suspend fun countBySessionAndRole(sessionId: Long, role: String): Int
+
+    @Query("SELECT attachmentsJson FROM chat_messages WHERE sessionId = :sessionId AND attachmentsJson IS NOT NULL AND attachmentsJson != '' ORDER BY createdAt DESC, id DESC")
+    suspend fun getSessionAttachmentsJsonDesc(sessionId: Long): List<String>
+
+    @Query("SELECT attachmentsJson FROM chat_messages WHERE attachmentsJson IS NOT NULL AND attachmentsJson != ''")
+    suspend fun getAllAttachmentsJson(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: ChatMessageEntity): Long
 

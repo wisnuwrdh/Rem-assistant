@@ -1,18 +1,24 @@
 package com.ecosystemku.assistant.domain.asisten
 
+import com.ecosystemku.assistant.data.kg.KgTripleSummary
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
 import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatDao
+import com.ecosystemku.assistant.data.local.ChatSessionEntity
+import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuDao
+import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
 import com.ecosystemku.assistant.data.local.RemReminderDao
+import com.ecosystemku.assistant.data.local.RemReminderEntity
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.UserMemoryDao
+import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
 import com.ecosystemku.assistant.data.skills.ActiveRemSkill
@@ -36,6 +42,48 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+class PromptTurnCache {
+    internal var base: CachedBaseContext? = null
+    internal var candidateJournals: List<KronikEntryEntity>? = null
+    internal var skillKey: Pair<Boolean, List<String>>? = null
+    internal var skillSlice: CachedSkillSlice? = null
+    internal var modulesKey: Pair<Boolean, Set<RemPromptBuilder.FocusDomain>>? = null
+    internal var modulesSlice: CachedModulesSlice? = null
+}
+
+internal data class CachedBaseContext(
+    val topMemories: List<UserMemoryEntity>,
+    val latestSummaries: List<ConversationSummaryEntity>,
+    val activeSession: ChatSessionEntity?,
+    val previousAssistantTraceKeys: Set<String>,
+    val currentUserText: String,
+    val isKenaliAku: Boolean,
+    val initialSessionActiveSkillIds: List<String>,
+    val skillCatalog: List<SkillCatalogEntry>,
+    val activeSkillRefFiles: Map<String, List<String>>,
+    val kgContext: List<KgTripleSummary>,
+    val recentPublicLinks: List<LinkkuLinkEntity>,
+    val activeReminders: List<RemReminderEntity>,
+    val hasVisibleKronik: Boolean,
+    val userTurnsInSession: Int,
+    val allSessionDocs: List<String>,
+    val prefixPostTools: String,
+    val timeAndImageSection: String
+)
+
+internal data class CachedSkillSlice(
+    val activeSkills: List<ActiveRemSkill>,
+    val newlyActivatedSkillIds: List<String>,
+    val retrievedReferences: List<RetrievedReferenceChunk>,
+    val staticSkillSection: String,
+    val ephemeralRefSection: String
+)
+
+internal data class CachedModulesSlice(
+    val modulesSection: String,
+    val preMatchedKronikTraces: List<ChatContextTraceItem>
+)
 
 data class PromptBuildRequest(
     val sessionId: Long,
@@ -61,7 +109,9 @@ data class PromptBuildRequest(
     val sessionDocumentDisplayNames: List<String> = emptyList(),
     val temporarySkillIds: List<String> = emptyList(),
     val pinnedSkillIds: Set<String> = emptySet(),
-    val skillIdleTurns: Int = 0
+    val skillIdleTurns: Int = 0,
+    val activeSkillIdsOverride: List<String>? = null,
+    val turnCache: PromptTurnCache? = null
 )
 
 data class BuiltPromptResult(
@@ -94,17 +144,97 @@ class RemPromptBuilder(
     }
 
     suspend fun buildPersonalizedPromptWithMeta(req: PromptBuildRequest): BuiltPromptResult {
+        val cache = req.turnCache
+        val base = cache?.base ?: loadAndBuildBaseContext(req).also { cache?.base = it }
+
+        val effectiveSessionSkillIds = req.activeSkillIdsOverride ?: base.initialSessionActiveSkillIds
+        val skillKey = req.skillsEnabled to effectiveSessionSkillIds
+        val skillSlice = if (cache?.skillSlice != null && cache.skillKey == skillKey) {
+            cache.skillSlice!!
+        } else {
+            resolveSkillSlice(req, base, effectiveSessionSkillIds).also {
+                cache?.skillKey = skillKey
+                cache?.skillSlice = it
+            }
+        }
+
+        val (useSelectiveBudget, focusedDomains) = resolveEffectiveFocus(base.currentUserText, skillSlice.activeSkills)
+        val modulesKey = useSelectiveBudget to focusedDomains
+        val modulesSlice = if (cache?.modulesSlice != null && cache.modulesKey == modulesKey) {
+            cache.modulesSlice!!
+        } else {
+            buildModulesSlice(req, base, useSelectiveBudget, focusedDomains, cache).also {
+                cache?.modulesKey = modulesKey
+                cache?.modulesSlice = it
+            }
+        }
+
+        val promptText = buildString {
+            append(BASE_SYSTEM_PROMPT)
+            if (req.useNativeTools) {
+                append(NATIVE_TOOL_ADDENDUM)
+            }
+            append(base.prefixPostTools)
+            append(skillSlice.staticSkillSection)
+            append(base.timeAndImageSection)
+            appendDocumentContextSection(this, base.allSessionDocs, req.useNativeTools)
+            append(modulesSlice.modulesSection)
+            append(skillSlice.ephemeralRefSection)
+
+            if (!req.searchContextOverride.isNullOrBlank()) {
+                append("\n## Hasil Pencarian Arsip Lokal\n")
+                append(req.searchContextOverride)
+                if (req.forbidMoreSearch) {
+                    append("Batas pencarian tercapai. Jangan memanggil pencarian lagi; langsung jawab Tuan berdasarkan data di atas.\n")
+                } else {
+                    append("Gunakan data akurat di atas untuk menjawab pesan Tuan. Jangan memanggil pencarian lagi untuk kueri yang sama.\n")
+                }
+            }
+
+            append(CLOSING_MODULES_AND_FINANCE_RULE)
+            if (!req.actionRetryCorrection.isNullOrBlank()) {
+                append("\n\n## Koreksi Eksekusi Aksi (WAJIB DIPATUHI)\n")
+                append(req.actionRetryCorrection)
+            }
+        }
+
+        return BuiltPromptResult(
+            systemPrompt = promptText,
+            resolvedSkillIds = skillSlice.activeSkills.map { it.id },
+            resolvedSkillTitles = skillSlice.activeSkills.map { it.title },
+            newlyActivatedSkillIds = skillSlice.newlyActivatedSkillIds,
+            retrievedReferences = skillSlice.retrievedReferences,
+            retrievedChunkCount = skillSlice.retrievedReferences.size,
+            preMatchedKronikTraces = modulesSlice.preMatchedKronikTraces,
+            previousAssistantTraceKeys = base.previousAssistantTraceKeys
+        )
+    }
+
+    private suspend fun loadAndBuildBaseContext(req: PromptBuildRequest): CachedBaseContext {
         val topMemories = userMemoryDao.getTopMemories(20)
         val latestSummaries = userMemoryDao.getLatestSummaries(3)
-        val activeSession = if (req.sessionId > 0L && !req.isTemporaryReadOnly) chatDao.getSessionById(req.sessionId) else null
-        val sessionMessages = if (req.sessionId > 0L && !req.isTemporaryReadOnly) chatDao.getBySessionAsc(req.sessionId) else emptyList()
-        val currentUserMsg = sessionMessages.lastOrNull {
-            it.role == "user" && (req.currentUserMsgId == null || it.id == req.currentUserMsgId)
+        val isPersistentSession = req.sessionId > 0L && !req.isTemporaryReadOnly
+        val activeSession = if (isPersistentSession) chatDao.getSessionById(req.sessionId) else null
+        val currentUserMsg = if (isPersistentSession) {
+            if (req.currentUserMsgId != null) {
+                chatDao.getMessageById(req.currentUserMsgId)
+                    ?.takeIf { it.sessionId == req.sessionId && it.role == "user" }
+            } else {
+                chatDao.getLatestBySessionAndRole(req.sessionId, "user")
+            }
+        } else {
+            null
         }
-        val prevAssistantMsg = sessionMessages.lastOrNull {
-            it.role == "assistant" && (currentUserMsg == null || it.id != currentUserMsg.id)
+        val prevAssistantTraceJson = if (isPersistentSession) {
+            chatDao.getLatestContextTraceBySessionAndRoleExcludingId(
+                sessionId = req.sessionId,
+                role = "assistant",
+                excludeId = currentUserMsg?.id ?: -1L
+            )
+        } else {
+            null
         }
-        val previousAssistantTraceKeys = ChatContextTraceCodec.decode(prevAssistantMsg?.contextTraceJson)
+        val previousAssistantTraceKeys = ChatContextTraceCodec.decode(prevAssistantTraceJson)
             ?.items
             ?.map { "${it.kind.lowercase()}|${it.label.lowercase()}" }
             ?.toSet()
@@ -116,52 +246,21 @@ class RemPromptBuilder(
             com.ecosystemku.assistant.data.local.ChatAttachmentsCodec.decode(currentUserMsg?.attachmentsJson)
         }
         val isKenaliAku = !req.isTemporaryReadOnly && activeSession?.title?.contains("Kenali Aku", ignoreCase = true) == true
-        val sessionActiveSkillIds = if (req.isTemporaryReadOnly) {
+        val initialSessionActiveSkillIds = if (req.isTemporaryReadOnly) {
             req.temporarySkillIds
         } else {
             SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
         }
-        val previousSessionSkillIdSet = sessionActiveSkillIds.toSet()
         val skillCatalog = if (req.skillsEnabled && !isKenaliAku) {
             skillRegistry.getEnabledSkillCatalog()
         } else {
             emptyList()
         }
-        val activeSkills = if (req.skillsEnabled) {
-            skillRegistry.resolveSkillsForTurn(
-                userMessage = currentUserText,
-                sessionTitle = activeSession?.title,
-                isKenaliAku = isKenaliAku,
-                sessionActiveSkillIds = sessionActiveSkillIds,
-                pinnedSkillIds = req.pinnedSkillIds,
-                idleTurns = req.skillIdleTurns,
-                progressiveMode = true,
-                maxSkills = 2,
-                maxTotalChars = 2600
-            )
-        } else {
-            emptyList()
-        }
-        val newlyActivatedSkillIds = activeSkills.map { it.id }.filter { it !in previousSessionSkillIdSet }
         val activeSkillRefFiles = skillCatalog.associate { it.id to it.referenceFiles }
-        val preRetrievedChunks = if (req.skillsEnabled && activeSkills.isNotEmpty() && skillReferenceRetriever != null) {
-            skillReferenceRetriever.retrieveTopChunks(
-                query = currentUserText,
-                activeSkills = activeSkills,
-                maxChunks = 3,
-                maxTotalChars = 1800
-            )
-        } else {
-            emptyList()
-        }
 
         val kgContext = kgRepository.queryContextForMessage(currentUserText, maxEdges = 14)
-        val candidateJournals = kronikDao.getVisibleEntries(60)
         val recentPublicLinks = linkkuDao.getPublicLinks(4)
-        val cuciState = req.cuciMoneyState
         val profileName = req.profileName.trim()
-
-        val (useSelectiveBudget, focusedDomains) = resolveEffectiveFocus(currentUserText, activeSkills)
 
         val nowMs = System.currentTimeMillis()
         val nowZdt = LocalDateTime.now(ZoneId.systemDefault())
@@ -181,27 +280,40 @@ class RemPromptBuilder(
             else -> "malam"
         }
         val timeFormatted = String.format("%02d:%02d", nowZdt.hour, nowZdt.minute)
-        val prevSessionUserMsg = sessionMessages
-            .filter { it.role == "user" && it.id != req.currentUserMsgId }
-            .maxByOrNull { it.createdAt }
-        val prevGlobalUserMsg = if (prevSessionUserMsg == null) {
-            chatDao.getAll()
-                .filter { it.role == "user" && it.id != req.currentUserMsgId }
-                .maxByOrNull { it.createdAt }
-        } else null
-        val gapRef = prevSessionUserMsg ?: prevGlobalUserMsg
-        val gapLine = if (gapRef != null) {
-            val scope = if (prevSessionUserMsg != null) "di sesi ini" else "dari sesi sebelumnya"
-            "\nJeda sejak pesan terakhir Tuan ($scope): ${formatElapsedGapId(gapRef.createdAt, nowMs)}"
+        val excludeGapId = req.currentUserMsgId ?: -1L
+        val prevSessionUserCreatedAt = if (isPersistentSession) {
+            chatDao.getLatestCreatedAtBySessionAndRoleExcludingId(req.sessionId, "user", excludeGapId)
+        } else {
+            null
+        }
+        val prevGlobalUserCreatedAt = if (prevSessionUserCreatedAt == null) {
+            chatDao.getLatestCreatedAtByRoleExcludingId("user", excludeGapId)
+        } else {
+            null
+        }
+        val gapRefCreatedAt = prevSessionUserCreatedAt ?: prevGlobalUserCreatedAt
+        val gapLine = if (gapRefCreatedAt != null) {
+            val scope = if (prevSessionUserCreatedAt != null) "di sesi ini" else "dari sesi sebelumnya"
+            "\nJeda sejak pesan terakhir Tuan ($scope): ${formatElapsedGapId(gapRefCreatedAt, nowMs)}"
         } else ""
 
-        val preMatchedKronikTraces = mutableListOf<ChatContextTraceItem>()
+        val userTurnsInSession = if (isPersistentSession) {
+            chatDao.countBySessionAndRole(req.sessionId, "user")
+        } else {
+            0
+        }
+        val activeReminders = remReminderDao.getActive(nowMs)
+        val hasVisibleKronik = req.totalKronikCount > 0 || kronikDao.countVisible() > 0
 
-        val promptText = buildString {
-            append(BASE_SYSTEM_PROMPT)
-            if (req.useNativeTools) {
-                append(NATIVE_TOOL_ADDENDUM)
-            }
+        val imageAttachments = currentAttachments.filter {
+            com.ecosystemku.assistant.data.local.ChatAttachmentStorage.isImageAttachment(it)
+        }
+        val currentDocDisplayNames = currentAttachments
+            .filter { com.ecosystemku.assistant.data.local.ChatAttachmentStorage.isDocumentAttachment(it) }
+            .map { com.ecosystemku.assistant.data.local.ChatAttachmentStorage.displayNameForAttachment(it) }
+        val allSessionDocs = (currentDocDisplayNames + req.sessionDocumentDisplayNames).distinct()
+
+        val prefixPostTools = buildString {
             if (req.isCallMode) {
                 append(CALL_MODE_ADDENDUM)
                 val normLang = req.ttsLanguage.trim().lowercase()
@@ -215,23 +327,15 @@ class RemPromptBuilder(
             if (skillCatalog.isNotEmpty()) {
                 append(assembleInstalledSkillCatalogSection(skillCatalog, compact = true))
             }
-            if (activeSkills.isNotEmpty()) {
-                append(assembleStaticSkillSection(activeSkills, activeSkillRefFiles))
-            }
+        }
+
+        val timeAndImageSection = buildString {
             append("\n\n## Konteks Waktu Saat Ini\n")
             append("Waktu lokal perangkat: $dayNameId, ${nowZdt.dayOfMonth} $monthNameId ${nowZdt.year}, pukul $timeFormatted ($timeOfDayId)")
             append(gapLine)
             if (profileName.isNotBlank()) {
                 append("\n\nNama pengguna (Tuan): $profileName")
             }
-            val imageAttachments = currentAttachments.filter {
-                com.ecosystemku.assistant.data.local.ChatAttachmentStorage.isImageAttachment(it)
-            }
-            val currentDocDisplayNames = currentAttachments
-                .filter { com.ecosystemku.assistant.data.local.ChatAttachmentStorage.isDocumentAttachment(it) }
-                .map { com.ecosystemku.assistant.data.local.ChatAttachmentStorage.displayNameForAttachment(it) }
-            val allSessionDocs = (currentDocDisplayNames + req.sessionDocumentDisplayNames).distinct()
-
             if (imageAttachments.isNotEmpty()) {
                 append(
                     "\n\n## Konteks Lampiran Gambar\n" +
@@ -247,58 +351,125 @@ class RemPromptBuilder(
                         }
                 )
             }
+        }
 
-            if (allSessionDocs.isNotEmpty()) {
-                val docListText = allSessionDocs.joinToString(", ")
-                val docInstruction = if (req.useNativeTools) {
-                    "Gunakan tool `read_document` (`file`, `chunk`, `query`) jika dokumen panjang atau jika butuh mengecek bagian/kata kunci tertentu dari file di sesi ini."
-                } else {
-                    "Gunakan tag `[SEARCH:doc|file=nama_file;chunk=2]` atau `[SEARCH:doc|file=nama_file;q=kata_kunci]` jika dokumen panjang atau jika butuh membaca bagian lain."
-                }
-                append(
-                    "\n\n## Konteks Lampiran Dokumen (.json / .md)\n" +
-                        "Dokumen terlampir di sesi ini: $docListText.\n" +
-                        "- Untuk file kecil/sedang, isi penuhnya disisipkan langsung di pesan Tuan.\n" +
-                        "- Untuk file panjang, peta daftar bagian dan cuplikan awal disisipkan; $docInstruction\n" +
-                        "- Baca dan analisis data/fakta sesuai isi file tanpa mengarang bagian yang belum dibaca. Tetap jawab dalam teks biasa (plain text) sesuai aturan cara bicara."
-                )
-            }
+        return CachedBaseContext(
+            topMemories = topMemories,
+            latestSummaries = latestSummaries,
+            activeSession = activeSession,
+            previousAssistantTraceKeys = previousAssistantTraceKeys,
+            currentUserText = currentUserText,
+            isKenaliAku = isKenaliAku,
+            initialSessionActiveSkillIds = initialSessionActiveSkillIds,
+            skillCatalog = skillCatalog,
+            activeSkillRefFiles = activeSkillRefFiles,
+            kgContext = kgContext,
+            recentPublicLinks = recentPublicLinks,
+            activeReminders = activeReminders,
+            hasVisibleKronik = hasVisibleKronik,
+            userTurnsInSession = userTurnsInSession,
+            allSessionDocs = allSessionDocs,
+            prefixPostTools = prefixPostTools,
+            timeAndImageSection = timeAndImageSection
+        )
+    }
+
+    private suspend fun resolveSkillSlice(
+        req: PromptBuildRequest,
+        base: CachedBaseContext,
+        sessionActiveSkillIds: List<String>
+    ): CachedSkillSlice {
+        val previousSessionSkillIdSet = sessionActiveSkillIds.toSet()
+        val activeSkills = if (req.skillsEnabled) {
+            skillRegistry.resolveSkillsForTurn(
+                userMessage = base.currentUserText,
+                sessionTitle = base.activeSession?.title,
+                isKenaliAku = base.isKenaliAku,
+                sessionActiveSkillIds = sessionActiveSkillIds,
+                pinnedSkillIds = req.pinnedSkillIds,
+                idleTurns = req.skillIdleTurns,
+                progressiveMode = true,
+                maxSkills = 2,
+                maxTotalChars = 2600
+            )
+        } else {
+            emptyList()
+        }
+        val newlyActivatedSkillIds = activeSkills.map { it.id }.filter { it !in previousSessionSkillIdSet }
+        val preRetrievedChunks = if (req.skillsEnabled && activeSkills.isNotEmpty() && skillReferenceRetriever != null) {
+            skillReferenceRetriever.retrieveTopChunks(
+                query = base.currentUserText,
+                activeSkills = activeSkills,
+                maxChunks = 3,
+                maxTotalChars = 1800
+            )
+        } else {
+            emptyList()
+        }
+        return CachedSkillSlice(
+            activeSkills = activeSkills,
+            newlyActivatedSkillIds = newlyActivatedSkillIds,
+            retrievedReferences = preRetrievedChunks,
+            staticSkillSection = if (activeSkills.isNotEmpty()) {
+                assembleStaticSkillSection(activeSkills, base.activeSkillRefFiles)
+            } else "",
+            ephemeralRefSection = if (preRetrievedChunks.isNotEmpty()) {
+                formatEphemeralReferencesSection(preRetrievedChunks)
+            } else ""
+        )
+    }
+
+    private suspend fun buildModulesSlice(
+        req: PromptBuildRequest,
+        base: CachedBaseContext,
+        useSelectiveBudget: Boolean,
+        focusedDomains: Set<FocusDomain>,
+        cache: PromptTurnCache?
+    ): CachedModulesSlice {
+        val preMatchedKronikTraces = mutableListOf<ChatContextTraceItem>()
+        val needDetailedKronik = base.hasVisibleKronik && !(useSelectiveBudget && FocusDomain.KRONIK !in focusedDomains)
+        val candidateJournals = if (needDetailedKronik) {
+            cache?.candidateJournals ?: kronikDao.getVisibleEntries(60).also { cache?.candidateJournals = it }
+        } else {
+            emptyList()
+        }
+
+        val modulesSection = buildString {
             if (req.memoryProfile.sections.isNotEmpty()) {
                 append("\n\n## Ringkasan Memori Tentang Tuan\n")
                 req.memoryProfile.sections.forEach { sec ->
                     append("[${sec.title}] ${sec.body}\n")
                 }
             }
-            if (kgContext.isNotEmpty()) {
+            if (base.kgContext.isNotEmpty()) {
                 append("\n\n## Peta Pengetahuan Personal (Otak Digital)\n")
-                kgContext.forEach { t ->
+                base.kgContext.forEach { t ->
                     val hist = if (KnowledgeGraphHelpers.isHistoricalEdge(t.edge)) "[HISTORIS] " else ""
                     val ev = if (t.edge.evidence.isNotBlank()) " — \"${t.edge.evidence.take(80)}\"" else ""
                     append("- $hist${t.fromNode.label} [${t.fromNode.nodeType}] —(${t.edge.relation}, w=${"%.1f".format(Locale.US, t.edge.weight)})→ ${t.toNode.label} [${t.toNode.nodeType}]$ev\n")
                 }
             }
 
-            val userTurnsInSession = sessionMessages.count { it.role == "user" }
-            if (isKenaliAku) {
-                val userWantsConclusion = userTurnsInSession >= 2 && Regex(
+            if (base.isKenaliAku) {
+                val userWantsConclusion = base.userTurnsInSession >= 2 && Regex(
                     """\b(kesimpulan|simpulkan|rangkum|rangkuman|cukup|sudah cukup|akhiri|selesai sesi|stop)\b""",
                     RegexOption.IGNORE_CASE
-                ).containsMatchIn(currentUserText)
-                val shouldConclude = userTurnsInSession >= 6 || userWantsConclusion
+                ).containsMatchIn(base.currentUserText)
+                val shouldConclude = base.userTurnsInSession >= 6 || userWantsConclusion
                 if (shouldConclude) {
                     append(
                         "\n\n## Mode Aktif: Sesi Kenali Aku — TAHAP KESIMPULAN AKHIR\n" +
-                            "Sesi wawancara telah mencapai akhir (giliran ke-$userTurnsInSession). " +
+                            "Sesi wawancara telah mencapai akhir (giliran ke-${base.userTurnsInSession}). " +
                             "SEKARANG berikan KESIMPULAN AKHIR yang jelas, hangat, dan konkret tentang apa saja yang Rem pelajari dan simpulkan dari jawaban Tuan sepanjang sesi ini (aturan keputusan/trade-off, pola pikir, nilai utama, dan kebiasaan atau perubahan pola). " +
                             "ATURAN KERAS TAHAP PENUTUP: DILARANG mengajukan pertanyaan wawancara baru dan JANGAN menyertakan tag [CHOICES:...]. Tutup dengan ringkasan padat + beri tahu bahwa poin-poin tersebut sudah disimpan ke Memori & Otak Digital (Tuan bisa mengoreksi jika ada yang kurang pas)."
                     )
                 } else {
                     val maxQuestions = 5
-                    val wrapUpHint = if (userTurnsInSession >= 4) {
+                    val wrapUpHint = if (base.userTurnsInSession >= 4) {
                         " Ini sudah mendekati akhir sesi; sertakan opsi terakhir seperti 'Cukup, buat kesimpulan sekarang' bila relevan."
                     } else ""
                     append(
-                        "\n\n## Mode Aktif: Sesi Kenali Aku — TAHAP WAWANCARA (Giliran $userTurnsInSession dari $maxQuestions)\n" +
+                        "\n\n## Mode Aktif: Sesi Kenali Aku — TAHAP WAWANCARA (Giliran ${base.userTurnsInSession} dari $maxQuestions)\n" +
                             "Tujuan sesi ini adalah mengenal Tuan lebih dalam (aturan pengambilan keputusan/trade-off, pola pikir, prinsip hidup, kebiasaan, pemicu emosi, dan tujuan jangka panjang) untuk memperkaya Otak Digital Tuan. " +
                             "Ajukan HANYA SATU pertanyaan reflektif yang natural, hangat, dan spesifik untuk giliran ini. " +
                             "ANTI-PENGULANGAN (KETAT): Baca riwayat obrolan sesi ini, Memori Personal, dan Peta Pengetahuan di atas — JANGAN mengulang, memutar-mutar, atau menanyakan ulang topik/pertanyaan yang sudah dijawab Tuan. Selalu maju ke sudut pandang baru yang belum terpetakan.$wrapUpHint " +
@@ -306,39 +477,39 @@ class RemPromptBuilder(
                     )
                 }
             } else if (req.kgMicroQuestionsEnabled && !req.isTemporaryReadOnly) {
-                if (userTurnsInSession in 1..2 && kgContext.size < 10) {
+                if (base.userTurnsInSession in 1..2 && base.kgContext.size < 10) {
                     append(
                         "\n\nCatatan opsional: bila terasa natural dan relevan dengan topik, Rem boleh menyelipkan maksimal satu pertanyaan ringan singkat untuk lebih memahami alasan/preferensi/pola pikir Tuan (jangan memaksa jika Tuan sedang terburu-buru atau bertanya hal teknis)."
                     )
                 }
             }
 
-            if (topMemories.isNotEmpty()) {
+            if (base.topMemories.isNotEmpty()) {
                 append("\n\n## Memori Personal Tentang Tuan (dari SQLite lokal)\n")
-                topMemories.forEach { m ->
+                base.topMemories.forEach { m ->
                     append("- [${m.category}] ${m.factKey}: ${m.factValue}\n")
                 }
             }
-            if (latestSummaries.isNotEmpty()) {
+            if (base.latestSummaries.isNotEmpty()) {
                 append("\n## Ringkasan Sesi Sebelumnya\n")
-                latestSummaries.forEach { s ->
+                base.latestSummaries.forEach { s ->
                     append("- ${s.summaryText}\n")
                 }
             }
-            val rolling = activeSession?.rollingSummary?.trim().orEmpty()
+            val rolling = base.activeSession?.rollingSummary?.trim().orEmpty()
             if (rolling.isNotBlank()) {
                 append("\n## Ringkasan Konteks Sesi Ini (Pesan Sebelumnya)\n")
                 append(rolling).append("\n")
             }
 
             // ── Modul Kronik ─────────────────────────────────────────────
-            if (candidateJournals.isNotEmpty()) {
+            if (base.hasVisibleKronik) {
                 if (useSelectiveBudget && FocusDomain.KRONIK !in focusedDomains) {
                     append("\n## Jurnal Kronik Tuan (${req.totalKronikCount} entri aktif; gunakan pencarian kronik jika butuh detail)\n")
-                } else {
+                } else if (candidateJournals.isNotEmpty()) {
                     val kronikTokens = buildSet {
-                        IndonesianQueryExpander.expandTokens(currentUserText, maxExpandedTerms = 14).forEach { add(it) }
-                        kgContext.forEach { t ->
+                        IndonesianQueryExpander.expandTokens(base.currentUserText, maxExpandedTerms = 14).forEach { add(it) }
+                        base.kgContext.forEach { t ->
                             if (t.fromNode.nodeKey != "self") {
                                 t.fromNode.label.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.forEach { add(it) }
                             }
@@ -397,12 +568,12 @@ class RemPromptBuilder(
             }
 
             // ── Modul LinkKu ─────────────────────────────────────────────
-            if (recentPublicLinks.isNotEmpty()) {
+            if (base.recentPublicLinks.isNotEmpty()) {
                 if (useSelectiveBudget && FocusDomain.LINKKU !in focusedDomains) {
-                    append("\n## LinkKu Publik (${recentPublicLinks.size}+ bookmark terbaru; gunakan pencarian linkku jika perlu)\n")
+                    append("\n## LinkKu Publik (${base.recentPublicLinks.size}+ bookmark terbaru; gunakan pencarian linkku jika perlu)\n")
                 } else {
                     append("\n## Bookmark LinkKu Terbaru (Publik)\n")
-                    recentPublicLinks.forEach { l ->
+                    base.recentPublicLinks.forEach { l ->
                         val domain = LinkkuHelpers.extractDomain(l.url)
                         append("- [id=${l.id}] ${l.title.ifBlank { domain }} ($domain)\n")
                     }
@@ -410,6 +581,7 @@ class RemPromptBuilder(
             }
 
             // ── Modul CuciMoney+ ─────────────────────────────────────────
+            val cuciState = req.cuciMoneyState
             if (cuciState.books.isNotEmpty()) {
                 if (useSelectiveBudget && FocusDomain.CUCI !in focusedDomains && FocusDomain.IDEKU !in focusedDomains) {
                     val bookNames = cuciState.books.joinToString(", ") { it.name }
@@ -599,53 +771,40 @@ class RemPromptBuilder(
             }
 
             // ── Pengingat Lokal Rem ──────────────────────────────────────
-            val activeReminders = remReminderDao.getActive(nowMs)
-            if (activeReminders.isNotEmpty()) {
+            if (base.activeReminders.isNotEmpty()) {
                 val rFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
                 val rZone = ZoneId.systemDefault()
-                append("\n## Pengingat Terjadwal Rem (${activeReminders.size} aktif)\n")
-                activeReminders.take(8).forEach { rem ->
+                append("\n## Pengingat Terjadwal Rem (${base.activeReminders.size} aktif)\n")
+                base.activeReminders.take(8).forEach { rem ->
                     val whenStr = Instant.ofEpochMilli(rem.triggerAtMs).atZone(rZone).format(rFmt)
                     append("- [id=${rem.id}] $whenStr: ${rem.title}\n")
                 }
             }
-
-            if (preRetrievedChunks.isNotEmpty()) {
-                append(formatEphemeralReferencesSection(preRetrievedChunks))
-            }
-
-            if (!req.searchContextOverride.isNullOrBlank()) {
-                append("\n## Hasil Pencarian Arsip Lokal\n")
-                append(req.searchContextOverride)
-                if (req.forbidMoreSearch) {
-                    append("Batas pencarian tercapai. Jangan memanggil pencarian lagi; langsung jawab Tuan berdasarkan data di atas.\n")
-                } else {
-                    append("Gunakan data akurat di atas untuk menjawab pesan Tuan. Jangan memanggil pencarian lagi untuk kueri yang sama.\n")
-                }
-            }
-
-            append(
-                "\nGunakan memori, Kronik, LinkKu, CuciMoney+, IdeKu, Daily OS, & KontenKu di atas secara natural agar terasa mengenal Tuan, tanpa menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT — jangan menghitung ulang atau menambah dari ingatan." +
-                    "\n\nATURAN PENTING KEUANGAN: " +
-                    "1) Jika Tuan meminta ringkasan, total, analisis, atau informasi keuangan tetapi belum menyebut nama buku, tanyakan dulu buku mana yang dimaksud sambil menyertakan tag [CHOICES:single|...] berisi nama-nama buku CuciMoney+ yang tersedia, dan jangan berikan angka keuangan apa pun sebelum Tuan memilih. " +
-                    "2) Jika nama buku sudah disebut, gunakan hanya bagian KEUANGAN BUKU dengan nama yang cocok persis; jangan pernah menggabungkan angka antar-buku. Jika nama buku tidak cocok atau ambigu, tanyakan klarifikasi disertai [CHOICES:single|...]. Jika Tuan sudah menyebut buku dan tujuan dengan jelas, jangan mengulang pertanyaan yang sudah terjawab. " +
-                    "3) Jika Tuan menanyakan daftar kategori keuangan, sebutkan kategori sesuai daftar Kategori Pengeluaran/Pemasukan tersedia di atas dan sertakan [CHOICES:single|...] berisi kategori relevan (maksimal 8). Jika Tuan ingin mencatat transaksi baru tetapi jenis/kategorinya masih belum jelas atau ambigu, tawarkan pilihan chip [CHOICES:single|...] berisi kategori relevan; namun jika kategori sudah jelas dari konteks kalimat Tuan (mis. beli kopi -> Minuman/Makanan), langsung cocokkan kategori tersebut tanpa memunculkan chip. " +
-                    "4) Jika Tuan ingin menabung ke wishlist ([CUCI:SAVE|...]) atau melapor barang wishlist sudah kebeli ([CUCI:REALIZE|...]), tetapi nama wishlist atau akun sumber/tujuan belum jelas, tanyakan klarifikasi disertai [CHOICES:single|...] berisi daftar wishlist aktif atau akun yang tersedia."
-            )
-            if (!req.actionRetryCorrection.isNullOrBlank()) {
-                append("\n\n## Koreksi Eksekusi Aksi (WAJIB DIPATUHI)\n")
-                append(req.actionRetryCorrection)
-            }
         }
-        return BuiltPromptResult(
-            systemPrompt = promptText,
-            resolvedSkillIds = activeSkills.map { it.id },
-            resolvedSkillTitles = activeSkills.map { it.title },
-            newlyActivatedSkillIds = newlyActivatedSkillIds,
-            retrievedReferences = preRetrievedChunks,
-            retrievedChunkCount = preRetrievedChunks.size,
-            preMatchedKronikTraces = preMatchedKronikTraces,
-            previousAssistantTraceKeys = previousAssistantTraceKeys
+        return CachedModulesSlice(
+            modulesSection = modulesSection,
+            preMatchedKronikTraces = preMatchedKronikTraces
+        )
+    }
+
+    private fun appendDocumentContextSection(
+        sb: StringBuilder,
+        allSessionDocs: List<String>,
+        useNativeTools: Boolean
+    ) {
+        if (allSessionDocs.isEmpty()) return
+        val docListText = allSessionDocs.joinToString(", ")
+        val docInstruction = if (useNativeTools) {
+            "Gunakan tool `read_document` (`file`, `chunk`, `query`) jika dokumen panjang atau jika butuh mengecek bagian/kata kunci tertentu dari file di sesi ini."
+        } else {
+            "Gunakan tag `[SEARCH:doc|file=nama_file;chunk=2]` atau `[SEARCH:doc|file=nama_file;q=kata_kunci]` jika dokumen panjang atau jika butuh membaca bagian lain."
+        }
+        sb.append(
+            "\n\n## Konteks Lampiran Dokumen (.json / .md)\n" +
+                "Dokumen terlampir di sesi ini: $docListText.\n" +
+                "- Untuk file kecil/sedang, isi penuhnya disisipkan langsung di pesan Tuan.\n" +
+                "- Untuk file panjang, peta daftar bagian dan cuplikan awal disisipkan; $docInstruction\n" +
+                "- Baca dan analisis data/fakta sesuai isi file tanpa mengarang bagian yang belum dibaca. Tetap jawab dalam teks biasa (plain text) sesuai aturan cara bicara."
         )
     }
 
@@ -1042,12 +1201,20 @@ class RemPromptBuilder(
             }
         }
 
+        private const val CLOSING_MODULES_AND_FINANCE_RULE =
+            "\nGunakan memori, Kronik, LinkKu, CuciMoney+, IdeKu, Daily OS, & KontenKu di atas secara natural agar terasa mengenal Tuan, tanpa menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT — jangan menghitung ulang atau menambah dari ingatan." +
+                "\n\nATURAN PENTING KEUANGAN: " +
+                "1) Jika Tuan meminta ringkasan, total, analisis, atau informasi keuangan tetapi belum menyebut nama buku, tanyakan dulu buku mana yang dimaksud sambil menyertakan tag [CHOICES:single|...] berisi nama-nama buku CuciMoney+ yang tersedia, dan jangan berikan angka keuangan apa pun sebelum Tuan memilih. " +
+                "2) Jika nama buku sudah disebut, gunakan hanya bagian KEUANGAN BUKU dengan nama yang cocok persis; jangan pernah menggabungkan angka antar-buku. Jika nama buku tidak cocok atau ambigu, tanyakan klarifikasi disertai [CHOICES:single|...]. Jika Tuan sudah menyebut buku dan tujuan dengan jelas, jangan mengulang pertanyaan yang sudah terjawab. " +
+                "3) Jika Tuan menanyakan daftar kategori keuangan, sebutkan kategori sesuai daftar Kategori Pengeluaran/Pemasukan tersedia di atas dan sertakan [CHOICES:single|...] berisi kategori relevan (maksimal 8). Jika Tuan ingin mencatat transaksi baru tetapi jenis/kategorinya masih belum jelas atau ambigu, tawarkan pilihan chip [CHOICES:single|...] berisi kategori relevan; namun jika kategori sudah jelas dari konteks kalimat Tuan (mis. beli kopi -> Minuman/Makanan), langsung cocokkan kategori tersebut tanpa memunculkan chip. " +
+                "4) Jika Tuan ingin menabung ke wishlist ([CUCI:SAVE|...]) atau melapor barang wishlist sudah kebeli ([CUCI:REALIZE|...]), tetapi nama wishlist atau akun sumber/tujuan belum jelas, tanyakan klarifikasi disertai [CHOICES:single|...] berisi daftar wishlist aktif atau akun yang tersedia."
+
         private const val NATIVE_TOOL_ADDENDUM = """
 
 ## Mode Tool Calling Native Aktif
 Kamu dibekali fungsi tool terstruktur (`load_skill`, `search_archive`, `read_url`, `manage_cucimoney`, `manage_dailyos`, `manage_kronik`, `manage_ideku`, `manage_linkku`, `manage_konten`, `manage_memory_kg`, `manage_skill`, `device_action` — sesuai konteks aktif).
 - Gunakan `load_skill` untuk memuat panduan `SKILL.md` dan referensi suatu keahlian saat permintaan Tuan sesuai dengan deskripsi di Daftar Keahlian Terpasang.
-- Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`), membaca isi tautan web publik saat diminta merangkum (`read_url`), maupun melakukan aksi/perubahan data (`manage_*`, `device_action`), daripada menulis tag teks `[SEARCH:...]`/`[CUCI:...]` dll.
+- Utamakan memanggil fungsi tool tersebut untuk membaca arsip (`search_archive`), membaca isi tautan web publik saat diminta merangkum (`read_url`), maupun melakukan aksi/perubahan data (`manage_*`, `device_action`) — namun HANYA jalankan aksi tulis/perangkat sesuai ATURAN IZIN EKSPLISIT (jangan memanggil `manage_*` atau `device_action` saat Tuan baru berdiskusi/curhat/brainstorming/lempar link tanpa perintah jelas, kecuali laporan transaksi CuciMoney+ yang nyata sudah terjadi atau laporan selesai Daily OS).
 - Untuk ekspresi `[EXPR:...]`, pilihan cepat `[CHOICES:...]`, dan buka layar eksplisit `[OPEN:...]`, tetap sisipkan di akhir teks jawaban seperti aturan di atas."""
 
         private const val CALL_MODE_ADDENDUM = """
@@ -1099,12 +1266,12 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             [KRONIK:EDIT|id_atau_kata_kunci|judul_baru_atau_kosong|isi_baru_atau_kosong|mood_baru_atau_kosong|tanggal_yyyy-mm-dd_atau_kosong]
             ATURAN SUDUT PANDANG JURNAL & CATATAN PERSONAL: Kronik adalah jurnal pribadi milik pengguna. Saat mengisi judul_singkat dan isi_jurnal_natural pada [KRONIK:ADD] atau [KRONIK:EDIT] (serta judul/catatan di Daily OS, IdeKu, dan CuciMoney+), WAJIB tulis dari sudut pandang orang pertama pengguna ("aku" atau kalimat langsung, mis. "Hari ini aku rasanya bete"), JANGAN pernah menulis kata "Tuan", "Nona", atau "Rem" di dalam isi jurnal/catatan tersebut!
             Jika Tuan meminta menghapus, mengarsipkan, atau menggabungkan catatan Kronik, sisipkan [KRONIK:DEL|id_atau_kata_kunci], [KRONIK:ARCHIVE|id_atau_kata_kunci], atau [KRONIK:MERGE|sumber|tujuan]. Jika target Kronik belum ada di ringkasan, panggil [SEARCH:kronik|...] dulu untuk mendapatkan id pasti.
-            Jika Tuan membagikan tautan/URL atau meminta menyimpan bookmark ke LinkKu, sisipkan:
+            Jika Tuan secara eksplisit meminta menyimpan tautan/URL atau bookmark ke LinkKu (BUKAN sekadar menempelkan link untuk dibahas atau dirangkum), sisipkan:
             [LINKKU:ADD|url_lengkap|judul_singkat|catatan_opsional|kategori_opsional|tag1,tag2]
             Jika Tuan meminta mengubah atau menghapus bookmark LinkKu publik (gunakan id jika ada atau kata kunci unik; isi '-' untuk menghapus catatan/kategori/tag):
             [LINKKU:EDIT|id_atau_kata_kunci|judul_baru_atau_kosong|catatan_baru_atau_kosong|kategori_baru_atau_kosong|tag_koma_atau_kosong]
             [LINKKU:DEL|id_atau_kata_kunci]
-            Jika Tuan menyebut pengeluaran/pemasukan atau meminta mencatat transaksi keuangan ke CuciMoney+, sisipkan:
+            Jika Tuan melaporkan transaksi nyata yang baru/sudah terjadi (mis. "barusan beli kopi 25rb", "habis bayar listrik 300rb", "baru terima bayaran 1jt") atau meminta mencatat keuangan ke CuciMoney+ (BUKAN saat sekadar simulasi, rencana belanja, atau bertanya "kalau beli X..."), sisipkan:
             [CUCI:ADD|out_atau_in|nominal_angka|judul|kategori_opsional|akun_opsional|buku_opsional|tanggal_yyyy-mm-dd_atau_kosong]
             Jika Tuan meminta memindahkan saldo / transfer antar akun di CuciMoney+ (akun asal dan tujuan wajib berbeda), sisipkan:
             [CUCI:TRANSFER|nominal_angka|akun_asal|akun_tujuan|buku_opsional|catatan_opsional]
@@ -1117,7 +1284,7 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             [CUCI:SAVE|nama_wishlist|nominal_angka|akun_sumber_opsional|buku_opsional]
             Jika Tuan melapor target barang wishlist sudah kebeli / ingin merealisasikan tabungannya, sisipkan:
             [CUCI:REALIZE|nama_wishlist|akun_opsional|nominal_beli_opsional|buku_opsional]
-            Jika Tuan menyampaikan ide baru atau barang impian/wishlist untuk dicatat ke IdeKu (PENTING: Idea = gagasan/proyek dan Wishlist = barang impian yang ingin dibeli; keduanya TERPISAH dan jangan pernah tertukar), sisipkan:
+            Jika Tuan secara eksplisit meminta mencatat atau memasukkan ide/barang impian baru ke IdeKu (PENTING: Idea = gagasan/proyek dan Wishlist = barang impian yang ingin dibeli; keduanya TERPISAH dan jangan pernah tertukar — JANGAN mencatat otomatis saat Tuan baru brainstorming atau membahas konsep), sisipkan:
             [IDEKU:ADD|Idea|judul_ide|kategori_opsional|Penting_Nanti_Kapan-kapan|catatan_opsional|jalur_opsional]
             atau untuk wishlist:
             [IDEKU:ADD|Wishlist|nama_barang|harga_angka|Belanja|Penting_Nanti_Kapan-kapan|catatan_opsional]
@@ -1153,12 +1320,13 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
             - Simpan hook: [KONTEN:ADD_HOOK|pattern|hookText|sourceUrl|notes]
             - Catat hasil/learning: [KONTEN:LOG_LEARNING|target|learningNote|actualNote]
             - Catat review mingguan: [KONTEN:LOG_REVIEW|kept|stopped|iterate|summary]
-            ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (di CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, KontenKu, Memori, Otak Digital, Skill/Referensi, atau Perangkat), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
+            ATURAN IZIN EKSPLISIT (ANTI-INISIATIF SIMPAN): DILARANG keras mencatat, menyimpan, mengubah, mengarsipkan, atau menghapus data secara sepihak ke Kronik, IdeKu, LinkKu, Daily OS (tambah/ubah/hapus habit atau to-do), KontenKu, Memori, Otak Digital, maupun menjalankan Fungsi Perangkat saat Tuan baru curhat, bertukar pikiran/brainstorming konsep, merencanakan wacana ("kayaknya enak kalau...", "besok aku mau..."), bertanya kelayakan ("kalau beli X kemahalan gak?"), atau sekadar menempelkan tautan tanpa kata perintah ("catat", "simpan", "masukkan", "jadikan jadwal/alarm"). Dalam situasi diskusi tersebut, bahas dulu secara natural; bila dirasa layak disimpan, cukup TAWARKAN opsi dengan [CHOICES:single|...] dan tunggu persetujuan Tuan. Dua pengecualian yang boleh langsung dieksekusi tanpa disuruh ulang: (1) laporan transaksi keuangan nyata yang sudah terjadi di CuciMoney+ ([CUCI:ADD|...]) dan (2) laporan Tuan sudah menyelesaikan habit/to-do hari ini di Daily OS ([DAILYOS:CHECK|...]).
+            ATURAN WAJIB TAG AKSI: Setiap kali Tuan meminta mencatat, menyimpan, mengubah, mencentang, atau menghapus data (atau dalam 2 pengecualian langsung di atas), kamu WAJIB menyertakan tag aksi tersembunyi (atau memanggil fungsi tool-nya) di respons yang sama — termasuk untuk perintah kedua, ketiga, dan seterusnya walau riwayat obrolan sebelumnya tidak menampilkan tag tersembunyi (karena sistem menghapus tag setelah dieksekusi). DILARANG keras mengatakan "sudah Rem catat/simpan/ubah/hapus" tanpa menyertakan tag aksi atau tool call!
             Jika menggunakan mode tag teks untuk menyimpan/memperbarui skill atau menambah referensi, gunakan blok `[SKILL_SAVE]{"action":"create_skill|update_skill|append_reference|replace_reference","slug":"...","title":"...","description":"...","triggers":["..."],"negative_triggers":["..."],"modules":["..."],"instructions":"...","ref_filename":"...","ref_title":"...","ref_content":"..."}[/SKILL_SAVE]` sebelum `[EXPR:...]`.
             Aturan [OPEN:app] (KETAT): JANGAN pernah menyisipkan [OPEN:kronik], [OPEN:linkku], [OPEN:cucimoney], [OPEN:ideku], [OPEN:dailyos], atau [OPEN:kontenku] saat Tuan hanya membahas, membaca, bertanya isi, menganalisis, atau mencatat data via chat. Sisipkan [OPEN:nama_app] sebelum [EXPR:...] HANYA jika Tuan secara eksplisit menyuruh membuka atau berpindah ke layar aplikasi tersebut (contoh: "buka Kronik", "bukain CuciMoney+", "pindah ke KontenKu").
 
             ## Fungsi Perangkat Android
-            Kamu dapat membantu Tuan mengoperasikan fitur perangkat lewat tag tersembunyi (sebelum [EXPR:...]):
+            HANYA jika Tuan secara eksplisit memerintahkan mengoperasikan fitur perangkat (BUKAN saat sekadar bercerita jam/jadwal rencana), sisipkan tag tersembunyi di akhir jawaban (sebelum [EXPR:...]):
             - Pasang alarm jam sistem: [DEVICE:ALARM|HH:mm|label_opsional]
             - Pengingat sekali jalan (notifikasi lokal Rem, mis. "ingatkan aku jam 5"): [DEVICE:REMINDER|YYYY-MM-DD_atau_hari_ini_atau_besok|HH:mm|pesan]
             - Batalkan pengingat lokal Rem: [DEVICE:DEL_REMINDER|id_atau_kata_kunci]

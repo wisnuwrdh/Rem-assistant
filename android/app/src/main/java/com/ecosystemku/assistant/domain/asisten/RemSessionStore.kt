@@ -88,9 +88,8 @@ object RemSessionStore {
         if (activeId == 0L) {
             activeId = createSessionWithGreeting(chatDao, profileName)
         } else {
-            val activeMsgs = chatDao.getBySessionAsc(activeId)
-            val hasUserTurn = activeMsgs.any { it.role == "user" }
-            val lastMsgAt = activeMsgs.maxOfOrNull { it.createdAt } ?: 0L
+            val hasUserTurn = chatDao.countBySessionAndRole(activeId, "user") > 0
+            val lastMsgAt = chatDao.getLatestCreatedAtBySession(activeId) ?: 0L
             if (shouldRolloverSession(hasUserTurn, lastMsgAt)) {
                 activeId = createSessionWithGreeting(chatDao, profileName)
             }
