@@ -30,6 +30,7 @@ import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.MemoryClient
 import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
 import com.ecosystemku.assistant.data.skills.SkillFileStore
@@ -73,6 +74,7 @@ data class AssistOverlayUiState(
     val deviceLocationOptIn: Boolean = false,
     val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
+    val reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
     val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
     val memoryProfile: MemoryProfileData = MemoryProfileData(),
     val currentSessionId: Long = 0L,
@@ -158,6 +160,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                     deviceLocationOptIn = st.deviceLocationOptIn,
                     toolCallMode = st.toolCallMode,
                     maxTokens = st.maxTokensPreset.tokens,
+                    reasoningEffort = st.reasoningEffortPreset,
                     ttsEngineMode = st.ttsEngineMode,
                     isStageHidden = true,
                     suppressChatAudio = false,
@@ -239,6 +242,9 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         val voiceAutoSend = asistenPrefs.getBoolean("asisten_voice_auto_send", false)
         val toolMode = ToolCallMode.fromKey(asistenPrefs.getString("asisten_tool_call_mode", ToolCallMode.AUTO.key))
         val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
+        val reasoningEffort = ReasoningEffortPreset.fromKey(
+            asistenPrefs.getString("asisten_reasoning_effort_preset", ReasoningEffortPreset.AUTO.key)
+        )
         val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
         val rawMemProfile = asistenPrefs.getString("asisten_memory_profile_json", null)
         val memProfile = if (!rawMemProfile.isNullOrBlank()) {
@@ -273,6 +279,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                 deviceLocationOptIn = locOptIn,
                 toolCallMode = toolMode,
                 maxTokensPreset = maxTok,
+                reasoningEffortPreset = reasoningEffort,
                 ttsEngineMode = ttsMode,
                 memoryProfile = memProfile,
                 cuciMoneyState = state.cuciMoneyState.copy(
@@ -497,6 +504,11 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
 
     fun consumeOpenApp() {
         _uiState.update { it.copy(pendingOpenApp = null) }
+    }
+
+    fun setReasoningEffortPreset(preset: ReasoningEffortPreset) {
+        asistenPrefs.edit().putString("asisten_reasoning_effort_preset", preset.key).apply()
+        _uiState.update { it.copy(reasoningEffortPreset = preset) }
     }
 
     fun addPendingImageUris(uris: List<Uri>) {

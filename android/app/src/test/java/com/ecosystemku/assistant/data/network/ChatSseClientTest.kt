@@ -132,6 +132,40 @@ class ChatSseClientTest {
             )
         )
     }
+
+    @Test
+    fun isReasoningEffortUnsupportedErrorDetectsRejectionAndIgnoresOtherErrors() {
+        assertTrue(
+            ChatSseClient.isReasoningEffortUnsupportedError(
+                rawBody = """{"error":{"message":"Unrecognized request argument supplied: reasoning_effort"}}""",
+                parsedMsg = "Unrecognized request argument supplied: reasoning_effort"
+            )
+        )
+        assertTrue(
+            ChatSseClient.isReasoningEffortUnsupportedError(
+                rawBody = """{"error":{"message":"Extra inputs are not permitted: reasoning_effort"}}""",
+                parsedMsg = "Extra inputs are not permitted: reasoning_effort"
+            )
+        )
+        assertTrue(
+            ChatSseClient.isReasoningEffortUnsupportedError(
+                rawBody = """{"error":{"message":"reasoning.effort is not supported for this model"}}""",
+                parsedMsg = "reasoning.effort is not supported for this model"
+            )
+        )
+        assertTrue(
+            !ChatSseClient.isReasoningEffortUnsupportedError(
+                rawBody = """{"error":{"message":"litellm.BadRequestError: Context window exceeded"}}""",
+                parsedMsg = "litellm.BadRequestError: Context window exceeded"
+            )
+        )
+        assertTrue(
+            !ChatSseClient.isReasoningEffortUnsupportedError(
+                rawBody = """{"error":{"message":"tools is not allowed for this model"}}""",
+                parsedMsg = "tools is not allowed for this model"
+            )
+        )
+    }
 }
 
 

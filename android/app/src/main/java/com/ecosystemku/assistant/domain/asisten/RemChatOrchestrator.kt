@@ -25,6 +25,7 @@ import com.ecosystemku.assistant.data.network.ExistingKgNodeDto
 import com.ecosystemku.assistant.data.network.LlmToolCallDto
 import com.ecosystemku.assistant.data.network.MemoryClient
 import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.data.network.RemToolDefinitions
 import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.network.ToolCallMapper
@@ -58,6 +59,7 @@ data class OrchestratorSnapshot(
     val deviceLocationOptIn: Boolean,
     val toolCallMode: ToolCallMode,
     val maxTokens: Int,
+    val reasoningEffort: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
     val isStageHidden: Boolean = false,
     val suppressChatAudio: Boolean = false,
     val isTemporaryChat: Boolean = false,
@@ -102,9 +104,9 @@ class RemChatOrchestrator(
     @Volatile
     var lastBehavioralKgSyncAt: Long = 0L
 
-    private fun toolCapabilityPrefKey(forVision: Boolean = false): String? {
+    private fun capabilityPrefKey(prefix: String, forVision: Boolean = false): String? {
         val cfg = DirectLlmClient.resolveActiveConfig(forVision) ?: return null
-        return "tool_unsupported_${cfg.url}_${cfg.model}"
+        return "${prefix}_${cfg.url}_${cfg.model}"
     }
 
     private fun shouldUseNativeTools(mode: ToolCallMode, forVision: Boolean = false): Boolean {
@@ -112,14 +114,24 @@ class RemChatOrchestrator(
             ToolCallMode.TEXT_TAGS_ONLY -> false
             ToolCallMode.NATIVE_TOOLS -> true
             ToolCallMode.AUTO -> {
-                val key = toolCapabilityPrefKey(forVision) ?: return true
+                val key = capabilityPrefKey("tool_unsupported", forVision) ?: return true
                 !asistenPrefs.getBoolean(key, false)
             }
         }
     }
 
     private fun markToolsUnsupported(forVision: Boolean = false) {
-        val key = toolCapabilityPrefKey(forVision) ?: return
+        val key = capabilityPrefKey("tool_unsupported", forVision) ?: return
+        asistenPrefs.edit().putBoolean(key, true).apply()
+    }
+
+    private fun isReasoningEffortSupported(forVision: Boolean = false): Boolean {
+        val key = capabilityPrefKey("reasoning_unsupported", forVision) ?: return true
+        return !asistenPrefs.getBoolean(key, false)
+    }
+
+    private fun markReasoningEffortUnsupported(forVision: Boolean = false) {
+        val key = capabilityPrefKey("reasoning_unsupported", forVision) ?: return
         asistenPrefs.edit().putBoolean(key, true).apply()
     }
 
@@ -318,7 +330,11 @@ class RemChatOrchestrator(
         var searchRound = 0
         var recoveryAttempts = 0
         var correctionAttempts = 0
-        var effectiveMaxTokens = snap0.maxTokens
+        val effectiveReasoningPreset = if (isCallMode) ReasoningEffortPreset.LOW else snap0.reasoningEffort
+        var useReasoningEffort: String? = effectiveReasoningPreset.apiValue?.takeIf {
+            isReasoningEffortSupported(forVision = hasVisionInputs)
+        }
+        var effectiveMaxTokens = effectiveReasoningPreset.effectiveMaxTokens(snap0.maxTokens)
         val sessionSkillIds = linkedSetOf<String>().apply {
             if (isTemporaryChat) addAll(snap0.temporaryActiveSkillIds)
         }
@@ -402,6 +418,7 @@ class RemChatOrchestrator(
             var doneToolCalls: List<LlmToolCallDto> = emptyList()
             var streamErr: String? = null
             var toolsRejected = false
+            var reasoningRejected = false
             var isEmptyResponseErr = false
             var hitTokenLimitErr = false
             var contextTooLongErr = false
@@ -449,7 +466,8 @@ class RemChatOrchestrator(
                 ttsLanguage = effectivePromptTtsLang,
                 maxTokens = effectiveMaxTokens,
                 tools = activeTools,
-                toolChoice = if (activeTools != null) "auto" else null
+                toolChoice = if (activeTools != null) "auto" else null,
+                reasoningEffort = useReasoningEffort
             ).collect { event ->
                 when (event) {
                     is ChatStreamEvent.Thinking -> {
@@ -489,6 +507,7 @@ class RemChatOrchestrator(
                     is ChatStreamEvent.Error -> {
                         streamErr = event.message
                         toolsRejected = event.toolsUnsupported
+                        reasoningRejected = event.reasoningUnsupported
                         isEmptyResponseErr = event.isEmptyResponse
                         hitTokenLimitErr = event.hitTokenLimit
                         contextTooLongErr = event.contextTooLong
@@ -522,6 +541,14 @@ class RemChatOrchestrator(
                     resetCallStreamForRetry()
                     callbacks.setStreamingText("")
                     callbacks.setThinkingStatus("Beralih ke mode kompatibel...")
+                    continue
+                }
+                if (reasoningRejected && useReasoningEffort != null) {
+                    markReasoningEffortUnsupported(forVision = hasVisionInputs)
+                    useReasoningEffort = null
+                    resetCallStreamForRetry()
+                    callbacks.setStreamingText("")
+                    callbacks.setThinkingStatus("Menyesuaikan kompatibilitas model...")
                     continue
                 }
                 if (hitTokenLimitErr && effectiveMaxTokens < 4096 && recoveryAttempts < 2) {

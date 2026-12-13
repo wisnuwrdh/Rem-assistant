@@ -144,9 +144,11 @@ import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
 import com.ecosystemku.assistant.data.local.PreparedDocument
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
+import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.data.skills.SkillUiItem
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.ui.components.LocalRemToast
+import com.ecosystemku.assistant.ui.components.ReasoningEffortMenuSection
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
@@ -210,6 +212,7 @@ fun AsistenScreen(
     onStartCall: () -> Unit = {},
     onDetachActiveSkill: (String) -> Unit = {},
     onTogglePinSkill: (String) -> Unit = {},
+    onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -959,7 +962,9 @@ fun AsistenScreen(
                     isTemporaryChat = uiState.isTemporaryChat,
                     profileName = uiState.profileName,
                     voiceAutoSendEnabled = uiState.voiceAutoSendEnabled,
+                    reasoningEffortPreset = uiState.reasoningEffortPreset,
                     onToggleVoiceAutoSend = onToggleVoiceAutoSend,
+                    onSetReasoningEffortPreset = onSetReasoningEffortPreset,
                     onInputChanged = onInputChanged,
                     onAddImageUris = onAddImageUris,
                     onAddDocumentUris = onAddDocumentUris,
@@ -1964,7 +1969,9 @@ private fun ChatInputCapsule(
     isTemporaryChat: Boolean = false,
     profileName: String,
     voiceAutoSendEnabled: Boolean,
+    reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
     onToggleVoiceAutoSend: (Boolean) -> Unit,
+    onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit = {},
     onInputChanged: (String) -> Unit,
     onAddImageUris: (List<Uri>) -> Unit,
     onAddDocumentUris: (List<Uri>) -> Unit = {},
@@ -1980,6 +1987,7 @@ private fun ChatInputCapsule(
     var showVoiceDialog by remember { mutableStateOf(false) }
     var pendingMicAction by remember { mutableStateOf("voice") }
     var showAttachMenu by remember { mutableStateOf(false) }
+    var showReasoningChoices by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
@@ -2169,11 +2177,10 @@ private fun ChatInputCapsule(
                 .padding(start = 7.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            // Tombol + (Lampirkan Gambar atau Dokumen .json/.md)
+            // Tombol + (Lampirkan Gambar/Dokumen & Tingkat Penalaran)
             Box {
                 val imgSlotsLeft = ChatAttachmentStorage.remainingImageSlots(pendingAttachments)
                 val docSlotsLeft = ChatAttachmentStorage.remainingDocumentSlots(pendingAttachments)
-                val canAttach = !isThinking && (imgSlotsLeft > 0 || docSlotsLeft > 0)
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -2184,26 +2191,26 @@ private fun ChatInputCapsule(
                             enabled = !isThinking,
                             role = Role.Button,
                             onClick = {
-                                if (!canAttach) {
-                                    remToast?.warning("Batas lampiran gambar & dokumen per pesan sudah penuh")
-                                } else {
-                                    showAttachMenu = true
-                                }
+                                showReasoningChoices = false
+                                showAttachMenu = true
                             }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = "Lampirkan File atau Gambar",
-                        tint = if (canAttach) TextPrimary else TextSubtle,
+                        contentDescription = "Tambah lampiran atau atur penalaran",
+                        tint = if (!isThinking) TextPrimary else TextSubtle,
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
                 DropdownMenu(
                     expanded = showAttachMenu,
-                    onDismissRequest = { showAttachMenu = false },
+                    onDismissRequest = {
+                        showAttachMenu = false
+                        showReasoningChoices = false
+                    },
                     modifier = Modifier.background(ElevatedSurface)
                 ) {
                     DropdownMenuItem(
@@ -2225,6 +2232,7 @@ private fun ChatInputCapsule(
                         },
                         onClick = {
                             showAttachMenu = false
+                            showReasoningChoices = false
                             if (imgSlotsLeft <= 0) {
                                 remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
                             } else {
@@ -2257,6 +2265,7 @@ private fun ChatInputCapsule(
                         },
                         onClick = {
                             showAttachMenu = false
+                            showReasoningChoices = false
                             if (imgSlotsLeft <= 0) {
                                 remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
                             } else {
@@ -2290,6 +2299,7 @@ private fun ChatInputCapsule(
                         },
                         onClick = {
                             showAttachMenu = false
+                            showReasoningChoices = false
                             if (docSlotsLeft <= 0) {
                                 remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_DOCUMENTS_PER_MESSAGE} dokumen per pesan")
                             } else {
@@ -2299,6 +2309,16 @@ private fun ChatInputCapsule(
                                     remToast?.warning("Gagal membuka pemilih dokumen")
                                 }
                             }
+                        }
+                    )
+                    ReasoningEffortMenuSection(
+                        selected = reasoningEffortPreset,
+                        expanded = showReasoningChoices,
+                        onToggleExpanded = { showReasoningChoices = !showReasoningChoices },
+                        onSelect = { preset ->
+                            onSetReasoningEffortPreset(preset)
+                            showReasoningChoices = false
+                            showAttachMenu = false
                         }
                     )
                 }

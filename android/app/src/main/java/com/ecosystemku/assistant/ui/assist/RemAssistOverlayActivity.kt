@@ -105,10 +105,12 @@ import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
+import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.ui.asisten.RemVoiceInputDialog
+import com.ecosystemku.assistant.ui.components.ReasoningEffortMenuSection
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderLight
 import com.ecosystemku.assistant.ui.theme.BorderSubtle
@@ -190,6 +192,7 @@ class RemAssistOverlayActivity : FragmentActivity() {
                     thinkingStatus = thinkingStatus,
                     onInputChanged = viewModel::onInputChanged,
                     onToggleVoiceAutoSend = viewModel::toggleVoiceAutoSend,
+                    onSetReasoningEffortPreset = viewModel::setReasoningEffortPreset,
                     onAddImageUris = viewModel::addPendingImageUris,
                     onAddDocumentUris = viewModel::addPendingDocumentUris,
                     onRemovePendingAttachment = viewModel::removePendingAttachment,
@@ -258,6 +261,7 @@ private fun AssistOverlaySheet(
     thinkingStatus: String,
     onInputChanged: (String) -> Unit,
     onToggleVoiceAutoSend: (Boolean) -> Unit,
+    onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit,
     onAddImageUris: (List<Uri>) -> Unit,
     onAddDocumentUris: (List<Uri>) -> Unit,
     onRemovePendingAttachment: (String) -> Unit,
@@ -275,6 +279,7 @@ private fun AssistOverlaySheet(
 ) {
     val context = LocalContext.current
     var showPlusMenu by remember { mutableStateOf(false) }
+    var showReasoningChoices by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var pendingMicAction by remember { mutableStateOf("voice") }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -691,20 +696,26 @@ private fun AssistOverlaySheet(
                 ) {
                     Box {
                         IconButton(
-                            onClick = { showPlusMenu = true },
+                            onClick = {
+                                showReasoningChoices = false
+                                showPlusMenu = true
+                            },
                             enabled = !uiState.isThinking,
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
-                                contentDescription = "Tambah lampiran atau obrolan baru",
+                                contentDescription = "Tambah lampiran, obrolan baru, atau atur penalaran",
                                 tint = if (uiState.isThinking) TextSubtle else TextMuted,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                         DropdownMenu(
                             expanded = showPlusMenu,
-                            onDismissRequest = { showPlusMenu = false }
+                            onDismissRequest = {
+                                showPlusMenu = false
+                                showReasoningChoices = false
+                            }
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Galeri Foto", fontFamily = UiSans) },
@@ -713,6 +724,7 @@ private fun AssistOverlaySheet(
                                 },
                                 onClick = {
                                     showPlusMenu = false
+                                    showReasoningChoices = false
                                     runCatching {
                                         galleryLauncher.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -729,6 +741,7 @@ private fun AssistOverlaySheet(
                                 },
                                 onClick = {
                                     showPlusMenu = false
+                                    showReasoningChoices = false
                                     runCatching {
                                         val (uri, file) = ChatAttachmentStorage.createCameraTempUri(context)
                                         pendingCameraUri = uri
@@ -749,6 +762,7 @@ private fun AssistOverlaySheet(
                                 },
                                 onClick = {
                                     showPlusMenu = false
+                                    showReasoningChoices = false
                                     runCatching {
                                         documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
                                     }.onFailure {
@@ -763,7 +777,18 @@ private fun AssistOverlaySheet(
                                 },
                                 onClick = {
                                     showPlusMenu = false
+                                    showReasoningChoices = false
                                     onStartNewSession()
+                                }
+                            )
+                            ReasoningEffortMenuSection(
+                                selected = uiState.reasoningEffortPreset,
+                                expanded = showReasoningChoices,
+                                onToggleExpanded = { showReasoningChoices = !showReasoningChoices },
+                                onSelect = { preset ->
+                                    onSetReasoningEffortPreset(preset)
+                                    showReasoningChoices = false
+                                    showPlusMenu = false
                                 }
                             )
                         }

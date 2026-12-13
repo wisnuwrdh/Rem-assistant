@@ -150,5 +150,49 @@ class VisionPayloadHelperTest {
         assertEquals("manage_cucimoney", fnObj["name"]!!.jsonPrimitive.content)
         assertEquals("{}", fnObj["arguments"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun reasoningEffortOmittedWhenNullOrBlankAndSerializedWhenProvided() {
+        val defaultRaw = VisionPayloadHelper.buildChatRequestJson(
+            model = "gpt-4o-mini",
+            messages = listOf(ChatTurnDto(role = "user", content = "Halo")),
+            json = json
+        )
+        assertFalse(json.parseToJsonElement(defaultRaw).jsonObject.containsKey("reasoning_effort"))
+
+        val blankRaw = VisionPayloadHelper.buildChatRequestJson(
+            model = "gpt-4o-mini",
+            messages = listOf(ChatTurnDto(role = "user", content = "Halo")),
+            reasoningEffort = "   ",
+            json = json
+        )
+        assertFalse(json.parseToJsonElement(blankRaw).jsonObject.containsKey("reasoning_effort"))
+
+        val highRaw = VisionPayloadHelper.buildChatRequestJson(
+            model = "o3-mini",
+            messages = listOf(ChatTurnDto(role = "user", content = "Analisis ini")),
+            reasoningEffort = " high ",
+            json = json
+        )
+        val highRoot = json.parseToJsonElement(highRaw).jsonObject
+        assertEquals("high", highRoot["reasoning_effort"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun reasoningEffortPresetParsingAndAutoTokenFloorWorkAsExpected() {
+        assertEquals(ReasoningEffortPreset.AUTO, ReasoningEffortPreset.fromKey(null))
+        assertEquals(ReasoningEffortPreset.AUTO, ReasoningEffortPreset.fromKey("unknown"))
+        assertEquals(ReasoningEffortPreset.LOW, ReasoningEffortPreset.fromKey("low"))
+        assertEquals(ReasoningEffortPreset.MEDIUM, ReasoningEffortPreset.fromKey("MEDIUM"))
+        assertEquals(ReasoningEffortPreset.HIGH, ReasoningEffortPreset.fromKey(" high "))
+
+        assertEquals(1000, ReasoningEffortPreset.AUTO.effectiveMaxTokens(1000))
+        assertEquals(1000, ReasoningEffortPreset.LOW.effectiveMaxTokens(1000))
+        assertEquals(1800, ReasoningEffortPreset.MEDIUM.effectiveMaxTokens(1000))
+        assertEquals(3000, ReasoningEffortPreset.MEDIUM.effectiveMaxTokens(3000))
+        assertEquals(3000, ReasoningEffortPreset.HIGH.effectiveMaxTokens(1000))
+        assertEquals(3000, ReasoningEffortPreset.HIGH.effectiveMaxTokens(1800))
+        assertEquals(4096, ReasoningEffortPreset.HIGH.effectiveMaxTokens(4096))
+    }
 }
 

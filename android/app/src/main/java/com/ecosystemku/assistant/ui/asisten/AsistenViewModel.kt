@@ -75,6 +75,7 @@ import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.network.MemoryProfileSectionDto
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.PlannedScheduleSuggestion
+import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.data.network.RepurposeDraftResult
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.DeviceActionEvent
@@ -236,6 +237,7 @@ data class AsistenUiState(
     val deviceLocationOptIn: Boolean = false,
     val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
+    val reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
     val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
     val inspectedTtsProvider: TtsProviderId = TtsProviderId.ELEVENLABS,
     val isTestingTts: Boolean = false,
@@ -499,6 +501,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             deviceLocationOptIn = st.deviceLocationOptIn,
             toolCallMode = st.toolCallMode,
             maxTokens = st.maxTokensPreset.tokens,
+            reasoningEffort = st.reasoningEffortPreset,
             ttsEngineMode = st.ttsEngineMode,
             isStageHidden = st.isStageHidden,
             suppressChatAudio = false,
@@ -543,6 +546,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val locOptIn = asistenPrefs.getBoolean("asisten_device_location_opt_in", false)
         val toolMode = ToolCallMode.fromKey(asistenPrefs.getString("asisten_tool_call_mode", ToolCallMode.AUTO.key))
         val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
+        val reasoningEffort = ReasoningEffortPreset.fromKey(
+            asistenPrefs.getString("asisten_reasoning_effort_preset", ReasoningEffortPreset.AUTO.key)
+        )
         val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
         val voiceAutoSend = asistenPrefs.getBoolean("asisten_voice_auto_send", false)
         val frac = asistenPrefs.getFloat("asisten_stage_fraction", 0.56f).coerceIn(0.35f, 0.70f)
@@ -629,6 +635,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 deviceLocationOptIn = locOptIn,
                 toolCallMode = toolMode,
                 maxTokensPreset = maxTok,
+                reasoningEffortPreset = reasoningEffort,
                 ttsEngineMode = ttsMode,
                 inspectedTtsProvider = nextInspected,
                 localPiperStatus = localPiperSnap,
@@ -1713,6 +1720,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setMaxTokensPreset(preset: MaxTokensPreset) {
         asistenPrefs.edit().putInt("asisten_max_tokens_preset", preset.tokens).apply()
         _uiState.update { it.copy(maxTokensPreset = preset) }
+    }
+
+    fun setReasoningEffortPreset(preset: ReasoningEffortPreset) {
+        asistenPrefs.edit().putString("asisten_reasoning_effort_preset", preset.key).apply()
+        _uiState.update { it.copy(reasoningEffortPreset = preset) }
     }
 
     fun setTtsEngineMode(mode: TtsEngineMode) {

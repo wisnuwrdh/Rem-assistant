@@ -32,6 +32,28 @@ enum class MaxTokensPreset(val tokens: Int, val label: String) {
     }
 }
 
+enum class ReasoningEffortPreset(
+    val key: String,
+    val label: String,
+    val apiValue: String?,
+    val minMaxTokens: Int
+) {
+    AUTO("auto", "Otomatis", null, 0),
+    LOW("low", "Rendah", "low", 0),
+    MEDIUM("medium", "Sedang", "medium", 1800),
+    HIGH("high", "Tinggi", "high", 3000);
+
+    fun effectiveMaxTokens(configuredMaxTokens: Int): Int {
+        return maxOf(configuredMaxTokens, minMaxTokens)
+    }
+
+    companion object {
+        fun fromKey(raw: String?): ReasoningEffortPreset {
+            return entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+        }
+    }
+}
+
 @Serializable
 data class LlmToolCallFunctionDto(
     val name: String = "",

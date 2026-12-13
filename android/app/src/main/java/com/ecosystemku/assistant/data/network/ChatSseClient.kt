@@ -61,6 +61,7 @@ sealed interface ChatStreamEvent {
     data class Error(
         val message: String,
         val toolsUnsupported: Boolean = false,
+        val reasoningUnsupported: Boolean = false,
         val isEmptyResponse: Boolean = false,
         val hitTokenLimit: Boolean = false,
         val contextTooLong: Boolean = false
@@ -133,7 +134,8 @@ class ChatSseClient {
         ttsLanguage: String = TtsLanguagePreset.INDONESIAN,
         maxTokens: Int = 1800,
         tools: List<LlmToolDefinitionDto>? = null,
-        toolChoice: String? = null
+        toolChoice: String? = null,
+        reasoningEffort: String? = null
     ): Flow<ChatStreamEvent> = callbackFlow {
         val sanitized = normalizeTurnsForLlm(trimConversationWindow(messages, maxTurns = 16))
 
@@ -161,6 +163,7 @@ class ChatSseClient {
         }
 
         val hasTools = !tools.isNullOrEmpty()
+        val hasReasoningEffort = !reasoningEffort.isNullOrBlank()
         val bodyJson = VisionPayloadHelper.buildChatRequestJson(
             model = config.model,
             messages = fullMessages,
@@ -169,6 +172,7 @@ class ChatSseClient {
             stream = true,
             tools = if (hasTools) tools else null,
             toolChoice = if (hasTools) (toolChoice ?: "auto") else null,
+            reasoningEffort = reasoningEffort,
             json = json
         )
 
@@ -269,11 +273,17 @@ class ChatSseClient {
                         if (finished.compareAndSet(false, true)) {
                             val errText = parsedChunk.streamError
                             val toolsRejected = hasTools && isToolsUnsupportedError(payload, errText)
-                            val tooLong = !toolsRejected && isContextLengthError(payload, errText)
+                            val reasoningRejected = !toolsRejected &&
+                                hasReasoningEffort &&
+                                isReasoningEffortUnsupportedError(payload, errText)
+                            val tooLong = !toolsRejected &&
+                                !reasoningRejected &&
+                                isContextLengthError(payload, errText)
                             trySend(
                                 ChatStreamEvent.Error(
                                     message = errText,
                                     toolsUnsupported = toolsRejected,
+                                    reasoningUnsupported = reasoningRejected,
                                     contextTooLong = tooLong
                                 )
                             )
@@ -346,11 +356,16 @@ class ChatSseClient {
                 val upstreamErr = DirectLlmClient.extractErrorMessage(rawBody)
                 val code = response?.code ?: -1
                 val toolsRejected = hasTools && (code == 400 || code == 422) && isToolsUnsupportedError(rawBody, upstreamErr)
+                val reasoningRejected = !toolsRejected &&
+                    hasReasoningEffort &&
+                    (code == 400 || code == 422) &&
+                    isReasoningEffortUnsupportedError(rawBody, upstreamErr)
                 val visionRejected = !toolsRejected &&
+                    !reasoningRejected &&
                     hasVisionInputs &&
                     (code == 400 || code == 422) &&
                     VisionPayloadHelper.isVisionUnsupportedError(rawBody, upstreamErr)
-                val tooLong = !toolsRejected && !visionRejected &&
+                val tooLong = !toolsRejected && !reasoningRejected && !visionRejected &&
                     (code == 400 || code == 413 || code == 422) &&
                     isContextLengthError(rawBody, upstreamErr)
                 val message = when {
@@ -369,6 +384,7 @@ class ChatSseClient {
                     ChatStreamEvent.Error(
                         message = message,
                         toolsUnsupported = toolsRejected,
+                        reasoningUnsupported = reasoningRejected,
                         contextTooLong = tooLong
                     )
                 )
@@ -524,10 +540,8 @@ class ChatSseClient {
         private val TTS_CAPTURE_REGEX = Regex("""\[TTS:([a-z0-9_-]+)]([\s\S]*?)\[/TTS]""", RegexOption.IGNORE_CASE)
         private val TTS_STRIP_REGEX = Regex("""\[TTS:[a-z0-9_-]+][\s\S]*?(\[/TTS]|$)""", RegexOption.IGNORE_CASE)
 
-        internal fun isToolsUnsupportedError(rawBody: String, parsedMsg: String?): Boolean {
-            val hay = "$rawBody ${parsedMsg.orEmpty()}".lowercase()
-            val mentionsTools = hay.contains("tool") || hay.contains("function")
-            val mentionsUnsupported = hay.contains("unsupported") ||
+        private fun containsUnsupportedPhrase(hay: String): Boolean {
+            return hay.contains("unsupported") ||
                 hay.contains("not support") ||
                 hay.contains("does not support") ||
                 hay.contains("doesn't support") ||
@@ -541,12 +555,27 @@ class ChatSseClient {
                 hay.contains("invalid") ||
                 hay.contains("unrecognized") ||
                 hay.contains("unknown field") ||
+                hay.contains("unknown parameter") ||
+                hay.contains("extra inputs") ||
                 hay.contains("additional properties") ||
                 hay.contains("no endpoints found that support") ||
                 hay.contains("validation error") ||
                 hay.contains("field required") ||
                 hay.contains("schema")
-            return mentionsTools && mentionsUnsupported
+        }
+
+        internal fun isToolsUnsupportedError(rawBody: String, parsedMsg: String?): Boolean {
+            val hay = "$rawBody ${parsedMsg.orEmpty()}".lowercase()
+            val mentionsTools = hay.contains("tool") || hay.contains("function")
+            return mentionsTools && containsUnsupportedPhrase(hay)
+        }
+
+        internal fun isReasoningEffortUnsupportedError(rawBody: String, parsedMsg: String?): Boolean {
+            val hay = "$rawBody ${parsedMsg.orEmpty()}".lowercase()
+            val mentionsReasoning = hay.contains("reasoning_effort") ||
+                hay.contains("reasoning.effort") ||
+                hay.contains("reasoning effort")
+            return mentionsReasoning && containsUnsupportedPhrase(hay)
         }
 
         internal fun isContextLengthError(rawBody: String, parsedMsg: String?): Boolean {

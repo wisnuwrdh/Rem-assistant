@@ -179,7 +179,105 @@ object KronikHelpers {
             )
         }
     }
+
+    fun toRomanNumeral(number: Int): String {
+        if (number <= 0) return "I"
+        val values = intArrayOf(1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1)
+        val symbols = arrayOf("M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I")
+        var remaining = number
+        val sb = StringBuilder()
+        for (i in values.indices) {
+            while (remaining >= values[i]) {
+                remaining -= values[i]
+                sb.append(symbols[i])
+            }
+        }
+        return sb.toString()
+    }
+
+    internal fun resolveEntryLocalDate(
+        entry: KronikEntryEntity,
+        fallbackDate: LocalDate = LocalDate.now()
+    ): LocalDate {
+        val rawDate = entry.date.trim()
+        if (rawDate.isNotEmpty()) {
+            runCatching { return LocalDate.parse(rawDate) }
+        }
+        val createdPrefix = entry.createdAt.trim().take(10)
+        if (createdPrefix.length == 10) {
+            runCatching { return LocalDate.parse(createdPrefix) }
+        }
+        return fallbackDate
+    }
+
+    private fun quarterPeriodLabel(year: Int, quarterIndex: Int): String = when (quarterIndex) {
+        0 -> "Jan–Mar $year"
+        1 -> "Apr–Jun $year"
+        2 -> "Jul–Sep $year"
+        else -> "Okt–Des $year"
+    }
+
+    fun groupEntriesIntoChapters(
+        entries: List<KronikEntryEntity>,
+        fallbackDate: LocalDate = LocalDate.now()
+    ): List<KronikChapter> {
+        if (entries.isEmpty()) return emptyList()
+
+        data class DatedEntry(
+            val entry: KronikEntryEntity,
+            val localDate: LocalDate,
+            val year: Int,
+            val quarterIndex: Int
+        )
+
+        val dated = entries.map { entry ->
+            val ld = resolveEntryLocalDate(entry, fallbackDate)
+            DatedEntry(
+                entry = entry,
+                localDate = ld,
+                year = ld.year,
+                quarterIndex = (ld.monthValue - 1) / 3
+            )
+        }
+
+        val sortedBuckets = dated
+            .groupBy { it.year * 4 + it.quarterIndex }
+            .entries
+            .sortedBy { it.key }
+
+        var nextPage = 1
+        return sortedBuckets.mapIndexed { chapterIdx, (_, bucketItems) ->
+            val first = bucketItems.first()
+            val sortedEntries = bucketItems
+                .sortedWith(
+                    compareBy<DatedEntry>(
+                        { it.localDate },
+                        { it.entry.createdAt },
+                        { it.entry.sortOrder },
+                        { it.entry.id }
+                    )
+                )
+                .map { it.entry }
+            val startPage = nextPage
+            nextPage += sortedEntries.size
+            KronikChapter(
+                key = "${first.year}-Q${first.quarterIndex + 1}",
+                romanNumeral = toRomanNumeral(chapterIdx + 1),
+                periodLabel = quarterPeriodLabel(first.year, first.quarterIndex),
+                entries = sortedEntries,
+                startPageNumber = startPage
+            )
+        }
+    }
 }
+
+data class KronikChapter(
+    val key: String,
+    val romanNumeral: String,
+    val periodLabel: String,
+    val entries: List<KronikEntryEntity>,
+    val startPageNumber: Int
+)
 
 @Composable
 fun KronikMoodIcon(

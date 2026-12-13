@@ -23,6 +23,7 @@ object VisionPayloadHelper {
         stream: Boolean = true,
         tools: List<LlmToolDefinitionDto>? = null,
         toolChoice: String? = null,
+        reasoningEffort: String? = null,
         json: Json = toolJson
     ): String {
         val hasTools = !tools.isNullOrEmpty()
@@ -92,6 +93,10 @@ object VisionPayloadHelper {
             put("temperature", temperature)
             put("max_tokens", maxTokens)
             put("stream", stream)
+            val trimmedReasoning = reasoningEffort?.trim().orEmpty()
+            if (trimmedReasoning.isNotEmpty()) {
+                put("reasoning_effort", trimmedReasoning)
+            }
             if (hasTools && tools != null) {
                 put("tools", toolJson.encodeToJsonElement(tools))
                 put("tool_choice", toolChoice ?: "auto")

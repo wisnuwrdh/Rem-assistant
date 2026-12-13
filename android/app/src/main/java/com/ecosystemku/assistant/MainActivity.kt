@@ -752,6 +752,7 @@ private fun AsistenTabHost(
         onStartCall = asistenViewModel::startCallMode,
         onDetachActiveSkill = asistenViewModel::detachActiveSkillFromSession,
         onTogglePinSkill = asistenViewModel::togglePinSkillInSession,
+        onSetReasoningEffortPreset = asistenViewModel::setReasoningEffortPreset,
         onOpenModule = onOpenModule,
         modifier = modifier
     )

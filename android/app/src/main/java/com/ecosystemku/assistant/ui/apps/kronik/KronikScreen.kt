@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -228,11 +229,14 @@ fun KronikScreen(
         phase = KronikPhase.COVER
     }
 
+    val chapters = remember(entries) { KronikHelpers.groupEntriesIntoChapters(entries) }
+    val orderedEntries = remember(chapters) { chapters.flatMap { it.entries } }
+
     fun openEditorFor(entryId: String?) {
         scope.launch {
             val targetId = when {
                 entryId != null -> entryId
-                entries.isNotEmpty() -> entries.first().id
+                orderedEntries.isNotEmpty() -> orderedEntries.last().id
                 else -> actions.onCreateEntry().id
             }
             currentEntryId = targetId
@@ -321,7 +325,11 @@ fun KronikScreen(
                             )
                         }
                         Text(
-                            text = "${entries.size} LEMBARAN",
+                            text = if (chapters.size > 1) {
+                                "${chapters.size} BAB · ${entries.size} LEMBARAN"
+                            } else {
+                                "${entries.size} LEMBARAN"
+                            },
                             fontFamily = FontFamily.Serif,
                             fontSize = 10.sp,
                             letterSpacing = 2.4.sp,
@@ -346,7 +354,7 @@ fun KronikScreen(
                             )
                         } else {
                             KronikBookSpread(
-                                entries = entries,
+                                chapters = chapters,
                                 showSettingsMenu = showSettingsMenu,
                                 selectMode = selectMode,
                                 selectedIds = selectedIds,
@@ -428,10 +436,10 @@ fun KronikScreen(
                 }
             }
         } else {
-            val activeIndex = entries.indexOfFirst { it.id == currentEntryId }.let { idx ->
-                if (idx >= 0) idx else 0
+            val activeIndex = orderedEntries.indexOfFirst { it.id == currentEntryId }.let { idx ->
+                if (idx >= 0) idx else orderedEntries.lastIndex.coerceAtLeast(0)
             }
-            val activeEntry = entries.getOrNull(activeIndex)
+            val activeEntry = orderedEntries.getOrNull(activeIndex)
 
             if (activeEntry == null) {
                 LaunchedEffect(Unit) { phase = KronikPhase.SPREAD }
@@ -449,19 +457,19 @@ fun KronikScreen(
                     },
                     label = "kronikPageFlip"
                 ) { targetId ->
-                    val entryForPage = entries.firstOrNull { it.id == targetId } ?: activeEntry
-                    val pageIdx = entries.indexOfFirst { it.id == entryForPage.id }.coerceAtLeast(0)
+                    val entryForPage = orderedEntries.firstOrNull { it.id == targetId } ?: activeEntry
+                    val pageIdx = orderedEntries.indexOfFirst { it.id == entryForPage.id }.coerceAtLeast(0)
 
                     KronikJournalPageEditor(
                         entry = entryForPage,
                         entryNumber = pageIdx + 1,
-                        totalEntries = entries.size.coerceAtLeast(1),
+                        totalEntries = orderedEntries.size.coerceAtLeast(1),
                         onBackToSpread = { phase = KronikPhase.SPREAD },
                         onArchive = {
-                            val nextFallback = entries.getOrNull(pageIdx + 1)?.id
-                                ?: entries.getOrNull(pageIdx - 1)?.id
+                            val nextFallback = orderedEntries.getOrNull(pageIdx + 1)?.id
+                                ?: orderedEntries.getOrNull(pageIdx - 1)?.id
                             actions.onArchiveEntry(entryForPage.id)
-                            if (nextFallback != null && entries.size > 1) {
+                            if (nextFallback != null && orderedEntries.size > 1) {
                                 flipDirection = -1
                                 currentEntryId = nextFallback
                             } else {
@@ -481,15 +489,15 @@ fun KronikScreen(
                             actions.onFlushEntry(entryForPage.id, t, c, d)
                         },
                         onSwipeNext = {
-                            if (pageIdx < entries.lastIndex) {
+                            if (pageIdx < orderedEntries.lastIndex) {
                                 flipDirection = 1
-                                currentEntryId = entries[pageIdx + 1].id
+                                currentEntryId = orderedEntries[pageIdx + 1].id
                             }
                         },
                         onSwipePrev = {
                             if (pageIdx > 0) {
                                 flipDirection = -1
-                                currentEntryId = entries[pageIdx - 1].id
+                                currentEntryId = orderedEntries[pageIdx - 1].id
                             } else {
                                 phase = KronikPhase.SPREAD
                             }
@@ -851,7 +859,7 @@ private fun KronikBookCover(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun KronikBookSpread(
-    entries: List<KronikEntryEntity>,
+    chapters: List<KronikChapter>,
     showSettingsMenu: Boolean,
     selectMode: Boolean,
     selectedIds: Set<String>,
@@ -870,6 +878,17 @@ private fun KronikBookSpread(
     val haptic = LocalHapticFeedback.current
     var confirmBatchDelete by remember(selectedIds.size, selectMode) { mutableStateOf(false) }
     var dragAccum by remember { mutableStateOf(0f) }
+    val latestChapterKey = chapters.lastOrNull()?.key
+    var expandedChapterKeys by remember(latestChapterKey) {
+        mutableStateOf(latestChapterKey?.let(::setOf).orEmpty())
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(latestChapterKey, chapters.size) {
+        if (chapters.size > 1 && latestChapterKey != null) {
+            listState.scrollToItem((chapters.size - 1).coerceAtLeast(0))
+        }
+    }
 
     Row(
         modifier = modifier
@@ -1008,7 +1027,7 @@ private fun KronikBookSpread(
                     }
                 }
 
-                if (entries.isEmpty()) {
+                if (chapters.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1033,34 +1052,34 @@ private fun KronikBookSpread(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                         contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
-                        itemsIndexed(entries, key = { _, item -> item.id }) { idx, entry ->
-                            val mood = KronikMood.fromStatus(entry.moodStatus)
-                            val isSelected = entry.id in selectedIds
-                            val rowBg = when {
-                                entry.pinned -> Color(0x12C8963C)
-                                else -> Color.Transparent
+                        chapters.forEach { chapter ->
+                            val isExpanded = chapter.key in expandedChapterKeys
+                            item(key = "chapter_${chapter.key}") {
+                                KronikChapterHeaderRow(
+                                    chapter = chapter,
+                                    isExpanded = isExpanded,
+                                    onToggle = {
+                                        expandedChapterKeys = if (isExpanded) {
+                                            expandedChapterKeys - chapter.key
+                                        } else {
+                                            expandedChapterKeys + chapter.key
+                                        }
+                                    }
+                                )
                             }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(rowBg)
-                                    .then(
-                                        if (mood != null) {
-                                            Modifier.drawBehind {
-                                                drawRect(
-                                                    color = Color(mood.tocAccentHex),
-                                                    size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)
-                                                )
-                                            }
-                                        } else Modifier
-                                    )
-                                    .combinedClickable(
+                            if (isExpanded) {
+                                itemsIndexed(chapter.entries, key = { _, item -> item.id }) { idx, entry ->
+                                    KronikSpreadEntryRow(
+                                        entry = entry,
+                                        pageNumber = chapter.startPageNumber + idx,
+                                        selectMode = selectMode,
+                                        isSelected = entry.id in selectedIds,
                                         onClick = {
                                             if (selectMode) onToggleSelectItem(entry.id)
                                             else onOpenEntry(entry.id)
@@ -1072,78 +1091,8 @@ private fun KronikBookSpread(
                                             }
                                         }
                                     )
-                                    .padding(vertical = 6.dp, horizontal = if (mood != null) 7.dp else 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (selectMode) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(end = 6.dp)
-                                            .size(14.dp)
-                                            .clip(RoundedCornerShape(3.dp))
-                                            .background(if (isSelected) Color(0x268C501E) else Color.Transparent)
-                                            .border(1.dp, Color(0x66A07846), RoundedCornerShape(3.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Check,
-                                                contentDescription = "Dipilih",
-                                                tint = Color(0xFF7A5030),
-                                                modifier = Modifier.size(10.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = "${idx + 1}",
-                                    fontFamily = FontFamily.Serif,
-                                    fontStyle = FontStyle.Italic,
-                                    fontSize = 9.5.sp,
-                                    color = InkLight,
-                                    modifier = Modifier.width(19.dp)
-                                )
-
-                                Text(
-                                    text = entry.title.ifBlank { "(tanpa judul)" },
-                                    fontFamily = FontFamily.Serif,
-                                    fontSize = 12.sp,
-                                    color = InkColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                Spacer(modifier = Modifier.width(6.dp))
-
-                                Text(
-                                    text = KronikHelpers.formatShortIdDate(entry.date),
-                                    fontFamily = FontFamily.Serif,
-                                    fontStyle = FontStyle.Italic,
-                                    fontSize = 9.sp,
-                                    color = InkLight
-                                )
-
-                                if (entry.pinned) {
-                                    Text(
-                                        text = "📌",
-                                        fontSize = 10.sp,
-                                        modifier = Modifier.padding(start = 4.dp)
-                                    )
-                                }
-
-                                if (mood != null) {
-                                    KronikMoodIcon(
-                                        mood = mood,
-                                        tint = Color(0xFF7A5030).copy(alpha = 0.65f),
-                                        modifier = Modifier
-                                            .padding(start = 5.dp)
-                                            .size(13.dp)
-                                    )
                                 }
                             }
-                            HorizontalDivider(thickness = 0.6.dp, color = Color(0x33A07846))
                         }
                     }
                 }
@@ -1176,6 +1125,170 @@ private fun KronikBookSpread(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun KronikChapterHeaderRow(
+    chapter: KronikChapter,
+    isExpanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(5.dp))
+                .background(if (isExpanded) Color(0x1A8C501E) else Color(0x0B8C501E))
+                .border(0.8.dp, Color(0x2EA07846), RoundedCornerShape(5.dp))
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isExpanded) "▾" else "▸",
+                fontFamily = FontFamily.Serif,
+                fontSize = 11.sp,
+                color = Color(0xFF7A5030),
+                modifier = Modifier.width(14.dp)
+            )
+            Text(
+                text = "Bab ${chapter.romanNumeral}",
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = InkColor
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "· ${chapter.periodLabel}",
+                fontFamily = FontFamily.Serif,
+                fontStyle = FontStyle.Italic,
+                fontSize = 10.sp,
+                color = InkMid,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "${chapter.entries.size}",
+                fontFamily = FontFamily.Serif,
+                fontSize = 9.5.sp,
+                color = InkLight
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun KronikSpreadEntryRow(
+    entry: KronikEntryEntity,
+    pageNumber: Int,
+    selectMode: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val mood = KronikMood.fromStatus(entry.moodStatus)
+    val rowBg = if (entry.pinned) Color(0x12C8963C) else Color.Transparent
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(rowBg)
+                .then(
+                    if (mood != null) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                color = Color(mood.tocAccentHex),
+                                size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)
+                            )
+                        }
+                    } else Modifier
+                )
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(vertical = 6.dp, horizontal = if (mood != null) 7.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selectMode) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .size(14.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (isSelected) Color(0x268C501E) else Color.Transparent)
+                        .border(1.dp, Color(0x66A07846), RoundedCornerShape(3.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = "Dipilih",
+                            tint = Color(0xFF7A5030),
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "$pageNumber",
+                fontFamily = FontFamily.Serif,
+                fontStyle = FontStyle.Italic,
+                fontSize = 9.5.sp,
+                color = InkLight,
+                modifier = Modifier.width(22.dp)
+            )
+
+            Text(
+                text = entry.title.ifBlank { "(tanpa judul)" },
+                fontFamily = FontFamily.Serif,
+                fontSize = 12.sp,
+                color = InkColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Text(
+                text = KronikHelpers.formatShortIdDate(entry.date),
+                fontFamily = FontFamily.Serif,
+                fontStyle = FontStyle.Italic,
+                fontSize = 9.sp,
+                color = InkLight
+            )
+
+            if (entry.pinned) {
+                Text(
+                    text = "📌",
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+
+            if (mood != null) {
+                KronikMoodIcon(
+                    mood = mood,
+                    tint = Color(0xFF7A5030).copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .padding(start = 5.dp)
+                        .size(13.dp)
+                )
+            }
+        }
+        HorizontalDivider(thickness = 0.6.dp, color = Color(0x33A07846))
     }
 }
 
