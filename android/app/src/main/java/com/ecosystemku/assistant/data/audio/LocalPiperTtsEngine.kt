@@ -137,15 +137,20 @@ class LocalPiperTtsEngine(
         }
     }
 
-    suspend fun synthesize(cleanText: String, modelDir: File): Result<LocalPiperAudio> =
+    suspend fun synthesize(
+        cleanText: String,
+        modelDir: File,
+        speed: Float = 1.0f
+    ): Result<LocalPiperAudio> =
         withContext(Dispatchers.IO) {
             if (cleanText.isBlank()) {
                 return@withContext Result.failure(IllegalArgumentException("Teks TTS kosong."))
             }
+            val safeSpeed = speed.coerceIn(0.5f, 2.0f)
             mutex.withLock {
                 try {
                     val tts = ensureInitializedLocked(modelDir)
-                    val generated = generateWithWatchdog(tts, cleanText)
+                    val generated = generateWithWatchdog(tts, cleanText, safeSpeed)
                     if (generated.samples.isEmpty()) {
                         throw IllegalStateException("Piper TTS menghasilkan audio kosong.")
                     }
@@ -201,9 +206,13 @@ class LocalPiperTtsEngine(
         lastUsedAtMs = nowMs()
     }
 
-    private suspend fun generateWithWatchdog(tts: OfflineTts, text: String): GeneratedAudio {
+    private suspend fun generateWithWatchdog(
+        tts: OfflineTts,
+        text: String,
+        speed: Float = 1.0f
+    ): GeneratedAudio {
         val timeoutMs = LocalPiperAudioHelpers.computeSynthTimeoutMs(text.length)
-        val future = generateExecutor.submit(Callable { tts.generate(text = text, sid = 0, speed = 1.0f) })
+        val future = generateExecutor.submit(Callable { tts.generate(text = text, sid = 0, speed = speed) })
         inFlightGenerate = future
         try {
             val result = runInterruptible { future.get(timeoutMs, TimeUnit.MILLISECONDS) }
