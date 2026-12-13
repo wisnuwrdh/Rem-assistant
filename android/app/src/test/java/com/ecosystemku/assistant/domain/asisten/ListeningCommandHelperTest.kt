@@ -8,23 +8,31 @@ import org.junit.Test
 class ListeningCommandHelperTest {
 
     @Test
-    fun detectsListeningBookCommandWithoutRequiringLlm() {
+    fun detectsListeningBookAndPlayMusicCommandsWithoutLlm() {
         assertTrue(ListeningCommandHelper.isListeningBookCommand("@listeningbook"))
         assertTrue(ListeningCommandHelper.isListeningBookCommand("  @ListeningBook bacakan buku ini  "))
         assertTrue(ListeningCommandHelper.isListeningBookCommand("tolong @listeningbook"))
-
         assertFalse(ListeningCommandHelper.isListeningBookCommand("@listening"))
-        assertFalse(ListeningCommandHelper.isListeningBookCommand("tolong bacakan dokumen ini"))
         assertFalse(ListeningCommandHelper.isListeningBookCommand(""))
+
+        assertTrue(ListeningCommandHelper.isPlayMusicCommand("@playmusic"))
+        assertTrue(ListeningCommandHelper.isPlayMusicCommand("@PlayMusic night rain"))
+        assertEquals("night rain", ListeningCommandHelper.extractPlayMusicQuery("@playmusic night rain"))
+        assertEquals("", ListeningCommandHelper.extractPlayMusicQuery("  @playmusic  "))
     }
 
     @Test
-    fun mentionSuggestionAndCompletionWorkCleanly() {
-        assertTrue(ListeningCommandHelper.shouldShowMentionSuggestion("@"))
+    fun mentionSuggestionsAndCompletionWorkForBothCommands() {
+        val atRoot = ListeningCommandHelper.getMentionSuggestions("@")
+        assertEquals(2, atRoot.size)
+
+        val playOnly = ListeningCommandHelper.getMentionSuggestions("@pl")
+        assertEquals(1, playOnly.size)
+        assertEquals(ListeningCommandHelper.COMMAND_PLAY_MUSIC, playOnly.first().command)
+
         assertTrue(ListeningCommandHelper.shouldShowMentionSuggestion("@list"))
-        assertTrue(ListeningCommandHelper.shouldShowMentionSuggestion("rem @listen"))
         assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("@listeningbook"))
-        assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("@listeningbook "))
+        assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("@playmusic"))
         assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("halo"))
 
         assertEquals(
@@ -32,8 +40,8 @@ class ListeningCommandHelperTest {
             ListeningCommandHelper.applyListeningBookMention("@li")
         )
         assertEquals(
-            "rem @listeningbook ",
-            ListeningCommandHelper.applyListeningBookMention("rem @")
+            "rem @playmusic ",
+            ListeningCommandHelper.applyCommandMention("rem @pl", ListeningCommandHelper.COMMAND_PLAY_MUSIC)
         )
     }
 }

@@ -1,30 +1,73 @@
 package com.ecosystemku.assistant.domain.asisten
 
+data class MentionCommandSuggestion(
+    val command: String,
+    val description: String,
+    val isMusic: Boolean = false
+)
+
 object ListeningCommandHelper {
     const val COMMAND_LISTENING_BOOK = "@listeningbook"
-    private val COMMAND_REGEX = Regex("""(?i)(?:^|\s)@listeningbook(?:\s|$)""")
+    const val COMMAND_PLAY_MUSIC = "@playmusic"
+
+    private val LISTENING_BOOK_REGEX = Regex("""(?i)(?:^|\s)@listeningbook(?:\s|$)""")
+    private val PLAY_MUSIC_REGEX = Regex("""(?i)(?:^|\s)@playmusic(?:\s|$)""")
+
+    private val ALL_SUGGESTIONS = listOf(
+        MentionCommandSuggestion(
+            command = COMMAND_LISTENING_BOOK,
+            description = "Bacakan dokumen PDF/MD offline (gratis, tanpa LLM)",
+            isMusic = false
+        ),
+        MentionCommandSuggestion(
+            command = COMMAND_PLAY_MUSIC,
+            description = "Putar musik lokal dari HP (gratis, tanpa LLM)",
+            isMusic = true
+        )
+    )
 
     fun isListeningBookCommand(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
-        return COMMAND_REGEX.containsMatchIn(trimmed)
+        return LISTENING_BOOK_REGEX.containsMatchIn(trimmed)
     }
 
-    fun shouldShowMentionSuggestion(input: String): Boolean {
-        val token = trailingMentionToken(input) ?: return false
-        return COMMAND_LISTENING_BOOK.startsWith(token, ignoreCase = true) &&
-            !token.equals(COMMAND_LISTENING_BOOK, ignoreCase = true)
+    fun isPlayMusicCommand(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return false
+        return PLAY_MUSIC_REGEX.containsMatchIn(trimmed)
     }
 
-    fun applyListeningBookMention(input: String): String {
+    fun extractPlayMusicQuery(text: String): String {
+        return text.trim()
+            .replace(Regex("""(?i)@playmusic\b"""), " ")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+    }
+
+    fun getMentionSuggestions(input: String): List<MentionCommandSuggestion> {
+        val token = trailingMentionToken(input) ?: return emptyList()
+        return ALL_SUGGESTIONS.filter { item ->
+            item.command.startsWith(token, ignoreCase = true) &&
+                !token.equals(item.command, ignoreCase = true)
+        }
+    }
+
+    fun shouldShowMentionSuggestion(input: String): Boolean =
+        getMentionSuggestions(input).isNotEmpty()
+
+    fun applyCommandMention(input: String, command: String): String {
         val token = trailingMentionToken(input)
         if (token == null) {
-            return if (input.isBlank()) "$COMMAND_LISTENING_BOOK " else "${input.trimEnd()} $COMMAND_LISTENING_BOOK "
+            return if (input.isBlank()) "$command " else "${input.trimEnd()} $command "
         }
         val idx = input.lastIndexOf(token)
         val prefix = if (idx >= 0) input.substring(0, idx) else ""
-        return "${prefix}$COMMAND_LISTENING_BOOK "
+        return "${prefix}$command "
     }
+
+    fun applyListeningBookMention(input: String): String =
+        applyCommandMention(input, COMMAND_LISTENING_BOOK)
 
     private fun trailingMentionToken(input: String): String? {
         if (input.isEmpty()) return null

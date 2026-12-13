@@ -558,6 +558,16 @@ class RemSkillRegistryTest {
         assertTrue(RemSkillSelector.shouldIncludeManageSkill(listOf(RemSkillSelector.SKILL_ARCHITECT), "Lanjut"))
         assertTrue(RemSkillSelector.shouldIncludeManageSkill(emptyList(), "Tolong buatkan skill baru buat copywriting"))
     }
+
+    @Test
+    fun selectSkillIdPrioritizesStressTestForAffordabilityAndSimulationQueries() {
+        val id = RemSkillSelector.selectSkillId(
+            userMessage = "Rem, kira-kira aku mampu beli laptop 12 juta sekarang atau worth it cicil?",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false
+        )
+        assertEquals("future-stress-test", id)
+    }
 }
 
 

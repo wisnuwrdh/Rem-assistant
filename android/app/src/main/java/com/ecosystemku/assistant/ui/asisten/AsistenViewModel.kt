@@ -14,6 +14,9 @@ import com.ecosystemku.assistant.data.audio.BookBookmarkStore
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
 import com.ecosystemku.assistant.data.audio.DocumentBookPlayerHelpers
 import com.ecosystemku.assistant.data.audio.ListeningPlayerState
+import com.ecosystemku.assistant.data.audio.LocalMusicRepository
+import com.ecosystemku.assistant.data.audio.LocalMusicSearchHelpers
+import com.ecosystemku.assistant.data.audio.LocalMusicTrack
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.PlaybackSource
 import com.ecosystemku.assistant.data.audio.RemMediaControllerHost
@@ -266,6 +269,10 @@ data class AsistenUiState(
     val pendingOpenApp: String? = null,
     val showListeningPlayer: Boolean = false,
     val requestDocumentPickerForListening: Boolean = false,
+    val showMusicPickerSheet: Boolean = false,
+    val musicLibraryTracks: List<LocalMusicTrack> = emptyList(),
+    val musicPickerNeedsPermission: Boolean = false,
+    val isLoadingMusicLibrary: Boolean = false,
     val errorMessage: String? = null,
     val lastErrorDetail: String? = null
 )
@@ -307,6 +314,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     val mouthLevel: StateFlow<Float> = audioManager.mouthLevel
     val listeningPlayerState: StateFlow<ListeningPlayerState> = RemMediaControllerHost.state
     private var pendingListeningAfterUpload: Boolean = false
+    private var pendingMusicQueryAfterPermission: String? = null
 
     private val _deviceEvents = MutableSharedFlow<DeviceActionEvent>(extraBufferCapacity = 8)
     val deviceEvents: SharedFlow<DeviceActionEvent> = _deviceEvents.asSharedFlow()
@@ -3433,7 +3441,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun stepListeningSentence(delta: Int) = RemMediaControllerHost.stepSentence(delta)
 
-    fun seekListeningFraction(fraction: Float) = RemMediaControllerHost.seekToSentenceFraction(fraction)
+    fun seekListeningFraction(fraction: Float) = RemMediaControllerHost.seekToFraction(fraction)
 
     fun seekListeningSection(index: Int) = RemMediaControllerHost.seekToSection(index)
 
@@ -3442,11 +3450,152 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         RemMediaControllerHost.setSpeed(next)
     }
 
+    fun toggleMusicShuffle() = RemMediaControllerHost.toggleShuffle()
+
+    fun cycleMusicRepeatMode() = RemMediaControllerHost.cycleRepeatMode()
+
     fun selectListeningSleepTimer(preset: SleepTimerPreset) = RemMediaControllerHost.setSleepTimer(preset)
 
     fun stopAndDismissListeningPlayer() {
         RemMediaControllerHost.stopAndClear()
         _uiState.update { it.copy(showListeningPlayer = false) }
+    }
+
+    fun openMusicPickerSheet() {
+        val hasPerm = LocalMusicRepository.hasAudioPermission(getApplication())
+        _uiState.update {
+            it.copy(
+                showMusicPickerSheet = true,
+                musicPickerNeedsPermission = !hasPerm,
+                isLoadingMusicLibrary = hasPerm
+            )
+        }
+        if (hasPerm) {
+            viewModelScope.launch {
+                val tracks = LocalMusicRepository.queryTracks(getApplication())
+                _uiState.update {
+                    it.copy(
+                        musicLibraryTracks = tracks,
+                        musicPickerNeedsPermission = false,
+                        isLoadingMusicLibrary = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissMusicPickerSheet() {
+        _uiState.update { it.copy(showMusicPickerSheet = false) }
+    }
+
+    fun requestMusicLibraryPermission() {
+        _deviceEvents.tryEmit(
+            DeviceActionEvent.RequestPermission(
+                LocalMusicRepository.requiredAudioPermission(),
+                "Musik"
+            )
+        )
+    }
+
+    fun onAudioPermissionGranted() {
+        val pendingQuery = pendingMusicQueryAfterPermission
+        pendingMusicQueryAfterPermission = null
+        if (pendingQuery != null) {
+            playLocalMusicByQuery(pendingQuery)
+            return
+        }
+        if (_uiState.value.showMusicPickerSheet) {
+            openMusicPickerSheet()
+        }
+    }
+
+    fun playTrackFromLibrary(tracks: List<LocalMusicTrack>, startIndex: Int, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        RemMediaControllerHost.playMusic(
+            context = getApplication(),
+            source = PlaybackSource.AudioPlaylist(
+                sourceId = "local_music",
+                title = "Musik Lokal",
+                tracks = tracks,
+                startIndex = startIndex.coerceIn(0, tracks.lastIndex),
+                shuffleEnabled = shuffle
+            )
+        )
+        _uiState.update { it.copy(showMusicPickerSheet = false, showListeningPlayer = true) }
+    }
+
+    fun playPickedAudioUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val tracks = LocalMusicRepository.tracksFromPickedUris(getApplication(), uris)
+            if (tracks.isEmpty()) {
+                showBannerMessage("File audio tidak dapat dibaca")
+                return@launch
+            }
+            playTrackFromLibrary(tracks = tracks, startIndex = 0, shuffle = false)
+        }
+    }
+
+    fun playLocalMusicByQuery(rawQuery: String) {
+        if (!LocalMusicRepository.hasAudioPermission(getApplication())) {
+            pendingMusicQueryAfterPermission = rawQuery
+            requestMusicLibraryPermission()
+            return
+        }
+        viewModelScope.launch {
+            val tracks = LocalMusicRepository.queryTracks(getApplication())
+            if (tracks.isEmpty()) {
+                showBannerMessage("Belum ada file musik terdeteksi di HP. Pilih file audio langsung.")
+                _uiState.update {
+                    it.copy(
+                        showMusicPickerSheet = true,
+                        musicLibraryTracks = emptyList(),
+                        musicPickerNeedsPermission = false,
+                        isLoadingMusicLibrary = false
+                    )
+                }
+                return@launch
+            }
+            val lookup = LocalMusicSearchHelpers.resolveTracks(tracks, rawQuery)
+            if (lookup.primary == null) {
+                showBannerMessage("Lagu \"$rawQuery\" belum ketemu — pilih dari daftar musik HP")
+                _uiState.update {
+                    it.copy(
+                        showMusicPickerSheet = true,
+                        musicLibraryTracks = tracks,
+                        musicPickerNeedsPermission = false,
+                        isLoadingMusicLibrary = false
+                    )
+                }
+                return@launch
+            }
+            RemMediaControllerHost.playMusic(
+                context = getApplication(),
+                source = PlaybackSource.AudioPlaylist(
+                    sourceId = "local_music",
+                    title = "Musik Lokal",
+                    tracks = lookup.queue,
+                    startIndex = lookup.startIndex,
+                    shuffleEnabled = lookup.isShuffle
+                )
+            )
+            _uiState.update { it.copy(showMusicPickerSheet = false, showListeningPlayer = true) }
+        }
+    }
+
+    private fun handlePlayMusicCommand(text: String, isFromInput: Boolean) {
+        if (isFromInput) {
+            _inputText.value = ""
+        }
+        val query = ListeningCommandHelper.extractPlayMusicQuery(text)
+        viewModelScope.launch {
+            persistUserMessageWithoutLlm(text.ifBlank { ListeningCommandHelper.COMMAND_PLAY_MUSIC }, emptyList())
+            if (query.isNotBlank()) {
+                playLocalMusicByQuery(query)
+            } else {
+                openMusicPickerSheet()
+            }
+        }
     }
 
     fun deleteListeningDocument(storageFilename: String) {
@@ -3644,6 +3793,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         if ((text.isEmpty() && attachments.isEmpty()) || _uiState.value.isThinking) return
         if (!isCallMode && ListeningCommandHelper.isListeningBookCommand(text)) {
             handleListeningBookCommand(text = text, attachments = attachments, isFromInput = isFromInput)
+            return
+        }
+        if (!isCallMode && ListeningCommandHelper.isPlayMusicCommand(text)) {
+            handlePlayMusicCommand(text = text, isFromInput = isFromInput)
             return
         }
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {

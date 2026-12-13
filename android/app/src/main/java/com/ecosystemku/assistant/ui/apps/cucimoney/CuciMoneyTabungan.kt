@@ -338,7 +338,8 @@ internal fun WishlistDetailSheet(
     onClose: () -> Unit,
     onEdit: () -> Unit,
     onDeposit: () -> Unit,
-    onWithdraw: (realize: Boolean) -> Unit
+    onWithdraw: (realize: Boolean) -> Unit,
+    onStressTest: (() -> Unit)? = null
 ) {
     val history = remember(item.historyJson) { CuciMoneyHelpers.parseWishlistHistory(item.historyJson).sortedByDescending { it.ts } }
     val pct = if (item.price > 0L) ((item.saved * 100.0) / item.price).roundToInt().coerceIn(0, 100) else 0
@@ -438,6 +439,21 @@ internal fun WishlistDetailSheet(
                         ) {
                             Text("Cairkan", color = CuciMoneyColors.TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
+                    }
+                }
+                if (item.price > 0L && onStressTest != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.Card2)
+                            .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(12.dp))
+                            .clickable(onClick = onStressTest)
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Uji Dampak Beli (0-Token)", color = CuciMoneyColors.Primary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

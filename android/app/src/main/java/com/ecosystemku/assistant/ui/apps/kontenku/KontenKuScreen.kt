@@ -124,7 +124,8 @@ fun KontenKuScreen(
     },
     onSuggestPillars: suspend (String) -> Result<List<String>> = {
         Result.failure(IllegalStateException("AI tidak tersedia"))
-    }
+    },
+    onOpenStressTest: (com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -484,6 +485,15 @@ fun KontenKuScreen(
                         editingItem = item
                         editorPresetDate = ""
                         showItemEditor = true
+                    },
+                    onStressTestTarget = {
+                        onOpenStressTest(
+                            com.ecosystemku.assistant.ui.components.StressPreviewMode.KONTEN_TARGET,
+                            com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
+                                title = "Target Konten Mingguan",
+                                targetWeeklyContent = 3
+                            )
+                        )
                     }
                 )
 
@@ -1224,7 +1234,8 @@ private fun JadwalTabContent(
     onEditItemDate: (ContentItemEntity) -> Unit,
     onClearItemDate: (ContentItemEntity) -> Unit,
     onSyncToDailyOs: (ContentItemEntity) -> Unit,
-    onOpenItem: (ContentItemEntity) -> Unit
+    onOpenItem: (ContentItemEntity) -> Unit,
+    onStressTestTarget: () -> Unit = {}
 ) {
     val weekDates = remember(weekStartDate) { KontenKuHelpers.weekRangeDates(weekStartDate) }
     val funnelCounts = remember(items, weekStartDate) {
@@ -1312,6 +1323,24 @@ private fun JadwalTabContent(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(ElevatedSurface)
+                        .border(1.dp, AppKontenKu.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
+                        .clickable(onClick = onStressTestTarget)
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Uji Target Konten Mingguan (0-Token)",
+                        color = AppKontenKu,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

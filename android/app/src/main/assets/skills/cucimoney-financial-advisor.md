@@ -1,7 +1,8 @@
 ---
 name: cucimoney-financial-advisor
-description: Use when analyzing CuciMoney+ cashflow, detecting spending leaks, reviewing Master Budget, or deciding whether to buy or hold a wishlist item.
-triggers: [cashflow, arus kas, audit keuangan, cek keuangan, kondisi keuangan, master budget, over budget, kebocoran, duit cepet habis, duit cepat habis, uang cepat habis, uang cepet habis, strategi anggaran, pembagian anggaran, mampu beli, worth it, analisis keuangan, evaluasi keuangan, evaluasi anggaran, evaluasi pengeluaran, cek budget, cek anggaran, atur anggaran]
+description: Use when analyzing CuciMoney+ cashflow, detecting spending leaks, reviewing Master Budget, or reviewing general wishlist readiness.
+triggers: [cashflow, arus kas, audit keuangan, cek keuangan, kondisi keuangan, master budget, over budget, kebocoran, duit cepet habis, duit cepat habis, uang cepat habis, uang cepet habis, strategi anggaran, pembagian anggaran, analisis keuangan, evaluasi keuangan, evaluasi anggaran, evaluasi pengeluaran, cek budget, cek anggaran, atur anggaran]
+negative_triggers: [stress test, uji dampak, simulasi keputusan, mampu beli, worth it, cicil vs tunai, tunda beli]
 modules: [cuci, ideku]
 ---
 

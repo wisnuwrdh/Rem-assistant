@@ -46,6 +46,7 @@ object ToolCallMapper {
                 "read_url" -> mapReadUrl(args)?.let(searchActions::add)
                 "load_skill" -> mapLoadSkill(args)?.let(searchActions::add)
                 "read_document" -> mapReadDocument(args)?.let(searchActions::add)
+                "stress_test" -> mapStressTest(args)?.let(searchActions::add)
                 "manage_cucimoney" -> mapCuci(args)?.let(cuciActions::add)
                 "manage_dailyos" -> mapDailyOs(args)?.let(dailyOsActions::add)
                 "manage_kronik" -> mapKronik(args)?.let(kronikActions::add)
@@ -165,6 +166,34 @@ object ToolCallMapper {
         }
         val payload = if (parts.isEmpty()) "outline" else parts.joinToString(";")
         return SseTagParser.SearchQueryAction(scope = "doc", query = payload.take(240))
+    }
+
+    private fun mapStressTest(args: JsonObject): SseTagParser.SearchQueryAction? {
+        val title = args.str("title").ifBlank { args.str("judul") }.ifBlank { "Simulasi Keputusan" }
+        val fields = buildList {
+            add("title=${title.replace(';', ' ').replace('|', ' ').trim()}")
+            fun addIfPresent(param: String, vararg aliases: String) {
+                val raw = (listOf(param) + aliases.toList())
+                    .firstNotNullOfOrNull { k -> args.str(k).takeIf { it.isNotBlank() } }
+                    ?: return
+                add("$param=${raw.replace(';', ' ').replace('|', ' ').trim()}")
+            }
+            addIfPresent("book", "buku")
+            addIfPresent("spend", "one_time_spend", "beli")
+            addIfPresent("monthly_cost", "cicilan", "cost")
+            addIfPresent("monthly_income", "income", "pemasukan")
+            addIfPresent("delay_months", "delay", "tunda")
+            addIfPresent("projects", "added_projects", "proyek")
+            addIfPresent("hours", "weekly_hours", "jam")
+            addIfPresent("todos", "weekly_todos", "tugas")
+            addIfPresent("content_target", "konten_target", "target_konten")
+            addIfPresent("exclude_wishlist", "wishlist")
+            addIfPresent("horizon")
+        }
+        return SseTagParser.SearchQueryAction(
+            scope = "stress_test",
+            query = fields.joinToString(";").take(500)
+        )
     }
 
     private fun mapCuci(args: JsonObject): SseTagParser.CuciChatAction? {
@@ -620,6 +649,13 @@ object ToolCallMapper {
                     .ifBlank { args.str("app_name") }
                     .ifBlank { "umum" }
                 SseTagParser.DeviceChatAction.OpenSettings(target)
+            }
+            "play_music", "putar_musik", "play_song", "music" -> {
+                val query = args.str("target")
+                    .ifBlank { args.str("title") }
+                    .ifBlank { args.str("text") }
+                    .ifBlank { "acak" }
+                SseTagParser.DeviceChatAction.PlayMusic(query.take(120))
             }
             else -> null
         }

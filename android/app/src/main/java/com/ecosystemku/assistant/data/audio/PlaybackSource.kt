@@ -19,9 +19,16 @@ sealed interface PlaybackSource {
     }
 
     /**
-     * Titik ekstensi untuk iterasi berikutnya (putar musik / file audio lokal)
-     * menggunakan [RemMediaPlaybackService] dan [ListeningPlayerSheet] yang sama.
+     * Memutar daftar lagu/audio lokal perangkat melalui [ExoPlayer] di [RemMediaPlaybackService].
      */
+    data class AudioPlaylist(
+        override val sourceId: String,
+        override val title: String,
+        val tracks: List<LocalMusicTrack>,
+        val startIndex: Int = 0,
+        val shuffleEnabled: Boolean = false
+    ) : PlaybackSource
+
     data class AudioFile(
         override val sourceId: String,
         override val title: String,
@@ -43,9 +50,15 @@ data class ListeningPlayerState(
     val isActive: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isMusicMode: Boolean = false,
     val storageFilename: String = "",
     val documentTitle: String = "",
     val documentExtension: String = "",
+    val artistName: String = "",
+    val albumArtUri: String? = null,
+    val activeContentUri: String = "",
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = 0,
     val sectionTitle: String = "",
     val sectionTitles: List<String> = emptyList(),
     val currentSectionIndex: Int = 0,

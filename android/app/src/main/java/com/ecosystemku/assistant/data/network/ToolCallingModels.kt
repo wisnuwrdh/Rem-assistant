@@ -255,21 +255,21 @@ object RemToolDefinitions {
         },
         tool(
             name = "device_action",
-            description = "Jalankan aksi perangkat Android (alarm/timer, pengingat lokal Rem, batalkan pengingat, acara kalender, buka app, setelan sistem, buka URL, bagikan teks). HANYA panggil jika user secara eksplisit memerintahkan aksi perangkat; JANGAN dijalankan saat user sekadar bercerita jam/jadwal rencana.",
+            description = "Jalankan aksi perangkat Android (alarm/timer, pengingat lokal Rem, batalkan pengingat, acara kalender, buka app, setelan sistem, putar musik lokal, buka URL, bagikan teks). HANYA panggil jika user secara eksplisit memerintahkan aksi perangkat; JANGAN dijalankan saat user sekadar bercerita jam/jadwal rencana.",
             required = listOf("action")
         ) {
-            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "open_url", "share")))
+            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "play_music", "open_url", "share")))
             put("time", stringProp("Jam HH:mm (untuk alarm/reminder/cal_add mulai)"))
             put("end_time", stringProp("Jam selesai HH:mm (untuk cal_add)"))
             put("date", stringProp("Tanggal YYYY-MM-DD atau hari_ini/besok/lusa"))
             put("duration", stringProp("Durasi timer seperti 25m, 90s, 1h"))
-            put("title", stringProp("Label/pesan/judul acara"))
+            put("title", stringProp("Label/pesan/judul acara/judul lagu untuk play_music"))
             put("app_name", stringProp("Nama aplikasi terpasang untuk open_app (mis. WhatsApp, WA Business, YouTube)"))
             put("location", stringProp("Lokasi acara kalender"))
             put("description", stringProp("Catatan acara kalender"))
             put("url", stringProp("URL http/https untuk open_url"))
             put("text", stringProp("Teks untuk share"))
-            put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), atau bagian setelan sistem (open_settings: wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan)"))
+            put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), judul/artis lagu atau 'acak' (play_music), atau bagian setelan sistem (open_settings: wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan)"))
         },
         tool(
             name = "load_skill",
@@ -287,6 +287,24 @@ object RemToolDefinitions {
             put("file", stringProp("Nama file lampiran (.json atau .md). Opsional jika hanya ada 1 dokumen."))
             put("chunk", stringProp("Nomor bagian 1-based atau rentang singkat (mis. '2' atau '2-3') untuk membaca lanjutan dokumen panjang."))
             put("query", stringProp("Kata kunci atau topik yang ingin dicari di dalam isi dokumen."))
+        },
+        tool(
+            name = "stress_test",
+            description = "Jalankan simulasi dampak keputusan 30-90 hari secara deterministik (beli tunai/cicil/tunda, proyek baru, target konten, atau trade-off uang vs waktu) tanpa mengubah data. Jika skenario melibatkan uang dan terdapat >1 buku CuciMoney+ sementara buku belum disebut, tanyakan dulu nama buku via [CHOICES:single|...] sebelum memanggil tool ini.",
+            required = listOf("title")
+        ) {
+            put("title", stringProp("Judul singkat skenario keputusan yang diuji"))
+            put("book", stringProp("Nama atau ID buku CuciMoney+ (mis. Personal atau Bisnis)"))
+            put("spend", intProp("Nominal pengeluaran satu kali dalam rupiah (mis. beli tunai)"))
+            put("monthly_cost", intProp("Tambahan pengeluaran/cicilan bulanan dalam rupiah"))
+            put("monthly_income", intProp("Tambahan pemasukan bulanan dalam rupiah"))
+            put("delay_months", intProp("Tunda mulai skenario berapa bulan (0, 1, 2, ...)"))
+            put("projects", intProp("Tambahan jumlah proyek aktif Proses di IdeKu (mis. 1)"))
+            put("hours", intProp("Tambahan jam kerja/komitmen per minggu (angka desimal/bulat)"))
+            put("todos", intProp("Tambahan jumlah to-do per minggu di Daily OS"))
+            put("content_target", intProp("Target jumlah konten tayang per minggu di KontenKu (1..7)"))
+            put("exclude_wishlist", stringProp("Opsional: nama/ID wishlist yang sedang diuji beli agar tidak dihitung sebagai wishlist lain yang tertunda"))
+            put("horizon", intProp("Horizon simulasi dalam hari: 30, 60 (default), atau 90"))
         },
         tool(
             name = "manage_skill",
@@ -314,6 +332,7 @@ object RemToolDefinitions {
     private val TEMPORARY_TOOLS: List<LlmToolDefinitionDto> = ALL_TOOLS.filter {
         it.function.name == "search_archive" ||
             it.function.name == "read_url" ||
+            it.function.name == "stress_test" ||
             it.function.name == "load_skill" ||
             it.function.name == "read_document"
     }

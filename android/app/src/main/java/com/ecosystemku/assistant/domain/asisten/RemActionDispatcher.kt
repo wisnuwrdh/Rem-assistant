@@ -1220,6 +1220,10 @@ class RemActionDispatcher(
                         emitExternal(DeviceActionEvent.OpenSystemSettings(act.target))
                         deviceLabels.add("Buka Setelan (${act.target})")
                     }
+                    is SseTagParser.DeviceChatAction.PlayMusic -> {
+                        emitExternal(DeviceActionEvent.PlayLocalMusic(act.query))
+                        deviceLabels.add("Putar musik (${act.query.ifBlank { "acak" }})")
+                    }
                 }
             }
             if (deviceLabels.isNotEmpty()) {

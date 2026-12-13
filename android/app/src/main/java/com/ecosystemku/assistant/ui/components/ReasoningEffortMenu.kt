@@ -33,13 +33,16 @@ fun ReasoningEffortMenuSection(
     selected: ReasoningEffortPreset,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
-    onSelect: (ReasoningEffortPreset) -> Unit
+    onSelect: (ReasoningEffortPreset) -> Unit,
+    showTopDivider: Boolean = true
 ) {
-    HorizontalDivider(
-        thickness = 1.dp,
-        color = BorderSubtle,
-        modifier = Modifier.padding(vertical = 4.dp)
-    )
+    if (showTopDivider) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = BorderSubtle,
+            modifier = Modifier.padding(vertical = 4.dp)
+        )
+    }
     DropdownMenuItem(
         text = {
             Column {

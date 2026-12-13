@@ -35,6 +35,7 @@ object RemSkillSelector {
     const val SKILL_KRONIK_THERAPIST = "kronik-reflection-therapist"
     const val SKILL_IDEKU_STRATEGIST = "ideku-execution-strategist"
     const val SKILL_KONTENKU_STRATEGIST = "kontenku-strategist"
+    const val SKILL_STRESS_TEST = "future-stress-test"
     const val SKILL_ARCHITECT = "rem-skill-architect"
 
     val BUILTIN_IDS = listOf(
@@ -44,6 +45,7 @@ object RemSkillSelector {
         SKILL_KRONIK_THERAPIST,
         SKILL_IDEKU_STRATEGIST,
         SKILL_KONTENKU_STRATEGIST,
+        SKILL_STRESS_TEST,
         SKILL_ARCHITECT
     )
 
@@ -54,6 +56,7 @@ object RemSkillSelector {
         SKILL_KRONIK_THERAPIST to "Kronik Reflection Therapist",
         SKILL_IDEKU_STRATEGIST to "IdeKu Execution Strategist",
         SKILL_KONTENKU_STRATEGIST to "KontenKu Strategist",
+        SKILL_STRESS_TEST to "Future-Self Stress Test",
         SKILL_ARCHITECT to "Rem Skill Architect"
     )
 
@@ -71,6 +74,20 @@ object RemSkillSelector {
         "semua modul"
     )
 
+    private val STRESS_TEST_PHRASES = listOf(
+        "stress test",
+        "uji dampak",
+        "simulasi keputusan",
+        "mampu beli",
+        "worth it",
+        "cicil vs tunai",
+        "tunai vs cicil",
+        "tunda beli",
+        "kuat beli",
+        "uji kapasitas",
+        "uji target"
+    )
+
     private val FINANCIAL_PHRASES = listOf(
         "cashflow",
         "arus kas",
@@ -85,9 +102,7 @@ object RemSkillSelector {
         "uang cepat habis",
         "uang cepet habis",
         "strategi anggaran",
-        "pembagian anggaran",
-        "mampu beli",
-        "worth it"
+        "pembagian anggaran"
     )
 
     private val REFLECTION_PHRASES = listOf(
@@ -413,6 +428,9 @@ object RemSkillSelector {
         if (WEEKLY_REVIEW_PHRASES.any { text.contains(it) }) {
             selected.add(SKILL_WEEKLY_REVIEW)
         }
+        if (matchesStressTest(text)) {
+            selected.add(SKILL_STRESS_TEST)
+        }
         if (matchesFinancialAdvice(text)) {
             selected.add(SKILL_FINANCIAL_ADVISOR)
         }
@@ -541,6 +559,11 @@ object RemSkillSelector {
                 SKILL_WEEKLY_REVIEW -> {
                     if (score > 0f || (!hasConfiguredTriggers && WEEKLY_REVIEW_PHRASES.any { text.contains(it) })) {
                         score = maxOf(score, 78f)
+                    }
+                }
+                SKILL_STRESS_TEST -> {
+                    if (matchesStressTest(text, includePhraseList = !hasConfiguredTriggers)) {
+                        score = maxOf(score, 76f)
                     }
                 }
                 SKILL_FINANCIAL_ADVISOR -> {
@@ -700,6 +723,13 @@ object RemSkillSelector {
         if (includePhraseList && ARCHITECT_PHRASES.any { text.contains(it) }) return true
         val mentionsSkill = text.contains("skill") || text.contains("keahlian")
         return mentionsSkill && hasAny(text, "buat", "bikin", "tambah", "simpan", "rangkum", "sarikan", "perbarui", "update", "catat")
+    }
+
+    private fun matchesStressTest(text: String, includePhraseList: Boolean = true): Boolean {
+        if (includePhraseList && STRESS_TEST_PHRASES.any { text.contains(it) }) return true
+        val asksAffordability = hasAny(text, "beli", "cicil", "langganan", "ambil proyek", "target konten") &&
+            hasAny(text, "mampu", "kuat", "worth it", "aman gak", "aman nggak", "aman tidak", "dampak", "risiko", "tunda")
+        return asksAffordability
     }
 
     private fun matchesFinancialAdvice(text: String, includePhraseList: Boolean = true): Boolean {

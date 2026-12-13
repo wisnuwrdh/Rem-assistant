@@ -22,9 +22,10 @@ object SseTagParser {
     private val SKILL_SAVE_COMPLETE_REGEX = Regex("""\[SKILL_SAVE]([\s\S]*?)\[/SKILL_SAVE]""", RegexOption.IGNORE_CASE)
     private val EXPR_REGEX = Regex("""\[EXPR:([a-z]+)]""", RegexOption.IGNORE_CASE)
     private val OPEN_REGEX = Regex("""\[OPEN:([a-z0-9-]+)]""", RegexOption.IGNORE_CASE)
-    private const val ACTION_TAG_BODY = """((?:(?!\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS|TTS_SEG|JA|SKILL_SAVE|/?TTS_SEG|/?SKILL_SAVE|/?TTS|/?JA)(?::|]))[^\]])+)"""
+    private const val ACTION_TAG_BODY = """((?:(?!\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|STRESS|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS|TTS_SEG|JA|SKILL_SAVE|/?TTS_SEG|/?SKILL_SAVE|/?TTS|/?JA)(?::|]))[^\]])+)"""
     private val CHOICES_REGEX = Regex("""\[(?:CHOICES|OPTIONS):$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val SEARCH_REGEX = Regex("""\[SEARCH:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
+    private val STRESS_REGEX = Regex("""\[STRESS:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val MEMORY_REGEX = Regex("""\[MEMORY:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val KRONIK_REGEX = Regex("""\[KRONIK:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val LINKKU_REGEX = Regex("""\[LINKKU:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
@@ -35,7 +36,7 @@ object SseTagParser {
     private val KG_REGEX = Regex("""\[KG:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val KONTEN_REGEX = Regex("""\[KONTEN:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val TRAILING_UNCLOSED_SYSTEM_TAG_REGEX = Regex(
-        """\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS_SEG|SKILL_SAVE)(?::[^\]]*)?$""",
+        """\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|STRESS|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS_SEG|SKILL_SAVE)(?::[^\]]*)?$""",
         RegexOption.IGNORE_CASE
     )
     private val DSML_BLOCK_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*calls>[\s\S]*?(?:</\s*[|｜]\s*DSML\s*[|｜]\s*calls>|$)""", RegexOption.IGNORE_CASE)
@@ -362,6 +363,7 @@ object SseTagParser {
         ) : DeviceChatAction()
         data class OpenApp(val appQuery: String) : DeviceChatAction()
         data class OpenSettings(val target: String) : DeviceChatAction()
+        data class PlayMusic(val query: String) : DeviceChatAction()
     }
 
     sealed class SkillChatAction {
@@ -425,6 +427,7 @@ object SseTagParser {
         .replace(OPEN_REGEX, "")
         .replace(CHOICES_REGEX, "")
         .replace(SEARCH_REGEX, "")
+        .replace(STRESS_REGEX, "")
         .replace(MEMORY_REGEX, "")
         .replace(KG_REGEX, "")
         .replace(KRONIK_REGEX, "")
@@ -537,9 +540,13 @@ object SseTagParser {
 
         val openApp = OPEN_REGEX.find(rawText)?.groupValues?.getOrNull(1)?.lowercase()
         val choices = CHOICES_REGEX.find(rawText)?.groupValues?.getOrNull(1)?.let { parseChoicesPayload(it) }
-        val searchActions = SEARCH_REGEX.findAll(rawText).mapNotNull { match ->
+        val searchActs = SEARCH_REGEX.findAll(rawText).mapNotNull { match ->
             parseSearchPayload(match.groupValues.getOrNull(1).orEmpty())
-        }.take(5).toList()
+        }.toList()
+        val stressActs = STRESS_REGEX.findAll(rawText).mapNotNull { match ->
+            parseStressPayload(match.groupValues.getOrNull(1).orEmpty())
+        }.toList()
+        val searchActions = (searchActs + stressActs).take(5)
         val searchAction = searchActions.firstOrNull()
         val memoryActions = MEMORY_REGEX.findAll(rawText).mapNotNull { match ->
             parseMemoryPayload(match.groupValues.getOrNull(1).orEmpty())
@@ -800,6 +807,12 @@ object SseTagParser {
         } else {
             SearchQueryAction(scope = "all", query = parts.joinToString(" ").trim().take(160))
         }
+    }
+
+    internal fun parseStressPayload(payload: String): SearchQueryAction? {
+        val clean = payload.trim().take(500)
+        if (clean.isEmpty()) return null
+        return SearchQueryAction(scope = "stress_test", query = clean)
     }
 
     private fun parseKgPayload(payload: String): KgChatAction? {
@@ -2002,6 +2015,10 @@ object SseTagParser {
             "OPEN_SETTINGS", "SETTINGS", "SETELAN", "BUKA_SETELAN" -> {
                 val target = parts.drop(1).joinToString(" ").trim().ifBlank { "umum" }
                 DeviceChatAction.OpenSettings(target = target.take(80))
+            }
+            "PLAY_MUSIC", "MUSIC", "PUTAR_MUSIK", "PLAY_SONG" -> {
+                val query = parts.drop(1).joinToString(" ").trim().ifBlank { "acak" }
+                DeviceChatAction.PlayMusic(query = query.take(120))
             }
             else -> null
         }

@@ -446,7 +446,8 @@ internal fun IdekuItemDetailDialog(
     onSaveMeta: (jalur: String, nextStep: String) -> Unit,
     onPerkaya: () -> Unit,
     onBreakdown: () -> Unit,
-    onPromoteToKontenKu: (() -> Unit)? = null
+    onPromoteToKontenKu: (() -> Unit)? = null,
+    onStressTest: (() -> Unit)? = null
 ) {
     var jalurInput by remember(item.id, item.jalur) { mutableStateOf(item.jalur) }
     var nextInput by remember(item.id, item.nextStep) { mutableStateOf(item.nextStep) }
@@ -669,6 +670,22 @@ internal fun IdekuItemDetailDialog(
                         Icon(Icons.Outlined.Campaign, null, tint = AppKontenKu, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Jadikan Konten di KontenKu", color = AppKontenKu, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (onStressTest != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val stressLabel = if (item.type == "Wishlist") "Uji Dampak Beli (0-Token)" else "Uji Kapasitas Proyek (0-Token)"
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppIdeKu.copy(alpha = 0.14f))
+                            .border(1.dp, AppIdeKu.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onStressTest)
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(stressLabel, color = AppIdeKu, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

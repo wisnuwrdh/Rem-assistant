@@ -96,7 +96,8 @@ fun IdekuScreen(
     actions: IdekuActions,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    onPromoteToKontenKu: ((IdekuIdeaEntity) -> Unit)? = null
+    onPromoteToKontenKu: ((IdekuIdeaEntity) -> Unit)? = null,
+    onOpenStressTest: (com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -931,7 +932,40 @@ fun IdekuScreen(
                         detailItemId = null
                         onPromoteToKontenKu(target)
                     }
-                } else null
+                } else null,
+                onStressTest = when {
+                    detailItem.type == "Idea" && (detailItem.status == "Belum" || detailItem.status == "Parkir") -> {
+                        {
+                            val target = detailItem
+                            detailItemId = null
+                            onOpenStressTest(
+                                com.ecosystemku.assistant.ui.components.StressPreviewMode.IDEA_PROJECT,
+                                com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
+                                    title = "Proyek ${target.title}",
+                                    addedActiveProjects = 1,
+                                    addedWeeklyHours = 7f,
+                                    addedWeeklyTodos = 2
+                                )
+                            )
+                        }
+                    }
+                    detailItem.type == "Wishlist" && detailItem.status != "Selesai" && detailItem.price > 0L -> {
+                        {
+                            val target = detailItem
+                            val pot = IdekuHelpers.matchingWishlistPot(target, uiState.wishlists)
+                            detailItemId = null
+                            onOpenStressTest(
+                                com.ecosystemku.assistant.ui.components.StressPreviewMode.WISHLIST,
+                                com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
+                                    title = "Beli ${target.title}",
+                                    excludeWishlistTitleOrId = pot?.id ?: target.id.toString(),
+                                    oneTimeSpendRupiah = (target.price - (pot?.saved ?: 0L)).coerceAtLeast(0L)
+                                )
+                            )
+                        }
+                    }
+                    else -> null
+                }
             )
         }
 

@@ -139,7 +139,11 @@ fun EcosystemKuShell(
         val lbl = pendingPermissionLabel.ifBlank { "Perangkat" }
         pendingPermissionLabel = ""
         if (granted) {
-            asistenViewModel.showBannerMessage("Izin $lbl aktif, silakan tanya Rem lagi")
+            if (lbl == "Musik") {
+                asistenViewModel.onAudioPermissionGranted()
+            } else {
+                asistenViewModel.showBannerMessage("Izin $lbl aktif, silakan tanya Rem lagi")
+            }
         } else {
             asistenViewModel.showBannerMessage("Izin $lbl ditolak di perangkat")
         }
@@ -367,13 +371,19 @@ fun EcosystemKuShell(
 
         LaunchedEffect(asistenViewModel) {
             asistenViewModel.deviceEvents.collect { event ->
-                if (event is DeviceActionEvent.RequestPermission) {
-                    pendingPermissionLabel = event.reasonLabel
-                    devicePermLauncher.launch(event.permission)
-                } else {
-                    val err = AndroidDeviceBridge.executeAction(context, event)
-                    if (!err.isNullOrBlank()) {
-                        asistenViewModel.showBannerMessage(err)
+                when (event) {
+                    is DeviceActionEvent.RequestPermission -> {
+                        pendingPermissionLabel = event.reasonLabel
+                        devicePermLauncher.launch(event.permission)
+                    }
+                    is DeviceActionEvent.PlayLocalMusic -> {
+                        asistenViewModel.playLocalMusicByQuery(event.query)
+                    }
+                    else -> {
+                        val err = AndroidDeviceBridge.executeAction(context, event)
+                        if (!err.isNullOrBlank()) {
+                            asistenViewModel.showBannerMessage(err)
+                        }
                     }
                 }
             }
@@ -558,6 +568,10 @@ fun EcosystemKuShell(
                         closeAllModuleOverlays()
                         selectedTab = AppTab.SETELAN
                     },
+                    onToggleShuffle = asistenViewModel::toggleMusicShuffle,
+                    onCycleRepeatMode = asistenViewModel::cycleMusicRepeatMode,
+                    onOpenMusicLibrary = asistenViewModel::openMusicPickerSheet,
+                    onStopAndClose = asistenViewModel::stopAndDismissListeningPlayer,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -838,6 +852,10 @@ private fun AsistenTabHost(
         onListenDocument = asistenViewModel::startListeningBook,
         onConsumeListeningPickerRequest = asistenViewModel::consumeListeningDocumentPickerRequest,
         onCancelPendingListeningUpload = asistenViewModel::cancelPendingListeningUpload,
+        onDismissMusicLibrary = asistenViewModel::dismissMusicPickerSheet,
+        onRequestAudioPermission = asistenViewModel::requestMusicLibraryPermission,
+        onPlayMusicTrack = asistenViewModel::playTrackFromLibrary,
+        onPlayMusicUris = asistenViewModel::playPickedAudioUris,
         modifier = modifier
     )
 }

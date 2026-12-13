@@ -653,6 +653,7 @@ class RemChatOrchestrator(
                         "url" -> "Membaca halaman URL..."
                         "skills" -> "Membuka panduan keahlian..."
                         "doc" -> "Membaca dokumen lampiran..."
+                        "stress_test" -> "Menjalankan simulasi dampak..."
                         else -> "Mencari arsip ${firstAct.scope}$queryLabel..."
                     }
                     callbacks.setStreamingText("")
@@ -743,7 +744,8 @@ class RemChatOrchestrator(
                         it.function.name == "search_archive" ||
                             it.function.name == "read_url" ||
                             it.function.name == "load_skill" ||
-                            it.function.name == "read_document"
+                            it.function.name == "read_document" ||
+                            it.function.name == "stress_test"
                     }
                     if (searchToolCalls.isNotEmpty() && useNativeTools) {
                         conversationTurns.add(
@@ -1399,6 +1401,10 @@ class RemChatOrchestrator(
 
         fun formatSearchFoundStatus(traces: List<ChatContextTraceItem>): String {
             if (traces.isEmpty()) return ""
+            val stress = traces.filter { it.kind == "stress_test" }
+            if (stress.isNotEmpty()) {
+                return "Menyiapkan hasil ${stress.first().label.take(36)}..."
+            }
             val kroniks = traces.filter { it.kind == "kronik" }
             if (kroniks.isNotEmpty()) {
                 val labels = kroniks.take(2).joinToString(", ") { "\"${it.label.take(30)}\"" }

@@ -78,6 +78,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
@@ -135,6 +136,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ecosystemku.assistant.R
 import com.ecosystemku.assistant.data.audio.ListeningPlayerState
+import com.ecosystemku.assistant.data.audio.LocalMusicTrack
 import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
@@ -225,6 +227,10 @@ fun AsistenScreen(
     onListenDocument: (String) -> Unit = {},
     onConsumeListeningPickerRequest: () -> Unit = {},
     onCancelPendingListeningUpload: () -> Unit = {},
+    onDismissMusicLibrary: () -> Unit = {},
+    onRequestAudioPermission: () -> Unit = {},
+    onPlayMusicTrack: (List<LocalMusicTrack>, Int, Boolean) -> Unit = { _, _, _ -> },
+    onPlayMusicUris: (List<Uri>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lightTheme = isEcosystemLightTheme
@@ -1014,6 +1020,18 @@ fun AsistenScreen(
                             onListenDocument(filename)
                         },
                         onDismiss = { previewDocumentFilename = null }
+                    )
+                }
+
+                if (uiState.showMusicPickerSheet) {
+                    MusicLibrarySheet(
+                        tracks = uiState.musicLibraryTracks,
+                        isLoading = uiState.isLoadingMusicLibrary,
+                        needsPermission = uiState.musicPickerNeedsPermission,
+                        onDismiss = onDismissMusicLibrary,
+                        onRequestPermission = onRequestAudioPermission,
+                        onPlayTrack = onPlayMusicTrack,
+                        onPickedUris = onPlayMusicUris
                     )
                 }
             }
@@ -2195,40 +2213,53 @@ private fun ChatInputCapsule(
             .padding(bottom = 12.dp, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (ListeningCommandHelper.shouldShowMentionSuggestion(inputText) && !isThinking) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ElevatedSurface)
-                    .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                    .clickable {
-                        onInputChanged(ListeningCommandHelper.applyListeningBookMention(inputText))
+        val mentionSuggestions = remember(inputText) {
+            ListeningCommandHelper.getMentionSuggestions(inputText)
+        }
+        if (mentionSuggestions.isNotEmpty() && !isThinking) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                mentionSuggestions.forEach { suggestion ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ElevatedSurface)
+                            .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                onInputChanged(
+                                    ListeningCommandHelper.applyCommandMention(inputText, suggestion.command)
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (suggestion.isMusic) {
+                                Icons.Outlined.MusicNote
+                            } else {
+                                Icons.AutoMirrored.Outlined.MenuBook
+                            },
+                            contentDescription = null,
+                            tint = AccentBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = suggestion.command,
+                                fontFamily = UiSans,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentBlue
+                            )
+                            Text(
+                                text = suggestion.description,
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                color = TextMuted
+                            )
+                        }
                     }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.MenuBook,
-                    contentDescription = null,
-                    tint = AccentBlue,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = ListeningCommandHelper.COMMAND_LISTENING_BOOK,
-                        fontFamily = UiSans,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AccentBlue
-                    )
-                    Text(
-                        text = "Bacakan dokumen PDF/MD offline (gratis, tanpa LLM)",
-                        fontFamily = UiSans,
-                        fontSize = 11.sp,
-                        color = TextMuted
-                    )
                 }
             }
         }

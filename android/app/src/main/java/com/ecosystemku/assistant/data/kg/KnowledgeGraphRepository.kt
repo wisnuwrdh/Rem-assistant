@@ -562,6 +562,22 @@ class KnowledgeGraphRepository(
         return KnowledgeGraphHelpers.selectRelevantTriples(nodes, edges, userMessage, maxEdges)
     }
 
+    suspend fun getActiveTriples(maxEdges: Int = 40): List<KgTripleSummary> {
+        val nodes = kgDao.getAllNodes()
+        val edges = kgDao.getAllEdges()
+        if (nodes.isEmpty() || edges.isEmpty()) return emptyList()
+        val nodeById = nodes.associateBy { it.id }
+        return edges.asSequence()
+            .filter { !KnowledgeGraphHelpers.isHistoricalEdge(it) }
+            .mapNotNull { edge ->
+                val from = nodeById[edge.fromNodeId]?.takeIf { KnowledgeGraphHelpers.isActiveNode(it) } ?: return@mapNotNull null
+                val to = nodeById[edge.toNodeId]?.takeIf { KnowledgeGraphHelpers.isActiveNode(it) } ?: return@mapNotNull null
+                KgTripleSummary(fromNode = from, edge = edge, toNode = to)
+            }
+            .take(maxEdges)
+            .toList()
+    }
+
     suspend fun searchGraph(query: String): String {
         val nodes = kgDao.getAllNodes()
         val edges = kgDao.getAllEdges()

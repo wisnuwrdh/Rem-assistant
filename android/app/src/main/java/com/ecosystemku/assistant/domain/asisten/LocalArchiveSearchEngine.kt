@@ -89,6 +89,53 @@ class LocalArchiveSearchEngine(
         onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit,
         kontenKuState: KontenKuUiState = KontenKuUiState()
     ): ArchiveSearchResult {
+        if (scope == "stress_test") {
+            val scenario = com.ecosystemku.assistant.domain.stresstest.FutureStressTestEngine.parseScenarioQuery(rawQuery)
+            val kronikEntries = kronikDao.getVisibleEntries(200)
+            val kgTriples = kgRepository.getActiveTriples(40)
+            val snapshot = com.ecosystemku.assistant.domain.stresstest.StressTestSnapshot(
+                today = LocalDate.now(),
+                currentBookId = cuciMoneyState.currentBookId,
+                books = cuciMoneyState.books,
+                accounts = cuciMoneyState.accounts,
+                transactions = cuciMoneyState.transactions,
+                masterBudgets = cuciMoneyState.masterBudgets,
+                wishlists = cuciMoneyState.wishlists,
+                habits = dailyOsState.habits,
+                todos = dailyOsState.todos,
+                ideas = idekuState.ideas,
+                kontenItems = kontenKuState.items,
+                kronikEntries = kronikEntries,
+                kgTriples = kgTriples
+            )
+            val bookNames = com.ecosystemku.assistant.domain.stresstest.FutureStressTestEngine
+                .requiresBookClarification(snapshot, scenario)
+            if (bookNames.isNotEmpty()) {
+                return ArchiveSearchResult(
+                    output = "KLARIFIKASI BUKU DIPERLUKAN: Terdapat ${bookNames.size} buku CuciMoney+ (${bookNames.joinToString(", ")}). " +
+                        "Sesuai ATURAN PENTING KEUANGAN, jangan menggabungkan angka antar-buku; tanyakan dulu ke Tuan buku mana yang dipakai untuk simulasi ini dengan menyertakan [CHOICES:single|${bookNames.joinToString("|")}].",
+                    traceItems = listOf(
+                        ChatContextTraceItem(
+                            kind = "stress_test",
+                            label = "Stress Test (Pilih Buku)",
+                            detail = bookNames.joinToString(", ")
+                        )
+                    )
+                )
+            }
+            val report = com.ecosystemku.assistant.domain.stresstest.FutureStressTestEngine.evaluate(snapshot, scenario)
+            return ArchiveSearchResult(
+                output = com.ecosystemku.assistant.domain.stresstest.FutureStressTestEngine.formatForLlm(report),
+                traceItems = listOf(
+                    ChatContextTraceItem(
+                        kind = "stress_test",
+                        label = "Stress Test: ${report.scenarioTitle.take(40)}",
+                        detail = "${report.overallVerdict.label} · ${report.horizonDays}h"
+                    )
+                )
+            )
+        }
+
         if (scope == "url") {
             val summary = linkkuMetaClient.fetchReadableSummary(rawQuery)
             if (summary.error != null) {
@@ -509,7 +556,8 @@ class LocalArchiveSearchEngine(
             val wantLocation = q.contains("lokasi") || q.contains("location") || q.contains("dimana") || q.contains("di mana")
             val wantReminders = q.contains("reminder") || q.contains("pengingat")
             val wantApps = q.contains("app") || q.contains("aplikasi")
-            val generic = !wantBattery && !wantCalendar && !wantLocation && !wantReminders && !wantApps
+            val wantMusic = q.contains("music") || q.contains("musik") || q.contains("lagu") || q.contains("song") || q.contains("audio")
+            val generic = !wantBattery && !wantCalendar && !wantLocation && !wantReminders && !wantApps && !wantMusic
 
             traceItems.add(
                 ChatContextTraceItem(
@@ -523,6 +571,33 @@ class LocalArchiveSearchEngine(
             }
             if (wantApps) {
                 out.append(AndroidDeviceBridge.listLaunchableApps(appContext, rawQuery)).append("\n")
+            }
+            if (wantMusic) {
+                if (!com.ecosystemku.assistant.data.audio.LocalMusicRepository.hasAudioPermission(appContext)) {
+                    onDevicePermissionNeeded(
+                        DeviceActionEvent.RequestPermission(
+                            com.ecosystemku.assistant.data.audio.LocalMusicRepository.requiredAudioPermission(),
+                            "Musik"
+                        )
+                    )
+                    out.append("Izin akses musik lokal belum diberikan oleh pengguna (permintaan izin sudah dikirim).\n")
+                } else {
+                    val allTracks = com.ecosystemku.assistant.data.audio.LocalMusicRepository.queryTracks(appContext, limit = 250)
+                    val cleanFilter = rawQuery.trim()
+                        .replace(Regex("""(?i)\b(music|musik|lagu|song|audio)\b"""), " ")
+                        .replace(Regex("""\s{2,}"""), " ")
+                        .trim()
+                    val matched = com.ecosystemku.assistant.data.audio.LocalMusicSearchHelpers.filterTracks(allTracks, cleanFilter)
+                    if (matched.isEmpty()) {
+                        out.append("Tidak ditemukan lagu lokal yang cocok di perangkat (total musik terindeks: ${allTracks.size}).\n")
+                    } else {
+                        out.append("Daftar Lagu Lokal di HP (${matched.size} lagu, tampilkan maks 25):\n")
+                        matched.take(25).forEach { tr ->
+                            val dur = com.ecosystemku.assistant.data.audio.DocumentSpeechPlanner.formatDurationLabel(tr.durationMs)
+                            out.append("- \"${tr.title}\" — ${tr.artist} [$dur]\n")
+                        }
+                    }
+                }
             }
             if (wantReminders || generic) {
                 val active = remReminderDao.getActive(nowMs)

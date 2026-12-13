@@ -87,7 +87,8 @@ private data class CuciConfirmState(
 fun CuciMoneyScreen(
     uiState: CuciMoneyUiState,
     actions: CuciMoneyActions,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenStressTest: (com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -765,7 +766,22 @@ fun CuciMoneyScreen(
                     creatingWishlist = true
                 },
                 onDeposit = { depositWishlistId = resolvedDetailWishlist.id },
-                onWithdraw = { realize -> withdrawWishlistState = resolvedDetailWishlist.id to realize }
+                onWithdraw = { realize -> withdrawWishlistState = resolvedDetailWishlist.id to realize },
+                onStressTest = if (resolvedDetailWishlist.status != "Selesai" && resolvedDetailWishlist.price > 0L) {
+                    {
+                        val target = resolvedDetailWishlist
+                        detailWishlistId = null
+                        onOpenStressTest(
+                            com.ecosystemku.assistant.ui.components.StressPreviewMode.WISHLIST,
+                            com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
+                                title = "Beli ${target.title}",
+                                bookNameOrId = uiState.currentBookId.toString(),
+                                excludeWishlistTitleOrId = target.id,
+                                oneTimeSpendRupiah = (target.price - target.saved).coerceAtLeast(0L)
+                            )
+                        )
+                    }
+                } else null
             )
         }
 

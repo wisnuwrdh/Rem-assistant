@@ -14,17 +14,18 @@ import java.lang.ref.WeakReference
 
 /**
  * Jembatan ringan antara UI/ViewModel dan [RemMediaPlaybackService].
- * Memastikan pemutaran buku di background tetap sinkron dengan lockscreen `MediaSession`
- * dan tidak berbenturan dengan TTS chat/telepon pada [LocalPiperTtsEngine].
+ * Mengelola pemutaran dokumen (`@listeningbook`) maupun musik lokal (`@playmusic`)
+ * secara sinkron dengan lockscreen `MediaSession` dan anti-bentrok dengan TTS chat.
  */
 object RemMediaControllerHost {
     private val _state = MutableStateFlow(ListeningPlayerState())
     val state: StateFlow<ListeningPlayerState> = _state.asStateFlow()
 
+    private var serviceRef: RemMediaPlaybackService? = null
     private var servicePlayer: DocumentBookPlayer? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
-    private var pendingDocument: PlaybackSource.Document? = null
+    private var pendingSource: PlaybackSource? = null
     private var chatAudioManagerRef: WeakReference<TtsAudioManager>? = null
 
     fun registerChatAudioManager(manager: TtsAudioManager) {
@@ -32,7 +33,7 @@ object RemMediaControllerHost {
     }
 
     fun pauseForChatTts() {
-        servicePlayer?.pausePlaybackIfActive()
+        serviceRef?.pauseIfPlaying() ?: servicePlayer?.pausePlaybackIfActive()
     }
 
     fun isListeningPlaybackActive(): Boolean {
@@ -44,20 +45,27 @@ object RemMediaControllerHost {
         _state.value = newState
     }
 
-    internal fun attachServicePlayer(player: DocumentBookPlayer) {
+    internal fun attachService(service: RemMediaPlaybackService, player: DocumentBookPlayer) {
+        serviceRef = service
         servicePlayer = player
-        val pending = pendingDocument
-        pendingDocument = null
-        if (pending != null) {
-            chatAudioManagerRef?.get()?.stop()
-            player.loadAndPlay(pending)
+        val pending = pendingSource
+        pendingSource = null
+        when (pending) {
+            is PlaybackSource.Document -> {
+                chatAudioManagerRef?.get()?.stop()
+                service.playDocumentSource(pending)
+            }
+            is PlaybackSource.AudioPlaylist -> {
+                chatAudioManagerRef?.get()?.stop()
+                service.playMusicPlaylist(pending)
+            }
+            else -> Unit
         }
     }
 
-    internal fun detachServicePlayer(player: DocumentBookPlayer?) {
-        if (servicePlayer === player) {
-            servicePlayer = null
-        }
+    internal fun detachService(service: RemMediaPlaybackService, player: DocumentBookPlayer?) {
+        if (serviceRef === service) serviceRef = null
+        if (servicePlayer === player) servicePlayer = null
         _state.value = ListeningPlayerState()
     }
 
@@ -66,17 +74,31 @@ object RemMediaControllerHost {
         chatAudioManagerRef?.get()?.stop()
         ensureControllerConnected(appCtx)
 
-        val player = servicePlayer
-        if (player != null) {
-            player.loadAndPlay(source)
+        val svc = serviceRef
+        if (svc != null) {
+            svc.playDocumentSource(source)
         } else {
-            pendingDocument = source
+            pendingSource = source
+        }
+    }
+
+    fun playMusic(context: Context, source: PlaybackSource.AudioPlaylist) {
+        if (source.tracks.isEmpty()) return
+        val appCtx = context.applicationContext
+        chatAudioManagerRef?.get()?.stop()
+        ensureControllerConnected(appCtx)
+
+        val svc = serviceRef
+        if (svc != null) {
+            svc.playMusicPlaylist(source)
+        } else {
+            pendingSource = source
         }
     }
 
     fun togglePlayPause() {
         val ctrl = mediaController
-        val player = servicePlayer
+        val activePlayer = ctrl ?: servicePlayer
         if (ctrl != null) {
             if (ctrl.isPlaying || _state.value.isPlaying) {
                 ctrl.pause()
@@ -86,12 +108,12 @@ object RemMediaControllerHost {
             }
             return
         }
-        if (player != null) {
+        if (activePlayer != null) {
             if (_state.value.isPlaying) {
-                player.pause()
+                activePlayer.pause()
             } else {
                 chatAudioManagerRef?.get()?.stop()
-                player.play()
+                activePlayer.play()
             }
         }
     }
@@ -109,11 +131,25 @@ object RemMediaControllerHost {
     }
 
     fun stepSentence(delta: Int) {
-        servicePlayer?.stepSentence(delta)
+        if (_state.value.isMusicMode) {
+            val ctrl = mediaController ?: return
+            val targetMs = (ctrl.currentPosition + delta * 10_000L).coerceAtLeast(0L)
+            ctrl.seekTo(targetMs)
+        } else {
+            servicePlayer?.stepSentence(delta)
+        }
     }
 
-    fun seekToSentenceFraction(fraction: Float) {
+    fun seekToFraction(fraction: Float) {
         val st = _state.value
+        if (st.isMusicMode) {
+            val ctrl = mediaController ?: return
+            val dur = st.totalSectionDurationMs
+            if (dur > 0L) {
+                ctrl.seekTo((fraction.coerceIn(0f, 1f) * dur).toLong())
+            }
+            return
+        }
         val targetSent = DocumentBookPlayerHelpers.resolveSentencePositionFromFraction(
             totalSentences = st.totalSentencesInSection,
             fraction = fraction
@@ -129,16 +165,26 @@ object RemMediaControllerHost {
         mediaController?.setPlaybackSpeed(safe) ?: servicePlayer?.setPlaybackSpeed(safe)
     }
 
+    fun toggleShuffle() {
+        serviceRef?.toggleShuffle()
+    }
+
+    fun cycleRepeatMode() {
+        serviceRef?.cycleRepeatMode()
+    }
+
     fun setSleepTimer(preset: SleepTimerPreset) {
-        servicePlayer?.setSleepTimer(preset)
+        serviceRef?.setSleepTimer(preset)
     }
 
     fun clearIfMatching(storageFilename: String) {
-        servicePlayer?.clearSourceIfMatching(storageFilename)
+        if (!_state.value.isMusicMode) {
+            servicePlayer?.clearSourceIfMatching(storageFilename)
+        }
     }
 
     fun stopAndClear() {
-        servicePlayer?.stopAndClearSource()
+        serviceRef?.stopAndClearActive() ?: servicePlayer?.stopAndClearSource()
     }
 
     private fun ensureControllerConnected(appContext: Context) {
