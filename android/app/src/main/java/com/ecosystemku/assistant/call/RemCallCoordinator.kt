@@ -36,6 +36,7 @@ import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
 import com.ecosystemku.assistant.data.skills.SkillFileStore
 import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
+import com.ecosystemku.assistant.domain.asisten.AsistenPipelineFactory
 import com.ecosystemku.assistant.domain.asisten.LocalArchiveSearchEngine
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks

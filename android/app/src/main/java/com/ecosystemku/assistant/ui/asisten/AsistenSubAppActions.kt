@@ -38,7 +38,7 @@ internal class SubAppActionDeps(
     val onRefreshLinkkuPrefs: () -> Unit,
     val onRefreshCoachMemory: () -> Unit,
     val onSyncKontenToDailyOs: suspend (ContentItemEntity) -> Unit,
-    val onStartKontenHandoff: (item: ContentItemEntity?, evaluateMode: Boolean) -> Boolean,
+    val onStartKontenHandoff: (item: ContentItemEntity?, evaluateMode: Boolean) -> Unit,
     val onResetCuciMoney: () -> Unit,
     val onResetLinkku: () -> Unit,
     val onResetKronik: () -> Unit

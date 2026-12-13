@@ -82,6 +82,7 @@ import com.ecosystemku.assistant.data.network.PlannedScheduleSuggestion
 import com.ecosystemku.assistant.data.network.RepurposeDraftResult
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.DeviceActionEvent
+import com.ecosystemku.assistant.domain.asisten.AsistenPipelineFactory
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
@@ -416,7 +417,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             onRefreshLinkkuPrefs = ::refreshLinkkuPrefsIntoState,
             onRefreshCoachMemory = ::checkAndRefreshCoachMemoryInBackground,
             onSyncKontenToDailyOs = ::syncKontenScheduleToDailyOs,
-            onStartKontenHandoff = ::startKontenHandoffSession,
+            onStartKontenHandoff = { item, evaluateMode -> startKontenHandoffSession(item, evaluateMode) },
             onResetCuciMoney = ::resetCuciMoneyData,
             onResetLinkku = ::resetLinkkuData,
             onResetKronik = ::resetKronikData
