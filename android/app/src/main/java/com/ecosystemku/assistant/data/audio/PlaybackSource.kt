@@ -1,0 +1,123 @@
+package com.ecosystemku.assistant.data.audio
+
+import com.ecosystemku.assistant.data.local.DocumentChunk
+import java.io.File
+
+sealed interface PlaybackSource {
+    val sourceId: String
+    val title: String
+
+    data class Document(
+        val storageFilename: String,
+        override val title: String,
+        val extension: String,
+        val chunks: List<DocumentChunk>,
+        val initialChunkIndex: Int = 0,
+        val initialSentenceIndex: Int = 0
+    ) : PlaybackSource {
+        override val sourceId: String get() = storageFilename
+    }
+
+    /**
+     * Titik ekstensi untuk iterasi berikutnya (putar musik / file audio lokal)
+     * menggunakan [RemMediaPlaybackService] dan [ListeningPlayerSheet] yang sama.
+     */
+    data class AudioFile(
+        override val sourceId: String,
+        override val title: String,
+        val artist: String = "",
+        val file: File
+    ) : PlaybackSource
+}
+
+enum class SleepTimerPreset(val label: String, val durationMs: Long?) {
+    OFF("Mati", null),
+    MIN_15("15 menit", 15L * 60L * 1000L),
+    MIN_30("30 menit", 30L * 60L * 1000L),
+    MIN_45("45 menit", 45L * 60L * 1000L),
+    MIN_60("60 menit", 60L * 60L * 1000L),
+    END_OF_SECTION("Akhir bagian ini", -1L)
+}
+
+data class ListeningPlayerState(
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val storageFilename: String = "",
+    val documentTitle: String = "",
+    val documentExtension: String = "",
+    val sectionTitle: String = "",
+    val sectionTitles: List<String> = emptyList(),
+    val currentSectionIndex: Int = 0,
+    val totalSections: Int = 0,
+    val currentSentenceIndex: Int = 0,
+    val totalSentencesInSection: Int = 0,
+    val currentSentenceText: String = "",
+    val playbackSpeed: Float = 1.0f,
+    val elapsedInSectionMs: Long = 0L,
+    val totalSectionDurationMs: Long = 0L,
+    val remainingDocumentMs: Long = 0L,
+    val sleepTimerPreset: SleepTimerPreset = SleepTimerPreset.OFF,
+    val sleepTimerRemainingMs: Long = 0L,
+    val audioOutputLabel: String = "Speaker",
+    val isBluetoothOutput: Boolean = false,
+    val errorMessage: String? = null
+)
+
+object DocumentBookPlayerHelpers {
+    val SUPPORTED_SPEEDS = listOf(0.8f, 1.0f, 1.2f, 1.5f)
+
+    fun resolvePreviousTarget(chunkIndex: Int, sentenceIndex: Int): Pair<Int, Int> {
+        val safeChunk = chunkIndex.coerceAtLeast(0)
+        val safeSentence = sentenceIndex.coerceAtLeast(0)
+        return when {
+            safeSentence >= 2 -> safeChunk to 0
+            safeChunk > 0 -> (safeChunk - 1) to 0
+            else -> 0 to 0
+        }
+    }
+
+    fun resolveNextTarget(chunkIndex: Int, totalChunks: Int): Pair<Int, Int>? {
+        if (totalChunks <= 0) return null
+        val next = chunkIndex + 1
+        return if (next < totalChunks) next to 0 else null
+    }
+
+    fun resolveSentencePositionFromFraction(
+        totalSentences: Int,
+        fraction: Float
+    ): Int {
+        if (totalSentences <= 1) return 0
+        val clamped = fraction.coerceIn(0f, 1f)
+        return (clamped * (totalSentences - 1)).toInt().coerceIn(0, totalSentences - 1)
+    }
+
+    fun nextSpeedPreset(currentSpeed: Float): Float {
+        val idx = SUPPORTED_SPEEDS.indexOfFirst { kotlin.math.abs(it - currentSpeed) < 0.05f }
+        return if (idx < 0) 1.0f else SUPPORTED_SPEEDS[(idx + 1) % SUPPORTED_SPEEDS.size]
+    }
+
+    fun computeElapsedMsForSection(
+        section: PlannedSection?,
+        sentenceIndex: Int,
+        speed: Float
+    ): Pair<Long, Long> {
+        if (section == null || section.sentences.isEmpty()) return 0L to 0L
+        val safeSent = sentenceIndex.coerceIn(0, section.sentences.size)
+        val elapsedChars = section.sentences.take(safeSent).sumOf { it.length }
+        val elapsedMs = DocumentSpeechPlanner.estimateDurationMs(elapsedChars, speed)
+        val totalMs = DocumentSpeechPlanner.estimateDurationMs(section.totalChars, speed)
+        return elapsedMs.coerceAtMost(totalMs) to totalMs
+    }
+
+    fun computeSleepTimerTick(
+        preset: SleepTimerPreset,
+        remainingMs: Long,
+        deltaMs: Long
+    ): Pair<Long, Boolean> {
+        val duration = preset.durationMs ?: return 0L to false
+        if (duration <= 0L) return 0L to false
+        val next = (remainingMs - deltaMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return next to (next == 0L)
+    }
+}

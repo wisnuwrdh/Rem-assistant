@@ -138,6 +138,7 @@ class TtsAudioManager(
     val mouthLevel: StateFlow<Float> = _mouthLevel.asStateFlow()
 
     init {
+        RemMediaControllerHost.registerChatAudioManager(this)
         appContext.registerComponentCallbacks(memoryCallbacks)
         scope.launch {
             callAudioRouter.requiresCommunicationUsage.collect {
@@ -491,6 +492,7 @@ class TtsAudioManager(
         if (inCall && !isCallModeActive) return
         if (!isSpeechTtsReady()) return
 
+        RemMediaControllerHost.pauseForChatTts()
         stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
         val channel = Channel<String>(Channel.UNLIMITED)
@@ -692,6 +694,7 @@ class TtsAudioManager(
         }
 
         val sampleText = provider.buildTestSampleText(config.languageCode, profileName)
+        RemMediaControllerHost.pauseForChatTts()
         stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
         val res = provider.synthesize(
@@ -731,6 +734,7 @@ class TtsAudioManager(
             "Halo Tuan, suara offline Piper Rem aktif dan siap menemani."
         }
 
+        RemMediaControllerHost.pauseForChatTts()
         withContext(Dispatchers.Main.immediate) {
             stopTtsImmediateInternal()
             activeBundledClip = null
@@ -819,6 +823,7 @@ class TtsAudioManager(
             return
         }
 
+        RemMediaControllerHost.pauseForChatTts()
         stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
         val active = getActiveProviderAndConfig()
