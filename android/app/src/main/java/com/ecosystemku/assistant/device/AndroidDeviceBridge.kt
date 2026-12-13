@@ -274,32 +274,6 @@ object AndroidDeviceBridge {
         return runCatching { roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT) }.getOrNull()
     }
 
-    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-            ?: return false
-        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
-    }
-
-    fun openAppBatterySettings(context: Context): String? {
-        val candidates = listOf(
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", context.packageName, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        )
-        for (intent in candidates) {
-            val err = runCatching {
-                context.startActivity(intent)
-                null
-            }.getOrElse { it.message ?: "err" }
-            if (err == null) return null
-        }
-        return "Gagal membuka setelan baterai aplikasi"
-    }
-
     fun openSystemSettings(context: Context, target: String): String? {
         val action = resolveSystemSettingsAction(target)
         val fallbacks = buildList {

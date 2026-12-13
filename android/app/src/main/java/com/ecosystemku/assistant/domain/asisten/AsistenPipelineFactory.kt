@@ -35,7 +35,7 @@ data class AsistenPipelineBundle(
 /**
  * Factory tunggal untuk merangkai seluruh pipeline asisten Rem (prompt builder,
  * hybrid search engine, action dispatcher, dan chat orchestrator) agar konfigurasi
- * antara AsistenScreen, AssistOverlayViewModel, dan RemCallCoordinator selalu konsisten.
+ * antara AsistenViewModel dan AssistOverlayViewModel selalu konsisten.
  */
 object AsistenPipelineFactory {
     fun create(

@@ -35,7 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ecosystemku.assistant.data.audio.BluetoothCallAudioMode
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
@@ -61,7 +60,7 @@ import java.util.Locale
 
 /**
  * Konten sub-halaman Setelan -> AI & Suara (Konfigurasi LLM utama/vision,
- * tool calling, max_tokens, provider TTS cloud & Piper offline, Bluetooth audio,
+ * tool calling, max_tokens, provider TTS cloud & Piper offline,
  * dan tes koneksi API).
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -79,7 +78,6 @@ internal fun LazyListScope.setelanAiSuaraItems(
     localPiperError: String?,
     localPiperTestMessage: String?,
     localPiperTestStatusOk: Boolean,
-    bluetoothCallAudioMode: BluetoothCallAudioMode,
     isTestingApi: Boolean,
     apiConnectionOk: Boolean,
     apiConnectionLabel: String,
@@ -95,7 +93,6 @@ internal fun LazyListScope.setelanAiSuaraItems(
     onLaunchLocalPiperZip: () -> Unit,
     onTestLocalPiperVoice: () -> Unit,
     onRequestDeleteLocalPiper: () -> Unit,
-    onSetBluetoothCallAudioMode: (BluetoothCallAudioMode) -> Unit,
     onTestApiConnection: () -> Unit
 ) {
     item(key = "ai_suara_main") {
@@ -265,36 +262,6 @@ internal fun LazyListScope.setelanAiSuaraItems(
                     onTestLocalPiperVoice = onTestLocalPiperVoice,
                     onRequestDeleteLocalPiper = onRequestDeleteLocalPiper
                 )
-
-                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Mode Audio Bluetooth (Mode Telepon)",
-                        fontFamily = UiSans,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextMuted
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        BluetoothCallAudioMode.entries.forEach { mode ->
-                            AiOptionChip(
-                                label = mode.label,
-                                active = bluetoothCallAudioMode == mode,
-                                onClick = { onSetBluetoothCallAudioMode(mode) }
-                            )
-                        }
-                    }
-                    Text(
-                        text = bluetoothCallAudioMode.description,
-                        fontFamily = UiSans,
-                        fontSize = 10.5.sp,
-                        color = TextSubtle
-                    )
-                }
 
                 ApiConnectionTestBar(
                     isTestingApi = isTestingApi,

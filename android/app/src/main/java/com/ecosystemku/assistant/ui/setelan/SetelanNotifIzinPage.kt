@@ -30,7 +30,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ecosystemku.assistant.assist.AssistTriggerAction
 import com.ecosystemku.assistant.notifications.ProactiveCategory
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderLight
@@ -45,7 +44,7 @@ import com.ecosystemku.assistant.ui.theme.UiSans
 
 /**
  * Konten sub-halaman Setelan -> Notifikasi & Izin (Pengingat Daily OS,
- * WorkManager proaktif 0-token, jam tenang, serta izin kalender/lokasi/mikrofon/asisten/baterai).
+ * WorkManager proaktif 0-token, jam tenang, serta izin kalender/lokasi/asisten/mikrofon).
  */
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.setelanNotifIzinItems(
@@ -67,9 +66,7 @@ internal fun LazyListScope.setelanNotifIzinItems(
     deviceLocationOptIn: Boolean,
     hasLocPerm: Boolean,
     isDefaultAssist: Boolean,
-    assistTriggerAction: AssistTriggerAction,
     hasMicPerm: Boolean,
-    isBatteryUnrestricted: Boolean,
     onPickTime: (current: String, subtitle: String, onPicked: (String) -> Unit) -> Unit,
     onSetNotifTimes: (String, String) -> Unit,
     onToggleNotifHabit: (Boolean) -> Unit,
@@ -82,9 +79,7 @@ internal fun LazyListScope.setelanNotifIzinItems(
     onRequestCalPermission: () -> Unit,
     onToggleDeviceLocation: () -> Unit,
     onRequestAssistRole: () -> Unit,
-    onSetAssistTriggerAction: (AssistTriggerAction) -> Unit,
-    onRequestMicPermission: () -> Unit,
-    onOpenBatterySettings: () -> Unit
+    onRequestMicPermission: () -> Unit
 ) {
     val defaultDailySubtitle = "Rem akan mengingatkan $profileName setiap hari"
 
@@ -352,80 +347,18 @@ internal fun LazyListScope.setelanNotifIzinItems(
 
                 HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Saat dipanggil lewat Asisten / TWS",
-                        fontFamily = UiSans,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AssistTriggerAction.entries.forEach { option ->
-                            val active = assistTriggerAction == option
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
-                                    .border(
-                                        1.dp,
-                                        if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable { onSetAssistTriggerAction(option) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = option.label,
-                                    fontFamily = UiSans,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (active) AccentBlue else TextMuted
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = assistTriggerAction.description,
-                        fontFamily = UiSans,
-                        fontSize = 10.5.sp,
-                        color = TextSubtle
-                    )
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
-
                 DevicePermissionRow(
                     title = "Izin Mikrofon",
                     subtitle = if (hasMicPerm) {
-                        "Aktif • Diperlukan untuk Mode Telepon & Auto-Call lewat gesture TWS"
+                        "Aktif • Diperlukan untuk Mode Telepon & input suara"
                     } else {
-                        "Wajib diizinkan agar gesture TWS bisa langsung menelepon Rem"
+                        "Diperlukan agar Mode Telepon & input suara Rem bisa mendengar suaramu"
                     },
                     granted = hasMicPerm,
                     grantedLabel = "Diizinkan",
                     actionLabel = "Izinkan",
                     alwaysShowAction = false,
                     onAction = onRequestMicPermission
-                )
-
-                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
-
-                DevicePermissionRow(
-                    title = "Izin Baterai (Panggilan Layar Mati)",
-                    subtitle = if (isBatteryUnrestricted) {
-                        "Tidak Dibatasi • Panggilan Mode Telepon & gesture TWS aman berjalan saat layar mati."
-                    } else {
-                        "Disarankan atur Baterai aplikasi ke \"Tidak Dibatasi\" (Info Aplikasi -> Baterai -> Tidak Dibatasi) agar panggilan tidak diputus sistem saat layar mati."
-                    },
-                    granted = isBatteryUnrestricted,
-                    grantedLabel = "Tidak Dibatasi",
-                    actionLabel = if (isBatteryUnrestricted) "Setelan" else "Atur",
-                    alwaysShowAction = true,
-                    onAction = onOpenBatterySettings
                 )
             }
         }

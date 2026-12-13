@@ -137,7 +137,6 @@ class RemAssistOverlayActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        handleFallbackReason(intent)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -218,21 +217,6 @@ class RemAssistOverlayActivity : FragmentActivity() {
         setIntent(intent)
         viewModel.resetOverlayTurnForFreshInvoke()
         viewModel.reloadPrefs()
-        handleFallbackReason(intent)
-    }
-
-    private fun handleFallbackReason(intent: Intent?) {
-        val reason = intent?.getStringExtra(EXTRA_AUTO_CALL_FALLBACK_REASON)?.trim().orEmpty()
-        if (reason.isEmpty()) return
-        intent?.removeExtra(EXTRA_AUTO_CALL_FALLBACK_REASON)
-        when (reason) {
-            REASON_MIC_PERMISSION -> {
-                viewModel.showBannerMessage("Izin mikrofon diperlukan agar gesture TWS bisa langsung menelepon Rem")
-            }
-            REASON_LLM_NOT_CONFIGURED -> {
-                viewModel.showBannerMessage("Atur LLM di Setelan terlebih dahulu untuk Auto-Call via TWS")
-            }
-        }
     }
 
     override fun onResume() {
@@ -262,12 +246,6 @@ class RemAssistOverlayActivity : FragmentActivity() {
         }
         startActivity(intent)
         finish()
-    }
-
-    companion object {
-        const val EXTRA_AUTO_CALL_FALLBACK_REASON = "extra_auto_call_fallback_reason"
-        const val REASON_MIC_PERMISSION = "mic_permission"
-        const val REASON_LLM_NOT_CONFIGURED = "llm_not_configured"
     }
 }
 

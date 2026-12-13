@@ -77,8 +77,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ecosystemku.assistant.BuildConfig
-import com.ecosystemku.assistant.assist.AssistTriggerAction
-import com.ecosystemku.assistant.data.audio.BluetoothCallAudioMode
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsProviderId
@@ -161,8 +159,6 @@ fun SetelanScreen(
     toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
-    bluetoothCallAudioMode: BluetoothCallAudioMode = BluetoothCallAudioMode.CLEAR_AUDIO_PHONE_MIC,
-    assistTriggerAction: AssistTriggerAction = AssistTriggerAction.QUICK_OVERLAY,
     inspectedTtsProvider: TtsProviderId = TtsProviderId.ELEVENLABS,
     isTestingTts: Boolean = false,
     ttsStatusOk: Boolean = false,
@@ -215,8 +211,6 @@ fun SetelanScreen(
     onSetToolCallMode: (ToolCallMode) -> Unit = {},
     onSetMaxTokensPreset: (MaxTokensPreset) -> Unit = {},
     onSetTtsEngineMode: (TtsEngineMode) -> Unit = {},
-    onSetBluetoothCallAudioMode: (BluetoothCallAudioMode) -> Unit = {},
-    onSetAssistTriggerAction: (AssistTriggerAction) -> Unit = {},
     onSelectInspectedTtsProvider: (TtsProviderId) -> Unit = {},
     onGetTtsFieldValue: (TtsProviderId, TtsFieldKind) -> String = { _, _ -> "" },
     onSaveTtsFieldValue: (TtsProviderId, TtsFieldKind, String) -> Unit = { _, _, _ -> },
@@ -385,9 +379,6 @@ fun SetelanScreen(
     var isDefaultAssist by remember {
         mutableStateOf(AndroidDeviceBridge.isDefaultDigitalAssistant(context))
     }
-    var isBatteryUnrestricted by remember {
-        mutableStateOf(AndroidDeviceBridge.isIgnoringBatteryOptimizations(context))
-    }
     var pendingTestAfterPerm by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -402,7 +393,6 @@ fun SetelanScreen(
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
                 isDefaultAssist = AndroidDeviceBridge.isDefaultDigitalAssistant(context)
-                isBatteryUnrestricted = AndroidDeviceBridge.isIgnoringBatteryOptimizations(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -447,8 +437,8 @@ fun SetelanScreen(
     ) { granted ->
         hasMicPerm = granted
         onShowBanner(
-            if (granted) "Izin mikrofon aktif untuk Mode Telepon & gesture TWS"
-            else "Izin mikrofon diperlukan untuk Auto-Call TWS"
+            if (granted) "Izin mikrofon aktif untuk Mode Telepon & input suara"
+            else "Izin mikrofon diperlukan untuk Mode Telepon & input suara"
         )
     }
 
@@ -1438,7 +1428,6 @@ fun SetelanScreen(
                             localPiperError = localPiperError,
                             localPiperTestMessage = localPiperTestMessage,
                             localPiperTestStatusOk = localPiperTestStatusOk,
-                            bluetoothCallAudioMode = bluetoothCallAudioMode,
                             isTestingApi = isTestingApi,
                             apiConnectionOk = apiConnectionOk,
                             apiConnectionLabel = apiConnectionLabel,
@@ -1467,7 +1456,6 @@ fun SetelanScreen(
                             },
                             onTestLocalPiperVoice = onTestLocalPiperVoice,
                             onRequestDeleteLocalPiper = { showDeleteLocalPiperConfirm = true },
-                            onSetBluetoothCallAudioMode = onSetBluetoothCallAudioMode,
                             onTestApiConnection = onTestApiConnection
                         )
                     }
@@ -1505,9 +1493,7 @@ fun SetelanScreen(
                             deviceLocationOptIn = deviceLocationOptIn,
                             hasLocPerm = hasLocPerm,
                             isDefaultAssist = isDefaultAssist,
-                            assistTriggerAction = assistTriggerAction,
                             hasMicPerm = hasMicPerm,
-                            isBatteryUnrestricted = isBatteryUnrestricted,
                             onPickTime = { current, subtitle, onPicked ->
                                 pickTime(current = current, subtitle = subtitle, onPicked = onPicked)
                             },
@@ -1568,15 +1554,8 @@ fun SetelanScreen(
                                     AndroidDeviceBridge.openSystemSettings(context, "assistant")
                                 }
                             },
-                            onSetAssistTriggerAction = onSetAssistTriggerAction,
                             onRequestMicPermission = {
                                 micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onOpenBatterySettings = {
-                                val err = AndroidDeviceBridge.openAppBatterySettings(context)
-                                if (!err.isNullOrBlank()) {
-                                    onShowBanner(err)
-                                }
                             }
                         )
                     }
