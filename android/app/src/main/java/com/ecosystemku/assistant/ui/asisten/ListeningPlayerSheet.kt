@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.Search
@@ -1239,14 +1240,24 @@ fun MusicLibrarySheet(
     tracks: List<LocalMusicTrack>,
     isLoading: Boolean,
     needsPermission: Boolean,
+    linkedFolderName: String?,
     onDismiss: () -> Unit,
-    onRequestPermission: () -> Unit,
+    onPickMusicFolder: (Uri) -> Unit,
+    onRefreshLibrary: () -> Unit,
+    onUnlinkMusicFolder: () -> Unit,
     onPlayTrack: (tracks: List<LocalMusicTrack>, startIndex: Int, shuffle: Boolean) -> Unit,
     onPickedUris: (List<Uri>) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val filteredTracks = remember(tracks, searchQuery) {
         LocalMusicSearchHelpers.filterTracks(tracks, searchQuery)
+    }
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            onPickMusicFolder(uri)
+        }
     }
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -1328,7 +1339,7 @@ fun MusicLibrarySheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Izinkan akses audio perangkat agar Rem dapat menampilkan daftar lagu Anda, atau tekan 'Pilih File' di atas untuk memilih lagu langsung tanpa izin library.",
+                        text = "Pilih folder musik Anda (misalnya folder Music) agar Rem hanya memindai lagu (.mp3, .flac, .m4a, .wav, .ogg, .aac, .opus) di folder tersebut beserta subfoldernya — rekaman suara di folder lain tidak akan ikut terbaca.",
                         fontFamily = UiSans,
                         fontSize = 12.sp,
                         color = TextMuted
@@ -1338,12 +1349,12 @@ fun MusicLibrarySheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(AccentBlue)
-                            .clickable(onClick = onRequestPermission)
+                            .clickable { folderPickerLauncher.launch(null) }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Izinkan Akses Audio",
+                            text = "Pilih Folder Musik",
                             fontFamily = UiSans,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1352,6 +1363,58 @@ fun MusicLibrarySheet(
                     }
                 }
             } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SecondarySurface)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        tint = AccentBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Folder: ${linkedFolderName ?: "Folder Musik"}",
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Muat ulang folder musik",
+                        tint = AccentBlue,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable(onClick = onRefreshLibrary)
+                    )
+                    Text(
+                        text = "Ganti",
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AccentBlue,
+                        modifier = Modifier.clickable { folderPickerLauncher.launch(null) }
+                    )
+                    Text(
+                        text = "Putus",
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextMuted,
+                        modifier = Modifier.clickable(onClick = onUnlinkMusicFolder)
+                    )
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1371,7 +1434,7 @@ fun MusicLibrarySheet(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Cari judul lagu atau artis...",
+                                text = "Cari judul, artis, atau folder...",
                                 fontFamily = UiSans,
                                 fontSize = 13.sp,
                                 color = TextSubtle
@@ -1465,7 +1528,7 @@ fun MusicLibrarySheet(
                             )
                             Text(
                                 text = if (tracks.isEmpty()) {
-                                    "Tidak ada lagu lokal ditemukan di perangkat"
+                                    "Tidak ada file musik (MP3/FLAC/M4A/WAV/OGG) ditemukan di folder ini"
                                 } else {
                                     "Tidak ada lagu yang cocok dengan '$searchQuery'"
                                 },
@@ -1525,13 +1588,18 @@ fun MusicLibrarySheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val artistLabel = track.artist.ifBlank { "Artis Tidak Diketahui" }
+                                        val folderLabel = if (track.folderName.isNotBlank()) {
+                                            " · ${track.folderName}"
+                                        } else {
+                                            ""
+                                        }
                                         val durLabel = if (track.durationMs > 0L) {
                                             " · ${DocumentSpeechPlanner.formatDurationLabel(track.durationMs)}"
                                         } else {
                                             ""
                                         }
                                         Text(
-                                            text = "$artistLabel$durLabel",
+                                            text = "$artistLabel$folderLabel$durLabel",
                                             fontFamily = UiSans,
                                             fontSize = 11.sp,
                                             color = TextMuted,

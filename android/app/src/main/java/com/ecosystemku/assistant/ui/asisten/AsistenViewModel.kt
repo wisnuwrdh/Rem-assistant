@@ -272,6 +272,7 @@ data class AsistenUiState(
     val showMusicPickerSheet: Boolean = false,
     val musicLibraryTracks: List<LocalMusicTrack> = emptyList(),
     val musicPickerNeedsPermission: Boolean = false,
+    val linkedMusicFolderName: String? = null,
     val isLoadingMusicLibrary: Boolean = false,
     val errorMessage: String? = null,
     val lastErrorDetail: String? = null
@@ -3462,21 +3463,35 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openMusicPickerSheet() {
-        val hasPerm = LocalMusicRepository.hasAudioPermission(getApplication())
+        loadMusicPickerSheet(forceRefresh = false)
+    }
+
+    fun refreshMusicLibrary() {
+        loadMusicPickerSheet(forceRefresh = true)
+    }
+
+    private fun loadMusicPickerSheet(forceRefresh: Boolean) {
+        val app = getApplication<Application>()
+        val hasFolder = LocalMusicRepository.hasLinkedMusicFolder(app)
+        val folderLabel = if (hasFolder) LocalMusicRepository.getLinkedMusicFolderLabel(app) else null
         _uiState.update {
             it.copy(
                 showMusicPickerSheet = true,
-                musicPickerNeedsPermission = !hasPerm,
-                isLoadingMusicLibrary = hasPerm
+                musicPickerNeedsPermission = !hasFolder,
+                linkedMusicFolderName = folderLabel,
+                musicLibraryTracks = if (hasFolder) it.musicLibraryTracks else emptyList(),
+                isLoadingMusicLibrary = hasFolder
             )
         }
-        if (hasPerm) {
+        if (hasFolder) {
             viewModelScope.launch {
-                val tracks = LocalMusicRepository.queryTracks(getApplication())
+                val tracks = LocalMusicRepository.queryTracks(app, forceRefresh = forceRefresh)
+                val stillLinked = LocalMusicRepository.hasLinkedMusicFolder(app)
                 _uiState.update {
                     it.copy(
                         musicLibraryTracks = tracks,
-                        musicPickerNeedsPermission = false,
+                        musicPickerNeedsPermission = !stillLinked,
+                        linkedMusicFolderName = if (stillLinked) LocalMusicRepository.getLinkedMusicFolderLabel(app) else null,
                         isLoadingMusicLibrary = false
                     )
                 }
@@ -3488,13 +3503,31 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(showMusicPickerSheet = false) }
     }
 
-    fun requestMusicLibraryPermission() {
-        _deviceEvents.tryEmit(
-            DeviceActionEvent.RequestPermission(
-                LocalMusicRepository.requiredAudioPermission(),
-                "Musik"
+    fun onMusicFolderPicked(treeUri: Uri) {
+        val app = getApplication<Application>()
+        val label = LocalMusicRepository.saveLinkedMusicFolder(app, treeUri)
+        val pendingQuery = pendingMusicQueryAfterPermission
+        pendingMusicQueryAfterPermission = null
+        showBannerMessage("Folder musik aktif: $label")
+        if (pendingQuery != null) {
+            playLocalMusicByQuery(pendingQuery)
+            return
+        }
+        loadMusicPickerSheet(forceRefresh = true)
+    }
+
+    fun unlinkMusicFolder() {
+        LocalMusicRepository.clearLinkedMusicFolder(getApplication())
+        pendingMusicQueryAfterPermission = null
+        _uiState.update {
+            it.copy(
+                musicLibraryTracks = emptyList(),
+                musicPickerNeedsPermission = true,
+                linkedMusicFolderName = null,
+                isLoadingMusicLibrary = false
             )
-        )
+        }
+        showBannerMessage("Izin folder musik dilepas")
     }
 
     fun onAudioPermissionGranted() {
@@ -3537,20 +3570,24 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun playLocalMusicByQuery(rawQuery: String) {
-        if (!LocalMusicRepository.hasAudioPermission(getApplication())) {
+        val app = getApplication<Application>()
+        if (!LocalMusicRepository.hasLinkedMusicFolder(app)) {
             pendingMusicQueryAfterPermission = rawQuery
-            requestMusicLibraryPermission()
+            showBannerMessage("Pilih folder musik dulu agar Rem bisa memutar lagu")
+            openMusicPickerSheet()
             return
         }
+        val folderLabel = LocalMusicRepository.getLinkedMusicFolderLabel(app) ?: "Folder Musik"
         viewModelScope.launch {
-            val tracks = LocalMusicRepository.queryTracks(getApplication())
+            val tracks = LocalMusicRepository.queryTracks(app)
             if (tracks.isEmpty()) {
-                showBannerMessage("Belum ada file musik terdeteksi di HP. Pilih file audio langsung.")
+                showBannerMessage("Belum ada file musik (MP3/FLAC/M4A/WAV/OGG) di folder \"$folderLabel\".")
                 _uiState.update {
                     it.copy(
                         showMusicPickerSheet = true,
                         musicLibraryTracks = emptyList(),
-                        musicPickerNeedsPermission = false,
+                        musicPickerNeedsPermission = !LocalMusicRepository.hasLinkedMusicFolder(app),
+                        linkedMusicFolderName = LocalMusicRepository.getLinkedMusicFolderLabel(app),
                         isLoadingMusicLibrary = false
                     )
                 }
@@ -3558,19 +3595,20 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             val lookup = LocalMusicSearchHelpers.resolveTracks(tracks, rawQuery)
             if (lookup.primary == null) {
-                showBannerMessage("Lagu \"$rawQuery\" belum ketemu — pilih dari daftar musik HP")
+                showBannerMessage("Lagu \"$rawQuery\" belum ketemu di folder \"$folderLabel\"")
                 _uiState.update {
                     it.copy(
                         showMusicPickerSheet = true,
                         musicLibraryTracks = tracks,
                         musicPickerNeedsPermission = false,
+                        linkedMusicFolderName = folderLabel,
                         isLoadingMusicLibrary = false
                     )
                 }
                 return@launch
             }
             RemMediaControllerHost.playMusic(
-                context = getApplication(),
+                context = app,
                 source = PlaybackSource.AudioPlaylist(
                     sourceId = "local_music",
                     title = "Musik Lokal",

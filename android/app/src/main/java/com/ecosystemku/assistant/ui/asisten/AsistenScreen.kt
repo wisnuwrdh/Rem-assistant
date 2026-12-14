@@ -228,7 +228,9 @@ fun AsistenScreen(
     onConsumeListeningPickerRequest: () -> Unit = {},
     onCancelPendingListeningUpload: () -> Unit = {},
     onDismissMusicLibrary: () -> Unit = {},
-    onRequestAudioPermission: () -> Unit = {},
+    onPickMusicFolder: (Uri) -> Unit = {},
+    onRefreshMusicLibrary: () -> Unit = {},
+    onUnlinkMusicFolder: () -> Unit = {},
     onPlayMusicTrack: (List<LocalMusicTrack>, Int, Boolean) -> Unit = { _, _, _ -> },
     onPlayMusicUris: (List<Uri>) -> Unit = {},
     modifier: Modifier = Modifier
@@ -1028,8 +1030,11 @@ fun AsistenScreen(
                         tracks = uiState.musicLibraryTracks,
                         isLoading = uiState.isLoadingMusicLibrary,
                         needsPermission = uiState.musicPickerNeedsPermission,
+                        linkedFolderName = uiState.linkedMusicFolderName,
                         onDismiss = onDismissMusicLibrary,
-                        onRequestPermission = onRequestAudioPermission,
+                        onPickMusicFolder = onPickMusicFolder,
+                        onRefreshLibrary = onRefreshMusicLibrary,
+                        onUnlinkMusicFolder = onUnlinkMusicFolder,
                         onPlayTrack = onPlayMusicTrack,
                         onPickedUris = onPlayMusicUris
                     )

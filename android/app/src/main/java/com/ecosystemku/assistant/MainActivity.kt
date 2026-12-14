@@ -853,7 +853,9 @@ private fun AsistenTabHost(
         onConsumeListeningPickerRequest = asistenViewModel::consumeListeningDocumentPickerRequest,
         onCancelPendingListeningUpload = asistenViewModel::cancelPendingListeningUpload,
         onDismissMusicLibrary = asistenViewModel::dismissMusicPickerSheet,
-        onRequestAudioPermission = asistenViewModel::requestMusicLibraryPermission,
+        onPickMusicFolder = asistenViewModel::onMusicFolderPicked,
+        onRefreshMusicLibrary = asistenViewModel::refreshMusicLibrary,
+        onUnlinkMusicFolder = asistenViewModel::unlinkMusicFolder,
         onPlayMusicTrack = asistenViewModel::playTrackFromLibrary,
         onPlayMusicUris = asistenViewModel::playPickedAudioUris,
         modifier = modifier

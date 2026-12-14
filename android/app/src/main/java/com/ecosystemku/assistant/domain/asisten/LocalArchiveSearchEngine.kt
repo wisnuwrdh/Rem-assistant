@@ -573,14 +573,8 @@ class LocalArchiveSearchEngine(
                 out.append(AndroidDeviceBridge.listLaunchableApps(appContext, rawQuery)).append("\n")
             }
             if (wantMusic) {
-                if (!com.ecosystemku.assistant.data.audio.LocalMusicRepository.hasAudioPermission(appContext)) {
-                    onDevicePermissionNeeded(
-                        DeviceActionEvent.RequestPermission(
-                            com.ecosystemku.assistant.data.audio.LocalMusicRepository.requiredAudioPermission(),
-                            "Musik"
-                        )
-                    )
-                    out.append("Izin akses musik lokal belum diberikan oleh pengguna (permintaan izin sudah dikirim).\n")
+                if (!com.ecosystemku.assistant.data.audio.LocalMusicRepository.hasLinkedMusicFolder(appContext)) {
+                    out.append("Folder musik lokal belum dipilih oleh pengguna. Sarankan pengguna mengetik @playmusic atau membuka Musik Lokal untuk memilih folder musik (mis. folder Music).\n")
                 } else {
                     val allTracks = com.ecosystemku.assistant.data.audio.LocalMusicRepository.queryTracks(appContext, limit = 250)
                     val cleanFilter = rawQuery.trim()
@@ -588,13 +582,15 @@ class LocalArchiveSearchEngine(
                         .replace(Regex("""\s{2,}"""), " ")
                         .trim()
                     val matched = com.ecosystemku.assistant.data.audio.LocalMusicSearchHelpers.filterTracks(allTracks, cleanFilter)
+                    val folderLabel = com.ecosystemku.assistant.data.audio.LocalMusicRepository.getLinkedMusicFolderLabel(appContext) ?: "Folder Musik"
                     if (matched.isEmpty()) {
-                        out.append("Tidak ditemukan lagu lokal yang cocok di perangkat (total musik terindeks: ${allTracks.size}).\n")
+                        out.append("Tidak ditemukan lagu lokal yang cocok di folder \"$folderLabel\" (total musik terindeks: ${allTracks.size}).\n")
                     } else {
-                        out.append("Daftar Lagu Lokal di HP (${matched.size} lagu, tampilkan maks 25):\n")
+                        out.append("Daftar Lagu Lokal di \"$folderLabel\" (${matched.size} lagu, tampilkan maks 25):\n")
                         matched.take(25).forEach { tr ->
                             val dur = com.ecosystemku.assistant.data.audio.DocumentSpeechPlanner.formatDurationLabel(tr.durationMs)
-                            out.append("- \"${tr.title}\" — ${tr.artist} [$dur]\n")
+                            val sub = if (tr.folderName.isNotBlank()) " [Folder: ${tr.folderName}]" else ""
+                            out.append("- \"${tr.title}\" — ${tr.artist}$sub [$dur]\n")
                         }
                     }
                 }

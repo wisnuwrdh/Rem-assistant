@@ -1,15 +1,11 @@
 package com.ecosystemku.assistant.data.audio
 
-import android.Manifest
-import android.content.ContentUris
 import android.content.Context
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
-import android.provider.MediaStore
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -21,7 +17,8 @@ data class LocalMusicTrack(
     val artist: String,
     val album: String = "",
     val durationMs: Long = 0L,
-    val albumArtUri: String? = null
+    val albumArtUri: String? = null,
+    val folderName: String = ""
 )
 
 data class MusicLookupResult(
@@ -34,6 +31,26 @@ data class MusicLookupResult(
 object LocalMusicSearchHelpers {
     private val SHUFFLE_KEYWORDS = setOf("acak", "random", "shuffle", "bebas", "terserah", "apa saja", "apa aja")
 
+    val ALLOWED_MUSIC_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "ogg", "opus", "m4a")
+    private val EXCLUDED_RECORDING_MIME_TYPES = setOf(
+        "audio/amr",
+        "audio/amr-wb",
+        "audio/3gpp",
+        "audio/3gpp2"
+    )
+    const val MIN_MUSIC_DURATION_MS = 5_000L
+
+    fun isAllowedMusicFile(displayName: String, mimeType: String? = null): Boolean {
+        val trimmedName = displayName.trim()
+        if (trimmedName.isEmpty() || trimmedName.startsWith(".")) return false
+        val ext = trimmedName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext.isNotEmpty() && ext != trimmedName.lowercase(Locale.ROOT)) {
+            return ext in ALLOWED_MUSIC_EXTENSIONS
+        }
+        val mime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return mime.startsWith("audio/") && mime !in EXCLUDED_RECORDING_MIME_TYPES
+    }
+
     fun isShuffleOrGenericQuery(rawQuery: String): Boolean {
         val q = rawQuery.trim().lowercase(Locale.ROOT)
         return q.isEmpty() || q in SHUFFLE_KEYWORDS
@@ -45,12 +62,15 @@ object LocalMusicSearchHelpers {
         val title = track.title.lowercase(Locale.ROOT)
         val artist = track.artist.lowercase(Locale.ROOT)
         val album = track.album.lowercase(Locale.ROOT)
+        val folder = track.folderName.lowercase(Locale.ROOT)
 
         var score = when {
             title == q -> 100
             artist == q -> 85
+            folder.isNotEmpty() && folder == q -> 80
             title.startsWith(q) -> 75
             title.contains(q) -> 60
+            folder.isNotEmpty() && folder.contains(q) -> 55
             artist.contains(q) -> 50
             album.contains(q) -> 35
             else -> 0
@@ -58,7 +78,7 @@ object LocalMusicSearchHelpers {
         if (score == 0) {
             val tokens = q.split(Regex("""\s+""")).filter { it.length >= 2 }
             if (tokens.isNotEmpty()) {
-                val combined = "$title $artist $album"
+                val combined = "$title $artist $album $folder"
                 val matchedTokens = tokens.count { combined.contains(it) }
                 if (matchedTokens == tokens.size) {
                     score = 45
@@ -112,86 +132,186 @@ object LocalMusicSearchHelpers {
 }
 
 object LocalMusicRepository {
-    fun requiredAudioPermission(): String =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
+    private const val PREFS_NAME = "music_library_prefs"
+    private const val PREF_TREE_URI = "music_saf_tree_uri"
+    private const val PREF_TREE_LABEL = "music_saf_tree_label"
+    private const val CACHE_TTL_MS = 5 * 60_000L
+    private const val MAX_SCAN_DEPTH = 6
 
-    fun hasAudioPermission(context: Context): Boolean {
-        return ContextCompat.checkSelfPermission(context, requiredAudioPermission()) ==
-            PackageManager.PERMISSION_GRANTED
+    private data class SafChild(
+        val documentId: String,
+        val displayName: String,
+        val mimeType: String,
+        val isDirectory: Boolean
+    )
+
+    private data class ExtractedAudioMeta(
+        val title: String,
+        val artist: String,
+        val album: String,
+        val durationMs: Long
+    )
+
+    private val cacheLock = Any()
+    private var cachedTreeUri: String? = null
+    private var cachedTracks: List<LocalMusicTrack> = emptyList()
+    private var cachedAtMs: Long = 0L
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getLinkedMusicTreeUri(context: Context): Uri? {
+        val raw = prefs(context).getString(PREF_TREE_URI, null)?.trim().orEmpty()
+        return if (raw.isNotEmpty()) runCatching { Uri.parse(raw) }.getOrNull() else null
     }
 
-    suspend fun queryTracks(context: Context, limit: Int = 300): List<LocalMusicTrack> = withContext(Dispatchers.IO) {
-        if (!hasAudioPermission(context)) return@withContext emptyList()
-        val results = mutableListOf<LocalMusicTrack>()
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.IS_MUSIC
-        )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 5000"
-        val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
+    fun getLinkedMusicFolderLabel(context: Context): String? {
+        if (!hasLinkedMusicFolder(context)) return null
+        val saved = prefs(context).getString(PREF_TREE_LABEL, null)?.trim()
+        if (!saved.isNullOrEmpty()) return saved
+        return getLinkedMusicTreeUri(context)?.let(::resolveTreeLabel)
+    }
 
+    fun hasLinkedMusicFolder(context: Context): Boolean {
+        val treeUri = getLinkedMusicTreeUri(context) ?: return false
+        val hasPersistedGrant = runCatching {
+            context.applicationContext.contentResolver.persistedUriPermissions.any { perm ->
+                perm.uri == treeUri && perm.isReadPermission
+            }
+        }.getOrDefault(false)
+        if (!hasPersistedGrant) {
+            clearLinkedMusicFolder(context)
+            return false
+        }
+        return true
+    }
+
+    fun saveLinkedMusicFolder(context: Context, treeUri: Uri): String {
+        val appCtx = context.applicationContext
         runCatching {
-            context.contentResolver.query(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                selection,
-                null,
-                sortOrder
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+            appCtx.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val label = resolveTreeLabel(treeUri)
+        prefs(appCtx).edit()
+            .putString(PREF_TREE_URI, treeUri.toString())
+            .putString(PREF_TREE_LABEL, label)
+            .apply()
+        invalidateCache()
+        return label
+    }
 
-                while (cursor.moveToNext() && results.size < limit) {
-                    val id = cursor.getLong(idCol)
-                    val title = cursor.getString(titleCol)?.trim().orEmpty().ifBlank { "Tanpa Judul" }
-                    val rawArtist = cursor.getString(artistCol)?.trim().orEmpty()
-                    val artist = if (rawArtist.isBlank() || rawArtist.equals("<unknown>", ignoreCase = true)) {
-                        "Artis Tidak Diketahui"
-                    } else rawArtist
-                    val rawAlbum = cursor.getString(albumCol)?.trim().orEmpty()
-                    val album = if (rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
-                    val durationMs = cursor.getLong(durCol).coerceAtLeast(0L)
-                    val albumId = cursor.getLong(albumIdCol)
+    fun clearLinkedMusicFolder(context: Context) {
+        val appCtx = context.applicationContext
+        prefs(appCtx).edit()
+            .remove(PREF_TREE_URI)
+            .remove(PREF_TREE_LABEL)
+            .apply()
+        invalidateCache()
+    }
 
-                    val contentUri = ContentUris.withAppendedId(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        id
-                    ).toString()
-                    val artUri = if (albumId > 0L) {
-                        ContentUris.withAppendedId(
-                            Uri.parse("content://media/external/audio/albumart"),
-                            albumId
-                        ).toString()
-                    } else null
+    fun invalidateCache() {
+        synchronized(cacheLock) {
+            cachedTreeUri = null
+            cachedTracks = emptyList()
+            cachedAtMs = 0L
+        }
+    }
 
+    suspend fun queryTracks(
+        context: Context,
+        limit: Int = 500,
+        forceRefresh: Boolean = false
+    ): List<LocalMusicTrack> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val treeUri = getLinkedMusicTreeUri(appCtx) ?: return@withContext emptyList()
+        if (!hasLinkedMusicFolder(appCtx)) return@withContext emptyList()
+
+        val treeStr = treeUri.toString()
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            synchronized(cacheLock) {
+                if (cachedTreeUri == treeStr &&
+                    cachedTracks.isNotEmpty() &&
+                    (now - cachedAtMs) < CACHE_TTL_MS
+                ) {
+                    return@withContext cachedTracks.take(limit)
+                }
+            }
+        }
+
+        val results = mutableListOf<LocalMusicTrack>()
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return@withContext emptyList()
+
+        val queue = ArrayDeque<Triple<String, String, Int>>()
+        val visitedDirs = HashSet<String>()
+        queue.add(Triple(rootDocId, "", 0))
+        visitedDirs.add(rootDocId)
+
+        try {
+            while (queue.isNotEmpty() && results.size < limit) {
+                val (parentDocId, currentFolder, depth) = queue.removeFirst()
+                val children = querySafChildren(appCtx, treeUri, parentDocId)
+                for (child in children) {
+                    if (results.size >= limit) break
+                    if (child.displayName.startsWith(".")) continue
+                    if (child.isDirectory) {
+                        if (depth < MAX_SCAN_DEPTH && visitedDirs.add(child.documentId)) {
+                            val nextFolder = if (currentFolder.isEmpty()) {
+                                child.displayName
+                            } else {
+                                "$currentFolder / ${child.displayName}"
+                            }
+                            queue.add(Triple(child.documentId, nextFolder, depth + 1))
+                        }
+                        continue
+                    }
+
+                    if (!LocalMusicSearchHelpers.isAllowedMusicFile(child.displayName, child.mimeType)) {
+                        continue
+                    }
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, child.documentId)
+                    val meta = extractAudioMetadata(
+                        context = appCtx,
+                        uri = docUri,
+                        fallbackDisplayName = child.displayName,
+                        fallbackArtist = "Artis Tidak Diketahui"
+                    )
+                    if (meta.durationMs in 1L until LocalMusicSearchHelpers.MIN_MUSIC_DURATION_MS) {
+                        continue
+                    }
                     results.add(
                         LocalMusicTrack(
-                            id = id,
-                            contentUri = contentUri,
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            durationMs = durationMs,
-                            albumArtUri = artUri
+                            id = child.documentId.hashCode().toLong(),
+                            contentUri = docUri.toString(),
+                            title = meta.title,
+                            artist = meta.artist,
+                            album = meta.album,
+                            durationMs = meta.durationMs,
+                            albumArtUri = null,
+                            folderName = currentFolder
                         )
                     )
                 }
             }
+        } catch (_: SecurityException) {
+            clearLinkedMusicFolder(appCtx)
+            return@withContext emptyList()
         }
-        results
+
+        val sorted = results.sortedWith(
+            compareBy<LocalMusicTrack> { it.folderName.lowercase(Locale.ROOT) }
+                .thenBy { it.title.lowercase(Locale.ROOT) }
+        )
+        synchronized(cacheLock) {
+            cachedTreeUri = treeStr
+            cachedTracks = sorted
+            cachedAtMs = System.currentTimeMillis()
+        }
+        sorted.take(limit)
     }
 
     suspend fun tracksFromPickedUris(context: Context, uris: List<Uri>): List<LocalMusicTrack> = withContext(Dispatchers.IO) {
@@ -205,32 +325,19 @@ object LocalMusicRepository {
                         if (nameIdx >= 0) displayName = c.getString(nameIdx)
                     }
                 }
-                val retriever = MediaMetadataRetriever()
-                var metaTitle: String? = null
-                var metaArtist: String? = null
-                var metaAlbum: String? = null
-                var metaDur = 0L
-                runCatching {
-                    retriever.setDataSource(context, uri)
-                    metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                    metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                    metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                }
-                runCatching { retriever.release() }
-
-                val fallbackTitle = displayName
-                    ?.substringBeforeLast('.')
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "Audio ${idx + 1}"
+                val meta = extractAudioMetadata(
+                    context = context,
+                    uri = uri,
+                    fallbackDisplayName = displayName ?: "Audio ${idx + 1}",
+                    fallbackArtist = "Audio Lokal"
+                )
                 LocalMusicTrack(
                     id = -(idx + 1L),
                     contentUri = uri.toString(),
-                    title = metaTitle?.trim().takeUnless { it.isNullOrBlank() } ?: fallbackTitle,
-                    artist = metaArtist?.trim().takeUnless { it.isNullOrBlank() } ?: "Audio Lokal",
-                    album = metaAlbum?.trim().orEmpty(),
-                    durationMs = metaDur.coerceAtLeast(0L)
+                    title = meta.title,
+                    artist = meta.artist,
+                    album = meta.album,
+                    durationMs = meta.durationMs
                 )
             }.getOrNull()
         }
@@ -251,5 +358,87 @@ object LocalMusicRepository {
         return runCatching {
             context.contentResolver.openInputStream(Uri.parse(artUri))?.use { it.readBytes() }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun querySafChildren(context: Context, treeUri: Uri, parentDocId: String): List<SafChild> {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val out = mutableListOf<SafChild>()
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val docId = if (idCol >= 0) cursor.getString(idCol).orEmpty() else ""
+                val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                if (docId.isNotBlank() && name.isNotBlank()) {
+                    out.add(
+                        SafChild(
+                            documentId = docId,
+                            displayName = name,
+                            mimeType = mime,
+                            isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    private fun extractAudioMetadata(
+        context: Context,
+        uri: Uri,
+        fallbackDisplayName: String?,
+        fallbackArtist: String
+    ): ExtractedAudioMeta {
+        var metaTitle: String? = null
+        var metaArtist: String? = null
+        var metaAlbum: String? = null
+        var metaDur = 0L
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
+        val cleanDisplayTitle = fallbackDisplayName
+            ?.substringBeforeLast('.')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: "Tanpa Judul"
+        val resolvedTitle = metaTitle?.trim().takeUnless { it.isNullOrBlank() } ?: cleanDisplayTitle
+        val rawArtist = metaArtist?.trim().orEmpty()
+        val resolvedArtist = if (rawArtist.isBlank() || rawArtist.equals("<unknown>", ignoreCase = true)) {
+            fallbackArtist
+        } else {
+            rawArtist
+        }
+        val rawAlbum = metaAlbum?.trim().orEmpty()
+        val resolvedAlbum = if (rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
+
+        return ExtractedAudioMeta(
+            title = resolvedTitle,
+            artist = resolvedArtist,
+            album = resolvedAlbum,
+            durationMs = metaDur.coerceAtLeast(0L)
+        )
+    }
+
+    private fun resolveTreeLabel(treeUri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull().orEmpty()
+        return docId.substringAfter(':', docId).trim('/').ifBlank { "Folder Musik" }
     }
 }
