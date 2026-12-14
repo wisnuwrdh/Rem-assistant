@@ -43,14 +43,13 @@ object AssistCallLaunchPolicy {
         return false
     }
 
-    private val SYSTEM_ASSIST_ACTIONS = setOf(
-        "android.intent.action.ASSIST",
+    private val TWS_VOICE_COMMAND_ACTIONS = setOf(
         "android.intent.action.VOICE_COMMAND",
         "android.intent.action.SEARCH_LONG_PRESS",
         "android.speech.action.VOICE_SEARCH_HANDS_FREE"
     )
 
-    fun isSystemAssistAction(action: String?): Boolean = action in SYSTEM_ASSIST_ACTIONS
+    fun isTwsVoiceCommandAction(action: String?): Boolean = action in TWS_VOICE_COMMAND_ACTIONS
 
     fun shouldLaunchDirectCall(
         directCallEnabled: Boolean,
@@ -58,7 +57,7 @@ object AssistCallLaunchPolicy {
     ): Boolean = directCallEnabled && bluetoothAudioConnected
 
     fun shouldLaunchDirectCallForIntent(context: Context, action: String?): Boolean {
-        if (!isSystemAssistAction(action)) return false
+        if (!isTwsVoiceCommandAction(action)) return false
         return shouldLaunchDirectCall(
             directCallEnabled = isDirectCallPreferenceEnabled(context),
             bluetoothAudioConnected = isBluetoothAudioConnected(context)
@@ -126,8 +125,8 @@ class RemRecognitionService : RecognitionService() {
 }
 
 /**
- * Sesi tanpa jendela UI bawaan yang meluncurkan [RemAssistOverlayActivity] atau langsung
- * membuka Mode Telepon di [MainActivity] saat dipicu dari TWS dan opsi terkait aktif.
+ * Sesi tanpa jendela UI bawaan yang meluncurkan [RemAssistOverlayActivity] saat dipicu
+ * dari tombol Home / gesture asisten sistem.
  */
 class RemVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
 
@@ -142,13 +141,11 @@ class RemVoiceInteractionSession(context: Context) : VoiceInteractionSession(con
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        val launchDirectCall = AssistCallLaunchPolicy.shouldLaunchDirectCall(
-            directCallEnabled = AssistCallLaunchPolicy.isDirectCallPreferenceEnabled(context),
-            bluetoothAudioConnected = AssistCallLaunchPolicy.isBluetoothAudioConnected(context)
-        )
+        // Pemicu Home button / gesture sistem tetap membuka overlay Tanya Rem.
+        // Direct Mode Telepon dari TWS ditangani oleh intent VOICE_COMMAND di RemAssistOverlayActivity.
         val targetIntent = AssistCallLaunchPolicy.createAssistTargetIntent(
             context = context,
-            launchDirectCall = launchDirectCall
+            launchDirectCall = false
         )
         val launchedViaSession = runCatching {
             startAssistantActivity(targetIntent)

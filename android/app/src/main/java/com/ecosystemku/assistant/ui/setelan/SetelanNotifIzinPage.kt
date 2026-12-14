@@ -367,7 +367,7 @@ internal fun LazyListScope.setelanNotifIzinItems(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Saat TWS tersambung, pemicu Asisten langsung masuk Mode Telepon (jika mati, buka overlay Tanya Rem)",
+                            text = "Saat TWS tersambung, gesture Asisten TWS langsung masuk Mode Telepon; tahan tombol Home tetap buka overlay Tanya Rem",
                             fontFamily = UiSans,
                             fontSize = 11.sp,
                             color = TextMuted
