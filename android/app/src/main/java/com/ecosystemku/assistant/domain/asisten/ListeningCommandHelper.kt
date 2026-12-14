@@ -1,5 +1,7 @@
 package com.ecosystemku.assistant.domain.asisten
 
+import com.ecosystemku.assistant.data.local.ChatDocumentProcessor
+
 data class MentionCommandSuggestion(
     val command: String,
     val description: String,

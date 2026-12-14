@@ -325,14 +325,16 @@ class RemCallAudioLoopController(
             )
             _snapshot.update { it.copy(isListening = false, micRms = 0f) }
 
-            val samples = captureRes.getOrElse { err ->
+            if (captureRes.isFailure) {
+                val err = captureRes.exceptionOrNull()
                 if (err is CancellationException) throw err
                 _snapshot.update {
-                    it.copy(speechError = err.message ?: "Gagal merekam suara dari mikrofon.")
+                    it.copy(speechError = err?.message ?: "Gagal merekam suara dari mikrofon.")
                 }
                 delay(1_200L)
                 continue
             }
+            val samples = captureRes.getOrNull() ?: continue
 
             if (samples.isEmpty()) continue
             if (!isCurrentlyListeningEligible()) break
@@ -344,16 +346,17 @@ class RemCallAudioLoopController(
             val sttRes = CloudSttClient.transcribeWav(httpClient, wavBytes, language = "id")
             _snapshot.update { it.copy(isTranscribing = false) }
 
-            sttRes.onSuccess { rawText ->
-                val clean = VoiceTranscriptHelper.normalizeAppTerms(rawText).trim()
+            if (sttRes.isSuccess) {
+                val clean = VoiceTranscriptHelper.normalizeAppTerms(sttRes.getOrNull().orEmpty()).trim()
                 if (clean.isNotEmpty() && isCurrentlyListeningEligible()) {
                     dispatchCallTranscriptIfFresh(clean)
                     return
                 }
-            }.onFailure { err ->
+            } else {
+                val err = sttRes.exceptionOrNull()
                 if (err is CancellationException) throw err
                 _snapshot.update {
-                    it.copy(speechError = err.message ?: "Gagal mentranskripsi suara via Cloud STT.")
+                    it.copy(speechError = err?.message ?: "Gagal mentranskripsi suara via Cloud STT.")
                 }
                 delay(1_200L)
             }
