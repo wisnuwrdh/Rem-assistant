@@ -1028,6 +1028,7 @@ fun AsistenScreen(
                 if (uiState.showMusicPickerSheet) {
                     MusicLibrarySheet(
                         tracks = uiState.musicLibraryTracks,
+                        folders = uiState.musicLibraryFolders,
                         isLoading = uiState.isLoadingMusicLibrary,
                         needsPermission = uiState.musicPickerNeedsPermission,
                         linkedFolderName = uiState.linkedMusicFolderName,

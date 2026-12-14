@@ -4,14 +4,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,16 +32,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.ArrowDropUp
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.NorthEast
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,6 +74,7 @@ import com.ecosystemku.assistant.data.local.CuciMasterBudgetEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import java.util.Calendar
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 private data class CatAggregate(
@@ -85,6 +85,12 @@ private data class CatAggregate(
     val color: Color
 )
 
+private data class MonthlyTrendPoint(
+    val label: String,
+    val income: Long,
+    val expense: Long
+)
+
 @Composable
 internal fun AnalisisTabContent(
     uiState: CuciMoneyUiState,
@@ -92,13 +98,15 @@ internal fun AnalisisTabContent(
     activeTab: CuciAnalysisTab,
     viewMonth: Int,
     viewYear: Int,
+    onBack: () -> Unit,
     onSelectPeriod: (CuciAnalysisPeriod) -> Unit,
     onSelectTab: (CuciAnalysisTab) -> Unit,
     onChangePeriodOffset: (Int) -> Unit,
     onToggleVisibility: () -> Unit,
     onOpenCatDetail: (categoryId: Long, direction: String) -> Unit,
     onOpenBudgetDetail: (month: Int, year: Int) -> Unit,
-    onOpenSetupBudget: (month: Int, year: Int) -> Unit
+    onOpenSetupBudget: (month: Int, year: Int) -> Unit,
+    onRetryLoad: () -> Unit
 ) {
     val activeBook = CuciMoneyHelpers.activeBook(uiState)
     val bookId = activeBook?.id ?: uiState.currentBookId
@@ -127,43 +135,50 @@ internal fun AnalisisTabContent(
         }
     }
 
-    val prevPrefix = remember(period, viewYear, viewMonth) {
-        when (period) {
-            CuciAnalysisPeriod.MONTH -> {
-                var pm = viewMonth - 1
-                var py = viewYear
-                if (pm < 0) {
-                    pm = 11; py -= 1
-                }
-                String.format("%04d-%02d", py, pm + 1)
-            }
-            CuciAnalysisPeriod.YEAR -> String.format("%04d-", viewYear - 1)
-            CuciAnalysisPeriod.ALL -> null
-        }
-    }
-
     val filteredTrxs = remember(bookTrxs, curPrefix) {
         if (curPrefix.isEmpty()) bookTrxs else bookTrxs.filter { it.date.startsWith(curPrefix) }
-    }
-    val prevTrxs = remember(bookTrxs, prevPrefix) {
-        if (prevPrefix == null) emptyList() else bookTrxs.filter { it.date.startsWith(prevPrefix) }
     }
 
     val totalIn = remember(filteredTrxs) { filteredTrxs.filter { it.direction == "in" }.sumOf { it.amount } }
     val totalOut = remember(filteredTrxs) { filteredTrxs.filter { it.direction == "out" }.sumOf { it.amount } }
     val net = totalIn - totalOut
 
-    val prevIn = remember(prevTrxs) { prevTrxs.filter { it.direction == "in" }.sumOf { it.amount } }
-    val prevOut = remember(prevTrxs) { prevTrxs.filter { it.direction == "out" }.sumOf { it.amount } }
-    val prevNet = prevIn - prevOut
-
     val catById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
 
+    var selectedPointIdx by remember { mutableIntStateOf(5) }
+
+    val trendPoints = remember(bookTrxs, viewYear, viewMonth) {
+        (5 downTo 0).map { offset ->
+            val cal = Calendar.getInstance()
+            cal.set(viewYear, viewMonth, 1)
+            cal.add(Calendar.MONTH, -offset)
+            val y = cal.get(Calendar.YEAR)
+            val m = cal.get(Calendar.MONTH)
+            val prefix = String.format("%04d-%02d", y, m + 1)
+            val trxs = bookTrxs.filter { it.date.startsWith(prefix) }
+            MonthlyTrendPoint(
+                label = CuciMoneyHelpers.MONTH_SHORT[m],
+                income = trxs.filter { it.direction == "in" }.sumOf { it.amount },
+                expense = trxs.filter { it.direction == "out" }.sumOf { it.amount }
+            )
+        }
+    }
+
+    val targetMonth = if (period == CuciAnalysisPeriod.MONTH) viewMonth else nowMonth
+    val targetYear = if (period == CuciAnalysisPeriod.MONTH) viewYear else nowYear
+    val activeBudget = remember(uiState.masterBudgets, bookId, targetMonth, targetYear) {
+        uiState.masterBudgets.firstOrNull {
+            it.bookId == bookId && it.month == targetMonth && it.year == targetYear
+        }
+    }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 110.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CuciMoneyColors.BgObsidian),
+        contentPadding = PaddingValues(bottom = 104.dp)
     ) {
-        // Header
+        // Subpage Header
         item {
             Row(
                 modifier = Modifier
@@ -172,551 +187,596 @@ internal fun AnalisisTabContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.BarChart, null, tint = CuciMoneyColors.Primary, modifier = Modifier.size(22.dp))
-                    Text("Analisis", color = CuciMoneyColors.TextMain, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                CuciHeaderIconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali ke Buku", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
                 }
+                Text(
+                    text = "Analisis",
+                    color = CuciMoneyColors.InkOnDark,
+                    fontFamily = CuciMoneyTypography.Family,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
                 CuciHeaderIconButton(onClick = onToggleVisibility) {
                     Icon(
-                        if (uiState.visibility) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                        null,
-                        tint = CuciMoneyColors.TextMain,
+                        imageVector = if (uiState.visibility) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                        contentDescription = "Ubah visibilitas nominal",
+                        tint = CuciMoneyColors.InkOnDark,
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
 
-        // Period switcher + Navigator
-        item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CuciMoneyColors.Card)
-                        .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(14.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(
-                        CuciAnalysisPeriod.MONTH to "Bulan",
-                        CuciAnalysisPeriod.YEAR to "Tahun",
-                        CuciAnalysisPeriod.ALL to "Semua"
-                    ).forEach { (p, lbl) ->
-                        val sel = period == p
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) CuciMoneyColors.Primary else Color.Transparent)
-                                .clickable { onSelectPeriod(p) }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = lbl,
-                                color = if (sel) Color(0xFF0A1214) else CuciMoneyColors.TextMuted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CuciMoneyColors.Card)
-                        .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (period != CuciAnalysisPeriod.ALL) {
-                        CuciCircleNavButton(onClick = { onChangePeriodOffset(-1) }) {
-                            Icon(Icons.Outlined.ChevronLeft, null, tint = CuciMoneyColors.TextMain, modifier = Modifier.size(16.dp))
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.size(28.dp))
-                    }
-                    Text(
-                        text = periodLabel,
-                        color = CuciMoneyColors.TextMain,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+        when {
+            uiState.isLoading -> {
+                item {
+                    CuciLoadingSkeleton(
+                        onLightSurface = false,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                     )
-                    if (canAdvance) {
-                        CuciCircleNavButton(onClick = { onChangePeriodOffset(1) }) {
-                            Icon(Icons.Outlined.ChevronRight, null, tint = CuciMoneyColors.TextMain, modifier = Modifier.size(16.dp))
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.size(28.dp))
-                    }
                 }
             }
-        }
-
-        // 3 Summary cards
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SummaryStatCard(
-                    modifier = Modifier.weight(1f),
-                    label = "Masuk",
-                    valueText = CuciMoneyHelpers.formatCompact(totalIn, uiState.visibility),
-                    valueColor = CuciMoneyColors.Income,
-                    deltaPct = if (period != CuciAnalysisPeriod.ALL && prevIn > 0) (((totalIn - prevIn) * 100.0) / prevIn).roundToInt() else null,
-                    positiveIsGood = true
-                )
-                SummaryStatCard(
-                    modifier = Modifier.weight(1f),
-                    label = "Keluar",
-                    valueText = CuciMoneyHelpers.formatCompact(totalOut, uiState.visibility),
-                    valueColor = CuciMoneyColors.Expense,
-                    deltaPct = if (period != CuciAnalysisPeriod.ALL && prevOut > 0) (((totalOut - prevOut) * 100.0) / prevOut).roundToInt() else null,
-                    positiveIsGood = false
-                )
-                SummaryStatCard(
-                    modifier = Modifier.weight(1f),
-                    label = "Selisih",
-                    valueText = (if (net < 0 && uiState.visibility) "-" else "") + CuciMoneyHelpers.formatCompact(abs(net), uiState.visibility),
-                    valueColor = if (net >= 0) CuciMoneyColors.Income else CuciMoneyColors.Expense,
-                    deltaPct = if (period != CuciAnalysisPeriod.ALL && prevNet != 0L) (((net - prevNet) * 100.0) / abs(prevNet)).roundToInt() else null,
-                    positiveIsGood = true
-                )
+            uiState.errorMessage != null -> {
+                item {
+                    CuciStatePanel(
+                        title = "Gagal memuat data CuciMoney+",
+                        description = uiState.errorMessage,
+                        ctaLabel = "Muat Ulang Data",
+                        onCtaClick = onRetryLoad,
+                        onLightSurface = false,
+                        isError = true,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                    )
+                }
             }
-        }
-
-        // 4 Analysis Sub-Tabs
-        item {
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 20.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CuciMoneyColors.Card)
-                    .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(14.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(
-                    CuciAnalysisTab.EXPENSE to "Pengeluaran",
-                    CuciAnalysisTab.INCOME to "Pemasukan",
-                    CuciAnalysisTab.BUDGET to "Budget",
-                    CuciAnalysisTab.TREN to "Tren"
-                ).forEach { (tab, lbl) ->
-                    val sel = activeTab == tab
-                    Box(
+            else -> {
+                // Filter Pills: Semua | Pengeluaran | Pemasukan | Budget
+                item {
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) CuciMoneyColors.Card2 else Color.Transparent)
-                            .border(
-                                1.dp,
-                                if (sel) CuciMoneyColors.BorderStrong else Color.Transparent,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onSelectTab(tab) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = lbl,
-                            color = if (sel) CuciMoneyColors.Primary else CuciMoneyColors.TextMuted,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        when (activeTab) {
-            CuciAnalysisTab.EXPENSE, CuciAnalysisTab.INCOME -> {
-                val dir = if (activeTab == CuciAnalysisTab.EXPENSE) "out" else "in"
-                val dirTrxs = filteredTrxs.filter { it.direction == dir }
-                val totalDir = dirTrxs.sumOf { it.amount }
-                val groupedCats = dirTrxs.groupBy { it.categoryId }
-                    .entries
-                    .map { (cid, list) ->
-                        val cat = catById[cid]
-                        CatAggregate(
-                            categoryId = cid,
-                            name = cat?.name ?: "Lainnya",
-                            emoji = cat?.emoji ?: "📌",
-                            total = list.sumOf { it.amount },
-                            color = Color.Transparent
-                        )
-                    }
-                    .sortedByDescending { it.total }
-                    .mapIndexed { idx, item ->
-                        item.copy(color = CuciMoneyColors.DonutPalette[idx % CuciMoneyColors.DonutPalette.size])
-                    }
-
-                if (groupedCats.isEmpty() || totalDir == 0L) {
-                    item {
-                        CuciEmptyState(
-                            icon = if (dir == "out") "💸" else "💰",
-                            text = "Belum ada ${if (dir == "out") "pengeluaran" else "pemasukan"} pada periode ini"
-                        )
-                    }
-                } else {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .padding(horizontal = 20.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(CuciMoneyColors.Card)
-                                .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(20.dp))
-                                .padding(18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(modifier = Modifier.size(180.dp), contentAlignment = Alignment.Center) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val strokeWidth = 26.dp.toPx()
-                                    var startAngle = -90f
-                                    groupedCats.forEach { cat ->
-                                        val sweep = (cat.total.toFloat() / totalDir.toFloat()) * 360f
-                                        drawArc(
-                                            color = cat.color,
-                                            startAngle = startAngle,
-                                            sweepAngle = (sweep - 1.5f).coerceAtLeast(1f),
-                                            useCenter = false,
-                                            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
-                                        )
-                                        startAngle += sweep
-                                    }
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = if (dir == "out") "Total Keluar" else "Total Masuk",
-                                        color = CuciMoneyColors.TextMuted,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = CuciMoneyHelpers.formatCompact(totalDir, uiState.visibility),
-                                        color = CuciMoneyColors.TextMain,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            groupedCats.take(6).forEach { cat ->
-                                val pct = ((cat.total * 100.0) / totalDir).roundToInt()
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(cat.color))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("${cat.emoji} ${cat.name}", color = CuciMoneyColors.TextMain, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                    Text("$pct%", color = CuciMoneyColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                    }
-
-                    items(groupedCats, key = { "cat_${dir}_${it.categoryId}" }) { cat ->
-                        val ratio = (cat.total.toFloat() / totalDir.toFloat()).coerceIn(0f, 1f)
-                        val pct = ((cat.total * 100.0) / totalDir).roundToInt()
-                        Column(
-                            modifier = Modifier
-                                .padding(horizontal = 20.dp, vertical = 4.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(CuciMoneyColors.Card)
-                                .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(16.dp))
-                                .clickable { onOpenCatDetail(cat.categoryId, dir) }
-                                .padding(14.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(cat.emoji, fontSize = 20.sp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(cat.name, color = CuciMoneyColors.TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = CuciMoneyHelpers.formatRp(cat.total, uiState.visibility),
-                                        color = CuciMoneyColors.TextMain,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text("$pct%", color = CuciMoneyColors.TextMuted, fontSize = 11.sp)
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
+                        listOf(
+                            CuciAnalysisTab.ALL to "Semua",
+                            CuciAnalysisTab.EXPENSE to "Pengeluaran",
+                            CuciAnalysisTab.INCOME to "Pemasukan",
+                            CuciAnalysisTab.BUDGET to "Budget"
+                        ).forEach { (tab, label) ->
+                            val sel = activeTab == tab
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color(0x14FFFFFF))
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.SurfaceDark)
+                                    .border(
+                                        1.dp,
+                                        if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.BorderDark,
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable { onSelectTab(tab) }
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(ratio)
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(cat.color)
+                                Text(
+                                    text = label,
+                                    color = if (sel) CuciMoneyColors.InkOnLight else CuciMoneyColors.InkMutedDark,
+                                    fontFamily = CuciMoneyTypography.Family,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            CuciAnalysisTab.BUDGET -> {
-                val targetMonth = if (period == CuciAnalysisPeriod.MONTH) viewMonth else nowMonth
-                val targetYear = if (period == CuciAnalysisPeriod.MONTH) viewYear else nowYear
-                val budget = uiState.masterBudgets.firstOrNull {
-                    it.bookId == bookId && it.month == targetMonth && it.year == targetYear
-                }
+                // Compact Period Switcher + Stepper
                 item {
-                    if (budget == null) {
-                        Column(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(CuciMoneyColors.Card)
-                                .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(20.dp))
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(CuciMoneyColors.SurfaceDark)
+                                .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(999.dp))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("🎯", fontSize = 40.sp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Belum Ada Master Budget",
-                                color = CuciMoneyColors.TextMain,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Atur batas pengeluaran untuk ${CuciMoneyHelpers.MONTH_NAMES[targetMonth]} $targetYear agar keuangan lebih terkontrol.",
-                                color = CuciMoneyColors.TextMuted,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(CuciMoneyColors.Primary)
-                                    .clickable { onOpenSetupBudget(targetMonth, targetYear) }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                            ) {
-                                Text("Atur Master Budget", color = Color(0xFF0A1214), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                            listOf(
+                                CuciAnalysisPeriod.MONTH to "Bulan",
+                                CuciAnalysisPeriod.YEAR to "Tahun",
+                                CuciAnalysisPeriod.ALL to "Semua"
+                            ).forEach { (p, lbl) ->
+                                val sel = period == p
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (sel) CuciMoneyColors.SurfaceDark2 else Color.Transparent)
+                                        .clickable { onSelectPeriod(p) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        color = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        val spent = computeBudgetSpent(budget, uiState.transactions)
-                        val pct = if (budget.limitAmount > 0) ((spent * 100.0) / budget.limitAmount).toInt() else 0
-                        val clamped = pct.coerceIn(0, 100)
-                        val remaining = budget.limitAmount - spent
-                        val (ringColor, statusLabel) = when {
-                            pct < 70 -> CuciMoneyColors.Primary to "Aman"
-                            pct <= 100 -> CuciMoneyColors.Warning to "Waspada"
-                            else -> CuciMoneyColors.Expense to "Over Budget"
-                        }
-                        val daysLeft = if (budget.endDate.isNotBlank()) CuciMoneyHelpers.daysLeftUntil(budget.endDate) else {
-                            val cal = Calendar.getInstance()
-                            (CuciMoneyHelpers.daysInMonth(targetYear, targetMonth) - cal.get(Calendar.DAY_OF_MONTH)).coerceAtLeast(1)
-                        }
-                        val idealPerDay = if (remaining > 0 && (daysLeft ?: 0) > 0) remaining / (daysLeft ?: 1) else 0L
 
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (period != CuciAnalysisPeriod.ALL) {
+                                CuciCircleNavButton(onClick = { onChangePeriodOffset(-1) }) {
+                                    Icon(Icons.Outlined.ChevronLeft, null, tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Text(
+                                text = periodLabel,
+                                color = CuciMoneyColors.InkOnDark,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            if (canAdvance) {
+                                CuciCircleNavButton(onClick = { onChangePeriodOffset(1) }) {
+                                    Icon(Icons.Outlined.ChevronRight, null, tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (activeTab == CuciAnalysisTab.BUDGET) {
+                    item {
+                        if (activeBudget == null) {
+                            CuciStatePanel(
+                                title = "Belum Ada Master Budget",
+                                description = "Atur batas pengeluaran untuk ${CuciMoneyHelpers.MONTH_NAMES[targetMonth]} $targetYear agar keuangan lebih terkontrol.",
+                                ctaLabel = "Atur Master Budget",
+                                onCtaClick = { onOpenSetupBudget(targetMonth, targetYear) },
+                                onLightSurface = false,
+                                modifier = Modifier.padding(horizontal = 20.dp)
+                            )
+                        } else {
+                            val spent = computeBudgetSpent(activeBudget, uiState.transactions)
+                            val pct = if (activeBudget.limitAmount > 0L) ((spent * 100.0) / activeBudget.limitAmount).toInt() else 0
+                            val clamped = pct.coerceIn(0, 100)
+                            val remaining = activeBudget.limitAmount - spent
+                            val (ringColor, statusLabel) = when {
+                                pct < 70 -> CuciMoneyColors.AccentLime to "Aman"
+                                pct <= 100 -> CuciMoneyColors.SemanticWarn to "Waspada"
+                                else -> CuciMoneyColors.SemanticOutDark to "Melebihi"
+                            }
+                            val daysLeft = if (activeBudget.endDate.isNotBlank()) {
+                                CuciMoneyHelpers.daysLeftUntil(activeBudget.endDate)
+                            } else {
+                                val cal = Calendar.getInstance()
+                                (CuciMoneyHelpers.daysInMonth(targetYear, targetMonth) - cal.get(Calendar.DAY_OF_MONTH)).coerceAtLeast(1)
+                            }
+                            val idealPerDay = if (remaining > 0 && (daysLeft ?: 0) > 0) remaining / (daysLeft ?: 1) else 0L
+
+                            Column(
+                                modifier = Modifier
+                                    .padding(horizontal = 20.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(CuciMoneyColors.SurfaceDark)
+                                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(22.dp))
+                                    .clickable { onOpenBudgetDetail(targetMonth, targetYear) }
+                                    .padding(18.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Master Budget ${CuciMoneyHelpers.MONTH_NAMES[targetMonth]}",
+                                            color = CuciMoneyColors.InkOnDark,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        if (activeBudget.note.isNotBlank()) {
+                                            Text(
+                                                text = activeBudget.note,
+                                                color = CuciMoneyColors.InkMutedDark,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ringColor)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = statusLabel,
+                                            color = CuciMoneyColors.InkOnLight,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            drawCircle(
+                                                color = Color.White.copy(alpha = 0.10f),
+                                                style = Stroke(width = 9.dp.toPx())
+                                            )
+                                            drawArc(
+                                                color = ringColor,
+                                                startAngle = -90f,
+                                                sweepAngle = (clamped / 100f) * 360f,
+                                                useCenter = false,
+                                                style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+                                            )
+                                        }
+                                        Text(
+                                            text = "$pct%",
+                                            color = CuciMoneyColors.InkOnDark,
+                                            style = CuciMoneyTypography.TabularStyle,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(18.dp))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        BudgetMetricLine("Terpakai", CuciMoneyHelpers.formatRp(spent, uiState.visibility), CuciMoneyColors.InkOnDark)
+                                        BudgetMetricLine("Batas", CuciMoneyHelpers.formatRp(activeBudget.limitAmount, uiState.visibility), CuciMoneyColors.InkOnDark)
+                                        BudgetMetricLine(
+                                            label = if (remaining >= 0) "Sisa" else "Lebih",
+                                            value = CuciMoneyHelpers.formatRp(abs(remaining), uiState.visibility),
+                                            color = if (remaining >= 0) CuciMoneyColors.SemanticInDark else CuciMoneyColors.SemanticOutDark
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+                                HorizontalDivider(color = CuciMoneyColors.BorderDark)
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("Ideal sisa per hari", color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp)
+                                        Text(
+                                            text = CuciMoneyHelpers.formatRp(idealPerDay, uiState.visibility),
+                                            color = CuciMoneyColors.AccentLime,
+                                            style = CuciMoneyTypography.TabularStyle,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .heightIn(min = 44.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(CuciMoneyColors.AccentLime)
+                                            .clickable { onOpenSetupBudget(targetMonth, targetYear) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("Atur Batas", color = CuciMoneyColors.InkOnLight, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Selisih Bersih Hero
+                    item {
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(CuciMoneyColors.Card)
-                                .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(20.dp))
-                                .clickable { onOpenBudgetDetail(targetMonth, targetYear) }
-                                .padding(18.dp)
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Text(
+                                text = "Selisih Bersih · $periodLabel",
+                                color = CuciMoneyColors.InkMutedDark,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = (if (net < 0 && uiState.visibility) "-" else "") + CuciMoneyHelpers.formatHero(abs(net), uiState.visibility),
+                                    color = CuciMoneyColors.InkOnDark,
+                                    style = CuciMoneyTypography.TabularStyle,
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.8).sp
+                                )
+                                if (uiState.visibility && abs(net) < 100_000_000L) {
+                                    Text(
+                                        text = ",00",
+                                        color = CuciMoneyColors.InkMutedDark,
+                                        style = CuciMoneyTypography.TabularStyle,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(bottom = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 6-Month Dual Spline Chart
+                    item {
+                        DualSplineCashflowChart(
+                            points = trendPoints,
+                            selectedIdx = selectedPointIdx,
+                            visible = uiState.visibility,
+                            onSelectPoint = { selectedPointIdx = it }
+                        )
+                    }
+
+                    // Metric Pair: Total Masuk & Total Keluar
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(CuciMoneyColors.SurfaceDark)
+                                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(22.dp))
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CuciMoneyColors.AccentLime),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.NorthEast, null, tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(18.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = CuciMoneyHelpers.formatRp(totalIn, uiState.visibility),
+                                        color = CuciMoneyColors.InkOnDark,
+                                        style = CuciMoneyTypography.TabularStyle,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("Total Masuk", color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(CuciMoneyColors.SurfaceDark)
+                                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(22.dp))
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CuciMoneyColors.AccentPeriwinkle),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.ShoppingBag, null, tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(18.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = CuciMoneyHelpers.formatRp(totalOut, uiState.visibility),
+                                        color = CuciMoneyColors.InkOnDark,
+                                        style = CuciMoneyTypography.TabularStyle,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("Total Keluar", color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+
+                    // Periwinkle Budget Insight Banner
+                    item {
+                        val spent = if (activeBudget != null) computeBudgetSpent(activeBudget, uiState.transactions) else totalOut
+                        val limit = activeBudget?.limitAmount ?: 0L
+                        val budgetPct = if (limit > 0L) ((spent * 100.0) / limit).roundToInt() else 0
+                        val remaining = (limit - spent).coerceAtLeast(0L)
+
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(Color(0xFFCFD6FF), Color(0xFFB4C0FF))
+                                    )
+                                )
+                                .clickable {
+                                    if (activeBudget != null) onOpenBudgetDetail(targetMonth, targetYear)
+                                    else onOpenSetupBudget(targetMonth, targetYear)
+                                }
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (activeBudget != null) "$budgetPct% Budget Terpakai" else "Atur Master Budget",
+                                    color = CuciMoneyColors.InkOnLight,
+                                    style = CuciMoneyTypography.TabularStyle,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (activeBudget != null) {
+                                        "Sisa ${CuciMoneyHelpers.formatRp(remaining, uiState.visibility)} dari batas ${CuciMoneyHelpers.formatCompact(limit, uiState.visibility)}"
+                                    } else {
+                                        "Tetapkan batas pengeluaran ${CuciMoneyHelpers.MONTH_NAMES[targetMonth]}"
+                                    },
+                                    color = CuciMoneyColors.InkOnLight.copy(alpha = 0.82f),
+                                    style = CuciMoneyTypography.TabularStyle,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Icon(Icons.Outlined.ChevronRight, null, tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(22.dp))
+                        }
+                    }
+
+                    // Category Breakdown Card
+                    val targetDir = if (activeTab == CuciAnalysisTab.INCOME) "in" else "out"
+                    val dirTrxs = filteredTrxs.filter { it.direction == targetDir }
+                    val dirTotal = dirTrxs.sumOf { it.amount }
+                    val groupedCats = dirTrxs.groupBy { it.categoryId }
+                        .entries
+                        .map { (cid, list) ->
+                            val cat = catById[cid]
+                            CatAggregate(
+                                categoryId = cid,
+                                name = cat?.name ?: "Lainnya",
+                                emoji = cat?.emoji ?: "📌",
+                                total = list.sumOf { it.amount },
+                                color = Color.Transparent
+                            )
+                        }
+                        .sortedByDescending { it.total }
+                        .mapIndexed { idx, item ->
+                            item.copy(color = CuciMoneyColors.DonutPalette[idx % CuciMoneyColors.DonutPalette.size])
+                        }
+
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(CuciMoneyColors.SurfaceDark)
+                                .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(22.dp))
+                                .padding(16.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(
-                                        text = "Budget ${CuciMoneyHelpers.MONTH_NAMES[targetMonth]} $targetYear",
-                                        color = CuciMoneyColors.TextMain,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    if (budget.note.isNotBlank()) {
-                                        Text(budget.note, color = CuciMoneyColors.TextMuted, fontSize = 12.sp)
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(ringColor.copy(alpha = 0.16f))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(statusLabel, color = ringColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.size(90.dp), contentAlignment = Alignment.Center) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        drawCircle(color = Color(0x14FFFFFF), style = Stroke(width = 9.dp.toPx()))
-                                        drawArc(
-                                            color = ringColor,
-                                            startAngle = -90f,
-                                            sweepAngle = (clamped / 100f) * 360f,
-                                            useCenter = false,
-                                            style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
-                                        )
-                                    }
-                                    Text("$pct%", color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                                }
-                                Spacer(modifier = Modifier.width(18.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    BudgetMetricLine("Terpakai", CuciMoneyHelpers.formatRp(spent, uiState.visibility), CuciMoneyColors.TextMain)
-                                    BudgetMetricLine("Batas", CuciMoneyHelpers.formatRp(budget.limitAmount, uiState.visibility), CuciMoneyColors.TextMuted)
-                                    BudgetMetricLine(
-                                        label = if (remaining >= 0) "Sisa" else "Lebih",
-                                        value = CuciMoneyHelpers.formatRp(abs(remaining), uiState.visibility),
-                                        color = if (remaining >= 0) CuciMoneyColors.Income else CuciMoneyColors.Expense
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            HorizontalDivider(color = CuciMoneyColors.Border)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text("Ideal/hari", color = CuciMoneyColors.TextMuted, fontSize = 11.sp)
-                                    Text(CuciMoneyHelpers.formatRp(idealPerDay, uiState.visibility), color = CuciMoneyColors.Primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("Periode", color = CuciMoneyColors.TextMuted, fontSize = 11.sp)
-                                    val pStr = if (budget.startDate.isNotBlank() && budget.endDate.isNotBlank()) {
-                                        "${CuciMoneyHelpers.formatDateShort(budget.startDate)} – ${CuciMoneyHelpers.formatDateShort(budget.endDate)}"
-                                    } else {
-                                        "${CuciMoneyHelpers.MONTH_SHORT[targetMonth]} $targetYear"
-                                    }
-                                    Text(pStr, color = CuciMoneyColors.TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Ketuk untuk rincian kategori & edit budget →",
-                                color = CuciMoneyColors.Primary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-
-            CuciAnalysisTab.TREN -> {
-                item {
-                    val monthsData = remember(bookTrxs, viewYear, viewMonth) {
-                        (5 downTo 0).map { offset ->
-                            val cal = Calendar.getInstance()
-                            cal.set(viewYear, viewMonth, 1)
-                            cal.add(Calendar.MONTH, -offset)
-                            val y = cal.get(Calendar.YEAR)
-                            val m = cal.get(Calendar.MONTH)
-                            val prefix = String.format("%04d-%02d", y, m + 1)
-                            val trxs = bookTrxs.filter { it.date.startsWith(prefix) }
-                            Triple(
-                                CuciMoneyHelpers.MONTH_SHORT[m],
-                                trxs.filter { it.direction == "in" }.sumOf { it.amount },
-                                trxs.filter { it.direction == "out" }.sumOf { it.amount }
-                            )
-                        }
-                    }
-                    val maxVal = monthsData.maxOfOrNull { maxOf(it.second, it.third) }?.coerceAtLeast(1L) ?: 1L
-
-                    Column(
-                        modifier = Modifier
-                            .padding(horizontal = 20.dp)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(CuciMoneyColors.Card)
-                            .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(20.dp))
-                            .padding(18.dp)
-                    ) {
-                        Text("Arus Kas 6 Bulan", color = CuciMoneyColors.TextMain, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(CuciMoneyColors.Income))
-                                Text("Pemasukan", color = CuciMoneyColors.TextMuted, fontSize = 11.sp)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(CuciMoneyColors.Expense))
-                                Text("Pengeluaran", color = CuciMoneyColors.TextMuted, fontSize = 11.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                        ) {
-                            val groupW = size.width / monthsData.size
-                            val barW = (groupW * 0.28f).coerceAtMost(22.dp.toPx())
-                            val gap = 4.dp.toPx()
-                            monthsData.forEachIndexed { idx, (_, inc, exp) ->
-                                val cx = idx * groupW + groupW / 2f
-                                val hIn = (inc.toFloat() / maxVal.toFloat()) * (size.height - 8.dp.toPx())
-                                val hOut = (exp.toFloat() / maxVal.toFloat()) * (size.height - 8.dp.toPx())
-                                if (hIn > 0f) {
-                                    drawRoundRect(
-                                        color = CuciMoneyColors.Income,
-                                        topLeft = Offset(cx - barW - gap / 2f, size.height - hIn),
-                                        size = Size(barW, hIn),
-                                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                                    )
-                                }
-                                if (hOut > 0f) {
-                                    drawRoundRect(
-                                        color = CuciMoneyColors.Expense,
-                                        topLeft = Offset(cx + gap / 2f, size.height - hOut),
-                                        size = Size(barW, hOut),
-                                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            monthsData.forEach { (lbl, _, _) ->
                                 Text(
-                                    text = lbl,
-                                    color = CuciMoneyColors.TextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.weight(1f)
+                                    text = if (targetDir == "in") "Sumber Pemasukan" else "Pengeluaran per Kategori",
+                                    color = CuciMoneyColors.InkOnDark,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                Text(
+                                    text = "${groupedCats.size} kategori",
+                                    color = CuciMoneyColors.InkMutedDark,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            if (groupedCats.isEmpty() || dirTotal == 0L) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "Belum ada ${if (targetDir == "out") "pengeluaran" else "pemasukan"} pada periode ini.",
+                                    color = CuciMoneyColors.InkMutedDark,
+                                    fontSize = 13.sp
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                groupedCats.forEachIndexed { idx, cat ->
+                                    val pct = ((cat.total * 100.0) / dirTotal).roundToInt()
+                                    val ratio = (cat.total.toFloat() / dirTotal.toFloat()).coerceIn(0f, 1f)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onOpenCatDetail(cat.categoryId, targetDir) }
+                                            .padding(vertical = 10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${cat.emoji} ${cat.name}",
+                                                color = CuciMoneyColors.InkOnDark,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "${CuciMoneyHelpers.formatRp(cat.total, uiState.visibility)} ($pct%)",
+                                                color = CuciMoneyColors.InkOnDark,
+                                                style = CuciMoneyTypography.TabularStyle,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color.White.copy(alpha = 0.09f))
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(ratio)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(CuciMoneyColors.AccentLime)
+                                            )
+                                        }
+                                    }
+                                    if (idx < groupedCats.lastIndex) {
+                                        HorizontalDivider(color = CuciMoneyColors.BorderDark)
+                                    }
+                                }
                             }
                         }
                     }
@@ -727,52 +787,163 @@ internal fun AnalisisTabContent(
 }
 
 @Composable
-private fun SummaryStatCard(
-    modifier: Modifier,
-    label: String,
-    valueText: String,
-    valueColor: Color,
-    deltaPct: Int?,
-    positiveIsGood: Boolean
+private fun DualSplineCashflowChart(
+    points: List<MonthlyTrendPoint>,
+    selectedIdx: Int,
+    visible: Boolean,
+    onSelectPoint: (Int) -> Unit
 ) {
+    val safeIdx = selectedIdx.coerceIn(0, (points.size - 1).coerceAtLeast(0))
+    val activePoint = points.getOrNull(safeIdx)
+    val maxVal = points.maxOfOrNull { maxOf(it.income, it.expense) }?.coerceAtLeast(1L) ?: 1L
+
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(CuciMoneyColors.Card)
-            .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(16.dp))
-            .padding(12.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
-        Text(label, color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = valueText,
-            color = valueColor,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (deltaPct != null) {
-            Spacer(modifier = Modifier.height(4.dp))
-            val isGood = if (positiveIsGood) deltaPct >= 0 else deltaPct <= 0
-            val c = if (isGood) CuciMoneyColors.Income else CuciMoneyColors.Expense
-            val sign = if (deltaPct > 0) "+" else ""
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Icon(
-                    imageVector = if (deltaPct >= 0) Icons.Outlined.ArrowDropUp else Icons.Outlined.ArrowDropDown,
-                    contentDescription = null,
-                    tint = c,
-                    modifier = Modifier.size(14.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(196.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                if (points.size < 2) return@Canvas
+                val w = size.width
+                val h = size.height
+                val padX = 24.dp.toPx()
+                val padTop = 34.dp.toPx()
+                val padBottom = 14.dp.toPx()
+                val gW = w - padX * 2f
+                val gH = (h - padTop - padBottom).coerceAtLeast(20f)
+
+                fun ptX(i: Int) = padX + (i.toFloat() / (points.size - 1)) * gW
+                fun ptY(v: Long) = padTop + gH * (1f - (v.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f))
+
+                val inPts = points.mapIndexed { i, p -> Offset(ptX(i), ptY(p.income)) }
+                val outPts = points.mapIndexed { i, p -> Offset(ptX(i), ptY(p.expense)) }
+
+                fun buildSmoothPath(pts: List<Offset>): Path = Path().apply {
+                    moveTo(pts[0].x, pts[0].y)
+                    for (i in 1 until pts.size) {
+                        val prev = pts[i - 1]
+                        val cur = pts[i]
+                        val cx = (prev.x + cur.x) / 2f
+                        cubicTo(cx, prev.y, cx, cur.y, cur.x, cur.y)
+                    }
+                }
+
+                val inPath = buildSmoothPath(inPts)
+                val outPath = buildSmoothPath(outPts)
+
+                // Area fill under Income spline
+                val inArea = Path().apply {
+                    addPath(inPath)
+                    lineTo(inPts.last().x, padTop + gH)
+                    lineTo(inPts.first().x, padTop + gH)
+                    close()
+                }
+                drawPath(
+                    path = inArea,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(CuciMoneyColors.AccentLime.copy(alpha = 0.22f), Color.Transparent),
+                        startY = padTop,
+                        endY = padTop + gH
+                    )
                 )
-                Text(
-                    text = "$sign$deltaPct%",
-                    color = c,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+
+                // Vertical beam highlight on selected point
+                val activePt = inPts[safeIdx]
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(CuciMoneyColors.AccentLime.copy(alpha = 0.28f), Color.Transparent),
+                        startY = activePt.y,
+                        endY = padTop + gH
+                    ),
+                    topLeft = Offset(activePt.x - 16.dp.toPx(), activePt.y),
+                    size = Size(32.dp.toPx(), (padTop + gH - activePt.y).coerceAtLeast(0f)),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
                 )
+
+                // Expense spline (#93C5FD)
+                drawPath(
+                    path = outPath,
+                    color = CuciMoneyColors.TransferOnDark.copy(alpha = 0.85f),
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Income spline (#B8F85B)
+                drawPath(
+                    path = inPath,
+                    color = CuciMoneyColors.AccentLime,
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Active point double marker
+                drawCircle(
+                    color = CuciMoneyColors.AccentLime.copy(alpha = 0.25f),
+                    radius = 9.dp.toPx(),
+                    center = activePt
+                )
+                drawCircle(
+                    color = CuciMoneyColors.AccentLime,
+                    radius = 5.dp.toPx(),
+                    center = activePt
+                )
+                drawCircle(
+                    color = CuciMoneyColors.BgObsidian,
+                    radius = 2.2.dp.toPx(),
+                    center = activePt
+                )
+            }
+
+            // Floating Lime Pill Tooltip
+            if (activePoint != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(CuciMoneyColors.AccentLime)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${activePoint.label}: ${CuciMoneyHelpers.formatCompact(activePoint.income, visible)}",
+                        color = CuciMoneyColors.InkOnLight,
+                        style = CuciMoneyTypography.TabularStyle,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+
+        // Interactive Month Selectors
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            points.forEachIndexed { idx, pt ->
+                val sel = idx == safeIdx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectPoint(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = pt.label,
+                        color = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                        fontFamily = CuciMoneyTypography.Family,
+                        fontSize = 12.sp,
+                        fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -780,9 +951,19 @@ private fun SummaryStatCard(
 
 @Composable
 private fun BudgetMetricLine(label: String, value: String, color: Color) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = CuciMoneyColors.TextMuted, fontSize = 12.sp, modifier = Modifier.width(64.dp))
-        Text(value, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = CuciMoneyColors.InkMutedDark, fontSize = 13.sp)
+        Text(
+            text = value,
+            color = color,
+            style = CuciMoneyTypography.TabularStyle,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -840,31 +1021,25 @@ internal fun CategoryTransactionsModal(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CuciMoneyColors.Bg)
+            .background(CuciMoneyColors.BgObsidian)
             .navigationBarsPadding()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(Color(0xFF00695C), Color(0xFF00BFA5))))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDark)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x33FFFFFF))
-                        .clickable { onClose() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                CuciHeaderIconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = "${cat?.emoji ?: "📌"} ${cat?.name ?: "Kategori"}",
-                    color = Color.White,
+                    color = CuciMoneyColors.InkOnDark,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -872,19 +1047,20 @@ internal fun CategoryTransactionsModal(
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = if (direction == "out") "Total Pengeluaran" else "Total Pemasukan",
-                color = Color(0xCCFFFFFF),
+                color = CuciMoneyColors.InkMutedDark,
                 fontSize = 12.sp
             )
             Text(
                 text = CuciMoneyHelpers.formatRp(total, uiState.visibility),
-                color = Color.White,
+                color = if (direction == "out") CuciMoneyColors.SemanticOutDark else CuciMoneyColors.SemanticInDark,
+                style = CuciMoneyTypography.TabularStyle,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.ExtraBold
             )
         }
 
         if (grouped.isEmpty()) {
-            CuciEmptyState(icon = "📭", text = "Tidak ada transaksi")
+            CuciEmptyState(icon = "Belum ada transaksi", text = "Tidak ada transaksi pada kategori ini.")
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -896,19 +1072,20 @@ internal fun CategoryTransactionsModal(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(CuciMoneyColors.Card)
-                                .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(CuciMoneyColors.SurfaceDark)
+                                .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(18.dp))
+                                .padding(horizontal = 8.dp)
                         ) {
                             Text(
                                 text = CuciMoneyHelpers.formatGroupDayLabel(dateStr),
-                                color = CuciMoneyColors.TextMuted,
+                                color = CuciMoneyColors.InkMutedDark,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                             )
                             itemsList.forEach { t ->
-                                HorizontalDivider(color = CuciMoneyColors.Border)
+                                HorizontalDivider(color = CuciMoneyColors.BorderDark)
                                 val isIn = t.direction == "in"
                                 CuciTransactionRow(
                                     emoji = cat?.emoji ?: "📌",
@@ -916,7 +1093,8 @@ internal fun CategoryTransactionsModal(
                                     title = t.title,
                                     subtitle = accById[t.accountId]?.name ?: "",
                                     amountText = "${if (isIn) "+" else "−"} ${CuciMoneyHelpers.formatRp(t.amount, uiState.visibility)}",
-                                    amountColor = if (isIn) CuciMoneyColors.Income else CuciMoneyColors.Expense,
+                                    amountColor = if (isIn) CuciMoneyColors.SemanticInDark else CuciMoneyColors.SemanticOutDark,
+                                    onLightSurface = false,
                                     onClick = { onOpenTrxDetail(t) }
                                 )
                             }
@@ -949,9 +1127,9 @@ internal fun BudgetDetailSheet(
     val pct = if (budget.limitAmount > 0) ((spent * 100.0) / budget.limitAmount).toInt() else 0
     val clamped = pct.coerceIn(0, 100)
     val ringColor = when {
-        pct < 70 -> CuciMoneyColors.Primary
-        pct <= 100 -> CuciMoneyColors.Warning
-        else -> CuciMoneyColors.Expense
+        pct < 70 -> CuciMoneyColors.AccentLime
+        pct <= 100 -> CuciMoneyColors.SemanticWarn
+        else -> CuciMoneyColors.SemanticOutDark
     }
     val monthPrefix = String.format("%04d-%02d", year, month + 1)
     val catById = uiState.categories.associateBy { it.id }
@@ -968,7 +1146,7 @@ internal fun BudgetDetailSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA6000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -976,8 +1154,9 @@ internal fun BudgetDetailSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 620.dp)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(CuciMoneyColors.Bg)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
                 .padding(20.dp)
@@ -989,25 +1168,28 @@ internal fun BudgetDetailSheet(
             ) {
                 Text(
                     text = "Rincian Budget ${CuciMoneyHelpers.MONTH_NAMES[month]} $year",
-                    color = CuciMoneyColors.TextMain,
+                    color = CuciMoneyColors.InkOnDark,
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(1f)
                 )
-                Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(22.dp).clickable { onClose() })
+                CuciHeaderIconButton(onClick = onClose, size = 38.dp) {
+                    Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                }
             }
             Spacer(modifier = Modifier.height(14.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(CuciMoneyColors.Card)
-                    .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(18.dp))
+                    .background(CuciMoneyColors.BgObsidian)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(18.dp))
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(color = Color(0x14FFFFFF), style = Stroke(width = 7.dp.toPx()))
+                        drawCircle(color = Color.White.copy(alpha = 0.1f), style = Stroke(width = 7.dp.toPx()))
                         drawArc(
                             color = ringColor,
                             startAngle = -90f,
@@ -1016,16 +1198,33 @@ internal fun BudgetDetailSheet(
                             style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
                         )
                     }
-                    Text("$pct%", color = CuciMoneyColors.TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "$pct%",
+                        color = CuciMoneyColors.InkOnDark,
+                        style = CuciMoneyTypography.TabularStyle,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(CuciMoneyHelpers.formatRp(spent, uiState.visibility), color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("dari ${CuciMoneyHelpers.formatRp(budget.limitAmount, uiState.visibility)}", color = CuciMoneyColors.TextMuted, fontSize = 12.sp)
+                    Text(
+                        CuciMoneyHelpers.formatRp(spent, uiState.visibility),
+                        color = CuciMoneyColors.InkOnDark,
+                        style = CuciMoneyTypography.TabularStyle,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        "dari ${CuciMoneyHelpers.formatRp(budget.limitAmount, uiState.visibility)}",
+                        color = CuciMoneyColors.InkMutedDark,
+                        style = CuciMoneyTypography.TabularStyle,
+                        fontSize = 12.sp
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))
-            Text("RINCIAN PER KATEGORI", color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("RINCIAN PER KATEGORI", color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
             LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(expByCat, key = { (emoji, name, _) -> "${emoji}_${name}" }) { (emoji, name, amt) ->
@@ -1033,16 +1232,23 @@ internal fun BudgetDetailSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CuciMoneyColors.Card)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CuciMoneyColors.BgObsidian)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
                             .padding(12.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("$emoji $name", color = CuciMoneyColors.TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(CuciMoneyHelpers.formatRp(amt, uiState.visibility), color = CuciMoneyColors.Expense, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("$emoji $name", color = CuciMoneyColors.InkOnDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                CuciMoneyHelpers.formatRp(amt, uiState.visibility),
+                                color = CuciMoneyColors.SemanticOutDark,
+                                style = CuciMoneyTypography.TabularStyle,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        Box(modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x14FFFFFF))) {
+                        Box(modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.09f))) {
                             Box(modifier = Modifier.fillMaxWidth(share).height(5.dp).clip(RoundedCornerShape(3.dp)).background(ringColor))
                         }
                     }
@@ -1053,6 +1259,7 @@ internal fun BudgetDetailSheet(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 46.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(CuciMoneyColors.ExpenseDim)
                         .clickable { onDelete() }
@@ -1060,22 +1267,23 @@ internal fun BudgetDetailSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, null, tint = CuciMoneyColors.Expense, modifier = Modifier.size(16.dp))
-                        Text("Hapus", color = CuciMoneyColors.Expense, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Outlined.DeleteOutline, null, tint = CuciMoneyColors.SemanticOutDark, modifier = Modifier.size(16.dp))
+                        Text("Hapus", color = CuciMoneyColors.SemanticOutDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Box(
                     modifier = Modifier
                         .weight(2f)
+                        .heightIn(min = 46.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(CuciMoneyColors.Primary)
+                        .background(CuciMoneyColors.AccentLime)
                         .clickable { onEdit() }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Outlined.Edit, null, tint = Color(0xFF0A1214), modifier = Modifier.size(16.dp))
-                        Text("Edit Budget", color = Color(0xFF0A1214), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                        Icon(Icons.Outlined.Edit, null, tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(16.dp))
+                        Text("Edit Budget", color = CuciMoneyColors.InkOnLight, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
@@ -1104,7 +1312,7 @@ internal fun SetupMasterBudgetModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA6000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.Center
     ) {
@@ -1112,35 +1320,35 @@ internal fun SetupMasterBudgetModal(
             modifier = Modifier
                 .padding(20.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(CuciMoneyColors.Card)
-                .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(28.dp))
                 .clickable(enabled = false) {}
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
                 text = if (existing == null) "Atur Master Budget" else "Edit Master Budget",
-                color = CuciMoneyColors.TextMain,
+                color = CuciMoneyColors.InkOnDark,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
                 text = "${CuciMoneyHelpers.MONTH_NAMES[month]} $year",
-                color = CuciMoneyColors.Primary,
+                color = CuciMoneyColors.AccentLime,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(16.dp))
 
-            Text("BATAS PENGELUARAN (RP)", color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("BATAS PENGELUARAN BULANAN (RP)", color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CuciMoneyColors.Card2)
-                    .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CuciMoneyColors.BgObsidian)
+                    .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 BasicTextField(
@@ -1148,60 +1356,66 @@ internal fun SetupMasterBudgetModal(
                     onValueChange = { v -> amountText = v.filter { it.isDigit() } },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold),
-                    cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                    textStyle = CuciMoneyTypography.TabularStyle.copy(color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
-                        if (amountText.isEmpty()) Text("Contoh: 3000000", color = CuciMoneyColors.TextLight, fontSize = 14.sp)
+                        if (amountText.isEmpty()) Text("Contoh: 5000000", color = CuciMoneyColors.InkMutedDark, fontSize = 14.sp)
                         inner()
                     }
                 )
             }
             val parsedAmt = amountText.toLongOrNull() ?: 0L
             if (parsedAmt > 0) {
-                Text(CuciMoneyHelpers.formatRp(parsedAmt, true), color = CuciMoneyColors.Primary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    CuciMoneyHelpers.formatRp(parsedAmt, true),
+                    color = CuciMoneyColors.AccentLime,
+                    style = CuciMoneyTypography.TabularStyle,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("TANGGAL MULAI", color = CuciMoneyColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("TANGGAL MULAI", color = CuciMoneyColors.InkMutedDark, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.Card2)
-                            .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.BgObsidian)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
                             .padding(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         BasicTextField(
                             value = startDate,
                             onValueChange = { startDate = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 12.sp),
-                            cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                            textStyle = CuciMoneyTypography.TabularStyle.copy(color = CuciMoneyColors.InkOnDark, fontSize = 12.sp),
+                            cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("TANGGAL AKHIR", color = CuciMoneyColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("TANGGAL AKHIR", color = CuciMoneyColors.InkMutedDark, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.Card2)
-                            .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.BgObsidian)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
                             .padding(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         BasicTextField(
                             value = endDate,
                             onValueChange = { endDate = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 12.sp),
-                            cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                            textStyle = CuciMoneyTypography.TabularStyle.copy(color = CuciMoneyColors.InkOnDark, fontSize = 12.sp),
+                            cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1209,25 +1423,25 @@ internal fun SetupMasterBudgetModal(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            Text("CATATAN (OPSIONAL)", color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("CATATAN (OPSIONAL)", color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(4.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(CuciMoneyColors.Card2)
-                    .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CuciMoneyColors.BgObsidian)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 BasicTextField(
                     value = note,
                     onValueChange = { note = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 13.sp),
-                    cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                    textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 13.sp),
+                    cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
-                        if (note.isEmpty()) Text("Misal: Hemat bulan ini", color = CuciMoneyColors.TextLight, fontSize = 13.sp)
+                        if (note.isEmpty()) Text("Misal: Fokus hemat akhir tahun", color = CuciMoneyColors.InkMutedDark, fontSize = 13.sp)
                         inner()
                     }
                 )
@@ -1238,43 +1452,45 @@ internal fun SetupMasterBudgetModal(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Card2)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.SurfaceDark2)
                         .clickable { onClose() }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Batal", color = CuciMoneyColors.TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Batal", color = CuciMoneyColors.InkOnDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Box(
                     modifier = Modifier
                         .weight(2f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Primary)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.AccentLime)
                         .clickable { onSave(parsedAmt, startDate.trim(), endDate.trim(), note.trim()) }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Simpan", color = Color(0xFF0A1214), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Perbarui Batas Budget", color = CuciMoneyColors.InkOnLight, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
     }
 }
 
-private enum class CuciLainnyaIcon(val tint: Color, val bg: Color) {
-    BUKU(Color(0xFF00BFA5), Color(0x1F00BFA5)),
-    AKUN(Color(0xFF7C8FF5), Color(0x1F7C8FF5)),
-    TRANSAKSI(Color(0xFF00B0FF), Color(0x1F00B0FF)),
-    CARI(Color(0xFFFF5370), Color(0x1FFF5370)),
-    BUDGET(Color(0xFF64DD17), Color(0x1F64DD17)),
-    TABUNGAN(Color(0xFFFFC107), Color(0x21FFC107)),
-    KATEGORI(Color(0xFF7C4DFF), Color(0x1F7C4DFF)),
-    ANGGOTA(Color(0xFFFF6D00), Color(0x1FFF6D00)),
-    EXPORT_CSV(Color(0xFF00BFA5), Color(0x1A00BFA5)),
-    BACKUP(Color(0xFF63B3ED), Color(0x2163B3ED)),
-    RESTORE(Color(0xFFF6AD55), Color(0x21F6AD55)),
-    RESET(Color(0xFFFF5370), Color(0x1AFF5370))
+private enum class CuciLainnyaIcon {
+    BUKU,
+    AKUN,
+    TRANSAKSI,
+    CARI,
+    BUDGET,
+    TABUNGAN,
+    KATEGORI,
+    ANGGOTA,
+    EXPORT_CSV,
+    BACKUP,
+    RESTORE,
+    RESET
 }
 
 private data class LainnyaTileItem(
@@ -1286,11 +1502,11 @@ private data class LainnyaTileItem(
 )
 
 @Composable
-private fun CuciLainnyaSvgIcon(icon: CuciLainnyaIcon, modifier: Modifier = Modifier) {
+private fun CuciLainnyaSvgIcon(icon: CuciLainnyaIcon, tint: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val s = size.minDimension / 24f
         val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val c = icon.tint
+        val c = tint
         when (icon) {
             CuciLainnyaIcon.BUKU -> {
                 val spine = Path().apply {
@@ -1312,43 +1528,6 @@ private fun CuciLainnyaSvgIcon(icon: CuciLainnyaIcon, modifier: Modifier = Modif
                 drawPath(spine, c, style = stroke)
             }
             CuciLainnyaIcon.AKUN -> {
-                val p = Path().apply {
-                    moveTo(20f * s, 12f * s)
-                    lineTo(20f * s, 7f * s)
-                    lineTo(5f * s, 7f * s)
-                    cubicTo(3.9f * s, 7f * s, 3f * s, 6.1f * s, 3f * s, 5f * s)
-                    cubicTo(3f * s, 3.9f * s, 3.9f * s, 3f * s, 5f * s, 3f * s)
-                    lineTo(18f * s, 3f * s)
-                    lineTo(18f * s, 7f * s)
-                }
-                val body = Path().apply {
-                    moveTo(3f * s, 5f * s)
-                    lineTo(3f * s, 19f * s)
-                    cubicTo(3f * s, 20.1f * s, 3.9f * s, 21f * s, 5f * s, 21f * s)
-                    lineTo(20f * s, 21f * s)
-                    lineTo(20f * s, 16f * s)
-                }
-                drawPath(p, c, style = stroke)
-                drawPath(body, c, style = stroke)
-                drawRoundRect(
-                    color = c,
-                    topLeft = Offset(16f * s, 12f * s),
-                    size = Size(5f * s, 4f * s),
-                    cornerRadius = CornerRadius(2f * s, 2f * s),
-                    style = stroke
-                )
-            }
-            CuciLainnyaIcon.TRANSAKSI -> {
-                listOf(6f, 12f, 18f).forEach { y ->
-                    drawCircle(c, radius = 1.1f * s, center = Offset(3.5f * s, y * s))
-                    drawLine(c, Offset(8f * s, y * s), Offset(21f * s, y * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                }
-            }
-            CuciLainnyaIcon.CARI -> {
-                drawCircle(c, radius = 7.5f * s, center = Offset(11f * s, 11f * s), style = stroke)
-                drawLine(c, Offset(16.65f * s, 16.65f * s), Offset(21f * s, 21f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-            }
-            CuciLainnyaIcon.BUDGET -> {
                 drawLine(c, Offset(12f * s, 2f * s), Offset(12f * s, 22f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 val dollar = Path().apply {
                     moveTo(16.5f * s, 5.5f * s)
@@ -1361,6 +1540,34 @@ private fun CuciLainnyaSvgIcon(icon: CuciLainnyaIcon, modifier: Modifier = Modif
                     lineTo(6.5f * s, 18.5f * s)
                 }
                 drawPath(dollar, c, style = stroke)
+            }
+            CuciLainnyaIcon.TRANSAKSI -> {
+                val p1 = Path().apply {
+                    moveTo(16f * s, 3f * s); lineTo(20f * s, 7f * s); lineTo(16f * s, 11f * s)
+                }
+                val p2 = Path().apply {
+                    moveTo(8f * s, 21f * s); lineTo(4f * s, 17f * s); lineTo(8f * s, 13f * s)
+                }
+                drawPath(p1, c, style = stroke)
+                drawLine(c, Offset(20f * s, 7f * s), Offset(4f * s, 7f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawPath(p2, c, style = stroke)
+                drawLine(c, Offset(4f * s, 17f * s), Offset(20f * s, 17f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            CuciLainnyaIcon.CARI -> {
+                drawCircle(c, radius = 7.5f * s, center = Offset(11f * s, 11f * s), style = stroke)
+                drawLine(c, Offset(16.65f * s, 16.65f * s), Offset(21f * s, 21f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            CuciLainnyaIcon.BUDGET -> {
+                val bolt = Path().apply {
+                    moveTo(13f * s, 2f * s)
+                    lineTo(3f * s, 14f * s)
+                    lineTo(12f * s, 14f * s)
+                    lineTo(11f * s, 22f * s)
+                    lineTo(21f * s, 10f * s)
+                    lineTo(12f * s, 10f * s)
+                    close()
+                }
+                drawPath(bolt, c, style = stroke)
             }
             CuciLainnyaIcon.TABUNGAN -> {
                 drawCircle(c, radius = 9f * s, center = Offset(12f * s, 12f * s), style = stroke)
@@ -1376,86 +1583,39 @@ private fun CuciLainnyaSvgIcon(icon: CuciLainnyaIcon, modifier: Modifier = Modif
                 drawRoundRect(c, Offset(14f * s, 14f * s), box, r, style = stroke)
             }
             CuciLainnyaIcon.ANGGOTA -> {
-                drawCircle(c, radius = 3.8f * s, center = Offset(9f * s, 7f * s), style = stroke)
-                val u1 = Path().apply {
-                    moveTo(2f * s, 21f * s)
-                    lineTo(2f * s, 19f * s)
-                    cubicTo(2f * s, 16.8f * s, 3.8f * s, 15f * s, 6f * s, 15f * s)
-                    lineTo(12f * s, 15f * s)
-                    cubicTo(14.2f * s, 15f * s, 16f * s, 16.8f * s, 16f * s, 19f * s)
-                    lineTo(16f * s, 21f * s)
+                drawCircle(c, radius = 4f * s, center = Offset(12f * s, 7f * s), style = stroke)
+                val body = Path().apply {
+                    moveTo(19f * s, 21f * s)
+                    lineTo(19f * s, 19f * s)
+                    cubicTo(19f * s, 16.8f * s, 17.2f * s, 15f * s, 15f * s, 15f * s)
+                    lineTo(9f * s, 15f * s)
+                    cubicTo(6.8f * s, 15f * s, 5f * s, 16.8f * s, 5f * s, 19f * s)
+                    lineTo(5f * s, 21f * s)
                 }
-                val u2Head = Path().apply {
-                    moveTo(15.5f * s, 3.5f * s)
-                    cubicTo(17.5f * s, 4f * s, 18.8f * s, 5.8f * s, 18.4f * s, 7.8f * s)
-                    cubicTo(18.1f * s, 9.2f * s, 17f * s, 10.3f * s, 15.5f * s, 10.7f * s)
-                }
-                val u2Body = Path().apply {
-                    moveTo(22f * s, 21f * s)
-                    lineTo(22f * s, 19f * s)
-                    cubicTo(22f * s, 17.2f * s, 20.8f * s, 15.6f * s, 19f * s, 15.1f * s)
-                }
-                drawPath(u1, c, style = stroke)
-                drawPath(u2Head, c, style = stroke)
-                drawPath(u2Body, c, style = stroke)
+                drawPath(body, c, style = stroke)
             }
             CuciLainnyaIcon.EXPORT_CSV -> {
-                val tray = Path().apply {
-                    moveTo(3f * s, 15f * s)
-                    lineTo(3f * s, 19f * s)
-                    cubicTo(3f * s, 20.1f * s, 3.9f * s, 21f * s, 5f * s, 21f * s)
-                    lineTo(19f * s, 21f * s)
-                    cubicTo(20.1f * s, 21f * s, 21f * s, 20.1f * s, 21f * s, 19f * s)
-                    lineTo(21f * s, 15f * s)
-                }
+                drawLine(c, Offset(7f * s, 17f * s), Offset(17f * s, 7f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 val arrow = Path().apply {
-                    moveTo(7f * s, 10f * s)
-                    lineTo(12f * s, 15f * s)
-                    lineTo(17f * s, 10f * s)
+                    moveTo(7f * s, 7f * s)
+                    lineTo(17f * s, 7f * s)
+                    lineTo(17f * s, 17f * s)
                 }
-                drawPath(tray, c, style = stroke)
                 drawPath(arrow, c, style = stroke)
-                drawLine(c, Offset(12f * s, 15f * s), Offset(12f * s, 3f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
             CuciLainnyaIcon.BACKUP -> {
-                val top = Path().apply {
-                    moveTo(12f * s, 2f * s)
-                    lineTo(2f * s, 7f * s)
-                    lineTo(12f * s, 12f * s)
-                    lineTo(22f * s, 7f * s)
-                    close()
+                drawLine(c, Offset(12f * s, 19f * s), Offset(12f * s, 5f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(5f * s, 12f * s); lineTo(12f * s, 5f * s); lineTo(19f * s, 12f * s)
                 }
-                val mid = Path().apply {
-                    moveTo(2f * s, 12f * s)
-                    lineTo(12f * s, 17f * s)
-                    lineTo(22f * s, 12f * s)
-                }
-                val bot = Path().apply {
-                    moveTo(2f * s, 17f * s)
-                    lineTo(12f * s, 22f * s)
-                    lineTo(22f * s, 17f * s)
-                }
-                drawPath(top, c, style = stroke)
-                drawPath(mid, c, style = stroke)
-                drawPath(bot, c, style = stroke)
+                drawPath(arrow, c, style = stroke)
             }
             CuciLainnyaIcon.RESTORE -> {
-                val tray = Path().apply {
-                    moveTo(3f * s, 15f * s)
-                    lineTo(3f * s, 19f * s)
-                    cubicTo(3f * s, 20.1f * s, 3.9f * s, 21f * s, 5f * s, 21f * s)
-                    lineTo(19f * s, 21f * s)
-                    cubicTo(20.1f * s, 21f * s, 21f * s, 20.1f * s, 21f * s, 19f * s)
-                    lineTo(21f * s, 15f * s)
-                }
+                drawLine(c, Offset(12f * s, 5f * s), Offset(12f * s, 19f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 val arrow = Path().apply {
-                    moveTo(17f * s, 8f * s)
-                    lineTo(12f * s, 3f * s)
-                    lineTo(7f * s, 8f * s)
+                    moveTo(19f * s, 12f * s); lineTo(12f * s, 19f * s); lineTo(5f * s, 12f * s)
                 }
-                drawPath(tray, c, style = stroke)
                 drawPath(arrow, c, style = stroke)
-                drawLine(c, Offset(12f * s, 3f * s), Offset(12f * s, 15f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
             CuciLainnyaIcon.RESET -> {
                 drawLine(c, Offset(3f * s, 6f * s), Offset(21f * s, 6f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
@@ -1482,10 +1642,10 @@ private fun CuciLainnyaSvgIcon(icon: CuciLainnyaIcon, modifier: Modifier = Modif
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LainnyaTabContent(
     uiState: CuciMoneyUiState,
+    onBack: () -> Unit,
     onOpenBooks: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenAllTransactions: () -> Unit,
@@ -1510,7 +1670,7 @@ internal fun LainnyaTabContent(
         LainnyaTileItem(CuciLainnyaIcon.TRANSAKSI, "Transaksi", "$bookTrxCount", onClick = onOpenAllTransactions),
         LainnyaTileItem(CuciLainnyaIcon.CARI, "Cari", onClick = onOpenSearch),
         LainnyaTileItem(CuciLainnyaIcon.BUDGET, "Budget", onClick = onOpenBudget),
-        LainnyaTileItem(CuciLainnyaIcon.TABUNGAN, "Tabungan", onClick = onOpenTabungan),
+        LainnyaTileItem(CuciLainnyaIcon.TABUNGAN, "Tabungan", "${uiState.wishlists.size}", onClick = onOpenTabungan),
         LainnyaTileItem(CuciLainnyaIcon.KATEGORI, "Kategori", "${uiState.categories.size}", onClick = onOpenCategories),
         LainnyaTileItem(CuciLainnyaIcon.ANGGOTA, "Anggota", "${uiState.members.size}", onClick = onOpenMembers),
         LainnyaTileItem(CuciLainnyaIcon.EXPORT_CSV, "Export CSV", onClick = onExportCsv),
@@ -1520,80 +1680,94 @@ internal fun LainnyaTabContent(
     )
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 110.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CuciMoneyColors.BgObsidian),
+        contentPadding = PaddingValues(bottom = 104.dp)
     ) {
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.GridView, null, tint = CuciMoneyColors.Primary, modifier = Modifier.size(22.dp))
-                Text("Lainnya", color = CuciMoneyColors.TextMain, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                CuciHeaderIconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali ke Buku", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    text = "Lainnya",
+                    color = CuciMoneyColors.InkOnDark,
+                    fontFamily = CuciMoneyTypography.Family,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Spacer(modifier = Modifier.size(44.dp))
             }
         }
 
         item {
-            FlowRow(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                maxItemsInEachRow = 3,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
             ) {
-                tiles.forEach { tile ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 124.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (tile.danger) CuciMoneyColors.ExpenseDim else CuciMoneyColors.Card)
-                            .border(
-                                1.dp,
-                                if (tile.danger) Color(0x40FF5370) else CuciMoneyColors.Border,
-                                RoundedCornerShape(18.dp)
-                            )
-                            .clickable { tile.onClick() }
-                            .padding(vertical = 10.dp, horizontal = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(tile.icon.bg),
-                            contentAlignment = Alignment.Center
+                val cols = if (maxWidth < 310.dp) 2 else 3
+                val rows = tiles.chunked(cols)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rows.forEach { rowTiles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CuciLainnyaSvgIcon(
-                                icon = tile.icon,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = tile.label,
-                            color = if (tile.danger) CuciMoneyColors.Expense else CuciMoneyColors.TextMain,
-                            fontSize = 12.sp,
-                            lineHeight = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (tile.count != null) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tile.count,
-                                color = CuciMoneyColors.Primary,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1
-                            )
+                            rowTiles.forEach { tile ->
+                                val tint = if (tile.danger) CuciMoneyColors.SemanticOutDark else CuciMoneyColors.AccentLime
+                                val borderColor = if (tile.danger) CuciMoneyColors.SemanticOutDark.copy(alpha = 0.32f) else CuciMoneyColors.BorderDark
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 106.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(CuciMoneyColors.SurfaceDark)
+                                        .border(1.dp, borderColor, RoundedCornerShape(22.dp))
+                                        .clickable { tile.onClick() }
+                                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    CuciLainnyaSvgIcon(
+                                        icon = tile.icon,
+                                        tint = tint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = tile.label,
+                                        color = if (tile.danger) CuciMoneyColors.SemanticOutDark else CuciMoneyColors.InkOnDark,
+                                        fontFamily = CuciMoneyTypography.Family,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (tile.count != null) {
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = tile.count,
+                                            color = CuciMoneyColors.AccentLime,
+                                            style = CuciMoneyTypography.TabularStyle,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(cols - rowTiles.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }

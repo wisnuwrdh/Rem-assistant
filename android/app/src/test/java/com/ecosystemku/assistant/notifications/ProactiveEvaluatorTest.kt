@@ -145,6 +145,16 @@ class ProactiveEvaluatorTest {
         assertEquals("KRONIK_HEAVY_MOOD", alert?.ruleKey)
         assertEquals(DailyOsNotificationHelper.ACTION_OPEN_CHECKIN, alert?.launchAction)
 
+        val alertWithMusic = ProactiveEvaluator.evaluate(
+            snap.copy(relaxingMusicHint = "Music Relaxing"),
+            ProactivePreferences(),
+            ProactiveCooldownState(),
+            now,
+            zone
+        )
+        assertNotNull(alertWithMusic)
+        assertTrue(alertWithMusic!!.body.contains("Music Relaxing"))
+
         // Daily cap reached -> suppressed unless ignoreDailyCap = true
         val capped = ProactiveCooldownState(firedTodayCount = 2)
         assertNull(ProactiveEvaluator.evaluate(snap, ProactivePreferences(), capped, now, zone))

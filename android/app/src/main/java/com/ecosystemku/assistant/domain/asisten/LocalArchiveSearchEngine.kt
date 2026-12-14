@@ -576,13 +576,21 @@ class LocalArchiveSearchEngine(
                 if (!com.ecosystemku.assistant.data.audio.LocalMusicRepository.hasLinkedMusicFolder(appContext)) {
                     out.append("Folder musik lokal belum dipilih oleh pengguna. Sarankan pengguna mengetik @playmusic atau membuka Musik Lokal untuk memilih folder musik (mis. folder Music).\n")
                 } else {
-                    val allTracks = com.ecosystemku.assistant.data.audio.LocalMusicRepository.queryTracks(appContext, limit = 250)
+                    val snapshot = com.ecosystemku.assistant.data.audio.LocalMusicRepository.queryLibrary(appContext, limit = 250)
+                    val allTracks = snapshot.tracks
                     val cleanFilter = rawQuery.trim()
                         .replace(Regex("""(?i)\b(music|musik|lagu|song|audio)\b"""), " ")
                         .replace(Regex("""\s{2,}"""), " ")
                         .trim()
                     val matched = com.ecosystemku.assistant.data.audio.LocalMusicSearchHelpers.filterTracks(allTracks, cleanFilter)
                     val folderLabel = com.ecosystemku.assistant.data.audio.LocalMusicRepository.getLinkedMusicFolderLabel(appContext) ?: "Folder Musik"
+                    if (snapshot.folders.isNotEmpty()) {
+                        val folderSummary = snapshot.folders.joinToString(", ") { folder ->
+                            val count = allTracks.count { it.folderName.equals(folder, ignoreCase = true) }
+                            "$folder ($count lagu)"
+                        }
+                        out.append("Subfolder Musik di \"$folderLabel\": $folderSummary\n")
+                    }
                     if (matched.isEmpty()) {
                         out.append("Tidak ditemukan lagu lokal yang cocok di folder \"$folderLabel\" (total musik terindeks: ${allTracks.size}).\n")
                     } else {

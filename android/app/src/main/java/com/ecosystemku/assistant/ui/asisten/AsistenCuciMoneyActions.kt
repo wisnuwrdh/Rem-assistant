@@ -11,6 +11,7 @@ import com.ecosystemku.assistant.data.local.CuciWishlistEntity
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyActions
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
+import kotlinx.serialization.encodeToString
 
 /**
  * Membangun implementasi aksi sub-aplikasi keuangan [CuciMoneyActions].
@@ -362,7 +363,22 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
                 transactions.size
             }
         },
-        onResetAllData = deps.onResetCuciMoney
+        onResetAllData = deps.onResetCuciMoney,
+        onSetAccountCardStyle = { accountId, styleId ->
+            val raw = cuciPrefs.getString("cm_card_styles", "{}").orEmpty()
+            val current = runCatching {
+                CuciMoneyHelpers.json.decodeFromString<Map<Long, String>>(raw)
+            }.getOrDefault(emptyMap()).toMutableMap()
+            current[accountId] = styleId
+            val encoded = runCatching {
+                CuciMoneyHelpers.json.encodeToString(current)
+            }.getOrDefault("{}")
+            cuciPrefs.edit().putString("cm_card_styles", encoded).apply()
+            deps.onRefreshCuciPrefs()
+        },
+        onRetryLoad = {
+            deps.onRefreshCuciPrefs()
+        }
     )
 }
 

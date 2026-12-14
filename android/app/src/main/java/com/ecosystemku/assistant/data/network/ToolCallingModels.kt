@@ -263,13 +263,13 @@ object RemToolDefinitions {
             put("end_time", stringProp("Jam selesai HH:mm (untuk cal_add)"))
             put("date", stringProp("Tanggal YYYY-MM-DD atau hari_ini/besok/lusa"))
             put("duration", stringProp("Durasi timer seperti 25m, 90s, 1h"))
-            put("title", stringProp("Label/pesan/judul acara/judul lagu untuk play_music"))
+            put("title", stringProp("Label/pesan/judul acara/judul lagu atau nama folder musik untuk play_music"))
             put("app_name", stringProp("Nama aplikasi terpasang untuk open_app (mis. WhatsApp, WA Business, YouTube)"))
             put("location", stringProp("Lokasi acara kalender"))
             put("description", stringProp("Catatan acara kalender"))
             put("url", stringProp("URL http/https untuk open_url"))
             put("text", stringProp("Teks untuk share"))
-            put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), judul/artis lagu atau 'acak' (play_music), atau bagian setelan sistem (open_settings: wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan)"))
+            put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), judul/artis lagu, nama folder musik (mis. 'Music Phonk', 'Music Relaxing'), atau 'acak' (play_music), atau bagian setelan sistem (open_settings: wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan)"))
         },
         tool(
             name = "load_skill",

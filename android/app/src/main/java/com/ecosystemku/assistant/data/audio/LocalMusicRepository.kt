@@ -2,10 +2,13 @@ package com.ecosystemku.assistant.data.audio
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -21,6 +24,11 @@ data class LocalMusicTrack(
     val folderName: String = ""
 )
 
+data class MusicLibrarySnapshot(
+    val tracks: List<LocalMusicTrack>,
+    val folders: List<String>
+)
+
 data class MusicLookupResult(
     val primary: LocalMusicTrack?,
     val queue: List<LocalMusicTrack>,
@@ -30,6 +38,7 @@ data class MusicLookupResult(
 
 object LocalMusicSearchHelpers {
     private val SHUFFLE_KEYWORDS = setOf("acak", "random", "shuffle", "bebas", "terserah", "apa saja", "apa aja")
+    private val SHUFFLE_TOKEN_REGEX = Regex("""(?i)\b(acak|random|shuffle)\b""")
 
     val ALLOWED_MUSIC_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "ogg", "opus", "m4a")
     private val EXCLUDED_RECORDING_MIME_TYPES = setOf(
@@ -37,6 +46,9 @@ object LocalMusicSearchHelpers {
         "audio/amr-wb",
         "audio/3gpp",
         "audio/3gpp2"
+    )
+    private val RELAXING_KEYWORDS = listOf(
+        "relax", "santai", "tenang", "calm", "chill", "ambient", "sleep", "tidur", "rain", "hujan", "lofi", "classic", "piano"
     )
     const val MIN_MUSIC_DURATION_MS = 5_000L
 
@@ -54,6 +66,19 @@ object LocalMusicSearchHelpers {
     fun isShuffleOrGenericQuery(rawQuery: String): Boolean {
         val q = rawQuery.trim().lowercase(Locale.ROOT)
         return q.isEmpty() || q in SHUFFLE_KEYWORDS
+    }
+
+    fun scoreFolderMatch(folderName: String, rawQuery: String): Int {
+        val q = rawQuery.trim().lowercase(Locale.ROOT)
+        val folder = folderName.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty() || folder.isEmpty()) return 0
+        if (folder == q) return 90
+        if (folder.contains(q)) return 70
+        val tokens = q.split(Regex("""\s+""")).filter { it.length >= 2 }
+        if (tokens.isNotEmpty() && tokens.all { folder.contains(it) }) {
+            return 65
+        }
+        return 0
     }
 
     fun scoreMatch(track: LocalMusicTrack, rawQuery: String): Int {
@@ -103,14 +128,62 @@ object LocalMusicSearchHelpers {
                 isShuffle = true
             )
         }
+
+        val wantShuffle = SHUFFLE_TOKEN_REGEX.containsMatchIn(rawQuery)
+        val cleanQuery = rawQuery
+            .replace(SHUFFLE_TOKEN_REGEX, " ")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+        if (cleanQuery.isEmpty()) {
+            val shuffled = tracks.shuffled()
+            return MusicLookupResult(
+                primary = shuffled.first(),
+                queue = shuffled,
+                startIndex = 0,
+                isShuffle = true
+            )
+        }
+
         val ranked = tracks
-            .map { it to scoreMatch(it, rawQuery) }
+            .map { it to scoreMatch(it, cleanQuery) }
             .filter { it.second > 0 }
             .sortedWith(compareByDescending<Pair<LocalMusicTrack, Int>> { it.second }.thenBy { it.first.title })
         if (ranked.isEmpty()) {
             return MusicLookupResult(primary = null, queue = emptyList(), startIndex = 0)
         }
+
         val best = ranked.first().first
+        val folderTracks = if (best.folderName.isNotBlank() && scoreFolderMatch(best.folderName, cleanQuery) > 0) {
+            tracks.filter { it.folderName.equals(best.folderName, ignoreCase = true) }
+        } else {
+            emptyList()
+        }
+
+        if (folderTracks.isNotEmpty()) {
+            val queue = if (wantShuffle) folderTracks.shuffled() else folderTracks
+            val idxInFolder = if (wantShuffle) {
+                0
+            } else {
+                queue.indexOfFirst { it.contentUri == best.contentUri }.coerceAtLeast(0)
+            }
+            return MusicLookupResult(
+                primary = queue[idxInFolder],
+                queue = queue,
+                startIndex = idxInFolder,
+                isShuffle = wantShuffle
+            )
+        }
+
+        if (wantShuffle) {
+            val matchedPool = ranked.map { it.first }.shuffled()
+            return MusicLookupResult(
+                primary = matchedPool.first(),
+                queue = matchedPool,
+                startIndex = 0,
+                isShuffle = true
+            )
+        }
+
         val idxInAll = tracks.indexOfFirst { it.contentUri == best.contentUri }.coerceAtLeast(0)
         return MusicLookupResult(
             primary = best,
@@ -128,6 +201,18 @@ object LocalMusicSearchHelpers {
             .filter { it.second > 0 }
             .sortedByDescending { it.second }
             .map { it.first }
+    }
+
+    fun findRelaxingHint(snapshot: MusicLibrarySnapshot): String? {
+        val matchingFolder = snapshot.folders.firstOrNull { folder ->
+            val hasTracks = snapshot.tracks.any { it.folderName.equals(folder, ignoreCase = true) }
+            hasTracks && RELAXING_KEYWORDS.any { folder.lowercase(Locale.ROOT).contains(it) }
+        }
+        if (matchingFolder != null) return matchingFolder
+        return snapshot.tracks.firstOrNull { track ->
+            val combined = "${track.title} ${track.album} ${track.folderName}".lowercase(Locale.ROOT)
+            RELAXING_KEYWORDS.any { combined.contains(it) }
+        }?.let { it.folderName.ifBlank { it.title } }
     }
 }
 
@@ -155,7 +240,10 @@ object LocalMusicRepository {
     private val cacheLock = Any()
     private var cachedTreeUri: String? = null
     private var cachedTracks: List<LocalMusicTrack> = emptyList()
+    private var cachedFolders: List<String> = emptyList()
     private var cachedAtMs: Long = 0L
+    private val thumbnailCache = object : LruCache<String, Bitmap>(80) {}
+    private val missingThumbnails = HashSet<String>()
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -216,7 +304,10 @@ object LocalMusicRepository {
         synchronized(cacheLock) {
             cachedTreeUri = null
             cachedTracks = emptyList()
+            cachedFolders = emptyList()
             cachedAtMs = 0L
+            thumbnailCache.evictAll()
+            missingThumbnails.clear()
         }
     }
 
@@ -224,27 +315,37 @@ object LocalMusicRepository {
         context: Context,
         limit: Int = 500,
         forceRefresh: Boolean = false
-    ): List<LocalMusicTrack> = withContext(Dispatchers.IO) {
+    ): List<LocalMusicTrack> = queryLibrary(context, limit = limit, forceRefresh = forceRefresh).tracks
+
+    suspend fun queryLibrary(
+        context: Context,
+        limit: Int = 500,
+        forceRefresh: Boolean = false
+    ): MusicLibrarySnapshot = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        val treeUri = getLinkedMusicTreeUri(appCtx) ?: return@withContext emptyList()
-        if (!hasLinkedMusicFolder(appCtx)) return@withContext emptyList()
+        val treeUri = getLinkedMusicTreeUri(appCtx) ?: return@withContext MusicLibrarySnapshot(emptyList(), emptyList())
+        if (!hasLinkedMusicFolder(appCtx)) return@withContext MusicLibrarySnapshot(emptyList(), emptyList())
 
         val treeStr = treeUri.toString()
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             synchronized(cacheLock) {
                 if (cachedTreeUri == treeStr &&
-                    cachedTracks.isNotEmpty() &&
+                    (cachedTracks.isNotEmpty() || cachedFolders.isNotEmpty()) &&
                     (now - cachedAtMs) < CACHE_TTL_MS
                 ) {
-                    return@withContext cachedTracks.take(limit)
+                    return@withContext MusicLibrarySnapshot(
+                        tracks = cachedTracks.take(limit),
+                        folders = cachedFolders
+                    )
                 }
             }
         }
 
         val results = mutableListOf<LocalMusicTrack>()
+        val discoveredFolders = LinkedHashSet<String>()
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: return@withContext emptyList()
+            ?: return@withContext MusicLibrarySnapshot(emptyList(), emptyList())
 
         val queue = ArrayDeque<Triple<String, String, Int>>()
         val visitedDirs = HashSet<String>()
@@ -256,7 +357,6 @@ object LocalMusicRepository {
                 val (parentDocId, currentFolder, depth) = queue.removeFirst()
                 val children = querySafChildren(appCtx, treeUri, parentDocId)
                 for (child in children) {
-                    if (results.size >= limit) break
                     if (child.displayName.startsWith(".")) continue
                     if (child.isDirectory) {
                         if (depth < MAX_SCAN_DEPTH && visitedDirs.add(child.documentId)) {
@@ -265,11 +365,13 @@ object LocalMusicRepository {
                             } else {
                                 "$currentFolder / ${child.displayName}"
                             }
+                            discoveredFolders.add(nextFolder)
                             queue.add(Triple(child.documentId, nextFolder, depth + 1))
                         }
                         continue
                     }
 
+                    if (results.size >= limit) continue
                     if (!LocalMusicSearchHelpers.isAllowedMusicFile(child.displayName, child.mimeType)) {
                         continue
                     }
@@ -299,19 +401,29 @@ object LocalMusicRepository {
             }
         } catch (_: SecurityException) {
             clearLinkedMusicFolder(appCtx)
-            return@withContext emptyList()
+            return@withContext MusicLibrarySnapshot(emptyList(), emptyList())
         }
 
-        val sorted = results.sortedWith(
+        val sortedTracks = results.sortedWith(
             compareBy<LocalMusicTrack> { it.folderName.lowercase(Locale.ROOT) }
                 .thenBy { it.title.lowercase(Locale.ROOT) }
         )
+        val sortedFolders = discoveredFolders.sortedBy { it.lowercase(Locale.ROOT) }
         synchronized(cacheLock) {
             cachedTreeUri = treeStr
-            cachedTracks = sorted
+            cachedTracks = sortedTracks
+            cachedFolders = sortedFolders
             cachedAtMs = System.currentTimeMillis()
         }
-        sorted.take(limit)
+        MusicLibrarySnapshot(
+            tracks = sortedTracks.take(limit),
+            folders = sortedFolders
+        )
+    }
+
+    suspend fun findRelaxingMusicHint(context: Context): String? {
+        val snapshot = queryLibrary(context, limit = 250)
+        return LocalMusicSearchHelpers.findRelaxingHint(snapshot)
     }
 
     suspend fun tracksFromPickedUris(context: Context, uris: List<Uri>): List<LocalMusicTrack> = withContext(Dispatchers.IO) {
@@ -358,6 +470,55 @@ object LocalMusicRepository {
         return runCatching {
             context.contentResolver.openInputStream(Uri.parse(artUri))?.use { it.readBytes() }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun loadAlbumArtThumbnail(
+        context: Context,
+        contentUri: String,
+        maxPx: Int = 128
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        if (contentUri.isBlank()) return@withContext null
+        val key = "$contentUri@$maxPx"
+        synchronized(cacheLock) {
+            thumbnailCache.get(key)?.let { return@withContext it }
+            if (key in missingThumbnails) return@withContext null
+        }
+
+        val bytes = loadAlbumArtBytes(
+            context.applicationContext,
+            LocalMusicTrack(id = 0L, contentUri = contentUri, title = "", artist = "")
+        )
+        if (bytes == null || bytes.isEmpty()) {
+            synchronized(cacheLock) { missingThumbnails.add(key) }
+            return@withContext null
+        }
+
+        val decoded = decodeScaledBitmap(bytes, maxPx)
+        synchronized(cacheLock) {
+            if (decoded != null) {
+                thumbnailCache.put(key, decoded)
+            } else {
+                missingThumbnails.add(key)
+            }
+        }
+        decoded
+    }
+
+    private fun decodeScaledBitmap(bytes: ByteArray, maxPx: Int): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            var sampleSize = 1
+            if (srcW > maxPx || srcH > maxPx) {
+                while ((srcW / sampleSize) > maxPx * 2 || (srcH / sampleSize) > maxPx * 2) {
+                    sampleSize *= 2
+                }
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        }.getOrNull()
     }
 
     private fun querySafChildren(context: Context, treeUri: Uri, parentDocId: String): List<SafChild> {

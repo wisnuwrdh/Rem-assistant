@@ -5,10 +5,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,9 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.Backspace
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -38,12 +36,9 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -68,16 +63,13 @@ import com.ecosystemku.assistant.data.local.CuciMemberEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.ui.components.RemDatePickerDialog
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.time.LocalDate
-import java.util.Date
-import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AddEditTransactionModal(
     uiState: CuciMoneyUiState,
     editTrx: CuciTransactionEntity?,
+    initialTrxType: String = "expense",
     onClose: () -> Unit,
     onToast: (String, String) -> Unit,
     onSave: suspend (
@@ -110,14 +102,14 @@ internal fun AddEditTransactionModal(
         } else null
     }
 
-    val initialType = when {
-        editTrx == null -> "expense"
+    val resolvedInitialType = when {
+        editTrx == null -> initialTrxType
         editTrx.transferPair != null -> "transfer"
         editTrx.direction == "in" -> "income"
         else -> "expense"
     }
 
-    var trxType by remember(editTrx) { mutableStateOf(initialType) }
+    var trxType by remember(editTrx, initialTrxType) { mutableStateOf(resolvedInitialType) }
     var expr by remember(editTrx) { mutableStateOf(editTrx?.amount?.toString() ?: "") }
     var note by remember(editTrx) {
         val catName = uiState.categories.firstOrNull { it.id == editTrx?.categoryId }?.name
@@ -125,8 +117,9 @@ internal fun AddEditTransactionModal(
         mutableStateOf(prefill)
     }
 
-    val defaultCatId = remember(uiState.categories, initialType) {
-        uiState.categories.firstOrNull { it.type == initialType || it.type == "both" }?.id ?: 1L
+    val defaultCatId = remember(uiState.categories, resolvedInitialType) {
+        val target = if (resolvedInitialType == "income") "income" else "expense"
+        uiState.categories.firstOrNull { it.type == target || it.type == "both" }?.id ?: 1L
     }
     var selectedCatId by remember(editTrx) {
         mutableLongStateOf(editTrx?.categoryId ?: defaultCatId)
@@ -174,24 +167,30 @@ internal fun AddEditTransactionModal(
     val toAcc = bookAccounts.firstOrNull { it.id == toAccId } ?: bookAccounts.firstOrNull()
     val member = uiState.members.firstOrNull { it.id == selectedMemberId } ?: uiState.members.firstOrNull()
 
-    val computedAmount = remember(expr) { CuciMoneyHelpers.evalCalcExpression(expr) }
+    val computedAmount = CuciMoneyHelpers.evalCalcExpression(expr)
     val modeColor = when (trxType) {
-        "income" -> CuciMoneyColors.Income
-        "transfer" -> CuciMoneyColors.Transfer
-        else -> CuciMoneyColors.Expense
+        "income" -> CuciMoneyColors.SemanticInDark
+        "transfer" -> CuciMoneyColors.AccentSky
+        else -> CuciMoneyColors.SemanticOutDark
     }
+
+    val middleScrollState = rememberScrollState()
 
     fun submit(keepOpen: Boolean) {
         val amt = CuciMoneyHelpers.evalCalcExpression(expr)
         if (amt <= 0L) {
-            onToast("Masukkan nominal lebih dari 0", "err")
+            onToast("Masukkan nominal lebih dari 0 lewat keypad.", "err")
             return
         }
         if (trxType == "transfer" && fromAccId == toAccId) {
-            onToast("Akun asal dan tujuan harus berbeda", "err")
+            onToast("Akun asal dan tujuan transfer harus berbeda.", "err")
             return
         }
-        val finalCatId = if (trxType == "transfer") 12L else (filteredCats.firstOrNull { it.id == selectedCatId }?.id ?: filteredCats.firstOrNull()?.id ?: 12L)
+        val finalCatId = if (trxType == "transfer") {
+            12L
+        } else {
+            filteredCats.firstOrNull { it.id == selectedCatId }?.id ?: filteredCats.firstOrNull()?.id ?: 12L
+        }
         val finalTitle = when {
             note.isNotBlank() -> note.trim()
             trxType == "transfer" -> "Transfer ${fromAcc?.name ?: ""} → ${toAcc?.name ?: ""}"
@@ -223,199 +222,267 @@ internal fun AddEditTransactionModal(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(CuciMoneyColors.Bg)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CuciMoneyColors.BgObsidian)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top bar with mode tabs
-            Row(
+            // Header + 3-Tab Segmented Control
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                CuciHeaderIconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMain, modifier = Modifier.size(18.dp))
-                }
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CuciMoneyColors.Card)
-                        .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(14.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    listOf(
-                        "expense" to "Pengeluaran",
-                        "income" to "Pemasukan",
-                        "transfer" to "Transfer"
-                    ).forEach { (id, lbl) ->
-                        val sel = trxType == id
-                        val activeCol = when (id) {
-                            "income" -> CuciMoneyColors.Income
-                            "transfer" -> CuciMoneyColors.Transfer
-                            else -> CuciMoneyColors.Expense
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) activeCol.copy(alpha = 0.2f) else Color.Transparent)
-                                .border(1.dp, if (sel) activeCol.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(10.dp))
-                                .clickable {
-                                    trxType = id
-                                    if (id != "transfer") {
-                                        val first = uiState.categories.firstOrNull { it.type == id || it.type == "both" }
-                                        if (first != null && filteredCats.none { it.id == selectedCatId }) {
-                                            selectedCatId = first.id
+                    Text(
+                        text = if (editTrx != null) "Edit Transaksi" else "Catat Transaksi",
+                        color = CuciMoneyColors.InkOnDark,
+                        fontFamily = CuciMoneyTypography.Family,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    CuciHeaderIconButton(onClick = onClose, size = 40.dp) {
+                        Icon(Icons.Outlined.Close, "Tutup dialog", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val segFontSize = if (maxWidth < 330.dp) 11.sp else 12.sp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CuciMoneyColors.SurfaceDark)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            "expense" to "Pengeluaran",
+                            "income" to "Pemasukan",
+                            "transfer" to "Transfer"
+                        ).forEach { (id, lbl) ->
+                            val sel = trxType == id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (sel) CuciMoneyColors.AccentLime else Color.Transparent)
+                                    .clickable {
+                                        trxType = id
+                                        if (id != "transfer") {
+                                            val first = uiState.categories.firstOrNull { it.type == id || it.type == "both" }
+                                            if (first != null && uiState.categories.filter { it.type == id || it.type == "both" }.none { it.id == selectedCatId }) {
+                                                selectedCatId = first.id
+                                            }
                                         }
                                     }
-                                }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = lbl,
-                                color = if (sel) activeCol else CuciMoneyColors.TextMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    color = if (sel) CuciMoneyColors.InkOnLight else CuciMoneyColors.InkMutedDark,
+                                    fontFamily = CuciMoneyTypography.Family,
+                                    fontSize = segFontSize,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Middle scrollable area: Category grid or Transfer From -> To
+            // Middle scrollable area: Category grid (responsive 4/3 cols) OR Transfer Pair
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(middleScrollState)
                     .padding(horizontal = 16.dp)
             ) {
                 if (trxType == "transfer") {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("TRANSFER ANTAR AKUN", color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Transfer Antar Akun",
+                        color = CuciMoneyColors.InkMutedDark,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         TransferAccountCard(
                             modifier = Modifier.weight(1f),
                             label = "Dari Akun",
                             acc = fromAcc,
+                            balanceColor = CuciMoneyColors.AccentLime,
                             onClick = { showWalletFor = "from" }
                         )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                            contentDescription = null,
-                            tint = CuciMoneyColors.Transfer,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        CuciHeaderIconButton(
+                            onClick = {
+                                val tmp = fromAccId
+                                fromAccId = toAccId
+                                toAccId = tmp
+                            },
+                            size = 44.dp
+                        ) {
+                            Icon(Icons.Outlined.SwapHoriz, "Tukar akun asal dan tujuan", tint = CuciMoneyColors.AccentSky, modifier = Modifier.size(18.dp))
+                        }
                         TransferAccountCard(
                             modifier = Modifier.weight(1f),
                             label = "Ke Akun",
                             acc = toAcc,
+                            balanceColor = CuciMoneyColors.AccentSky,
                             onClick = { showWalletFor = "to" }
                         )
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                 } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        maxItemsInEachRow = 4,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
                     ) {
-                        filteredCats.forEach { cat ->
-                            val isSel = cat.id == selectedCatId
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isSel) modeColor.copy(alpha = 0.16f) else CuciMoneyColors.Card)
-                                    .border(
-                                        1.5.dp,
-                                        if (isSel) modeColor else CuciMoneyColors.Border,
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable { selectedCatId = cat.id }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(cat.emoji, fontSize = 21.sp)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = cat.name,
-                                    color = if (isSel) CuciMoneyColors.TextMain else CuciMoneyColors.TextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                        val cols = if (maxWidth < 310.dp) 3 else 4
+                        val totalItems = filteredCats.size + 1 // +1 for "Tambah" tile
+                        val rowsCount = (totalItems + cols - 1) / cols
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (r in 0 until rowsCount) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    for (c in 0 until cols) {
+                                        val idx = r * cols + c
+                                        if (idx < filteredCats.size) {
+                                            val cat = filteredCats[idx]
+                                            val isSel = cat.id == selectedCatId
+                                            val activeBg = if (trxType == "income") {
+                                                CuciMoneyColors.SemanticInDark.copy(alpha = 0.14f)
+                                            } else {
+                                                CuciMoneyColors.SemanticOutDark.copy(alpha = 0.14f)
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 62.dp)
+                                                    .clip(RoundedCornerShape(13.dp))
+                                                    .background(if (isSel) activeBg else CuciMoneyColors.SurfaceDark)
+                                                    .border(
+                                                        1.2.dp,
+                                                        if (isSel) modeColor else CuciMoneyColors.BorderDark,
+                                                        RoundedCornerShape(13.dp)
+                                                    )
+                                                    .clickable { selectedCatId = cat.id }
+                                                    .padding(vertical = 7.dp, horizontal = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(cat.emoji, fontSize = 20.sp)
+                                                Spacer(modifier = Modifier.height(3.dp))
+                                                Text(
+                                                    text = cat.name,
+                                                    color = if (isSel) CuciMoneyColors.InkOnDark else CuciMoneyColors.InkMutedDark,
+                                                    fontFamily = CuciMoneyTypography.Family,
+                                                    fontSize = 10.5.sp,
+                                                    lineHeight = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        } else if (idx == filteredCats.size) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 62.dp)
+                                                    .clip(RoundedCornerShape(13.dp))
+                                                    .background(CuciMoneyColors.SurfaceDark)
+                                                    .border(1.dp, CuciMoneyColors.AccentLime.copy(alpha = 0.55f), RoundedCornerShape(13.dp))
+                                                    .clickable { showNewCatModal = true }
+                                                    .padding(vertical = 7.dp, horizontal = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Add,
+                                                    contentDescription = "Tambah kategori",
+                                                    tint = CuciMoneyColors.AccentLime,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.height(3.dp))
+                                                Text(
+                                                    text = "Tambah",
+                                                    color = CuciMoneyColors.AccentLime,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
                             }
                         }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CuciMoneyColors.Card2)
-                                .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(14.dp))
-                                .clickable { showNewCatModal = true }
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = "Tambah",
-                                tint = CuciMoneyColors.Primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Tambah", color = CuciMoneyColors.Primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
             }
 
-            // Bottom Calculator Panel
+            // Bottom Calculator Panel (in-place expression & amount updates, zero scroll reset)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .background(CuciMoneyColors.Card)
-                    .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(CuciMoneyColors.SurfaceDark)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 // Note input
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Card2)
-                        .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.BgObsidian)
+                        .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
                     BasicTextField(
                         value = note,
                         onValueChange = { note = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 13.sp),
-                        cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                        textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                        cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             if (note.isEmpty()) {
                                 Text(
                                     text = if (trxType == "transfer") "Catatan transfer (opsional)" else "${selectedCat?.name ?: "Catatan"} (opsional)",
-                                    color = CuciMoneyColors.TextLight,
-                                    fontSize = 13.sp
+                                    color = CuciMoneyColors.InkMutedDark,
+                                    fontSize = 13.5.sp
                                 )
                             }
                             inner()
@@ -423,44 +490,76 @@ internal fun AddEditTransactionModal(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Wallet pill + Expression/Amount display
+                // Wallet pill + In-Place Expression & Evaluated Amount
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.BgObsidian)
+                        .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CuciMoneyColors.Card2)
-                            .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(12.dp))
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CuciMoneyColors.SurfaceDark2)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(10.dp))
                             .clickable { showWalletFor = "from" }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(CuciMoneyHelpers.accountIcon(fromAcc), fontSize = 15.sp)
-                        Text(fromAcc?.name ?: "Akun", color = CuciMoneyColors.TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(CuciMoneyHelpers.accountIcon(fromAcc), fontSize = 14.sp)
+                        Text(
+                            text = if (trxType == "transfer") {
+                                "${fromAcc?.name ?: "-"} → ${toAcc?.name ?: "-"}"
+                            } else {
+                                fromAcc?.name ?: "Dompet"
+                            },
+                            color = CuciMoneyColors.InkOnDark,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
-                    Column(horizontalAlignment = Alignment.End) {
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         if (expr.any { it in listOf('+', '−', '×', '÷') }) {
-                            Text(expr, color = CuciMoneyColors.TextMuted, fontSize = 12.sp)
+                            Text(
+                                text = expr,
+                                color = CuciMoneyColors.InkMutedDark,
+                                style = CuciMoneyTypography.TabularStyle,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Text(
                             text = CuciMoneyHelpers.formatRp(computedAmount, true),
                             color = modeColor,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            style = CuciMoneyTypography.TabularStyle,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Action chip row: Member, Date, Save+Next, Save
+                // Meta Chip Row: Member, Date, Save+Next, Save
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -469,8 +568,10 @@ internal fun AddEditTransactionModal(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.Card2)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.BgObsidian)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
                             .clickable { showMemberPicker = true }
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -480,9 +581,9 @@ internal fun AddEditTransactionModal(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = member?.name ?: "Saya",
-                            color = CuciMoneyColors.TextMain,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            color = CuciMoneyColors.InkOnDark,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -491,20 +592,23 @@ internal fun AddEditTransactionModal(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.Card2)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.BgObsidian)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
                             .clickable { showDatePicker = true }
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Outlined.CalendarToday, null, tint = CuciMoneyColors.Primary, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Outlined.CalendarToday, null, tint = CuciMoneyColors.AccentLime, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = CuciMoneyHelpers.formatDayMonthShort(selectedDate),
-                            color = CuciMoneyColors.TextMain,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            color = CuciMoneyColors.InkOnDark,
+                            style = CuciMoneyTypography.TabularStyle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                     }
@@ -512,30 +616,31 @@ internal fun AddEditTransactionModal(
                     if (editTrx == null) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(CuciMoneyColors.PrimaryDim)
-                                .border(1.dp, CuciMoneyColors.Primary, RoundedCornerShape(10.dp))
-                                .clickable { submit(keepOpen = true) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .border(1.dp, CuciMoneyColors.AccentLime, RoundedCornerShape(12.dp))
+                                .clickable { submit(keepOpen = true) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Outlined.Add, "Simpan & Lanjut", tint = CuciMoneyColors.Primary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Add, "Simpan dan lanjut catat", tint = CuciMoneyColors.AccentLime, modifier = Modifier.size(18.dp))
                         }
                     }
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.Primary)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.AccentLime)
                             .clickable { submit(keepOpen = false) }
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Check, "Simpan", tint = Color(0xFF0A1214), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Check, "Simpan transaksi", tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(18.dp))
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // 4x4 Calculator Keypad
                 val rows = listOf(
@@ -555,9 +660,10 @@ internal fun AddEditTransactionModal(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isOp) CuciMoneyColors.PrimaryDim else CuciMoneyColors.Card2)
+                                        .background(if (isOp) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
+                                        .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
                                         .clickable {
                                             when (key) {
                                                 "⌫" -> if (expr.isNotEmpty()) expr = expr.dropLast(1)
@@ -575,13 +681,14 @@ internal fun AddEditTransactionModal(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (key == "⌫") {
-                                        Icon(Icons.AutoMirrored.Outlined.Backspace, null, tint = CuciMoneyColors.TextMain, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.AutoMirrored.Outlined.Backspace, "Hapus digit", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
                                     } else {
                                         Text(
                                             text = key,
-                                            color = if (isOp) CuciMoneyColors.Primary else CuciMoneyColors.TextMain,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.Bold
+                                            color = if (isOp) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
+                                            style = CuciMoneyTypography.TabularStyle,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     }
                                 }
@@ -664,35 +771,36 @@ private fun TransferAccountCard(
     modifier: Modifier,
     label: String,
     acc: CuciAccountEntity?,
+    balanceColor: Color,
     onClick: () -> Unit
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(CuciMoneyColors.Card)
-            .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(16.dp))
+            .background(CuciMoneyColors.SurfaceDark)
+            .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(14.dp)
+            .padding(12.dp)
     ) {
-        Text(label, color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(CuciMoneyHelpers.accountIcon(acc), fontSize = 20.sp)
-            Text(
-                text = acc?.name ?: "Pilih Akun",
-                color = CuciMoneyColors.TextMain,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
         Spacer(modifier = Modifier.height(4.dp))
         Text(
+            text = acc?.name ?: "Pilih Akun",
+            color = CuciMoneyColors.InkOnDark,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
             text = CuciMoneyHelpers.formatRp(acc?.balance ?: 0L, true),
-            color = CuciMoneyColors.Primary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            color = balanceColor,
+            style = CuciMoneyTypography.TabularStyle,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -724,7 +832,7 @@ internal fun WalletPickerModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -732,19 +840,22 @@ internal fun WalletPickerModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 460.dp)
-                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                .background(CuciMoneyColors.Card)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
-                .padding(18.dp)
+                .padding(20.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PILIH AKUN", color = CuciMoneyColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(20.dp).clickable { onClose() })
+                Text("PILIH AKUN", color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                CuciHeaderIconButton(onClick = onClose, size = 36.dp) {
+                    Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                }
             }
             Spacer(modifier = Modifier.height(10.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -754,8 +865,8 @@ internal fun WalletPickerModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.Card2)
-                            .border(1.dp, if (sel) CuciMoneyColors.Primary else CuciMoneyColors.Border, RoundedCornerShape(14.dp))
+                            .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
+                            .border(1.dp, if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
                             .clickable { onSelect(acc.id) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -763,10 +874,16 @@ internal fun WalletPickerModal(
                         Text(CuciMoneyHelpers.accountIcon(acc), fontSize = 20.sp)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(acc.name, color = CuciMoneyColors.TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(CuciMoneyHelpers.accountTypeLabel(acc.type), color = CuciMoneyColors.TextMuted, fontSize = 11.sp)
+                            Text(acc.name, color = CuciMoneyColors.InkOnDark, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(CuciMoneyHelpers.accountTypeLabel(acc.type), color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp)
                         }
-                        Text(CuciMoneyHelpers.formatRp(acc.balance, true), color = CuciMoneyColors.Primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            CuciMoneyHelpers.formatRp(acc.balance, true),
+                            color = CuciMoneyColors.AccentLime,
+                            style = CuciMoneyTypography.TabularStyle,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -794,7 +911,7 @@ internal fun CategoryModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -802,11 +919,12 @@ internal fun CategoryModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 580.dp)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(CuciMoneyColors.Bg)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
-                .padding(18.dp)
+                .padding(20.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -815,29 +933,34 @@ internal fun CategoryModal(
             ) {
                 Text(
                     text = if (managerMode) "Kelola Kategori" else "Pilih Kategori",
-                    color = CuciMoneyColors.TextMain,
+                    color = CuciMoneyColors.InkOnDark,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.Primary)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.AccentLime)
                             .clickable { onAddClick(filterType) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("+ Tambah", color = Color(0xFF0A1214), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("+ Tambah", color = CuciMoneyColors.InkOnLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                     }
-                    Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(22.dp).clickable { onClose() })
+                    CuciHeaderIconButton(onClick = onClose, size = 38.dp) {
+                        Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CuciMoneyColors.Card)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CuciMoneyColors.BgObsidian)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -846,13 +969,19 @@ internal fun CategoryModal(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (sel) CuciMoneyColors.Primary else Color.Transparent)
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) CuciMoneyColors.AccentLime else Color.Transparent)
                             .clickable { filterType = id }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(lbl, color = if (sel) Color(0xFF0A1214) else CuciMoneyColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            lbl,
+                            color = if (sel) CuciMoneyColors.InkOnLight else CuciMoneyColors.InkMutedDark,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -864,41 +993,45 @@ internal fun CategoryModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(CuciMoneyColors.Card)
-                            .border(1.dp, CuciMoneyColors.Border, RoundedCornerShape(14.dp))
+                            .background(CuciMoneyColors.BgObsidian)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
                             .clickable { if (managerMode) onEditClick(cat) else onSelect(cat) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(cat.emoji, fontSize = 20.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CuciMoneyColors.SurfaceDark2),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(cat.emoji, fontSize = 18.sp)
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(cat.name, color = CuciMoneyColors.TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            if (usedCount > 0) {
-                                Text("$usedCount transaksi", color = CuciMoneyColors.TextMuted, fontSize = 11.sp)
-                            }
+                            Text(cat.name, color = CuciMoneyColors.InkOnDark, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("$usedCount transaksi", color = CuciMoneyColors.InkMutedDark, fontSize = 11.5.sp)
                         }
                         if (managerMode) {
-                            Icon(
-                                Icons.Outlined.ArrowUpward,
-                                null,
-                                tint = CuciMoneyColors.TextMuted,
-                                modifier = Modifier.size(20.dp).clickable { onMove(cat.id, -1, filterType) }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                Icons.Outlined.ArrowDownward,
-                                null,
-                                tint = CuciMoneyColors.TextMuted,
-                                modifier = Modifier.size(20.dp).clickable { onMove(cat.id, 1, filterType) }
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Icon(
-                                Icons.Outlined.DeleteOutline,
-                                null,
-                                tint = CuciMoneyColors.Expense,
-                                modifier = Modifier.size(20.dp).clickable { onDelete(cat) }
-                            )
+                            Box(
+                                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable { onMove(cat.id, -1, filterType) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.ArrowUpward, "Naikkan", tint = CuciMoneyColors.InkMutedDark, modifier = Modifier.size(18.dp))
+                            }
+                            Box(
+                                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable { onMove(cat.id, 1, filterType) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.ArrowDownward, "Turunkan", tint = CuciMoneyColors.InkMutedDark, modifier = Modifier.size(18.dp))
+                            }
+                            Box(
+                                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable { onDelete(cat) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.DeleteOutline, "Hapus", tint = CuciMoneyColors.SemanticOutDark, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
@@ -922,7 +1055,7 @@ internal fun CategoryCreateEditModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA6000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -930,11 +1063,12 @@ internal fun CategoryCreateEditModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(CuciMoneyColors.Bg)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
-                .padding(18.dp)
+                .padding(20.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -943,15 +1077,19 @@ internal fun CategoryCreateEditModal(
             ) {
                 Text(
                     text = if (existing == null) "Kategori Baru" else "Edit Kategori",
-                    color = CuciMoneyColors.TextMain,
+                    color = CuciMoneyColors.InkOnDark,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (existing != null && onDelete != null) {
-                        Icon(Icons.Outlined.DeleteOutline, null, tint = CuciMoneyColors.Expense, modifier = Modifier.size(20.dp).clickable { onDelete() })
+                        CuciHeaderIconButton(onClick = onDelete, size = 36.dp) {
+                            Icon(Icons.Outlined.DeleteOutline, "Hapus", tint = CuciMoneyColors.SemanticOutDark, modifier = Modifier.size(18.dp))
+                        }
                     }
-                    Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(22.dp).clickable { onClose() })
+                    CuciHeaderIconButton(onClick = onClose, size = 36.dp) {
+                        Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -961,7 +1099,7 @@ internal fun CategoryCreateEditModal(
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(CuciMoneyColors.PrimaryDim)
-                        .border(1.dp, CuciMoneyColors.Primary, RoundedCornerShape(14.dp)),
+                        .border(1.dp, CuciMoneyColors.AccentLime, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(selectedEmoji, fontSize = 24.sp)
@@ -969,20 +1107,20 @@ internal fun CategoryCreateEditModal(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Card)
-                        .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.BgObsidian)
+                        .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
                     BasicTextField(
                         value = name,
                         onValueChange = { name = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                        cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                        textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                        cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
-                            if (name.isEmpty()) Text("Nama kategori...", color = CuciMoneyColors.TextLight, fontSize = 14.sp)
+                            if (name.isEmpty()) Text("Nama kategori...", color = CuciMoneyColors.InkMutedDark, fontSize = 14.sp)
                             inner()
                         }
                     )
@@ -992,7 +1130,7 @@ internal fun CategoryCreateEditModal(
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CuciMoneyHelpers.CAT_EMOJI_GROUPS.forEach { grp ->
                     item {
-                        Text(grp.label, color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             grp.emojis.forEach { e ->
@@ -1001,8 +1139,8 @@ internal fun CategoryCreateEditModal(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.Card)
-                                        .border(1.5.dp, if (sel) CuciMoneyColors.Primary else Color.Transparent, RoundedCornerShape(10.dp))
+                                        .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
+                                        .border(1.5.dp, if (sel) CuciMoneyColors.AccentLime else Color.Transparent, RoundedCornerShape(10.dp))
                                         .clickable { selectedEmoji = e },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1017,13 +1155,14 @@ internal fun CategoryCreateEditModal(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(CuciMoneyColors.Primary)
+                    .background(CuciMoneyColors.AccentLime)
                     .clickable { if (name.isNotBlank()) onSave(name.trim(), selectedEmoji) }
                     .padding(vertical = 13.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Simpan Kategori", color = Color(0xFF0A1214), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Simpan Kategori", color = CuciMoneyColors.InkOnLight, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
@@ -1044,7 +1183,7 @@ internal fun MemberModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -1052,11 +1191,12 @@ internal fun MemberModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 500.dp)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(CuciMoneyColors.Bg)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
-                .padding(18.dp)
+                .padding(20.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1065,21 +1205,25 @@ internal fun MemberModal(
             ) {
                 Text(
                     text = if (managerMode) "Kelola Anggota" else "Pilih Anggota",
-                    color = CuciMoneyColors.TextMain,
+                    color = CuciMoneyColors.InkOnDark,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.Primary)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CuciMoneyColors.AccentLime)
                             .clickable { onAddClick() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("+ Tambah", color = Color(0xFF0A1214), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("+ Tambah", color = CuciMoneyColors.InkOnLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                     }
-                    Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(22.dp).clickable { onClose() })
+                    CuciHeaderIconButton(onClick = onClose, size = 38.dp) {
+                        Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -1090,22 +1234,43 @@ internal fun MemberModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.Card)
-                            .border(1.dp, if (sel) CuciMoneyColors.Primary else CuciMoneyColors.Border, RoundedCornerShape(14.dp))
+                            .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
+                            .border(1.dp, if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
                             .clickable { if (managerMode) onEditClick(m) else onSelect(m.id) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(m.emoji, fontSize = 20.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CuciMoneyColors.SurfaceDark2),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(m.emoji, fontSize = 18.sp)
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(m.name, color = CuciMoneyColors.TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(m.name, color = CuciMoneyColors.InkOnDark, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         if (managerMode) {
-                            Icon(Icons.Outlined.ArrowUpward, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(20.dp).clickable { onMove(m.id, -1) })
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(Icons.Outlined.ArrowDownward, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(20.dp).clickable { onMove(m.id, 1) })
+                            Box(
+                                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable { onMove(m.id, -1) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.ArrowUpward, "Naikkan", tint = CuciMoneyColors.InkMutedDark, modifier = Modifier.size(18.dp))
+                            }
+                            Box(
+                                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable { onMove(m.id, 1) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.ArrowDownward, "Turunkan", tint = CuciMoneyColors.InkMutedDark, modifier = Modifier.size(18.dp))
+                            }
                             if (m.id != "m1") {
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Icon(Icons.Outlined.DeleteOutline, null, tint = CuciMoneyColors.Expense, modifier = Modifier.size(20.dp).clickable { onDelete(m) })
+                                Box(
+                                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable { onDelete(m) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.DeleteOutline, "Hapus", tint = CuciMoneyColors.SemanticOutDark, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -1129,7 +1294,7 @@ internal fun MemberCreateEditModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA6000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -1137,11 +1302,12 @@ internal fun MemberCreateEditModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 520.dp)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(CuciMoneyColors.Bg)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
-                .padding(18.dp)
+                .padding(20.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1150,15 +1316,19 @@ internal fun MemberCreateEditModal(
             ) {
                 Text(
                     text = if (existing == null) "Anggota Baru" else "Edit Anggota",
-                    color = CuciMoneyColors.TextMain,
+                    color = CuciMoneyColors.InkOnDark,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (existing != null && existing.id != "m1" && onDelete != null) {
-                        Icon(Icons.Outlined.DeleteOutline, null, tint = CuciMoneyColors.Expense, modifier = Modifier.size(20.dp).clickable { onDelete() })
+                        CuciHeaderIconButton(onClick = onDelete, size = 36.dp) {
+                            Icon(Icons.Outlined.DeleteOutline, "Hapus", tint = CuciMoneyColors.SemanticOutDark, modifier = Modifier.size(18.dp))
+                        }
                     }
-                    Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(22.dp).clickable { onClose() })
+                    CuciHeaderIconButton(onClick = onClose, size = 36.dp) {
+                        Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -1168,7 +1338,7 @@ internal fun MemberCreateEditModal(
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(CuciMoneyColors.PrimaryDim)
-                        .border(1.dp, CuciMoneyColors.Primary, RoundedCornerShape(14.dp)),
+                        .border(1.dp, CuciMoneyColors.AccentLime, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(selectedEmoji, fontSize = 24.sp)
@@ -1176,20 +1346,20 @@ internal fun MemberCreateEditModal(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Card)
-                        .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.BgObsidian)
+                        .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
                     BasicTextField(
                         value = name,
                         onValueChange = { name = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                        cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                        textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                        cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
-                            if (name.isEmpty()) Text("Nama anggota...", color = CuciMoneyColors.TextLight, fontSize = 14.sp)
+                            if (name.isEmpty()) Text("Nama anggota...", color = CuciMoneyColors.InkMutedDark, fontSize = 14.sp)
                             inner()
                         }
                     )
@@ -1199,7 +1369,7 @@ internal fun MemberCreateEditModal(
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CuciMoneyHelpers.MEMBER_EMOJI_GROUPS.forEach { grp ->
                     item {
-                        Text(grp.label, color = CuciMoneyColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             grp.emojis.forEach { e ->
@@ -1208,8 +1378,8 @@ internal fun MemberCreateEditModal(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.Card)
-                                        .border(1.5.dp, if (sel) CuciMoneyColors.Primary else Color.Transparent, RoundedCornerShape(10.dp))
+                                        .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
+                                        .border(1.5.dp, if (sel) CuciMoneyColors.AccentLime else Color.Transparent, RoundedCornerShape(10.dp))
                                         .clickable { selectedEmoji = e },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1224,13 +1394,14 @@ internal fun MemberCreateEditModal(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(CuciMoneyColors.Primary)
+                    .background(CuciMoneyColors.AccentLime)
                     .clickable { if (name.isNotBlank()) onSave(name.trim(), selectedEmoji) }
                     .padding(vertical = 13.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Simpan Anggota", color = Color(0xFF0A1214), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Simpan Anggota", color = CuciMoneyColors.InkOnLight, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }

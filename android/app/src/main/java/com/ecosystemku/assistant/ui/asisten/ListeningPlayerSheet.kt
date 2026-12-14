@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -97,6 +99,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -1157,19 +1160,28 @@ fun ListeningNowPlayingMiniBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(AccentBlue.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (state.isMusicMode) Icons.Outlined.MusicNote else Icons.AutoMirrored.Outlined.MenuBook,
-                contentDescription = null,
-                tint = AccentBlue,
-                modifier = Modifier.size(18.dp)
+        if (state.isMusicMode && state.activeContentUri.isNotBlank()) {
+            MusicTrackCoverThumb(
+                contentUri = state.activeContentUri,
+                size = 32.dp,
+                cornerRadius = 8.dp,
+                fallbackIconSize = 18.dp
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AccentBlue.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                    contentDescription = null,
+                    tint = AccentBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1234,10 +1246,53 @@ fun ListeningNowPlayingMiniBar(
     }
 }
 
+@Composable
+private fun MusicTrackCoverThumb(
+    contentUri: String,
+    size: Dp,
+    cornerRadius: Dp,
+    fallbackIconSize: Dp
+) {
+    val context = LocalContext.current
+    val maxPx = remember(size) { (size.value * 3f).toInt().coerceIn(96, 192) }
+    val thumb by produceState<ImageBitmap?>(initialValue = null, key1 = contentUri, key2 = maxPx) {
+        value = if (contentUri.isBlank()) {
+            null
+        } else {
+            LocalMusicRepository.loadAlbumArtThumbnail(context, contentUri, maxPx)?.asImageBitmap()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(AccentBlue.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = thumb
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.MusicNote,
+                contentDescription = null,
+                tint = AccentBlue,
+                modifier = Modifier.size(fallbackIconSize)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicLibrarySheet(
     tracks: List<LocalMusicTrack>,
+    folders: List<String> = emptyList(),
     isLoading: Boolean,
     needsPermission: Boolean,
     linkedFolderName: String?,
@@ -1249,8 +1304,23 @@ fun MusicLibrarySheet(
     onPickedUris: (List<Uri>) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    val filteredTracks = remember(tracks, searchQuery) {
-        LocalMusicSearchHelpers.filterTracks(tracks, searchQuery)
+    var selectedFolder by remember(folders) { mutableStateOf<String?>(null) }
+    val folderCounts = remember(tracks, folders) {
+        val map = LinkedHashMap<String, Int>()
+        folders.forEach { map[it] = 0 }
+        tracks.forEach { tr ->
+            if (tr.folderName.isNotBlank()) {
+                map[tr.folderName] = (map[tr.folderName] ?: 0) + 1
+            }
+        }
+        map
+    }
+    val folderScopedTracks = remember(tracks, selectedFolder) {
+        val active = selectedFolder
+        if (active == null) tracks else tracks.filter { it.folderName.equals(active, ignoreCase = true) }
+    }
+    val filteredTracks = remember(folderScopedTracks, searchQuery) {
+        LocalMusicSearchHelpers.filterTracks(folderScopedTracks, searchQuery)
     }
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -1415,6 +1485,63 @@ fun MusicLibrarySheet(
                     )
                 }
 
+                if (folderCounts.isNotEmpty()) {
+                    val folderEntries = remember(folderCounts) { folderCounts.entries.toList() }
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "__all__") {
+                            val active = selectedFolder == null
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) AccentBlue.copy(alpha = 0.16f) else SecondarySurface)
+                                    .border(
+                                        1.dp,
+                                        if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable { selectedFolder = null }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Semua (${tracks.size})",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) AccentBlue else TextPrimary
+                                )
+                            }
+                        }
+                        items(items = folderEntries, key = { it.key }) { (folderName, count) ->
+                            val active = selectedFolder == folderName
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) AccentBlue.copy(alpha = 0.16f) else SecondarySurface)
+                                    .border(
+                                        1.dp,
+                                        if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable {
+                                        selectedFolder = if (active) null else folderName
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "$folderName ($count)",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) AccentBlue else TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1465,7 +1592,10 @@ fun MusicLibrarySheet(
                     }
                 }
 
-                if (tracks.isNotEmpty()) {
+                if (filteredTracks.isNotEmpty()) {
+                    val shuffleLabel = selectedFolder?.let {
+                        "Putar Acak $it (${filteredTracks.size} lagu)"
+                    } ?: "Putar Acak (${filteredTracks.size} lagu)"
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1473,8 +1603,7 @@ fun MusicLibrarySheet(
                             .background(AccentBlue.copy(alpha = 0.14f))
                             .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                             .clickable {
-                                val pool = filteredTracks.ifEmpty { tracks }
-                                onPlayTrack(pool, 0, true)
+                                onPlayTrack(filteredTracks, 0, true)
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1487,11 +1616,13 @@ fun MusicLibrarySheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Putar Acak (${filteredTracks.size} lagu)",
+                            text = shuffleLabel,
                             fontFamily = UiSans,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = AccentBlue
+                            color = AccentBlue,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1527,10 +1658,10 @@ fun MusicLibrarySheet(
                                 modifier = Modifier.size(30.dp)
                             )
                             Text(
-                                text = if (tracks.isEmpty()) {
-                                    "Tidak ada file musik (MP3/FLAC/M4A/WAV/OGG) ditemukan di folder ini"
-                                } else {
-                                    "Tidak ada lagu yang cocok dengan '$searchQuery'"
+                                text = when {
+                                    tracks.isEmpty() -> "Tidak ada file musik (MP3/FLAC/M4A/WAV/OGG) ditemukan di folder ini"
+                                    selectedFolder != null && searchQuery.isBlank() -> "Folder \"$selectedFolder\" masih kosong"
+                                    else -> "Tidak ada lagu yang cocok dengan '$searchQuery'"
                                 },
                                 fontFamily = UiSans,
                                 fontSize = 12.5.sp,
@@ -1559,24 +1690,16 @@ fun MusicLibrarySheet(
                                         .clickable {
                                             onPlayTrack(filteredTracks, index, false)
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(AccentBlue.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.MusicNote,
-                                            contentDescription = null,
-                                            tint = AccentBlue,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    MusicTrackCoverThumb(
+                                        contentUri = track.contentUri,
+                                        size = 42.dp,
+                                        cornerRadius = 10.dp,
+                                        fallbackIconSize = 20.dp
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = track.title,
@@ -1588,7 +1711,7 @@ fun MusicLibrarySheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val artistLabel = track.artist.ifBlank { "Artis Tidak Diketahui" }
-                                        val folderLabel = if (track.folderName.isNotBlank()) {
+                                        val folderLabel = if (selectedFolder == null && track.folderName.isNotBlank()) {
                                             " · ${track.folderName}"
                                         } else {
                                             ""

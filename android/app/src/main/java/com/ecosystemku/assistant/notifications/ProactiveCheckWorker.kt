@@ -107,6 +107,14 @@ object ProactiveCheckRunner {
             emptyList()
         }
 
+        val relaxingMusicHint = if (effectivePrefs.reflectionEnabled &&
+            com.ecosystemku.assistant.data.audio.LocalMusicRepository.hasLinkedMusicFolder(appContext)
+        ) {
+            com.ecosystemku.assistant.data.audio.LocalMusicRepository.findRelaxingMusicHint(appContext)
+        } else {
+            null
+        }
+
         val snapshot = ProactiveSnapshot(
             profileName = DailyOsNotificationHelper.getProfileName(appContext),
             books = cuciDao.getAllBooks(),
@@ -117,7 +125,8 @@ object ProactiveCheckRunner {
             todos = dailyDao.getAllTodos(),
             kronikEntries = kronikDao.getVisibleEntries(limit = 10),
             ideas = idekuDao.getAll(),
-            calendarEventsToday = calendarEventsToday
+            calendarEventsToday = calendarEventsToday,
+            relaxingMusicHint = relaxingMusicHint
         )
 
         val cooldownState = ProactivePrefsKeys.readCooldownState(appContext, nowMs, zoneId)

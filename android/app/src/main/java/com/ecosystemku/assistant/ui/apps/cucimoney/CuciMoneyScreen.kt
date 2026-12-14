@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,7 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -99,7 +100,7 @@ fun CuciMoneyScreen(
     var viewYear by remember { mutableIntStateOf(nowYear) }
 
     var analysisPeriod by remember { mutableStateOf(CuciAnalysisPeriod.MONTH) }
-    var analysisTab by remember { mutableStateOf(CuciAnalysisTab.EXPENSE) }
+    var analysisTab by remember { mutableStateOf(CuciAnalysisTab.ALL) }
     var anaMonth by remember { mutableIntStateOf(nowMonth) }
     var anaYear by remember { mutableIntStateOf(nowYear) }
 
@@ -110,12 +111,14 @@ fun CuciMoneyScreen(
     var showAllTrxSheet by remember { mutableStateOf(false) }
 
     var showAddEditTrx by remember { mutableStateOf(false) }
+    var defaultTrxType by remember { mutableStateOf("expense") }
     var editingTrx by remember { mutableStateOf<CuciTransactionEntity?>(null) }
     var detailTrx by remember { mutableStateOf<CuciTransactionEntity?>(null) }
 
     var detailAccount by remember { mutableStateOf<CuciAccountEntity?>(null) }
     var showAddEditAccount by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<CuciAccountEntity?>(null) }
+    var pendingNewAccStyle by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var catDetailPair by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var budgetDetailMonthYear by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -146,6 +149,15 @@ fun CuciMoneyScreen(
         if (toastState != null) {
             delay(2600)
             toastState = null
+        }
+    }
+
+    LaunchedEffect(uiState.accounts, pendingNewAccStyle) {
+        val pending = pendingNewAccStyle ?: return@LaunchedEffect
+        val matched = uiState.accounts.lastOrNull { it.name.equals(pending.first, ignoreCase = true) }
+        if (matched != null) {
+            actions.onSetAccountCardStyle(matched.id, pending.second)
+            pendingNewAccStyle = null
         }
     }
 
@@ -207,7 +219,7 @@ fun CuciMoneyScreen(
         }
     }
 
-    // Handle back navigation through nested modals cleanly
+    // Handle back navigation through nested modals & sub-tabs cleanly
     val hasOverlay = confirmState != null || showCreateBookPrompt || showAddEditTrx ||
         showAddEditAccount || detailAccount != null || catDetailPair != null ||
         setupBudgetMonthYear != null || budgetDetailMonthYear != null ||
@@ -216,7 +228,7 @@ fun CuciMoneyScreen(
         depositWishlistId != null || withdrawWishlistState != null ||
         creatingWishlist || editingWishlist != null || detailWishlistId != null ||
         detailTrx != null || showSearchModal || showAllTrxSheet || showBookSheet ||
-        activeTab == CuciTab.TABUNGAN
+        activeTab != CuciTab.BUKU
 
     BackHandler(enabled = hasOverlay) {
         when {
@@ -243,11 +255,11 @@ fun CuciMoneyScreen(
             showSearchModal -> showSearchModal = false
             showAllTrxSheet -> showAllTrxSheet = false
             showBookSheet -> showBookSheet = false
-            activeTab == CuciTab.TABUNGAN -> activeTab = CuciTab.LAINNYA
+            activeTab == CuciTab.TABUNGAN -> activeTab = CuciTab.DOMPET
+            activeTab != CuciTab.BUKU -> activeTab = CuciTab.BUKU
         }
     }
 
-    // Resolve fresh entity references when uiState updates
     val resolvedDetailAccount = detailAccount?.let { cur -> uiState.accounts.firstOrNull { it.id == cur.id } ?: cur }
     val resolvedDetailWishlist = detailWishlistId?.let { id -> uiState.wishlists.firstOrNull { it.id == id } }
     val resolvedDepositWishlist = depositWishlistId?.let { id -> uiState.wishlists.firstOrNull { it.id == id } }
@@ -258,7 +270,7 @@ fun CuciMoneyScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CuciMoneyColors.Bg)
+            .background(CuciMoneyColors.BgObsidian)
     ) {
         Column(
             modifier = Modifier
@@ -266,11 +278,12 @@ fun CuciMoneyScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top App Return Bar (Subtle bar matching EcosystemKu app hub return)
+            // Subtle Top Return Strip to EcosystemKu Apps Hub
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .background(CuciMoneyColors.BgObsidian)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -280,183 +293,256 @@ fun CuciMoneyScreen(
                         .clickable { onBack() }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(16.dp))
-                    Text("Apps", color = CuciMoneyColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali ke Apps", tint = CuciMoneyColors.InkMutedDark, modifier = Modifier.size(15.dp))
+                    Text("Apps", color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text("CuciMoney+", color = CuciMoneyColors.Primary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(modifier = Modifier.width(56.dp))
+                Text("CuciMoney+", color = CuciMoneyColors.AccentLime, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(modifier = Modifier.width(52.dp))
             }
 
-            // Active Tab Content
+            // Main Content + Anchored White Bottom Nav with Protruding Lime FAB
             Box(modifier = Modifier.weight(1f)) {
-                when (activeTab) {
-                    CuciTab.BUKU -> BukuTabContent(
-                        uiState = uiState,
-                        viewMonth = viewMonth,
-                        viewYear = viewYear,
-                        onChangeMonth = { delta ->
-                            var m = viewMonth + delta
-                            var y = viewYear
-                            if (m < 0) { m = 11; y-- }
-                            if (m > 11) { m = 0; y++ }
-                            if (y < nowYear || (y == nowYear && m <= nowMonth)) {
-                                viewMonth = m
-                                viewYear = y
-                            }
-                        },
-                        onOpenSearch = { showSearchModal = true },
-                        onOpenBookSheet = { showBookSheet = true },
-                        onToggleVisibility = actions.onToggleVisibility,
-                        onToggleBudgetCollapsed = actions.onToggleBudgetCollapsed,
-                        onOpenBudgetDetail = { m, y -> budgetDetailMonthYear = m to y },
-                        onOpenTrxDetail = { detailTrx = it }
-                    )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (activeTab) {
+                        CuciTab.BUKU -> BukuTabContent(
+                            uiState = uiState,
+                            viewMonth = viewMonth,
+                            viewYear = viewYear,
+                            onChangeMonth = { delta ->
+                                var m = viewMonth + delta
+                                var y = viewYear
+                                if (m < 0) { m = 11; y-- }
+                                if (m > 11) { m = 0; y++ }
+                                if (y < nowYear || (y == nowYear && m <= nowMonth)) {
+                                    viewMonth = m
+                                    viewYear = y
+                                }
+                            },
+                            onOpenSearch = { showSearchModal = true },
+                            onOpenBookSheet = { showBookSheet = true },
+                            onToggleVisibility = actions.onToggleVisibility,
+                            onOpenTransfer = {
+                                editingTrx = null
+                                defaultTrxType = "transfer"
+                                showAddEditTrx = true
+                            },
+                            onOpenTabungan = { activeTab = CuciTab.TABUNGAN },
+                            onOpenLainnya = { activeTab = CuciTab.LAINNYA },
+                            onOpenAddAccount = {
+                                editingAccount = null
+                                showAddEditAccount = true
+                            },
+                            onOpenAccountDetail = { detailAccount = it },
+                            onOpenAllTransactions = { showAllTrxSheet = true },
+                            onOpenBudgetDetail = { m, y -> budgetDetailMonthYear = m to y },
+                            onOpenSetupBudget = { m, y -> setupBudgetMonthYear = m to y },
+                            onOpenTrxDetail = { detailTrx = it },
+                            onOpenRecordTrx = {
+                                editingTrx = null
+                                defaultTrxType = "expense"
+                                showAddEditTrx = true
+                            },
+                            onRetryLoad = actions.onRetryLoad
+                        )
 
-                    CuciTab.DOMPET -> DompetTabContent(
-                        uiState = uiState,
-                        onToggleVisibility = actions.onToggleVisibility,
-                        onOpenAccountDetail = { detailAccount = it },
-                        onOpenAddAccount = {
-                            editingAccount = null
-                            showAddEditAccount = true
-                        },
-                        onOpenTabungan = { activeTab = CuciTab.TABUNGAN }
-                    )
+                        CuciTab.DOMPET -> DompetTabContent(
+                            uiState = uiState,
+                            onBack = { activeTab = CuciTab.BUKU },
+                            onToggleVisibility = actions.onToggleVisibility,
+                            onOpenAccountDetail = { detailAccount = it },
+                            onOpenAddAccount = {
+                                editingAccount = null
+                                showAddEditAccount = true
+                            },
+                            onOpenTabungan = { activeTab = CuciTab.TABUNGAN },
+                            onRetryLoad = actions.onRetryLoad
+                        )
 
-                    CuciTab.ANALISIS -> AnalisisTabContent(
-                        uiState = uiState,
-                        period = analysisPeriod,
-                        activeTab = analysisTab,
-                        viewMonth = anaMonth,
-                        viewYear = anaYear,
-                        onSelectPeriod = { analysisPeriod = it },
-                        onSelectTab = { analysisTab = it },
-                        onChangePeriodOffset = { delta ->
-                            when (analysisPeriod) {
-                                CuciAnalysisPeriod.MONTH -> {
-                                    var m = anaMonth + delta
-                                    var y = anaYear
-                                    if (m < 0) { m = 11; y-- }
-                                    if (m > 11) { m = 0; y++ }
-                                    if (y < nowYear || (y == nowYear && m <= nowMonth)) {
-                                        anaMonth = m
-                                        anaYear = y
+                        CuciTab.ANALISIS -> AnalisisTabContent(
+                            uiState = uiState,
+                            period = analysisPeriod,
+                            activeTab = analysisTab,
+                            viewMonth = anaMonth,
+                            viewYear = anaYear,
+                            onBack = { activeTab = CuciTab.BUKU },
+                            onSelectPeriod = { analysisPeriod = it },
+                            onSelectTab = { analysisTab = it },
+                            onChangePeriodOffset = { delta ->
+                                when (analysisPeriod) {
+                                    CuciAnalysisPeriod.MONTH -> {
+                                        var m = anaMonth + delta
+                                        var y = anaYear
+                                        if (m < 0) { m = 11; y-- }
+                                        if (m > 11) { m = 0; y++ }
+                                        if (y < nowYear || (y == nowYear && m <= nowMonth)) {
+                                            anaMonth = m
+                                            anaYear = y
+                                        }
+                                    }
+                                    CuciAnalysisPeriod.YEAR -> {
+                                        val y = anaYear + delta
+                                        if (y <= nowYear) anaYear = y
+                                    }
+                                    CuciAnalysisPeriod.ALL -> Unit
+                                }
+                            },
+                            onToggleVisibility = actions.onToggleVisibility,
+                            onOpenCatDetail = { cid, dir -> catDetailPair = cid to dir },
+                            onOpenBudgetDetail = { m, y -> budgetDetailMonthYear = m to y },
+                            onOpenSetupBudget = { m, y -> setupBudgetMonthYear = m to y },
+                            onRetryLoad = actions.onRetryLoad
+                        )
+
+                        CuciTab.TABUNGAN -> TabunganViewContent(
+                            uiState = uiState,
+                            onBack = { activeTab = CuciTab.DOMPET },
+                            onToggleVisibility = actions.onToggleVisibility,
+                            onOpenNewWishlist = {
+                                editingWishlist = null
+                                creatingWishlist = true
+                            },
+                            onOpenDetail = { detailWishlistId = it.id },
+                            onOpenDeposit = { depositWishlistId = it.id },
+                            onOpenWithdraw = { w, realize -> withdrawWishlistState = w.id to realize },
+                            onOpenEditWishlist = {
+                                editingWishlist = it
+                                creatingWishlist = true
+                            },
+                            onOpenStressTest = { target ->
+                                onOpenStressTest(
+                                    com.ecosystemku.assistant.ui.components.StressPreviewMode.WISHLIST,
+                                    com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
+                                        title = "Beli ${target.title}",
+                                        bookNameOrId = uiState.currentBookId.toString(),
+                                        excludeWishlistTitleOrId = target.id,
+                                        oneTimeSpendRupiah = (target.price - target.saved).coerceAtLeast(0L)
+                                    )
+                                )
+                            },
+                            onRetryLoad = actions.onRetryLoad
+                        )
+
+                        CuciTab.LAINNYA -> LainnyaTabContent(
+                            uiState = uiState,
+                            onBack = { activeTab = CuciTab.BUKU },
+                            onOpenBooks = { showBookSheet = true },
+                            onOpenAccounts = { activeTab = CuciTab.DOMPET },
+                            onOpenAllTransactions = { showAllTrxSheet = true },
+                            onOpenSearch = { showSearchModal = true },
+                            onOpenBudget = {
+                                analysisTab = CuciAnalysisTab.BUDGET
+                                activeTab = CuciTab.ANALISIS
+                            },
+                            onOpenTabungan = { activeTab = CuciTab.TABUNGAN },
+                            onOpenCategories = { showCategoryManager = true },
+                            onOpenMembers = { showMemberManager = true },
+                            onExportCsv = {
+                                scope.launch {
+                                    val csv = actions.onExportCsv()
+                                    pendingCsvContent = csv
+                                    csvLauncher.launch("cucimoney_transaksi_${CuciMoneyHelpers.todayDateStr()}.csv")
+                                }
+                            },
+                            onBackupJson = {
+                                scope.launch {
+                                    val json = actions.onExportBackupJson()
+                                    pendingJsonContent = json
+                                    backupLauncher.launch("cucimoney_backup_${CuciMoneyHelpers.todayDateStr()}.json")
+                                }
+                            },
+                            onRestoreJson = {
+                                restoreLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            onResetData = {
+                                confirmState = CuciConfirmState(
+                                    title = "Reset Semua Data?",
+                                    message = "Semua buku, akun, transaksi, budget, dan tabungan akan dikembalikan ke data awal.",
+                                    confirmLabel = "Reset Data",
+                                    isDanger = true
+                                ) {
+                                    scope.launch {
+                                        actions.onResetAllData()
+                                        showToast("Data berhasil direset", "ok")
                                     }
                                 }
-                                CuciAnalysisPeriod.YEAR -> {
-                                    val y = anaYear + delta
-                                    if (y <= nowYear) anaYear = y
-                                }
-                                CuciAnalysisPeriod.ALL -> Unit
                             }
-                        },
-                        onToggleVisibility = actions.onToggleVisibility,
-                        onOpenCatDetail = { cid, dir -> catDetailPair = cid to dir },
-                        onOpenBudgetDetail = { m, y -> budgetDetailMonthYear = m to y },
-                        onOpenSetupBudget = { m, y -> setupBudgetMonthYear = m to y }
-                    )
-
-                    CuciTab.LAINNYA -> LainnyaTabContent(
-                        uiState = uiState,
-                        onOpenBooks = { showBookSheet = true },
-                        onOpenAccounts = { activeTab = CuciTab.DOMPET },
-                        onOpenAllTransactions = { showAllTrxSheet = true },
-                        onOpenSearch = { showSearchModal = true },
-                        onOpenBudget = {
-                            analysisTab = CuciAnalysisTab.BUDGET
-                            activeTab = CuciTab.ANALISIS
-                        },
-                        onOpenTabungan = { activeTab = CuciTab.TABUNGAN },
-                        onOpenCategories = { showCategoryManager = true },
-                        onOpenMembers = { showMemberManager = true },
-                        onExportCsv = {
-                            scope.launch {
-                                val csv = actions.onExportCsv()
-                                pendingCsvContent = csv
-                                csvLauncher.launch("cucimoney_transaksi_${CuciMoneyHelpers.todayDateStr()}.csv")
-                            }
-                        },
-                        onBackupJson = {
-                            scope.launch {
-                                val json = actions.onExportBackupJson()
-                                pendingJsonContent = json
-                                backupLauncher.launch("cucimoney_backup_${CuciMoneyHelpers.todayDateStr()}.json")
-                            }
-                        },
-                        onRestoreJson = {
-                            restoreLauncher.launch(arrayOf("application/json", "*/*"))
-                        },
-                        onResetData = {
-                            confirmState = CuciConfirmState(
-                                title = "Reset Semua Data?",
-                                message = "Semua buku, akun, transaksi, budget, dan tabungan akan dikembalikan ke data awal.",
-                                confirmLabel = "Reset Data",
-                                isDanger = true
-                            ) {
-                                scope.launch {
-                                    actions.onResetAllData()
-                                    showToast("Data berhasil direset", "ok")
-                                }
-                            }
-                        }
-                    )
-
-                    CuciTab.TABUNGAN -> TabunganViewContent(
-                        uiState = uiState,
-                        onBack = { activeTab = CuciTab.LAINNYA },
-                        onToggleVisibility = actions.onToggleVisibility,
-                        onOpenNewWishlist = {
-                            editingWishlist = null
-                            creatingWishlist = true
-                        },
-                        onOpenDetail = { detailWishlistId = it.id },
-                        onOpenDeposit = { depositWishlistId = it.id },
-                        onOpenWithdraw = { w, realize -> withdrawWishlistState = w.id to realize },
-                        onOpenEditWishlist = {
-                            editingWishlist = it
-                            creatingWishlist = true
-                        }
-                    )
+                        )
+                    }
                 }
-            }
 
-            // Bottom Navigation Bar (hidden on TABUNGAN sub-view)
-            if (activeTab != CuciTab.TABUNGAN) {
-                Row(
+                // White Bottom Navigation Bar + Centered Protruding Lime FAB
+                Box(
                     modifier = Modifier
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(CuciMoneyColors.Card)
-                        .border(1.dp, CuciMoneyColors.Border)
-                        .padding(vertical = 8.dp, horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    BottomNavItem(Icons.Outlined.MenuBook, "Buku", activeTab == CuciTab.BUKU) { activeTab = CuciTab.BUKU }
-                    BottomNavItem(Icons.Outlined.AccountBalanceWallet, "Dompet", activeTab == CuciTab.DOMPET) { activeTab = CuciTab.DOMPET }
-                    BottomNavItem(Icons.Outlined.BarChart, "Analisis", activeTab == CuciTab.ANALISIS) { activeTab = CuciTab.ANALISIS }
-                    BottomNavItem(Icons.Outlined.GridView, "Lainnya", activeTab == CuciTab.LAINNYA) { activeTab = CuciTab.LAINNYA }
-                }
-            }
-        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CuciMoneyColors.SheetLight)
+                            .border(1.dp, CuciMoneyColors.BorderLight)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BottomNavItem(
+                            icon = Icons.Outlined.MenuBook,
+                            label = "Buku",
+                            selected = activeTab == CuciTab.BUKU,
+                            modifier = Modifier.weight(1f)
+                        ) { activeTab = CuciTab.BUKU }
 
-        // FAB on Buku Tab
-        if (activeTab == CuciTab.BUKU) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = 78.dp)
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(CuciMoneyColors.Primary, Color(0xFF008E76))))
-                    .clickable {
-                        editingTrx = null
-                        showAddEditTrx = true
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Outlined.Add, "Tambah Transaksi", tint = Color(0xFF0A1214), modifier = Modifier.size(26.dp))
+                        BottomNavItem(
+                            icon = Icons.Outlined.AccountBalanceWallet,
+                            label = "Dompet",
+                            selected = activeTab == CuciTab.DOMPET || activeTab == CuciTab.TABUNGAN,
+                            modifier = Modifier.weight(1f)
+                        ) { activeTab = CuciTab.DOMPET }
+
+                        // Center spacer slot for protruding FAB
+                        Spacer(modifier = Modifier.width(68.dp))
+
+                        BottomNavItem(
+                            icon = Icons.Outlined.BarChart,
+                            label = "Analisis",
+                            selected = activeTab == CuciTab.ANALISIS,
+                            modifier = Modifier.weight(1f)
+                        ) { activeTab = CuciTab.ANALISIS }
+
+                        BottomNavItem(
+                            icon = Icons.Outlined.GridView,
+                            label = "Lainnya",
+                            selected = activeTab == CuciTab.LAINNYA,
+                            modifier = Modifier.weight(1f)
+                        ) { activeTab = CuciTab.LAINNYA }
+                    }
+
+                    // Protruding Centered Lime FAB (+)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = (-18).dp)
+                            .size(56.dp)
+                            .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                            .clip(CircleShape)
+                            .background(CuciMoneyColors.AccentLime)
+                            .border(4.dp, CuciMoneyColors.SheetLight, CircleShape)
+                            .clickable {
+                                editingTrx = null
+                                defaultTrxType = "expense"
+                                showAddEditTrx = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "Catat transaksi baru",
+                            tint = CuciMoneyColors.InkOnLight,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -490,7 +576,7 @@ fun CuciMoneyScreen(
         if (showCreateBookPrompt) {
             CuciPromptDialog(
                 title = "Buku Baru",
-                placeholder = "Nama buku (misal: Tabungan)",
+                placeholder = "Nama buku (misal: Liburan)",
                 onClose = { showCreateBookPrompt = false },
                 onConfirm = { name ->
                     scope.launch {
@@ -533,6 +619,9 @@ fun CuciMoneyScreen(
                     editingAccount = resolvedDetailAccount
                     showAddEditAccount = true
                 },
+                onSelectCardStyle = { styleId ->
+                    actions.onSetAccountCardStyle(resolvedDetailAccount.id, styleId)
+                },
                 onOpenTrxDetail = { detailTrx = it }
             )
         }
@@ -543,13 +632,21 @@ fun CuciMoneyScreen(
             AddEditAccountModal(
                 editingAccount = editingAccount,
                 currentBookAccountIds = bookAccIds,
+                cardStyles = uiState.cardStyles,
                 onClose = { showAddEditAccount = false; editingAccount = null },
-                onSave = { name, type, icon, bal, notes, useInBook, includeAsset ->
+                onSave = { name, type, icon, bal, notes, useInBook, includeAsset, cardStyleId ->
                     scope.launch {
-                        val err = actions.onSaveAccount(editingAccount?.id, name, type, icon, bal, notes, useInBook, includeAsset)
-                        if (err != null) showToast(err, "err")
-                        else {
-                            showToast(if (editingAccount != null) "Akun diperbarui" else "Akun ditambahkan", "ok")
+                        val existingId = editingAccount?.id
+                        val err = actions.onSaveAccount(existingId, name, type, icon, bal, notes, useInBook, includeAsset)
+                        if (err != null) {
+                            showToast(err, "err")
+                        } else {
+                            if (existingId != null) {
+                                actions.onSetAccountCardStyle(existingId, cardStyleId)
+                            } else {
+                                pendingNewAccStyle = name to cardStyleId
+                            }
+                            showToast(if (editingAccount != null) "Dompet diperbarui" else "Dompet ditambahkan", "ok")
                             showAddEditAccount = false
                             editingAccount = null
                         }
@@ -895,6 +992,7 @@ fun CuciMoneyScreen(
             AddEditTransactionModal(
                 uiState = uiState,
                 editTrx = editingTrx,
+                initialTrxType = defaultTrxType,
                 onClose = { showAddEditTrx = false; editingTrx = null },
                 onToast = ::showToast,
                 onSave = actions.onSaveTransaction,
@@ -918,11 +1016,11 @@ fun CuciMoneyScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                .padding(top = 48.dp, start = 24.dp, end = 24.dp)
         ) {
             toastState?.let { (msg, type) ->
-                val bg = if (type == "err") CuciMoneyColors.Expense else CuciMoneyColors.Primary
-                val fg = if (type == "err") Color.White else Color(0xFF0A1214)
+                val bg = if (type == "err") CuciMoneyColors.SemanticOutDark else CuciMoneyColors.AccentLime
+                val fg = if (type == "err") Color.White else CuciMoneyColors.InkOnLight
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
@@ -941,27 +1039,33 @@ private fun BottomNavItem(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val tint = if (selected) CuciMoneyColors.InkOnLight else CuciMoneyColors.InkMutedLight
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+        modifier = modifier
+            .heightIn(min = 50.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) CuciMoneyColors.Primary else CuciMoneyColors.TextMuted,
+            tint = tint,
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            color = if (selected) CuciMoneyColors.Primary else CuciMoneyColors.TextMuted,
+            color = tint,
+            fontFamily = CuciMoneyTypography.Family,
             fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+            maxLines = 1
         )
     }
 }
@@ -977,7 +1081,7 @@ private fun BookSelectorSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -985,15 +1089,22 @@ private fun BookSelectorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 460.dp)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(CuciMoneyColors.Bg)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
                 .padding(20.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Pilih Buku Keuangan", color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(22.dp).clickable { onClose() })
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Buku Keuangan", color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                CuciHeaderIconButton(onClick = onClose, size = 36.dp) {
+                    Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                }
             }
             Spacer(modifier = Modifier.height(14.dp))
             LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1005,31 +1116,40 @@ private fun BookSelectorSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.Card)
-                            .border(1.dp, if (sel) CuciMoneyColors.Primary else CuciMoneyColors.Border, RoundedCornerShape(16.dp))
+                            .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
+                            .border(1.dp, if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
                             .clickable { onSelect(book.id) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Outlined.MenuBook, null, tint = if (sel) CuciMoneyColors.Primary else CuciMoneyColors.TextMuted, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Outlined.MenuBook,
+                            null,
+                            tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(book.name, color = CuciMoneyColors.TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(book.name, color = CuciMoneyColors.InkOnDark, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                             Text(
                                 text = "${accIds.size} akun · ${CuciMoneyHelpers.formatRp(bal, uiState.visibility)}",
-                                color = CuciMoneyColors.TextMuted,
-                                fontSize = 11.sp
+                                color = CuciMoneyColors.InkMutedDark,
+                                style = CuciMoneyTypography.TabularStyle,
+                                fontSize = 11.5.sp
                             )
                         }
                         if (sel) {
-                            Icon(Icons.Outlined.Check, null, tint = CuciMoneyColors.Primary, modifier = Modifier.size(20.dp))
+                            Text("Aktif", color = CuciMoneyColors.AccentLime, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                         } else if (uiState.books.size > 1) {
-                            Icon(
-                                Icons.Outlined.DeleteOutline,
-                                null,
-                                tint = CuciMoneyColors.Expense,
-                                modifier = Modifier.size(20.dp).clickable { onDeleteBook(book) }
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onDeleteBook(book) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.DeleteOutline, "Hapus buku", tint = CuciMoneyColors.SemanticOutDark, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
@@ -1038,13 +1158,14 @@ private fun BookSelectorSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(CuciMoneyColors.Primary)
+                    .background(CuciMoneyColors.AccentLime)
                     .clickable { onAddBook() }
                     .padding(vertical = 13.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("+ Buku Baru", color = Color(0xFF0A1214), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                Text("+ Buat Buku Baru", color = CuciMoneyColors.InkOnLight, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
@@ -1066,15 +1187,15 @@ private fun TransactionDetailDialog(
     val pairAcc = pair?.let { p -> uiState.accounts.firstOrNull { it.id == p.accountId } }
 
     val color = when {
-        isTransfer -> CuciMoneyColors.Transfer
-        trx.direction == "in" -> CuciMoneyColors.Income
-        else -> CuciMoneyColors.Expense
+        isTransfer -> CuciMoneyColors.AccentSky
+        trx.direction == "in" -> CuciMoneyColors.SemanticInDark
+        else -> CuciMoneyColors.SemanticOutDark
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA6000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.Center
     ) {
@@ -1082,32 +1203,35 @@ private fun TransactionDetailDialog(
             modifier = Modifier
                 .padding(22.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(CuciMoneyColors.Card)
-                .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(28.dp))
                 .clickable(enabled = false) {}
                 .padding(20.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (isTransfer) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.SwapHoriz, null, tint = CuciMoneyColors.Transfer, modifier = Modifier.size(20.dp))
-                        Text("Transfer", color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        Icon(Icons.Outlined.SwapHoriz, null, tint = CuciMoneyColors.AccentSky, modifier = Modifier.size(20.dp))
+                        Text("Transfer", color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 } else {
-                    Text("${cat?.emoji ?: "📌"} ${cat?.name ?: "Transaksi"}", color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("${cat?.emoji ?: "📌"} ${cat?.name ?: "Transaksi"}", color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 }
-                Icon(Icons.Outlined.Close, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(20.dp).clickable { onClose() })
+                CuciHeaderIconButton(onClick = onClose, size = 36.dp) {
+                    Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                }
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = CuciMoneyHelpers.formatRp(trx.amount, uiState.visibility),
                 color = color,
+                style = CuciMoneyTypography.TabularStyle,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.ExtraBold
             )
             Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = CuciMoneyColors.Border)
+            HorizontalDivider(color = CuciMoneyColors.BorderDark)
             Spacer(modifier = Modifier.height(12.dp))
 
             DetailRow("Catatan", trx.title)
@@ -1116,7 +1240,7 @@ private fun TransactionDetailDialog(
                 val toName = if (trx.direction == "in") acc?.name else pairAcc.name
                 DetailRow("Dari → Ke", "${fromName ?: "-"} → ${toName ?: "-"}")
             } else {
-                DetailRow("Akun", "${CuciMoneyHelpers.accountIcon(acc)} ${acc?.name ?: "-"}")
+                DetailRow("Dompet", "${CuciMoneyHelpers.accountIcon(acc)} ${acc?.name ?: "-"}")
             }
             DetailRow("Tanggal", CuciMoneyHelpers.formatLongDate(trx.date))
             DetailRow("Anggota", "${member?.emoji ?: "😄"} ${member?.name ?: "-"}")
@@ -1126,29 +1250,31 @@ private fun TransactionDetailDialog(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(CuciMoneyColors.ExpenseDim)
                         .clickable { onDelete() }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, null, tint = CuciMoneyColors.Expense, modifier = Modifier.size(16.dp))
-                        Text("Hapus", color = CuciMoneyColors.Expense, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Outlined.DeleteOutline, null, tint = CuciMoneyColors.SemanticOutDark, modifier = Modifier.size(16.dp))
+                        Text("Hapus", color = CuciMoneyColors.SemanticOutDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Primary)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.AccentLime)
                         .clickable { onEdit() }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Outlined.Edit, null, tint = Color(0xFF0A1214), modifier = Modifier.size(16.dp))
-                        Text("Edit", color = Color(0xFF0A1214), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                        Icon(Icons.Outlined.Edit, null, tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(16.dp))
+                        Text("Edit", color = CuciMoneyColors.InkOnLight, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
@@ -1162,8 +1288,15 @@ private fun DetailRow(label: String, value: String) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, color = CuciMoneyColors.TextMuted, fontSize = 12.sp)
-        Text(value, color = CuciMoneyColors.TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1f).padding(start = 12.dp))
+        Text(label, color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp)
+        Text(
+            value,
+            color = CuciMoneyColors.InkOnDark,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f).padding(start = 12.dp)
+        )
     }
 }
 
@@ -1194,7 +1327,7 @@ private fun SearchTransactionsModal(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CuciMoneyColors.Bg)
+            .background(CuciMoneyColors.BgObsidian)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -1204,35 +1337,36 @@ private fun SearchTransactionsModal(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             CuciHeaderIconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = CuciMoneyColors.TextMain, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
             }
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(CuciMoneyColors.Card)
-                    .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(14.dp))
+                    .background(CuciMoneyColors.SurfaceDark)
+                    .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Search, null, tint = CuciMoneyColors.TextMuted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Search, null, tint = CuciMoneyColors.InkMutedDark, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 14.sp),
-                    cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                    textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 14.sp),
+                    cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
-                        if (query.isEmpty()) Text("Cari catatan, kategori, atau akun...", color = CuciMoneyColors.TextLight, fontSize = 13.sp)
+                        if (query.isEmpty()) Text("Ketik kopi, gaji, tagihan...", color = CuciMoneyColors.InkMutedDark, fontSize = 13.sp)
                         inner()
                     }
                 )
             }
         }
         if (results.isEmpty()) {
-            CuciEmptyState(icon = "🔍", text = "Tidak ada transaksi ditemukan")
+            CuciEmptyState(icon = "Tidak ada hasil", text = "Tidak ada transaksi yang cocok dengan \"$query\".")
         } else {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(results, key = { it.id }) { t ->
@@ -1242,17 +1376,19 @@ private fun SearchTransactionsModal(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CuciMoneyColors.Card)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CuciMoneyColors.SurfaceDark)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
                     ) {
                         CuciTransactionRow(
                             emoji = cat?.emoji ?: "📌",
                             isTransfer = t.transferPair != null,
-                            iconBg = if (t.transferPair != null) Color(0x247C8FF5) else if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
+                            iconBg = if (t.transferPair != null) Color(0x24BCE0FD) else if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
                             title = t.title,
-                            subtitle = "${CuciMoneyHelpers.formatDateShort(t.date)} · ${acc?.name ?: ""}",
-                            amountText = "${if (t.transferPair != null) "" else if (isIn) "+ " else "− "}${CuciMoneyHelpers.formatRp(t.amount, uiState.visibility)}",
-                            amountColor = if (t.transferPair != null) CuciMoneyColors.Transfer else if (isIn) CuciMoneyColors.Income else CuciMoneyColors.Expense,
+                            subtitle = "${cat?.name ?: "Lainnya"} · ${CuciMoneyHelpers.formatDateShort(t.date)} · ${acc?.name ?: ""}",
+                            amountText = "${if (t.transferPair != null) "" else if (isIn) "+ " else "- "}${CuciMoneyHelpers.formatRp(t.amount, uiState.visibility)}",
+                            amountColor = if (t.transferPair != null) CuciMoneyColors.AccentSky else if (isIn) CuciMoneyColors.SemanticInDark else CuciMoneyColors.SemanticOutDark,
+                            onLightSurface = false,
                             onClick = { onOpenTrxDetail(t) }
                         )
                     }
@@ -1272,13 +1408,15 @@ private fun AllTransactionsSheet(
     val catById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val accById = remember(uiState.accounts) { uiState.accounts.associateBy { it.id } }
     val allTrxs = remember(uiState.transactions, bookId) {
-        uiState.transactions.filter { it.bookId == bookId }.sortedByDescending { it.date }
+        uiState.transactions.filter { it.bookId == bookId }.sortedWith(
+            compareByDescending<CuciTransactionEntity> { it.date }.thenByDescending { it.createdAt }
+        )
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CuciMoneyColors.Bg)
+            .background(CuciMoneyColors.BgObsidian)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -1288,12 +1426,12 @@ private fun AllTransactionsSheet(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             CuciHeaderIconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = CuciMoneyColors.TextMain, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
             }
-            Text("Semua Transaksi (${allTrxs.size})", color = CuciMoneyColors.TextMain, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Semua Transaksi (${allTrxs.size})", color = CuciMoneyColors.InkOnDark, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
         }
         if (allTrxs.isEmpty()) {
-            CuciEmptyState(icon = "🧾", text = "Belum ada transaksi di buku ini")
+            CuciEmptyState(icon = "Belum ada transaksi", text = "Belum ada catatan transaksi di buku ini.")
         } else {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(allTrxs, key = { it.id }) { t ->
@@ -1303,17 +1441,19 @@ private fun AllTransactionsSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CuciMoneyColors.Card)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CuciMoneyColors.SurfaceDark)
+                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
                     ) {
                         CuciTransactionRow(
                             emoji = cat?.emoji ?: "📌",
                             isTransfer = t.transferPair != null,
-                            iconBg = if (t.transferPair != null) Color(0x247C8FF5) else if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
+                            iconBg = if (t.transferPair != null) Color(0x24BCE0FD) else if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
                             title = t.title,
-                            subtitle = "${CuciMoneyHelpers.formatDateShort(t.date)} · ${acc?.name ?: ""}",
-                            amountText = "${if (t.transferPair != null) "" else if (isIn) "+ " else "− "}${CuciMoneyHelpers.formatRp(t.amount, uiState.visibility)}",
-                            amountColor = if (t.transferPair != null) CuciMoneyColors.Transfer else if (isIn) CuciMoneyColors.Income else CuciMoneyColors.Expense,
+                            subtitle = "${cat?.name ?: "Lainnya"} · ${CuciMoneyHelpers.formatDateShort(t.date)} · ${acc?.name ?: ""}",
+                            amountText = "${if (t.transferPair != null) "" else if (isIn) "+ " else "- "}${CuciMoneyHelpers.formatRp(t.amount, uiState.visibility)}",
+                            amountColor = if (t.transferPair != null) CuciMoneyColors.AccentSky else if (isIn) CuciMoneyColors.SemanticInDark else CuciMoneyColors.SemanticOutDark,
+                            onLightSurface = false,
                             onClick = { onOpenTrxDetail(t) }
                         )
                     }
@@ -1331,7 +1471,7 @@ private fun CuciConfirmDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA6000000))
+            .background(Color(0xB8050706))
             .clickable { onDismiss() },
         contentAlignment = Alignment.Center
     ) {
@@ -1339,33 +1479,35 @@ private fun CuciConfirmDialog(
             modifier = Modifier
                 .padding(24.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(CuciMoneyColors.Card)
-                .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(28.dp))
                 .clickable(enabled = false) {}
                 .padding(20.dp)
         ) {
-            Text(state.title, color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Text(state.title, color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
             Spacer(modifier = Modifier.height(8.dp))
-            Text(state.message, color = CuciMoneyColors.TextMuted, fontSize = 13.sp)
+            Text(state.message, color = CuciMoneyColors.InkMutedDark, fontSize = 13.sp, lineHeight = 19.sp)
             Spacer(modifier = Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Card2)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.SurfaceDark2)
                         .clickable { onDismiss() }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Batal", color = CuciMoneyColors.TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Batal", color = CuciMoneyColors.InkOnDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (state.isDanger) CuciMoneyColors.Expense else CuciMoneyColors.Primary)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (state.isDanger) CuciMoneyColors.SemanticOutDark else CuciMoneyColors.AccentLime)
                         .clickable {
                             state.onConfirm()
                             onDismiss()
@@ -1375,7 +1517,7 @@ private fun CuciConfirmDialog(
                 ) {
                     Text(
                         text = state.confirmLabel,
-                        color = if (state.isDanger) Color.White else Color(0xFF0A1214),
+                        color = if (state.isDanger) Color.White else CuciMoneyColors.InkOnLight,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -1396,7 +1538,7 @@ private fun CuciPromptDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA6000000))
+            .background(Color(0xB8050706))
             .clickable { onClose() },
         contentAlignment = Alignment.Center
     ) {
@@ -1404,31 +1546,31 @@ private fun CuciPromptDialog(
             modifier = Modifier
                 .padding(24.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(CuciMoneyColors.Card)
-                .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(CuciMoneyColors.SurfaceDark)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(28.dp))
                 .clickable(enabled = false) {}
                 .padding(20.dp)
         ) {
-            Text(title, color = CuciMoneyColors.TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Text(title, color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
             Spacer(modifier = Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CuciMoneyColors.Card2)
-                    .border(1.dp, CuciMoneyColors.BorderStrong, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CuciMoneyColors.BgObsidian)
+                    .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 12.dp)
             ) {
                 BasicTextField(
                     value = text,
                     onValueChange = { text = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = CuciMoneyColors.TextMain, fontSize = 14.sp),
-                    cursorBrush = SolidColor(CuciMoneyColors.Primary),
+                    textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 14.sp),
+                    cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
-                        if (text.isEmpty()) Text(placeholder, color = CuciMoneyColors.TextLight, fontSize = 13.sp)
+                        if (text.isEmpty()) Text(placeholder, color = CuciMoneyColors.InkMutedDark, fontSize = 13.sp)
                         inner()
                     }
                 )
@@ -1438,24 +1580,26 @@ private fun CuciPromptDialog(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Card2)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.SurfaceDark2)
                         .clickable { onClose() }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Batal", color = CuciMoneyColors.TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Batal", color = CuciMoneyColors.InkOnDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CuciMoneyColors.Primary)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.AccentLime)
                         .clickable { onConfirm(text.trim()) }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Buat", color = Color(0xFF0A1214), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("+ Buat", color = CuciMoneyColors.InkOnLight, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }

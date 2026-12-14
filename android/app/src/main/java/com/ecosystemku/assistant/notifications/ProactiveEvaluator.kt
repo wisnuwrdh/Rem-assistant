@@ -70,7 +70,8 @@ data class ProactiveSnapshot(
     val todos: List<DailyOsTodoEntity> = emptyList(),
     val kronikEntries: List<KronikEntryEntity> = emptyList(),
     val ideas: List<IdekuIdeaEntity> = emptyList(),
-    val calendarEventsToday: List<ProactiveCalendarEvent> = emptyList()
+    val calendarEventsToday: List<ProactiveCalendarEvent> = emptyList(),
+    val relaxingMusicHint: String? = null
 )
 
 data class ProactiveCooldownState(
@@ -395,6 +396,12 @@ object ProactiveEvaluator {
             recentTwo.all { it.moodStatus in heavyMoods }
 
         if (twoHeavyRecent) {
+            val musicHint = snapshot.relaxingMusicHint?.trim()?.takeIf { it.isNotEmpty() }
+            val bodyText = if (musicHint != null) {
+                "$name, akhir-akhir ini catatan Kronikmu terasa berat dan lelah. Mau cerita sebentar atau Rem putarkan musik santai ($musicHint)?"
+            } else {
+                "$name, akhir-akhir ini catatan Kronikmu terasa berat dan lelah. Kalau mau cerita atau tarik napas sebentar, Rem selalu ada."
+            }
             return ProactiveAlert(
                 ruleKey = "KRONIK_HEAVY_MOOD",
                 cooldownKey = "kronik_heavy_mood",
@@ -403,7 +410,7 @@ object ProactiveEvaluator {
                 priority = 80,
                 notificationId = 7301,
                 title = "Rem · Check-In",
-                body = "$name, akhir-akhir ini catatan Kronikmu terasa berat dan lelah. Kalau mau cerita atau tarik napas sebentar, Rem selalu ada.",
+                body = bodyText,
                 launchAction = DailyOsNotificationHelper.ACTION_OPEN_CHECKIN
             )
         }

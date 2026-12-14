@@ -121,6 +121,7 @@ class RemMediaPlaybackService : MediaSessionService() {
                 true
             )
             .setHandleAudioBecomingNoisy(true)
+            .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             .build()
             .apply {
                 addListener(musicPlayerListener)

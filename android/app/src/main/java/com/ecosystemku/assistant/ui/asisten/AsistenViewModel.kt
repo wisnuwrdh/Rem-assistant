@@ -271,6 +271,7 @@ data class AsistenUiState(
     val requestDocumentPickerForListening: Boolean = false,
     val showMusicPickerSheet: Boolean = false,
     val musicLibraryTracks: List<LocalMusicTrack> = emptyList(),
+    val musicLibraryFolders: List<String> = emptyList(),
     val musicPickerNeedsPermission: Boolean = false,
     val linkedMusicFolderName: String? = null,
     val isLoadingMusicLibrary: Boolean = false,
@@ -2889,6 +2890,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val lastAccMap = runCatching {
             CuciMoneyHelpers.json.decodeFromString<Map<Long, Long>>(lastAccRaw)
         }.getOrDefault(emptyMap())
+        val cardStylesRaw = cuciPrefs.getString("cm_card_styles", "{}").orEmpty()
+        val cardStylesMap = runCatching {
+            CuciMoneyHelpers.json.decodeFromString<Map<Long, String>>(cardStylesRaw)
+        }.getOrDefault(emptyMap())
 
         _uiState.update { state ->
             state.copy(
@@ -2896,7 +2901,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     currentBookId = bookId,
                     visibility = vis,
                     budgetCollapsed = collapsed,
-                    lastAccByBook = lastAccMap
+                    lastAccByBook = lastAccMap,
+                    cardStyles = cardStylesMap
                 )
             )
         }
@@ -2918,6 +2924,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 .putBoolean("cm_vis", true)
                 .putBoolean("cm_budget_collapsed", false)
                 .putString("cm_last_acc", "{}")
+                .putString("cm_card_styles", "{}")
                 .apply()
             refreshCuciPrefsIntoState()
             showBannerMessage("Data CuciMoney+ berhasil direset")
@@ -3038,6 +3045,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 .putBoolean("cm_vis", true)
                 .putBoolean("cm_budget_collapsed", false)
                 .putString("cm_last_acc", "{}")
+                .putString("cm_card_styles", "{}")
                 .apply()
             linkkuDao.clearAllLinks()
             linkkuDao.clearAllCategories()
@@ -3480,16 +3488,18 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 musicPickerNeedsPermission = !hasFolder,
                 linkedMusicFolderName = folderLabel,
                 musicLibraryTracks = if (hasFolder) it.musicLibraryTracks else emptyList(),
+                musicLibraryFolders = if (hasFolder) it.musicLibraryFolders else emptyList(),
                 isLoadingMusicLibrary = hasFolder
             )
         }
         if (hasFolder) {
             viewModelScope.launch {
-                val tracks = LocalMusicRepository.queryTracks(app, forceRefresh = forceRefresh)
+                val snapshot = LocalMusicRepository.queryLibrary(app, forceRefresh = forceRefresh)
                 val stillLinked = LocalMusicRepository.hasLinkedMusicFolder(app)
                 _uiState.update {
                     it.copy(
-                        musicLibraryTracks = tracks,
+                        musicLibraryTracks = snapshot.tracks,
+                        musicLibraryFolders = snapshot.folders,
                         musicPickerNeedsPermission = !stillLinked,
                         linkedMusicFolderName = if (stillLinked) LocalMusicRepository.getLinkedMusicFolderLabel(app) else null,
                         isLoadingMusicLibrary = false
@@ -3522,6 +3532,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 musicLibraryTracks = emptyList(),
+                musicLibraryFolders = emptyList(),
                 musicPickerNeedsPermission = true,
                 linkedMusicFolderName = null,
                 isLoadingMusicLibrary = false
@@ -3542,13 +3553,18 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun resolvePlaylistTitle(tracks: List<LocalMusicTrack>): String {
+        val folders = tracks.mapNotNull { it.folderName.trim().takeIf(String::isNotEmpty) }.distinct()
+        return if (folders.size == 1) folders.first() else "Musik Lokal"
+    }
+
     fun playTrackFromLibrary(tracks: List<LocalMusicTrack>, startIndex: Int, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
         RemMediaControllerHost.playMusic(
             context = getApplication(),
             source = PlaybackSource.AudioPlaylist(
                 sourceId = "local_music",
-                title = "Musik Lokal",
+                title = resolvePlaylistTitle(tracks),
                 tracks = tracks,
                 startIndex = startIndex.coerceIn(0, tracks.lastIndex),
                 shuffleEnabled = shuffle
@@ -3579,13 +3595,15 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         val folderLabel = LocalMusicRepository.getLinkedMusicFolderLabel(app) ?: "Folder Musik"
         viewModelScope.launch {
-            val tracks = LocalMusicRepository.queryTracks(app)
+            val snapshot = LocalMusicRepository.queryLibrary(app)
+            val tracks = snapshot.tracks
             if (tracks.isEmpty()) {
                 showBannerMessage("Belum ada file musik (MP3/FLAC/M4A/WAV/OGG) di folder \"$folderLabel\".")
                 _uiState.update {
                     it.copy(
                         showMusicPickerSheet = true,
                         musicLibraryTracks = emptyList(),
+                        musicLibraryFolders = snapshot.folders,
                         musicPickerNeedsPermission = !LocalMusicRepository.hasLinkedMusicFolder(app),
                         linkedMusicFolderName = LocalMusicRepository.getLinkedMusicFolderLabel(app),
                         isLoadingMusicLibrary = false
@@ -3600,6 +3618,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         showMusicPickerSheet = true,
                         musicLibraryTracks = tracks,
+                        musicLibraryFolders = snapshot.folders,
                         musicPickerNeedsPermission = false,
                         linkedMusicFolderName = folderLabel,
                         isLoadingMusicLibrary = false
@@ -3611,7 +3630,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 context = app,
                 source = PlaybackSource.AudioPlaylist(
                     sourceId = "local_music",
-                    title = "Musik Lokal",
+                    title = resolvePlaylistTitle(lookup.queue),
                     tracks = lookup.queue,
                     startIndex = lookup.startIndex,
                     shuffleEnabled = lookup.isShuffle
@@ -3626,13 +3645,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             _inputText.value = ""
         }
         val query = ListeningCommandHelper.extractPlayMusicQuery(text)
-        viewModelScope.launch {
-            persistUserMessageWithoutLlm(text.ifBlank { ListeningCommandHelper.COMMAND_PLAY_MUSIC }, emptyList())
-            if (query.isNotBlank()) {
-                playLocalMusicByQuery(query)
-            } else {
-                openMusicPickerSheet()
-            }
+        if (query.isNotBlank()) {
+            playLocalMusicByQuery(query)
+        } else {
+            openMusicPickerSheet()
         }
     }
 
@@ -3718,10 +3734,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (isFromInput) {
                 _inputText.value = ""
             }
-            viewModelScope.launch {
-                persistUserMessageWithoutLlm(text.ifBlank { ListeningCommandHelper.COMMAND_LISTENING_BOOK }, emptyList())
-                startListeningBook(latestSessionDoc)
-            }
+            startListeningBook(latestSessionDoc)
             return
         }
 

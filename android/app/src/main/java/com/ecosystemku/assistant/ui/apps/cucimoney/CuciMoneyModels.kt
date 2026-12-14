@@ -1,6 +1,8 @@
 package com.ecosystemku.assistant.ui.apps.cucimoney
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import com.ecosystemku.assistant.data.local.BoundedLruCache
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBackupAccountDto
@@ -36,7 +38,25 @@ import kotlin.random.Random
 
 enum class CuciTab { BUKU, DOMPET, ANALISIS, LAINNYA, TABUNGAN }
 enum class CuciAnalysisPeriod { MONTH, YEAR, ALL }
-enum class CuciAnalysisTab { EXPENSE, INCOME, BUDGET, TREN }
+enum class CuciAnalysisTab { ALL, EXPENSE, INCOME, BUDGET }
+
+enum class CuciCardStyle(
+    val id: String,
+    val label: String,
+    val accentColor: Color
+) {
+    SEABANK("theme-seabank", "SeaBank (Oranye Gelombang)", Color(0xFFFF7A1A)),
+    DANA("theme-dana", "DANA (Tiket Biru)", Color(0xFF2F9BF5)),
+    SHOPEEPAY("theme-shopeepay", "ShopeePay (Coral)", Color(0xFFEE4D2D)),
+    DANA_CASH("theme-danacash", "Dana Cash (Uang Kertas)", Color(0xFF12A874)),
+    LIME("lime", "Lime Volt (Debit)", Color(0xFFB8F85B)),
+    SKY("sky", "Sky Ice (Debit)", Color(0xFF93C5FD)),
+    MATTE("matte", "Obsidian Matte", Color(0xFF9CA8A2));
+
+    companion object {
+        fun fromId(id: String?): CuciCardStyle? = entries.firstOrNull { it.id == id }
+    }
+}
 
 data class CuciAccountTypeDef(
     val id: String,
@@ -66,7 +86,10 @@ data class CuciMoneyUiState(
     val currentBookId: Long = 1L,
     val visibility: Boolean = true,
     val budgetCollapsed: Boolean = false,
-    val lastAccByBook: Map<Long, Long> = emptyMap()
+    val lastAccByBook: Map<Long, Long> = emptyMap(),
+    val cardStyles: Map<Long, String> = emptyMap(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
 )
 
 data class CuciMoneyActions(
@@ -140,41 +163,82 @@ data class CuciMoneyActions(
     val onExportCsv: suspend () -> String,
     val onExportBackupJson: suspend () -> String,
     val onImportBackupJson: suspend (String) -> Result<Int>,
-    val onResetAllData: suspend () -> Unit
+    val onResetAllData: suspend () -> Unit,
+    val onSetAccountCardStyle: (accountId: Long, styleId: String) -> Unit = { _, _ -> },
+    val onRetryLoad: () -> Unit = {}
 )
 
 object CuciMoneyColors {
-    val Bg = Color(0xFF0F1117)
-    val Card = Color(0xFF1A1D27)
-    val Card2 = Color(0xFF21253A)
-    val Hover = Color(0xFF272C40)
-    val Primary = Color(0xFF00BFA5)
-    val PrimaryDark = Color(0xFF008E76)
-    val PrimaryDim = Color(0x1F00BFA5)
-    val Income = Color(0xFF00BFA5)
-    val IncomeDim = Color(0x2100BFA5)
-    val Expense = Color(0xFFFF5370)
-    val ExpenseDim = Color(0x21FF5370)
-    val Transfer = Color(0xFF7C8FF5)
-    val TransferCyan = Color(0xFF63B3ED)
-    val Warning = Color(0xFFFFAB00)
-    val TextMain = Color(0xFFEEF0F8)
-    val TextMuted = Color(0xFF8891AA)
-    val TextLight = Color(0xFF545D78)
-    val Border = Color(0x12FFFFFF)
-    val BorderStrong = Color(0x24FFFFFF)
+    // Redesign Obsidian + Lime tokens (matching cucimoney-redesign.html)
+    val BgObsidian = Color(0xFF0B0D0C)
+    val SurfaceDark = Color(0xFF161918)
+    val SurfaceDark2 = Color(0xFF1E2220)
+    val SheetLight = Color(0xFFFFFFFF)
+    val SheetLightMuted = Color(0xFFF4F6F5)
+
+    val AccentLime = Color(0xFFB8F85B)
+    val AccentLimeStrong = Color(0xFFA3EC38)
+    val AccentSky = Color(0xFFBCE0FD)
+    val AccentPeriwinkle = Color(0xFFC4CCFF)
+
+    val InkOnDark = Color(0xFFF4F6F4)
+    val InkMutedDark = Color(0xFF9CA8A2)
+    val InkOnLight = Color(0xFF0B0D0C)
+    val InkMutedLight = Color(0xFF525C57)
+
+    val SemanticInDark = Color(0xFF4ADE80)
+    val SemanticOutDark = Color(0xFFFB7185)
+    val SemanticInLight = Color(0xFF0D7A52)
+    val SemanticOutLight = Color(0xFFC81E42)
+    val SemanticWarn = Color(0xFFF59E0B)
+    val TransferOnLight = Color(0xFF2B59C3)
+    val TransferOnDark = Color(0xFF93C5FD)
+
+    val BorderDark = Color(0x17FFFFFF)
+    val BorderDarkStrong = Color(0x2EFFFFFF)
+    val BorderLight = Color(0x140B0D0C)
+
+    // Backward-compatible aliases mapped to the Obsidian + Lime system
+    val Bg = BgObsidian
+    val Card = SurfaceDark
+    val Card2 = SurfaceDark2
+    val Hover = Color(0xFF252A27)
+    val Primary = AccentLime
+    val PrimaryDark = AccentLimeStrong
+    val PrimaryDim = Color(0x24B8F85B)
+    val Income = SemanticInDark
+    val IncomeDim = Color(0x244ADE80)
+    val Expense = SemanticOutDark
+    val ExpenseDim = Color(0x24FB7185)
+    val Transfer = AccentSky
+    val TransferCyan = TransferOnDark
+    val Warning = SemanticWarn
+    val TextMain = InkOnDark
+    val TextMuted = InkMutedDark
+    val TextLight = Color(0xFF7B8781)
+    val Border = BorderDark
+    val BorderStrong = BorderDarkStrong
 
     val DonutPalette = listOf(
-        Color(0xFF00BFA5),
-        Color(0xFFFF5370),
-        Color(0xFFFFAB00),
-        Color(0xFF7C4DFF),
-        Color(0xFF00B0FF),
-        Color(0xFFFF6D00),
-        Color(0xFF64DD17),
-        Color(0xFFF50057),
-        Color(0xFF00E5FF),
-        Color(0xFFFFD600)
+        AccentLime,
+        SemanticOutDark,
+        SemanticWarn,
+        AccentPeriwinkle,
+        AccentSky,
+        Color(0xFFFF7A1A),
+        SemanticInDark,
+        Color(0xFFF472B6),
+        Color(0xFF2DD4BF),
+        Color(0xFFFACC15)
+    )
+}
+
+object CuciMoneyTypography {
+    // Plus Jakarta Sans fallback via SansSerif; tabular figures enforced with "tnum"
+    val Family: FontFamily = FontFamily.SansSerif
+    val TabularStyle = TextStyle(
+        fontFamily = Family,
+        fontFeatureSettings = "tnum"
     )
 }
 
@@ -380,35 +444,70 @@ object CuciMoneyHelpers {
     fun accountGroup(typeId: String): String =
         ACCOUNT_TYPES.firstOrNull { it.id == typeId }?.group ?: "Lainnya"
 
+    fun resolveCardStyle(
+        acc: CuciAccountEntity,
+        customStyles: Map<Long, String>
+    ): CuciCardStyle {
+        CuciCardStyle.fromId(customStyles[acc.id])?.let { return it }
+        val lower = acc.name.lowercase(idLocale)
+        return when {
+            "seabank" in lower -> CuciCardStyle.SEABANK
+            "dana cash" in lower || "tunai" in lower || "kas" in lower || "dompet" in lower -> CuciCardStyle.DANA_CASH
+            "dana" in lower -> CuciCardStyle.DANA
+            "shopee" in lower -> CuciCardStyle.SHOPEEPAY
+            acc.type == "cash" -> CuciCardStyle.DANA_CASH
+            acc.type == "ewallet" || acc.type == "digital" -> CuciCardStyle.DANA
+            acc.type == "credit" -> CuciCardStyle.SKY
+            acc.type == "investment" -> CuciCardStyle.MATTE
+            acc.type == "bank" -> CuciCardStyle.LIME
+            else -> CuciCardStyle.MATTE
+        }
+    }
+
+    fun accountDigits(acc: CuciAccountEntity): String {
+        val tail = abs(acc.id % 10000L)
+        return String.format(Locale.US, "%04d", tail)
+    }
+
     fun todayDateStr(): String = LocalDate.now().toString()
 
     fun yesterdayDateStr(): String = LocalDate.now().minusDays(1).toString()
 
     fun formatRp(amount: Long, visible: Boolean = true): String {
-        if (!visible) return "••••••"
+        if (!visible) return "Rp ••••••"
         val sign = if (amount < 0) "-" else ""
         return "${sign}Rp ${nf0.get()!!.format(abs(amount))}"
     }
 
     fun formatCompact(amount: Long, visible: Boolean = true): String {
-        if (!visible) return "••••••"
+        if (!visible) return "Rp ••••"
         val a = abs(amount).toDouble()
         val sign = if (amount < 0) "-" else ""
         return when {
-            a >= 1_000_000_000.0 -> "${sign}Rp ${nf1.get()!!.format(a / 1_000_000_000.0)}M"
-            a >= 1_000_000.0 -> "${sign}Rp ${nf1.get()!!.format(a / 1_000_000.0)}Jt"
-            a >= 1_000.0 -> "${sign}Rp ${(a / 1_000.0).roundToLong()}rb"
+            a >= 1_000_000_000.0 -> "${sign}Rp ${nf1.get()!!.format(a / 1_000_000_000.0)} M"
+            a >= 1_000_000.0 -> "${sign}Rp ${nf1.get()!!.format(a / 1_000_000.0)} jt"
+            a >= 1_000.0 -> "${sign}Rp ${(a / 1_000.0).roundToLong()} rb"
             else -> formatRp(amount, true)
         }
     }
 
+    fun formatLegendCompact(amount: Long, visible: Boolean = true): String {
+        if (!visible) return "•••"
+        val a = abs(amount)
+        return when {
+            a >= 1_000_000L -> "${nf1.get()!!.format(a / 1_000_000.0)}jt"
+            a >= 1_000L -> "${nf0.get()!!.format((a / 1_000.0).roundToLong())}rb"
+            else -> nf0.get()!!.format(a)
+        }
+    }
+
     fun formatHero(amount: Long, visible: Boolean = true): String {
-        if (!visible) return "••••••"
+        if (!visible) return "Rp ••••••"
         val a = abs(amount).toDouble()
         val sign = if (amount < 0) "-" else ""
         return when {
             a >= 1_000_000_000.0 -> "${sign}Rp ${nf2.get()!!.format(a / 1_000_000_000.0)} M"
-            a >= 100_000_000.0 -> "${sign}Rp ${nf1.get()!!.format(a / 1_000_000.0)} Jt"
+            a >= 100_000_000.0 -> "${sign}Rp ${nf1.get()!!.format(a / 1_000_000.0)} jt"
             else -> formatRp(amount, true)
         }
     }
