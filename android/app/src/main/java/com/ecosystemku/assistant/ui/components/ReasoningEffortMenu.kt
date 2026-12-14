@@ -118,7 +118,7 @@ fun ReasoningEffortMenuSection(
     }
 }
 
-private fun reasoningPresetSubtitle(preset: ReasoningEffortPreset): String = when (preset) {
+internal fun reasoningPresetSubtitle(preset: ReasoningEffortPreset): String = when (preset) {
     ReasoningEffortPreset.AUTO -> "Ikut bawaan model"
     ReasoningEffortPreset.LOW -> "Cepat & ringkas"
     ReasoningEffortPreset.MEDIUM -> "Seimbang"

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -98,7 +97,7 @@ fun EcosystemBottomNavBar(
                                 onSelectTab(tab)
                             }
                         }
-                        .padding(bottom = 6.dp),
+                        .padding(bottom = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     // Garis indikator atas menyala (active tab)
@@ -140,23 +139,6 @@ fun EcosystemBottomNavBar(
                         fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                         color = tint
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Titik indikator bawah menyala
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp)
-                            .then(
-                                if (isSelected) {
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(AccentBlue)
-                                } else {
-                                    Modifier
-                                }
-                            )
                     )
                 }
             }

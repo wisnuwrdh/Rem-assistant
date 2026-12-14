@@ -17,6 +17,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -81,6 +83,7 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -113,6 +116,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -154,7 +158,7 @@ import com.ecosystemku.assistant.data.skills.SkillUiItem
 import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.ui.components.LocalRemToast
-import com.ecosystemku.assistant.ui.components.ReasoningEffortMenuSection
+import com.ecosystemku.assistant.ui.components.reasoningPresetSubtitle
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
@@ -457,6 +461,7 @@ fun AsistenScreen(
 
                     var menuExpanded by remember { mutableStateOf(false) }
                     var showSessionsDialog by remember { mutableStateOf(false) }
+                    var showSkillPicker by remember { mutableStateOf(false) }
                     var confirmClearChat by remember { mutableStateOf(false) }
                     val activeSession = uiState.chatSessions.firstOrNull { it.id == uiState.currentSessionId }
 
@@ -529,7 +534,7 @@ fun AsistenScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .weight(1f, fill = false)
-                                        .widthIn(max = 165.dp)
+                                        .widthIn(max = 180.dp)
                                 )
                                 if (uiState.chatSessions.size > 1) {
                                     Text(
@@ -549,45 +554,54 @@ fun AsistenScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = "Obrolan Baru",
-                                tint = if (uiState.isThinking) TextSubtle else AccentBlue,
+                            Box(
                                 modifier = Modifier
-                                    .size(20.dp)
-                                    .clickable(enabled = !uiState.isThinking) { onNewChatSession() }
-                            )
-                            Icon(
-                                imageVector = if (uiState.isStageHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = if (uiState.isStageHidden) "Tampilkan Rem" else "Sembunyikan Rem",
-                                tint = if (uiState.isStageHidden) TextMuted else AccentBlue,
-                                modifier = Modifier
-                                    .size(19.dp)
-                                    .clickable { onToggleStageHidden() }
-                            )
-                            Icon(
-                                imageVector = if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
-                                contentDescription = if (uiState.isMuted) "Nyalakan Suara TTS" else "Matikan Suara TTS",
-                                tint = if (uiState.isMuted) TextMuted else AccentBlue,
-                                modifier = Modifier
-                                    .size(19.dp)
-                                    .clickable { onToggleMute() }
-                            )
-                            Box {
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        enabled = !uiState.isThinking,
+                                        role = Role.Button,
+                                        onClickLabel = "Obrolan Baru",
+                                        onClick = onNewChatSession
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.MoreHoriz,
-                                    contentDescription = "Opsi Obrolan",
-                                    tint = TextMuted,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clickable { menuExpanded = true }
+                                    imageVector = Icons.Outlined.AddComment,
+                                    contentDescription = "Obrolan Baru",
+                                    tint = if (uiState.isThinking) TextSubtle else AccentBlue,
+                                    modifier = Modifier.size(19.dp)
                                 )
+                            }
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "Opsi Obrolan",
+                                            onClick = { menuExpanded = true }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MoreHoriz,
+                                        contentDescription = "Opsi Obrolan",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 DropdownMenu(
                                     expanded = menuExpanded,
                                     onDismissRequest = { menuExpanded = false },
-                                    modifier = Modifier.background(ElevatedSurface)
+                                    shape = RoundedCornerShape(18.dp),
+                                    containerColor = ElevatedSurface,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 10.dp,
+                                    border = BorderStroke(1.dp, BorderLight)
                                 ) {
                                     DropdownMenuItem(
                                         text = {
@@ -791,18 +805,18 @@ fun AsistenScreen(
                     } else {
                         uiState.pinnedSkillIds
                     }
-                    val hasSelectableSkills = remember(uiState.skills) {
-                        uiState.skills.any { it.enabled && !it.isExclusive }
+                    val selectableSkills = remember(uiState.skills) {
+                        uiState.skills.filter { it.enabled && !it.isExclusive }
                     }
+                    val hasSelectableSkills = selectableSkills.isNotEmpty()
 
-                    if (uiState.skillsEnabled && (activeSkillIds.isNotEmpty() || hasSelectableSkills)) {
+                    if (uiState.skillsEnabled && activeSkillIds.isNotEmpty()) {
                         ActiveSessionSkillsBar(
                             activeSkillIds = activeSkillIds,
                             pinnedSkillIds = pinnedSkillIds,
                             allSkills = uiState.skills,
                             isThinking = uiState.isThinking,
-                            onDetachSkill = onDetachActiveSkill,
-                            onTogglePinSkill = onTogglePinSkill
+                            onDetachSkill = onDetachActiveSkill
                         )
                     }
 
@@ -872,6 +886,17 @@ fun AsistenScreen(
                             },
                             onRenameSession = onRenameChatSession,
                             onDeleteSession = onDeleteChatSession
+                        )
+                    }
+
+                    if (showSkillPicker && hasSelectableSkills) {
+                        SkillPickerDialog(
+                            selectableSkills = selectableSkills,
+                            activeSkillIds = activeSkillIds,
+                            pinnedSkillIds = pinnedSkillIds,
+                            isThinking = uiState.isThinking,
+                            onTogglePinSkill = onTogglePinSkill,
+                            onDismiss = { showSkillPicker = false }
                         )
                     }
 
@@ -992,11 +1017,14 @@ fun AsistenScreen(
                     profileName = uiState.profileName,
                     voiceAutoSendEnabled = uiState.voiceAutoSendEnabled,
                     reasoningEffortPreset = uiState.reasoningEffortPreset,
+                    showSkillsAction = uiState.skillsEnabled && hasSelectableSkills,
+                    activeSkillsCount = activeSkillIds.size,
                     requestDocumentPickerForListening = uiState.requestDocumentPickerForListening,
                     onConsumeListeningPickerRequest = onConsumeListeningPickerRequest,
                     onCancelPendingListeningUpload = onCancelPendingListeningUpload,
                     onToggleVoiceAutoSend = onToggleVoiceAutoSend,
                     onSetReasoningEffortPreset = onSetReasoningEffortPreset,
+                    onOpenSkillPicker = { showSkillPicker = true },
                     onInputChanged = onInputChanged,
                     onAddImageUris = onAddImageUris,
                     onAddDocumentUris = onAddDocumentUris,
@@ -2076,11 +2104,14 @@ private fun ChatInputCapsule(
     profileName: String,
     voiceAutoSendEnabled: Boolean,
     reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
+    showSkillsAction: Boolean = false,
+    activeSkillsCount: Int = 0,
     requestDocumentPickerForListening: Boolean = false,
     onConsumeListeningPickerRequest: () -> Unit = {},
     onCancelPendingListeningUpload: () -> Unit = {},
     onToggleVoiceAutoSend: (Boolean) -> Unit,
     onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit = {},
+    onOpenSkillPicker: () -> Unit = {},
     onInputChanged: (String) -> Unit,
     onAddImageUris: (List<Uri>) -> Unit,
     onAddDocumentUris: (List<Uri>) -> Unit = {},
@@ -2385,59 +2416,32 @@ private fun ChatInputCapsule(
                         showAttachMenu = false
                         showReasoningChoices = false
                     },
-                    modifier = Modifier.background(ElevatedSurface)
+                    shape = RoundedCornerShape(22.dp),
+                    containerColor = ElevatedSurface,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 12.dp,
+                    border = BorderStroke(1.dp, BorderLight),
+                    modifier = Modifier.widthIn(min = 244.dp, max = 286.dp)
                 ) {
+                    val itemPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     if (!showReasoningChoices) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Galeri",
-                                    fontFamily = UiSans,
-                                    fontSize = 13.sp,
-                                    color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            onClick = {
-                                showAttachMenu = false
-                                showReasoningChoices = false
-                                if (imgSlotsLeft <= 0) {
-                                    remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
-                                } else {
-                                    runCatching {
-                                        galleryLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }.onFailure {
-                                        remToast?.warning("Gagal membuka galeri")
-                                    }
-                                }
-                            }
-                        )
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     text = "Kamera",
                                     fontFamily = UiSans,
-                                    fontSize = 13.sp,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
                                 )
                             },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.CameraAlt,
-                                    contentDescription = null,
-                                    tint = if (imgSlotsLeft > 0) AccentBlue else TextSubtle,
-                                    modifier = Modifier.size(18.dp)
+                                AttachMenuCircleIcon(
+                                    icon = Icons.Outlined.CameraAlt,
+                                    enabled = imgSlotsLeft > 0
                                 )
                             },
+                            contentPadding = itemPadding,
                             onClick = {
                                 showAttachMenu = false
                                 showReasoningChoices = false
@@ -2458,20 +2462,53 @@ private fun ChatInputCapsule(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = "Dokumen (.pdf / .md / .txt / .json)",
+                                    text = "Galeri",
                                     fontFamily = UiSans,
-                                    fontSize = 13.sp,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (imgSlotsLeft > 0) TextPrimary else TextSubtle
+                                )
+                            },
+                            leadingIcon = {
+                                AttachMenuCircleIcon(
+                                    icon = Icons.Outlined.PhotoLibrary,
+                                    enabled = imgSlotsLeft > 0
+                                )
+                            },
+                            contentPadding = itemPadding,
+                            onClick = {
+                                showAttachMenu = false
+                                showReasoningChoices = false
+                                if (imgSlotsLeft <= 0) {
+                                    remToast?.warning("Maksimal ${ChatAttachmentStorage.MAX_ATTACHMENTS_PER_MESSAGE} gambar per pesan")
+                                } else {
+                                    runCatching {
+                                        galleryLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }.onFailure {
+                                        remToast?.warning("Gagal membuka galeri")
+                                    }
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Dokumen",
+                                    fontFamily = UiSans,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = if (docSlotsLeft > 0) TextPrimary else TextSubtle
                                 )
                             },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Description,
-                                    contentDescription = null,
-                                    tint = if (docSlotsLeft > 0) AccentBlue else TextSubtle,
-                                    modifier = Modifier.size(18.dp)
+                                AttachMenuCircleIcon(
+                                    icon = Icons.Outlined.Description,
+                                    enabled = docSlotsLeft > 0
                                 )
                             },
+                            contentPadding = itemPadding,
                             onClick = {
                                 showAttachMenu = false
                                 showReasoningChoices = false
@@ -2486,18 +2523,150 @@ private fun ChatInputCapsule(
                                 }
                             }
                         )
+                        if (showSkillsAction) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = "Skill",
+                                            fontFamily = UiSans,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = TextPrimary
+                                        )
+                                        if (activeSkillsCount > 0) {
+                                            Text(
+                                                text = "$activeSkillsCount aktif di sesi",
+                                                fontFamily = UiSans,
+                                                fontSize = 11.sp,
+                                                color = AccentBlue
+                                            )
+                                        }
+                                    }
+                                },
+                                leadingIcon = {
+                                    AttachMenuCircleIcon(
+                                        icon = Icons.Outlined.AutoAwesome,
+                                        active = activeSkillsCount > 0
+                                    )
+                                },
+                                contentPadding = itemPadding,
+                                onClick = {
+                                    showAttachMenu = false
+                                    showReasoningChoices = false
+                                    onOpenSkillPicker()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = "Tingkat penalaran",
+                                        fontFamily = UiSans,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = reasoningEffortPreset.label,
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        color = if (reasoningEffortPreset != ReasoningEffortPreset.AUTO) AccentBlue else TextMuted
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                AttachMenuCircleIcon(
+                                    icon = Icons.Outlined.Tune,
+                                    active = reasoningEffortPreset != ReasoningEffortPreset.AUTO
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            contentPadding = itemPadding,
+                            onClick = { showReasoningChoices = true }
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Tingkat penalaran",
+                                    fontFamily = UiSans,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                AttachMenuCircleIcon(
+                                    icon = Icons.Outlined.Tune,
+                                    active = reasoningEffortPreset != ReasoningEffortPreset.AUTO
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowUp,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            contentPadding = itemPadding,
+                            onClick = { showReasoningChoices = false }
+                        )
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = BorderSubtle,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                        )
+                        ReasoningEffortPreset.entries.forEach { preset ->
+                            val isSelected = preset == reasoningEffortPreset
+                            DropdownMenuItem(
+                                text = {
+                                    Column(modifier = Modifier.padding(start = 4.dp)) {
+                                        Text(
+                                            text = preset.label,
+                                            fontFamily = UiSans,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) AccentBlue else TextPrimary
+                                        )
+                                        Text(
+                                            text = reasoningPresetSubtitle(preset),
+                                            fontFamily = UiSans,
+                                            fontSize = 11.sp,
+                                            color = TextSubtle
+                                        )
+                                    }
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = AccentBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                onClick = {
+                                    onSetReasoningEffortPreset(preset)
+                                    showReasoningChoices = false
+                                    showAttachMenu = false
+                                }
+                            )
+                        }
                     }
-                    ReasoningEffortMenuSection(
-                        selected = reasoningEffortPreset,
-                        expanded = showReasoningChoices,
-                        onToggleExpanded = { showReasoningChoices = !showReasoningChoices },
-                        onSelect = { preset ->
-                            onSetReasoningEffortPreset(preset)
-                            showReasoningChoices = false
-                            showAttachMenu = false
-                        },
-                        showTopDivider = !showReasoningChoices
-                    )
                 }
             }
 
@@ -2657,6 +2826,34 @@ private fun ChatInputCapsule(
 }
 
 @Composable
+private fun AttachMenuCircleIcon(
+    icon: ImageVector,
+    enabled: Boolean = true,
+    active: Boolean = false
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(
+                if (active) AccentBlue.copy(alpha = 0.16f) else TextPrimary.copy(alpha = 0.08f)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = when {
+                !enabled -> TextSubtle
+                active -> AccentBlue
+                else -> TextPrimary
+            },
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
 private fun ChatSessionsDialog(
     sessions: List<ChatSessionEntity>,
     currentSessionId: Long,
@@ -2684,42 +2881,20 @@ private fun ChatSessionsDialog(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Log Obrolan",
-                        fontFamily = EditorialSerif,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "${sessions.size} sesi tersimpan",
-                        fontFamily = UiSans,
-                        fontSize = 11.5.sp,
-                        color = TextMuted
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (isThinking) TextSubtle.copy(alpha = 0.25f) else AccentBlue)
-                        .clickable(enabled = !isThinking) { onNewSession() }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = "+ Baru",
-                        fontFamily = UiSans,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DominantBg
-                    )
-                }
+            Column {
+                Text(
+                    text = "Log Obrolan",
+                    fontFamily = EditorialSerif,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "${sessions.size} sesi tersimpan",
+                    fontFamily = UiSans,
+                    fontSize = 11.5.sp,
+                    color = TextMuted
+                )
             }
 
             HorizontalDivider(color = BorderSubtle)
@@ -2796,25 +2971,37 @@ private fun ChatSessionsDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = "Ubah Judul Sesi",
-                                    tint = TextMuted,
+                                Box(
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .size(28.dp)
+                                        .clip(CircleShape)
                                         .clickable {
                                             renamingSession = session
                                             renameDraft = session.title
-                                        }
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Hapus Sesi",
-                                    tint = if (isThinking) TextSubtle else TextMuted,
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Ubah Judul Sesi",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Box(
                                     modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable(enabled = !isThinking) { deletingSession = session }
-                                )
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !isThinking) { deletingSession = session },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Hapus Sesi",
+                                        tint = if (isThinking) TextSubtle else TextMuted,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -2823,8 +3010,33 @@ private fun ChatSessionsDialog(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isThinking) TextSubtle.copy(alpha = 0.25f) else AccentBlue)
+                        .clickable(enabled = !isThinking) { onNewSession() }
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = DominantBg,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Baru",
+                        fontFamily = UiSans,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DominantBg
+                    )
+                }
+
                 TextButton(onClick = onDismiss) {
                     Text(
                         text = "Tutup",
@@ -2879,15 +3091,10 @@ private fun ActiveSessionSkillsBar(
     pinnedSkillIds: Set<String>,
     allSkills: List<SkillUiItem>,
     isThinking: Boolean,
-    onDetachSkill: (String) -> Unit,
-    onTogglePinSkill: (String) -> Unit
+    onDetachSkill: (String) -> Unit
 ) {
     val skillsById = remember(allSkills) { allSkills.associateBy { it.id } }
-    val selectableSkills = remember(allSkills) {
-        allSkills.filter { it.enabled && !it.isExclusive }
-    }
     var inspectedSkillId by remember { mutableStateOf<String?>(null) }
-    var showSkillPicker by remember { mutableStateOf(false) }
 
     FlowRow(
         modifier = Modifier
@@ -2942,143 +3149,6 @@ private fun ActiveSessionSkillsBar(
                 )
             }
         }
-
-        if (selectableSkills.isNotEmpty()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(ElevatedSurface)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(999.dp))
-                    .clickable(enabled = !isThinking) { showSkillPicker = true }
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = null,
-                    tint = if (isThinking) TextSubtle else TextMuted,
-                    modifier = Modifier.size(12.dp)
-                )
-                Text(
-                    text = "Skill",
-                    fontFamily = UiSans,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isThinking) TextSubtle else TextMuted
-                )
-            }
-        }
-    }
-
-    if (showSkillPicker) {
-        Dialog(
-            onDismissRequest = { showSkillPicker = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(ElevatedSurface)
-                    .border(1.dp, BorderLight, RoundedCornerShape(20.dp))
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Pin Skill ke Sesi Ini",
-                    fontFamily = UiSans,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "Rem memuat skill otomatis saat dibutuhkan. Pin skill di bawah agar selalu aktif sepanjang sesi ini.",
-                    fontFamily = UiSans,
-                    fontSize = 12.sp,
-                    color = TextMuted
-                )
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(selectableSkills, key = { it.id }) { skill ->
-                        val isPinned = skill.id in pinnedSkillIds
-                        val isActiveOnly = !isPinned && skill.id in activeSkillIds
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isPinned) AccentBlue.copy(alpha = 0.12f)
-                                    else SecondarySurface
-                                )
-                                .border(
-                                    1.dp,
-                                    if (isPinned) AccentBlue.copy(alpha = 0.40f) else BorderSubtle,
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable(enabled = !isThinking) {
-                                    onTogglePinSkill(skill.id)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = skill.title.ifBlank { skill.id },
-                                    fontFamily = UiSans,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val subtitle = skill.description.trim().ifBlank {
-                                    if (isActiveOnly) "Aktif otomatis di sesi ini" else skill.id
-                                }
-                                Text(
-                                    text = if (isActiveOnly) "Aktif otomatis • $subtitle" else subtitle,
-                                    fontFamily = UiSans,
-                                    fontSize = 11.sp,
-                                    color = TextMuted,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (isPinned) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Dipin",
-                                    tint = AccentBlue,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = { showSkillPicker = false }) {
-                        Text(
-                            text = "Tutup",
-                            fontFamily = UiSans,
-                            fontSize = 13.sp,
-                            color = AccentBlue
-                        )
-                    }
-                }
-            }
-        }
     }
 
     val targetId = inspectedSkillId
@@ -3113,6 +3183,124 @@ private fun ActiveSessionSkillsBar(
             },
             onDismiss = { inspectedSkillId = null }
         )
+    }
+}
+
+@Composable
+private fun SkillPickerDialog(
+    selectableSkills: List<SkillUiItem>,
+    activeSkillIds: List<String>,
+    pinnedSkillIds: Set<String>,
+    isThinking: Boolean,
+    onTogglePinSkill: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(ElevatedSurface)
+                .border(1.dp, BorderLight, RoundedCornerShape(20.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Pin Skill ke Sesi Ini",
+                fontFamily = UiSans,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+            Text(
+                text = "Rem memuat skill otomatis saat dibutuhkan. Pin skill di bawah agar selalu aktif sepanjang sesi ini.",
+                fontFamily = UiSans,
+                fontSize = 12.sp,
+                color = TextMuted
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(selectableSkills, key = { it.id }) { skill ->
+                    val isPinned = skill.id in pinnedSkillIds
+                    val isActiveOnly = !isPinned && skill.id in activeSkillIds
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isPinned) AccentBlue.copy(alpha = 0.12f)
+                                else SecondarySurface
+                            )
+                            .border(
+                                1.dp,
+                                if (isPinned) AccentBlue.copy(alpha = 0.40f) else BorderSubtle,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable(enabled = !isThinking) {
+                                onTogglePinSkill(skill.id)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = skill.title.ifBlank { skill.id },
+                                fontFamily = UiSans,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitle = skill.description.trim().ifBlank {
+                                if (isActiveOnly) "Aktif otomatis di sesi ini" else skill.id
+                            }
+                            Text(
+                                text = if (isActiveOnly) "Aktif otomatis • $subtitle" else subtitle,
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                color = TextMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isPinned) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Dipin",
+                                tint = AccentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = "Tutup",
+                        fontFamily = UiSans,
+                        fontSize = 13.sp,
+                        color = AccentBlue
+                    )
+                }
+            }
+        }
     }
 }
 
