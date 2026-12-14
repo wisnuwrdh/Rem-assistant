@@ -124,6 +124,7 @@ class RemMediaPlaybackService : MediaSessionService() {
             .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             .build()
             .apply {
+                repeatMode = Player.REPEAT_MODE_ALL
                 addListener(musicPlayerListener)
             }
         musicPlayer = exo

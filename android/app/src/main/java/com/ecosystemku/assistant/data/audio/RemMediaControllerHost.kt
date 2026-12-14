@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -119,11 +120,23 @@ object RemMediaControllerHost {
     }
 
     fun nextSection() {
-        mediaController?.seekToNextMediaItem() ?: servicePlayer?.seekToNextMediaItem()
+        val st = _state.value
+        val activePlayer: Player? = mediaController ?: servicePlayer
+        if (st.isMusicMode && activePlayer != null && !activePlayer.hasNextMediaItem() && st.totalSections > 1) {
+            activePlayer.seekToDefaultPosition(0)
+        } else {
+            activePlayer?.seekToNextMediaItem()
+        }
     }
 
     fun previousSection() {
-        mediaController?.seekToPreviousMediaItem() ?: servicePlayer?.seekToPreviousMediaItem()
+        val st = _state.value
+        val activePlayer: Player? = mediaController ?: servicePlayer
+        if (st.isMusicMode && activePlayer != null && !activePlayer.hasPreviousMediaItem() && st.totalSections > 1) {
+            activePlayer.seekToDefaultPosition(st.totalSections - 1)
+        } else {
+            activePlayer?.seekToPreviousMediaItem()
+        }
     }
 
     fun seekToSection(index: Int) {
