@@ -101,6 +101,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ecosystemku.assistant.MainActivity
 import com.ecosystemku.assistant.R
+import com.ecosystemku.assistant.assist.AssistCallLaunchPolicy
 import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
@@ -133,9 +134,13 @@ import java.io.File
 class RemAssistOverlayActivity : FragmentActivity() {
 
     private val viewModel: AssistOverlayViewModel by viewModels()
+    private var isDirectCallRedirect = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (maybeRedirectToDirectCall(intent)) {
+            return
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -232,23 +237,43 @@ class RemAssistOverlayActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (maybeRedirectToDirectCall(intent)) {
+            return
+        }
         viewModel.resetOverlayTurnForFreshInvoke()
         viewModel.reloadPrefs()
     }
 
     override fun onResume() {
         super.onResume()
-        viewModel.reloadPrefs()
+        if (!isDirectCallRedirect) {
+            viewModel.reloadPrefs()
+        }
     }
 
     override fun onStop() {
         super.onStop()
-        viewModel.stopAudioAndStream()
+        if (!isDirectCallRedirect) {
+            viewModel.stopAudioAndStream()
+        }
     }
 
     override fun onDestroy() {
-        viewModel.stopAudioAndStream()
+        if (!isDirectCallRedirect) {
+            viewModel.stopAudioAndStream()
+        }
         super.onDestroy()
+    }
+
+    private fun maybeRedirectToDirectCall(launchIntent: Intent?): Boolean {
+        if (!AssistCallLaunchPolicy.shouldLaunchDirectCallForIntent(this, launchIntent?.action)) {
+            isDirectCallRedirect = false
+            return false
+        }
+        isDirectCallRedirect = true
+        startActivity(AssistCallLaunchPolicy.createAssistTargetIntent(this, launchDirectCall = true))
+        finish()
+        return true
     }
 
     private fun launchMainActivity(action: String) {

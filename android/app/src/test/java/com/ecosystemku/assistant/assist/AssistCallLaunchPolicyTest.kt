@@ -33,4 +33,14 @@ class AssistCallLaunchPolicyTest {
             )
         )
     }
+
+    @Test
+    fun systemAssistActionsMatchTwsAndHeadsetIntents() {
+        assertTrue(AssistCallLaunchPolicy.isSystemAssistAction("android.intent.action.ASSIST"))
+        assertTrue(AssistCallLaunchPolicy.isSystemAssistAction("android.intent.action.VOICE_COMMAND"))
+        assertTrue(AssistCallLaunchPolicy.isSystemAssistAction("android.intent.action.SEARCH_LONG_PRESS"))
+        assertTrue(AssistCallLaunchPolicy.isSystemAssistAction("android.speech.action.VOICE_SEARCH_HANDS_FREE"))
+        assertFalse(AssistCallLaunchPolicy.isSystemAssistAction(null))
+        assertFalse(AssistCallLaunchPolicy.isSystemAssistAction("android.intent.action.MAIN"))
+    }
 }

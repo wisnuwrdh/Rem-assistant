@@ -43,10 +43,27 @@ object AssistCallLaunchPolicy {
         return false
     }
 
+    private val SYSTEM_ASSIST_ACTIONS = setOf(
+        "android.intent.action.ASSIST",
+        "android.intent.action.VOICE_COMMAND",
+        "android.intent.action.SEARCH_LONG_PRESS",
+        "android.speech.action.VOICE_SEARCH_HANDS_FREE"
+    )
+
+    fun isSystemAssistAction(action: String?): Boolean = action in SYSTEM_ASSIST_ACTIONS
+
     fun shouldLaunchDirectCall(
         directCallEnabled: Boolean,
         bluetoothAudioConnected: Boolean
     ): Boolean = directCallEnabled && bluetoothAudioConnected
+
+    fun shouldLaunchDirectCallForIntent(context: Context, action: String?): Boolean {
+        if (!isSystemAssistAction(action)) return false
+        return shouldLaunchDirectCall(
+            directCallEnabled = isDirectCallPreferenceEnabled(context),
+            bluetoothAudioConnected = isBluetoothAudioConnected(context)
+        )
+    }
 
     fun createAssistTargetIntent(context: Context, launchDirectCall: Boolean): Intent {
         val targetClass = if (launchDirectCall) {
