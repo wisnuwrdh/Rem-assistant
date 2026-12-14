@@ -219,18 +219,8 @@ fun CuciMoneyScreen(
         }
     }
 
-    // Handle back navigation through nested modals & sub-tabs cleanly
-    val hasOverlay = confirmState != null || showCreateBookPrompt || showAddEditTrx ||
-        showAddEditAccount || detailAccount != null || catDetailPair != null ||
-        setupBudgetMonthYear != null || budgetDetailMonthYear != null ||
-        creatingCatType != null || editingCategory != null || showCategoryManager ||
-        creatingMember || editingMember != null || showMemberManager ||
-        depositWishlistId != null || withdrawWishlistState != null ||
-        creatingWishlist || editingWishlist != null || detailWishlistId != null ||
-        detailTrx != null || showSearchModal || showAllTrxSheet || showBookSheet ||
-        activeTab != CuciTab.BUKU
-
-    BackHandler(enabled = hasOverlay) {
+    // Handle back navigation through nested modals, sub-tabs, and finally back to Apps Hub
+    BackHandler(enabled = true) {
         when {
             confirmState != null -> confirmState = null
             showCreateBookPrompt -> showCreateBookPrompt = false
@@ -240,15 +230,15 @@ fun CuciMoneyScreen(
             catDetailPair != null -> catDetailPair = null
             setupBudgetMonthYear != null -> setupBudgetMonthYear = null
             budgetDetailMonthYear != null -> budgetDetailMonthYear = null
-            creatingCatType != null -> creatingCatType = null
+            creatingCatType != null -> { creatingCatType = null; editingCategory = null }
             editingCategory != null -> editingCategory = null
             showCategoryManager -> showCategoryManager = false
-            creatingMember -> creatingMember = false
+            creatingMember -> { creatingMember = false; editingMember = null }
             editingMember != null -> editingMember = null
             showMemberManager -> showMemberManager = false
             depositWishlistId != null -> depositWishlistId = null
             withdrawWishlistState != null -> withdrawWishlistState = null
-            creatingWishlist -> creatingWishlist = false
+            creatingWishlist -> { creatingWishlist = false; editingWishlist = null }
             editingWishlist != null -> editingWishlist = null
             detailWishlistId != null -> detailWishlistId = null
             detailTrx != null -> detailTrx = null
@@ -257,6 +247,7 @@ fun CuciMoneyScreen(
             showBookSheet -> showBookSheet = false
             activeTab == CuciTab.TABUNGAN -> activeTab = CuciTab.DOMPET
             activeTab != CuciTab.BUKU -> activeTab = CuciTab.BUKU
+            else -> onBack()
         }
     }
 

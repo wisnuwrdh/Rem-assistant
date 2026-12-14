@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,11 +88,60 @@ private data class CatAggregate(
     val color: Color
 )
 
-private data class MonthlyTrendPoint(
+internal data class MonthlyTrendPoint(
     val label: String,
     val income: Long,
     val expense: Long
 )
+
+internal fun buildCashflowTrendPoints(
+    bookTrxs: List<CuciTransactionEntity>,
+    period: CuciAnalysisPeriod,
+    viewYear: Int,
+    viewMonth: Int,
+    nowYear: Int
+): List<MonthlyTrendPoint> {
+    fun sumMonth(y: Int, m: Int): MonthlyTrendPoint {
+        val prefix = String.format("%04d-%02d", y, m + 1)
+        val trxs = bookTrxs.filter { it.date.startsWith(prefix) }
+        return MonthlyTrendPoint(
+            label = CuciMoneyHelpers.MONTH_SHORT[m],
+            income = trxs.filter { it.direction == "in" }.sumOf { it.amount },
+            expense = trxs.filter { it.direction == "out" }.sumOf { it.amount }
+        )
+    }
+
+    return when (period) {
+        CuciAnalysisPeriod.MONTH -> {
+            (5 downTo 0).map { offset ->
+                val cal = Calendar.getInstance()
+                cal.set(viewYear, viewMonth, 1)
+                cal.add(Calendar.MONTH, -offset)
+                sumMonth(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH))
+            }
+        }
+        CuciAnalysisPeriod.YEAR -> {
+            (0..11).map { monthIdx -> sumMonth(viewYear, monthIdx) }
+        }
+        CuciAnalysisPeriod.ALL -> {
+            val years = bookTrxs.mapNotNull { it.date.take(4).toIntOrNull() }.distinct().sorted()
+            if (years.size >= 2) {
+                years.map { y ->
+                    val prefix = String.format("%04d-", y)
+                    val trxs = bookTrxs.filter { it.date.startsWith(prefix) }
+                    MonthlyTrendPoint(
+                        label = y.toString(),
+                        income = trxs.filter { it.direction == "in" }.sumOf { it.amount },
+                        expense = trxs.filter { it.direction == "out" }.sumOf { it.amount }
+                    )
+                }
+            } else {
+                val targetYear = years.firstOrNull() ?: nowYear
+                (0..11).map { monthIdx -> sumMonth(targetYear, monthIdx) }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun AnalisisTabContent(
@@ -145,23 +197,27 @@ internal fun AnalisisTabContent(
 
     val catById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
 
-    var selectedPointIdx by remember { mutableIntStateOf(5) }
+    val trendPoints = remember(bookTrxs, period, viewYear, viewMonth, nowYear) {
+        buildCashflowTrendPoints(
+            bookTrxs = bookTrxs,
+            period = period,
+            viewYear = viewYear,
+            viewMonth = viewMonth,
+            nowYear = nowYear
+        )
+    }
 
-    val trendPoints = remember(bookTrxs, viewYear, viewMonth) {
-        (5 downTo 0).map { offset ->
-            val cal = Calendar.getInstance()
-            cal.set(viewYear, viewMonth, 1)
-            cal.add(Calendar.MONTH, -offset)
-            val y = cal.get(Calendar.YEAR)
-            val m = cal.get(Calendar.MONTH)
-            val prefix = String.format("%04d-%02d", y, m + 1)
-            val trxs = bookTrxs.filter { it.date.startsWith(prefix) }
-            MonthlyTrendPoint(
-                label = CuciMoneyHelpers.MONTH_SHORT[m],
-                income = trxs.filter { it.direction == "in" }.sumOf { it.amount },
-                expense = trxs.filter { it.direction == "out" }.sumOf { it.amount }
-            )
+    val defaultSelectedIdx = when {
+        trendPoints.isEmpty() -> 0
+        period == CuciAnalysisPeriod.YEAR && viewYear == nowYear -> nowMonth.coerceIn(0, trendPoints.lastIndex)
+        period == CuciAnalysisPeriod.ALL && trendPoints.size == 12 -> {
+            val singleYear = bookTrxs.firstOrNull()?.date?.take(4)?.toIntOrNull() ?: nowYear
+            if (singleYear == nowYear) nowMonth.coerceIn(0, trendPoints.lastIndex) else trendPoints.lastIndex
         }
+        else -> trendPoints.lastIndex
+    }
+    var selectedPointIdx by remember(period, viewYear, viewMonth, trendPoints.size) {
+        mutableIntStateOf(defaultSelectedIdx)
     }
 
     val targetMonth = if (period == CuciAnalysisPeriod.MONTH) viewMonth else nowMonth
@@ -491,8 +547,25 @@ internal fun AnalisisTabContent(
                         }
                     }
                 } else {
-                    // Selisih Bersih Hero
+                    // Hero Summary sesuai Tab (Selisih Bersih / Pengeluaran / Pemasukan)
                     item {
+                        val (heroTitle, heroAmount, isNegativeHero) = when (activeTab) {
+                            CuciAnalysisTab.EXPENSE -> Triple(
+                                "Total Pengeluaran · $periodLabel",
+                                totalOut,
+                                false
+                            )
+                            CuciAnalysisTab.INCOME -> Triple(
+                                "Total Pemasukan · $periodLabel",
+                                totalIn,
+                                false
+                            )
+                            else -> Triple(
+                                "Selisih Bersih · $periodLabel",
+                                abs(net),
+                                net < 0
+                            )
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -500,7 +573,7 @@ internal fun AnalisisTabContent(
                                 .padding(bottom = 12.dp)
                         ) {
                             Text(
-                                text = "Selisih Bersih · $periodLabel",
+                                text = heroTitle,
                                 color = CuciMoneyColors.InkMutedDark,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
@@ -508,14 +581,14 @@ internal fun AnalisisTabContent(
                             Spacer(modifier = Modifier.height(2.dp))
                             Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
-                                    text = (if (net < 0 && uiState.visibility) "-" else "") + CuciMoneyHelpers.formatHero(abs(net), uiState.visibility),
+                                    text = (if (isNegativeHero && uiState.visibility) "-" else "") + CuciMoneyHelpers.formatHero(heroAmount, uiState.visibility),
                                     color = CuciMoneyColors.InkOnDark,
                                     style = CuciMoneyTypography.TabularStyle,
                                     fontSize = 30.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = (-0.8).sp
                                 )
-                                if (uiState.visibility && abs(net) < 100_000_000L) {
+                                if (uiState.visibility && heroAmount < 100_000_000L) {
                                     Text(
                                         text = ",00",
                                         color = CuciMoneyColors.InkMutedDark,
@@ -529,11 +602,12 @@ internal fun AnalisisTabContent(
                         }
                     }
 
-                    // 6-Month Dual Spline Chart
+                    // Dual Spline Chart
                     item {
                         DualSplineCashflowChart(
                             points = trendPoints,
                             selectedIdx = selectedPointIdx,
+                            activeTab = activeTab,
                             visible = uiState.visibility,
                             onSelectPoint = { selectedPointIdx = it }
                         )
@@ -790,12 +864,23 @@ internal fun AnalisisTabContent(
 private fun DualSplineCashflowChart(
     points: List<MonthlyTrendPoint>,
     selectedIdx: Int,
+    activeTab: CuciAnalysisTab,
     visible: Boolean,
     onSelectPoint: (Int) -> Unit
 ) {
     val safeIdx = selectedIdx.coerceIn(0, (points.size - 1).coerceAtLeast(0))
     val activePoint = points.getOrNull(safeIdx)
-    val maxVal = points.maxOfOrNull { maxOf(it.income, it.expense) }?.coerceAtLeast(1L) ?: 1L
+    val maxVal = when (activeTab) {
+        CuciAnalysisTab.EXPENSE -> points.maxOfOrNull { it.expense }
+        CuciAnalysisTab.INCOME -> points.maxOfOrNull { it.income }
+        else -> points.maxOfOrNull { maxOf(it.income, it.expense) }
+    }?.coerceAtLeast(1L) ?: 1L
+
+    val incomeColor = CuciMoneyColors.AccentLime
+    val expenseColor = CuciMoneyColors.TransferOnDark
+    val showIncome = activeTab != CuciAnalysisTab.EXPENSE
+    val showExpense = activeTab != CuciAnalysisTab.INCOME
+    val activeAccentColor = if (activeTab == CuciAnalysisTab.EXPENSE) expenseColor else incomeColor
 
     Column(
         modifier = Modifier
@@ -806,13 +891,26 @@ private fun DualSplineCashflowChart(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(196.dp)
+                .pointerInput(points.size) {
+                    if (points.size >= 2) {
+                        detectTapGestures { offset ->
+                            val padX = 24.dp.toPx()
+                            val gW = (size.width - padX * 2f).coerceAtLeast(1f)
+                            val fraction = ((offset.x - padX) / gW).coerceIn(0f, 1f)
+                            val idx = (fraction * (points.size - 1))
+                                .roundToInt()
+                                .coerceIn(0, points.lastIndex)
+                            onSelectPoint(idx)
+                        }
+                    }
+                }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (points.size < 2) return@Canvas
                 val w = size.width
                 val h = size.height
                 val padX = 24.dp.toPx()
-                val padTop = 34.dp.toPx()
+                val padTop = 36.dp.toPx()
                 val padBottom = 14.dp.toPx()
                 val gW = w - padX * 2f
                 val gH = (h - padTop - padBottom).coerceAtLeast(20f)
@@ -833,97 +931,168 @@ private fun DualSplineCashflowChart(
                     }
                 }
 
+                fun drawAreaFill(pts: List<Offset>, path: Path, color: Color, topAlpha: Float) {
+                    val area = Path().apply {
+                        addPath(path)
+                        lineTo(pts.last().x, padTop + gH)
+                        lineTo(pts.first().x, padTop + gH)
+                        close()
+                    }
+                    drawPath(
+                        path = area,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(color.copy(alpha = topAlpha), Color.Transparent),
+                            startY = padTop,
+                            endY = padTop + gH
+                        )
+                    )
+                }
+
+                fun drawPointMarker(center: Offset, color: Color) {
+                    drawCircle(color = color.copy(alpha = 0.25f), radius = 9.dp.toPx(), center = center)
+                    drawCircle(color = color, radius = 5.dp.toPx(), center = center)
+                    drawCircle(color = CuciMoneyColors.BgObsidian, radius = 2.2.dp.toPx(), center = center)
+                }
+
                 val inPath = buildSmoothPath(inPts)
                 val outPath = buildSmoothPath(outPts)
 
-                // Area fill under Income spline
-                val inArea = Path().apply {
-                    addPath(inPath)
-                    lineTo(inPts.last().x, padTop + gH)
-                    lineTo(inPts.first().x, padTop + gH)
-                    close()
+                // Area fill under primary visible curve
+                when (activeTab) {
+                    CuciAnalysisTab.EXPENSE -> drawAreaFill(outPts, outPath, expenseColor, 0.22f)
+                    CuciAnalysisTab.INCOME -> drawAreaFill(inPts, inPath, incomeColor, 0.22f)
+                    else -> drawAreaFill(inPts, inPath, incomeColor, 0.16f)
                 }
-                drawPath(
-                    path = inArea,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(CuciMoneyColors.AccentLime.copy(alpha = 0.22f), Color.Transparent),
-                        startY = padTop,
-                        endY = padTop + gH
-                    )
-                )
 
                 // Vertical beam highlight on selected point
-                val activePt = inPts[safeIdx]
+                val beamTopY = when (activeTab) {
+                    CuciAnalysisTab.EXPENSE -> outPts[safeIdx].y
+                    CuciAnalysisTab.INCOME -> inPts[safeIdx].y
+                    else -> minOf(inPts[safeIdx].y, outPts[safeIdx].y)
+                }
+                val beamX = inPts[safeIdx].x
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        colors = listOf(CuciMoneyColors.AccentLime.copy(alpha = 0.28f), Color.Transparent),
-                        startY = activePt.y,
+                        colors = listOf(activeAccentColor.copy(alpha = 0.24f), Color.Transparent),
+                        startY = beamTopY,
                         endY = padTop + gH
                     ),
-                    topLeft = Offset(activePt.x - 16.dp.toPx(), activePt.y),
-                    size = Size(32.dp.toPx(), (padTop + gH - activePt.y).coerceAtLeast(0f)),
+                    topLeft = Offset(beamX - 16.dp.toPx(), beamTopY),
+                    size = Size(32.dp.toPx(), (padTop + gH - beamTopY).coerceAtLeast(0f)),
                     cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
                 )
 
-                // Expense spline (#93C5FD)
-                drawPath(
-                    path = outPath,
-                    color = CuciMoneyColors.TransferOnDark.copy(alpha = 0.85f),
-                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                )
+                if (showExpense) {
+                    drawPath(
+                        path = outPath,
+                        color = if (activeTab == CuciAnalysisTab.EXPENSE) expenseColor else expenseColor.copy(alpha = 0.88f),
+                        style = Stroke(
+                            width = (if (activeTab == CuciAnalysisTab.EXPENSE) 2.5f else 2f).dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    )
+                }
 
-                // Income spline (#B8F85B)
-                drawPath(
-                    path = inPath,
-                    color = CuciMoneyColors.AccentLime,
-                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                )
+                if (showIncome) {
+                    drawPath(
+                        path = inPath,
+                        color = incomeColor,
+                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
 
-                // Active point double marker
-                drawCircle(
-                    color = CuciMoneyColors.AccentLime.copy(alpha = 0.25f),
-                    radius = 9.dp.toPx(),
-                    center = activePt
-                )
-                drawCircle(
-                    color = CuciMoneyColors.AccentLime,
-                    radius = 5.dp.toPx(),
-                    center = activePt
-                )
-                drawCircle(
-                    color = CuciMoneyColors.BgObsidian,
-                    radius = 2.2.dp.toPx(),
-                    center = activePt
-                )
+                if (showExpense) drawPointMarker(outPts[safeIdx], expenseColor)
+                if (showIncome) drawPointMarker(inPts[safeIdx], incomeColor)
             }
 
-            // Floating Lime Pill Tooltip
+            // Floating Pill Tooltip
             if (activePoint != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 4.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(CuciMoneyColors.AccentLime)
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "${activePoint.label}: ${CuciMoneyHelpers.formatCompact(activePoint.income, visible)}",
-                        color = CuciMoneyColors.InkOnLight,
-                        style = CuciMoneyTypography.TabularStyle,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                if (activeTab == CuciAnalysisTab.ALL) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(CuciMoneyColors.SurfaceDark2)
+                            .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${activePoint.label}:",
+                            color = CuciMoneyColors.InkOnDark,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(incomeColor)
+                            )
+                            Text(
+                                text = CuciMoneyHelpers.formatCompact(activePoint.income, visible),
+                                color = incomeColor,
+                                style = CuciMoneyTypography.TabularStyle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(expenseColor)
+                            )
+                            Text(
+                                text = CuciMoneyHelpers.formatCompact(activePoint.expense, visible),
+                                color = expenseColor,
+                                style = CuciMoneyTypography.TabularStyle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                } else {
+                    val isExpense = activeTab == CuciAnalysisTab.EXPENSE
+                    val pillAmount = if (isExpense) activePoint.expense else activePoint.income
+                    val pillPrefix = if (isExpense) "Keluar" else "Masuk"
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (isExpense) expenseColor else incomeColor)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${activePoint.label} · $pillPrefix ${CuciMoneyHelpers.formatCompact(pillAmount, visible)}",
+                            color = CuciMoneyColors.InkOnLight,
+                            style = CuciMoneyTypography.TabularStyle,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
             }
         }
 
-        // Interactive Month Selectors
+        // Interactive Point Selectors
+        val compactLabels = points.size > 6
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = if (compactLabels) 4.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compactLabels) 0.dp else 4.dp)
         ) {
             points.forEachIndexed { idx, pt ->
                 val sel = idx == safeIdx
@@ -937,11 +1106,12 @@ private fun DualSplineCashflowChart(
                 ) {
                     Text(
                         text = pt.label,
-                        color = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                        color = if (sel) activeAccentColor else CuciMoneyColors.InkMutedDark,
                         fontFamily = CuciMoneyTypography.Family,
-                        fontSize = 12.sp,
+                        fontSize = if (compactLabels) 10.sp else 12.sp,
                         fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1120,7 +1290,7 @@ internal fun BudgetDetailSheet(
         it.bookId == bookId && it.month == month && it.year == year
     }
     if (budget == null) {
-        onClose()
+        LaunchedEffect(Unit) { onClose() }
         return
     }
     val spent = computeBudgetSpent(budget, uiState.transactions)
