@@ -15,7 +15,7 @@ object CallTurnEndpointHelper {
         "dan", "atau", "tapi", "tetapi", "melainkan", "soalnya", "karena", "sebab",
         "kalau", "jika", "bila", "terus", "lalu", "kemudian", "jadi", "nah",
         "eh", "ehm", "hmm", "anu", "yang", "untuk", "buat", "sama", "dengan",
-        "di", "ke", "dari", "misalnya", "kayak", "seperti", "maksudnya", "padahal",
+        "di", "ke", "dari", "misalnya", "kayak", "kayaknya", "seperti", "maksudnya", "padahal",
         "meskipun", "walaupun", "supaya", "agar", "sambil", "serta", "atau"
     )
 

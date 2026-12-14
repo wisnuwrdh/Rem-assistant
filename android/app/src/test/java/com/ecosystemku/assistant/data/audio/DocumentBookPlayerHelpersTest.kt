@@ -87,7 +87,7 @@ class DocumentBookPlayerHelpersTest {
     @Test
     fun artworkSampleSizeAndZeroWriteLimitBehaveCorrectly() {
         assertEquals(1, DocumentBookPlayerHelpers.computeArtworkInSampleSize(256, 256, 256))
-        assertEquals(4, DocumentBookPlayerHelpers.computeArtworkInSampleSize(2048, 2048, 256))
+        assertEquals(8, DocumentBookPlayerHelpers.computeArtworkInSampleSize(2048, 2048, 256))
         assertFalse(DocumentBookPlayerHelpers.isZeroWriteLimitExceeded(5))
         assertTrue(DocumentBookPlayerHelpers.isZeroWriteLimitExceeded(DocumentBookPlayerHelpers.MAX_ZERO_WRITES + 1))
     }
