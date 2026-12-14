@@ -70,6 +70,30 @@ enum class AiConfigField(
         placeholder = "sk-...",
         helper = "Opsional: isi hanya jika penyedia Vision membutuhkan API Key terpisah.",
         emptyLabel = "Pakai API Key Utama"
+    ),
+    STT_BASE_URL(
+        prefKey = "stt_base_url",
+        title = "Base URL STT (Opsional)",
+        isSecret = false,
+        placeholder = "https://api.openai.com/v1",
+        helper = "Opsional: endpoint Whisper (/audio/transcriptions). Kosongkan untuk memakai Base URL LLM utama.",
+        emptyLabel = "Pakai Base URL Utama"
+    ),
+    STT_MODEL(
+        prefKey = "stt_model",
+        title = "Model STT (Opsional)",
+        isSecret = false,
+        placeholder = "whisper-1",
+        helper = "Opsional: ID model transkripsi (mis. whisper-1 atau whisper-large-v3-turbo). Default: whisper-1.",
+        emptyLabel = "whisper-1"
+    ),
+    STT_API_KEY(
+        prefKey = "stt_api_key",
+        title = "API Key STT (Opsional)",
+        isSecret = true,
+        placeholder = "sk-...",
+        helper = "Opsional: isi hanya jika penyedia STT membutuhkan API Key terpisah dari LLM utama.",
+        emptyLabel = "Pakai API Key Utama"
     )
 }
 
@@ -264,6 +288,9 @@ data class AiConfigSnapshot(
     val llmVisionModel: String = AiConfigField.LLM_VISION_MODEL.emptyLabel,
     val llmVisionBaseUrl: String = AiConfigField.LLM_VISION_BASE_URL.emptyLabel,
     val llmVisionMaskedKey: String = AiConfigField.LLM_VISION_API_KEY.emptyLabel,
+    val sttBaseUrl: String = AiConfigField.STT_BASE_URL.emptyLabel,
+    val sttModel: String = AiConfigField.STT_MODEL.emptyLabel,
+    val sttMaskedKey: String = AiConfigField.STT_API_KEY.emptyLabel,
     val isLlmConfigured: Boolean = false,
     val ttsProviders: Map<TtsProviderId, TtsProviderSnapshot> = emptyMap()
 ) {
@@ -274,6 +301,9 @@ data class AiConfigSnapshot(
         AiConfigField.LLM_VISION_MODEL -> llmVisionModel
         AiConfigField.LLM_VISION_BASE_URL -> llmVisionBaseUrl
         AiConfigField.LLM_VISION_API_KEY -> llmVisionMaskedKey
+        AiConfigField.STT_BASE_URL -> sttBaseUrl
+        AiConfigField.STT_MODEL -> sttModel
+        AiConfigField.STT_API_KEY -> sttMaskedKey
     }
 
     fun isFilled(field: AiConfigField): Boolean = displayFor(field) != field.emptyLabel
@@ -396,6 +426,9 @@ object ApiKeyStore {
             llmVisionModel = displayValue(AiConfigField.LLM_VISION_MODEL, context),
             llmVisionBaseUrl = displayValue(AiConfigField.LLM_VISION_BASE_URL, context),
             llmVisionMaskedKey = displayValue(AiConfigField.LLM_VISION_API_KEY, context),
+            sttBaseUrl = displayValue(AiConfigField.STT_BASE_URL, context),
+            sttModel = displayValue(AiConfigField.STT_MODEL, context),
+            sttMaskedKey = displayValue(AiConfigField.STT_API_KEY, context),
             isLlmConfigured = isLlmConfigured(context),
             ttsProviders = ttsSnapshots
         )

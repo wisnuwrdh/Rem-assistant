@@ -289,5 +289,46 @@ class ToolCallMapperTest {
         assertEquals(true, tempTools.any { it.function.name == "load_skill" })
         assertEquals(false, tempTools.any { it.function.name == "manage_skill" })
     }
+
+    @Test
+    fun mapToolCallsMapsEndCallAndMediaControlDeviceActions() {
+        val calls = listOf(
+            LlmToolCallDto(
+                id = "dev_stop",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"stop_media"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "dev_pause",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"pause_media"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "dev_next",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"next_media"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "dev_end_call",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"end_call"}"""
+                )
+            )
+        )
+
+        val mapped = ToolCallMapper.mapToolCalls(calls)
+        assertEquals(4, mapped.deviceActions.size)
+        assertEquals(SseTagParser.DeviceChatAction.ControlMedia("stop"), mapped.deviceActions[0])
+        assertEquals(SseTagParser.DeviceChatAction.ControlMedia("pause"), mapped.deviceActions[1])
+        assertEquals(SseTagParser.DeviceChatAction.ControlMedia("next"), mapped.deviceActions[2])
+        assertEquals(SseTagParser.DeviceChatAction.EndCall, mapped.deviceActions[3])
+    }
 }
 

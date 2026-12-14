@@ -94,6 +94,12 @@ class TtsAudioManager(
         }
     }
     private val audioTrackLock = Any()
+    private val spokenTrackerLock = Any()
+
+    @Volatile
+    private var activeSpokenGen: Int = -1
+    private val exoChunkTextsByGen = mutableMapOf<Int, MutableMap<Int, String>>()
+    private val spokenChunksForActiveGen = mutableListOf<String>()
 
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
@@ -103,6 +109,55 @@ class TtsAudioManager(
 
     @Volatile
     private var isExoActiveSnapshot: Boolean = false
+
+    private fun resetSpokenTracker(gen: Int) {
+        synchronized(spokenTrackerLock) {
+            activeSpokenGen = gen
+            exoChunkTextsByGen.clear()
+            spokenChunksForActiveGen.clear()
+        }
+    }
+
+    private fun recordSpokenChunk(gen: Int, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        synchronized(spokenTrackerLock) {
+            if (gen != playbackGen.get()) return
+            if (activeSpokenGen != gen) {
+                activeSpokenGen = gen
+                spokenChunksForActiveGen.clear()
+            }
+            if (spokenChunksForActiveGen.lastOrNull() != clean) {
+                spokenChunksForActiveGen.add(clean)
+            }
+        }
+    }
+
+    private fun registerExoChunkText(gen: Int, chunkIndex: Int, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        synchronized(spokenTrackerLock) {
+            exoChunkTextsByGen.getOrPut(gen) { mutableMapOf() }[chunkIndex] = clean
+        }
+    }
+
+    private fun markActiveExoMediaItemSpoken() {
+        val item = exoPlayer.currentMediaItem ?: return
+        val mediaId = item.mediaId
+        if (!mediaId.startsWith("mem_")) return
+        val parts = mediaId.split('_')
+        if (parts.size < 3) return
+        val gen = parts[1].toIntOrNull() ?: return
+        val chunkIdx = parts[2].toIntOrNull() ?: return
+        val chunkText = synchronized(spokenTrackerLock) {
+            exoChunkTextsByGen[gen]?.get(chunkIdx)
+        } ?: return
+        recordSpokenChunk(gen, chunkText)
+    }
+
+    fun getSpokenTextSnapshot(): String = synchronized(spokenTrackerLock) {
+        spokenChunksForActiveGen.joinToString(" ").trim()
+    }
     private var prewarmJob: Job? = null
 
     @Volatile
@@ -241,9 +296,16 @@ class TtsAudioManager(
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         if (isPlaying) {
                             _isSpeaking.value = true
+                            markActiveExoMediaItemSpoken()
                         }
                         updateExoActiveSnapshot()
                         refreshCallAudioBusy()
+                    }
+
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        if (exoPlayer.isPlaying) {
+                            markActiveExoMediaItemSpoken()
+                        }
                     }
 
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -416,6 +478,19 @@ class TtsAudioManager(
         }
     }
 
+    fun setCallTwsMicMode(mode: TwsMicMode) {
+        callAudioRouter.setTwsMicMode(mode)
+    }
+
+    suspend fun prepareCallMicTurn(): Boolean = callAudioRouter.prepareMicTurnForBluetooth()
+
+    fun notifyCallSpeakingTurnStarting() {
+        callAudioRouter.onSpeakingTurnStarting()
+    }
+
+    fun getPreferredBluetoothInputDevice(): android.media.AudioDeviceInfo? =
+        callAudioRouter.getPreferredBluetoothInputDevice()
+
     fun enterCallMode(preferSpeakerWhenNoExternal: Boolean = true) {
         scope.launch {
             isCallModeActive = true
@@ -441,6 +516,7 @@ class TtsAudioManager(
 
     fun exitCallMode() {
         isCallModeActive = false
+        resetSpokenTracker(-1)
         scope.launch {
             stopImmediateInternal()
             applyPlayerAudioUsage(inCall = false)
@@ -465,12 +541,19 @@ class TtsAudioManager(
         chunkIndex: Int,
         bytes: ByteArray,
         ext: String,
-        replacePlaylist: Boolean = false
+        replacePlaylist: Boolean = false,
+        spokenText: String = ""
     ) {
         activeBundledClip = null
         releaseFallbackPlayer()
+        if (spokenText.isNotBlank()) {
+            registerExoChunkText(gen, chunkIndex, spokenText)
+        }
         val memUri = inMemoryWavRegistry.register(gen, chunkIndex, bytes, ext = ext)
-        val item = MediaItem.fromUri(memUri)
+        val item = MediaItem.Builder()
+            .setUri(memUri)
+            .setMediaId("mem_${gen}_${chunkIndex}")
+            .build()
         if (replacePlaylist ||
             exoPlayer.playbackState == Player.STATE_IDLE ||
             exoPlayer.playbackState == Player.STATE_ENDED
@@ -492,9 +575,14 @@ class TtsAudioManager(
         if (inCall && !isCallModeActive) return
         if (!isSpeechTtsReady()) return
 
+        if (inCall) {
+            callAudioRouter.onSpeakingTurnStarting()
+            applyPlayerAudioUsage(inCall = true)
+        }
         RemMediaControllerHost.pauseForChatTts()
         stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
+        resetSpokenTracker(myGen)
         val channel = Channel<String>(Channel.UNLIMITED)
         callSentenceChannel = channel
         streamInCall = inCall
@@ -572,7 +660,7 @@ class TtsAudioManager(
                             }
                         },
                         synthesize = { req -> synthesizeWithFailover(req.text, req.languageCode) },
-                        onChunkReady = { chunkIndex, _, payload ->
+                        onChunkReady = { chunkIndex, req, payload ->
                             if (isStreamAborted()) {
                                 false
                             } else {
@@ -581,7 +669,8 @@ class TtsAudioManager(
                                     chunkIndex = chunkIndex,
                                     bytes = payload.bytes,
                                     ext = payload.extension,
-                                    replacePlaylist = chunkIndex == 0
+                                    replacePlaylist = chunkIndex == 0,
+                                    spokenText = req.text
                                 )
                                 true
                             }
@@ -826,6 +915,7 @@ class TtsAudioManager(
         RemMediaControllerHost.pauseForChatTts()
         stopTtsImmediateInternal()
         val myGen = playbackGen.incrementAndGet()
+        resetSpokenTracker(myGen)
         val active = getActiveProviderAndConfig()
         val useLocalDirectly = isLocalPiperPrimary()
         val allowRuntimeFailover = engineMode == TtsEngineMode.AUTO &&
@@ -1129,6 +1219,9 @@ class TtsAudioManager(
                     break
                 }
                 if (audio.samples.isEmpty()) continue
+                if (audio.spokenText.isNotBlank()) {
+                    recordSpokenChunk(myGen, audio.spokenText)
+                }
 
                 if (track == null || currentRate != audio.sampleRate) {
                     val oldTrack = track
@@ -1386,7 +1479,7 @@ class TtsAudioManager(
                 }
             },
             synthesize = { req -> synthesizeWithFailover(req.text, req.languageCode) },
-            onChunkReady = { chunkIdx, _, payload ->
+            onChunkReady = { chunkIdx, req, payload ->
                 if (isAborted()) {
                     false
                 } else {
@@ -1395,7 +1488,8 @@ class TtsAudioManager(
                         chunkIndex = chunkIdx,
                         bytes = payload.bytes,
                         ext = payload.extension,
-                        replacePlaylist = chunkIdx == 0
+                        replacePlaylist = chunkIdx == 0,
+                        spokenText = req.text
                     )
                     true
                 }

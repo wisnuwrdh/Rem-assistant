@@ -44,4 +44,29 @@ class ListeningCommandHelperTest {
             ListeningCommandHelper.applyCommandMention("rem @pl", ListeningCommandHelper.COMMAND_PLAY_MUSIC)
         )
     }
+
+    @Test
+    fun resolvesListeningBookTargetFromPendingOrSessionDocuments() {
+        assertEquals(
+            "doc_2__baru.pdf",
+            ListeningCommandHelper.resolveBookDocumentTarget(
+                pendingAttachments = listOf("att_1.jpg", "doc_2__baru.pdf"),
+                sessionAttachmentsReversed = listOf("doc_1__lama.md")
+            )
+        )
+        assertEquals(
+            "doc_1__lama.md",
+            ListeningCommandHelper.resolveBookDocumentTarget(
+                pendingAttachments = listOf("att_1.jpg"),
+                sessionAttachmentsReversed = listOf("att_2.jpg", "doc_1__lama.md", "doc_0__lebih_lama.txt")
+            )
+        )
+        assertEquals(
+            null,
+            ListeningCommandHelper.resolveBookDocumentTarget(
+                pendingAttachments = emptyList(),
+                sessionAttachmentsReversed = listOf("att_2.jpg")
+            )
+        )
+    }
 }

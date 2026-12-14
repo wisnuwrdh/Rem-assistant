@@ -255,10 +255,10 @@ object RemToolDefinitions {
         },
         tool(
             name = "device_action",
-            description = "Jalankan aksi perangkat Android (alarm/timer, pengingat lokal Rem, batalkan pengingat, acara kalender, buka app, setelan sistem, putar musik lokal, buka URL, bagikan teks). HANYA panggil jika user secara eksplisit memerintahkan aksi perangkat; JANGAN dijalankan saat user sekadar bercerita jam/jadwal rencana.",
+            description = "Jalankan aksi perangkat Android (alarm/timer, pengingat lokal Rem, batalkan pengingat, acara kalender, buka app, setelan sistem, putar atau hentikan/jeda/ganti musik & audiobook, akhiri panggilan telepon Rem, buka URL, bagikan teks). HANYA panggil jika user secara eksplisit memerintahkan aksi perangkat; JANGAN dijalankan saat user sekadar bercerita jam/jadwal rencana.",
             required = listOf("action")
         ) {
-            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "play_music", "open_url", "share")))
+            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "play_music", "stop_media", "pause_media", "resume_media", "next_media", "prev_media", "end_call", "open_url", "share")))
             put("time", stringProp("Jam HH:mm (untuk alarm/reminder/cal_add mulai)"))
             put("end_time", stringProp("Jam selesai HH:mm (untuk cal_add)"))
             put("date", stringProp("Tanggal YYYY-MM-DD atau hari_ini/besok/lusa"))

@@ -550,4 +550,21 @@ class SseTagParserTest {
         val proseBracket = SseTagParser.parseFinal("Catatan [sementara")
         assertEquals("Catatan [sementara", proseBracket.cleanText)
     }
+
+    @Test
+    fun deviceEndCallAndMediaControlTagsAreParsedAndStripped() {
+        val endCall = SseTagParser.parseFinal("Baik Tuan, Rem tutup teleponnya ya. [DEVICE:END_CALL] [EXPR:smile]")
+        assertEquals("Baik Tuan, Rem tutup teleponnya ya.", endCall.cleanText)
+        assertEquals(listOf(SseTagParser.DeviceChatAction.EndCall), endCall.deviceActions)
+
+        val stopMedia = SseTagParser.parseFinal("Oke, musiknya Rem matikan. [DEVICE:STOP_MEDIA]")
+        assertEquals("Oke, musiknya Rem matikan.", stopMedia.cleanText)
+        assertEquals(listOf(SseTagParser.DeviceChatAction.ControlMedia("stop")), stopMedia.deviceActions)
+
+        val pauseMedia = SseTagParser.parseFinal("Dijeda dulu. [DEVICE:PAUSE_MEDIA]")
+        assertEquals(listOf(SseTagParser.DeviceChatAction.ControlMedia("pause")), pauseMedia.deviceActions)
+
+        val nextMedia = SseTagParser.parseFinal("Lanjut lagu berikutnya. [DEVICE:NEXT_MEDIA]")
+        assertEquals(listOf(SseTagParser.DeviceChatAction.ControlMedia("next")), nextMedia.deviceActions)
+    }
 }

@@ -28,6 +28,10 @@ class BookBookmarkStoreTest {
         )
         assertEquals(setOf("doc_1__a.pdf", "doc_3__c.txt"), kept)
         assertEquals(setOf("doc_2__b.md"), removed)
-        assertTrue(BookBookmarkCodec.prefKeyFor("doc_1__a.pdf").startsWith("listeningbook_bm_"))
+        val keyA = BookBookmarkCodec.prefKeyFor("doc_1__a.pdf")
+        val keyB = BookBookmarkCodec.prefKeyFor("doc_2__b.md")
+        assertTrue(keyA.startsWith("listeningbook_bm_"))
+        assertTrue(keyA.length > "listeningbook_bm_".length + 8)
+        assertTrue(keyA != keyB)
     }
 }

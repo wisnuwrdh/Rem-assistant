@@ -69,6 +69,14 @@ object ListeningCommandHelper {
     fun applyListeningBookMention(input: String): String =
         applyCommandMention(input, COMMAND_LISTENING_BOOK)
 
+    fun resolveBookDocumentTarget(
+        pendingAttachments: List<String>,
+        sessionAttachmentsReversed: List<String>
+    ): String? {
+        return pendingAttachments.firstOrNull { ChatDocumentProcessor.isDocumentAttachment(it) }
+            ?: sessionAttachmentsReversed.firstOrNull { ChatDocumentProcessor.isDocumentAttachment(it) }
+    }
+
     private fun trailingMentionToken(input: String): String? {
         if (input.isEmpty()) return null
         val lastWhitespace = input.indexOfLast { it.isWhitespace() }

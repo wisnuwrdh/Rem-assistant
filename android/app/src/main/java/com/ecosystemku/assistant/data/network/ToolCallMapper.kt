@@ -657,6 +657,24 @@ object ToolCallMapper {
                     .ifBlank { "acak" }
                 SseTagParser.DeviceChatAction.PlayMusic(query.take(120))
             }
+            "stop_media", "stop_music", "matikan_musik", "hentikan_musik", "stop_audiobook", "stop_book" -> {
+                SseTagParser.DeviceChatAction.ControlMedia("stop")
+            }
+            "pause_media", "pause_music", "jeda_musik", "pause_book" -> {
+                SseTagParser.DeviceChatAction.ControlMedia("pause")
+            }
+            "resume_media", "resume_music", "lanjut_musik", "lanjutkan_musik" -> {
+                SseTagParser.DeviceChatAction.ControlMedia("resume")
+            }
+            "next_media", "next_song", "lagu_berikutnya", "next_section" -> {
+                SseTagParser.DeviceChatAction.ControlMedia("next")
+            }
+            "prev_media", "prev_song", "previous_media", "lagu_sebelumnya" -> {
+                SseTagParser.DeviceChatAction.ControlMedia("previous")
+            }
+            "end_call", "hang_up", "tutup_telepon", "tutup_call", "akhiri_panggilan" -> {
+                SseTagParser.DeviceChatAction.EndCall
+            }
             else -> null
         }
     }

@@ -115,36 +115,36 @@ object ChatAttachmentStorage {
                 return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal $maxMb MB)")
             }
 
-            val rawBytes = resolver.openInputStream(uri)?.use { input ->
-                val baos = ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                var total = 0L
-                while (true) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    total += read
-                    if (total > maxInputBytes) {
-                        val maxMb = maxInputBytes / (1024L * 1024L)
-                        return@withContext DocumentSaveResult.Error("File terlalu besar (maksimal $maxMb MB)")
-                    }
-                    baos.write(buf, 0, read)
-                }
-                baos.toByteArray()
-            } ?: return@withContext DocumentSaveResult.Error("Gagal membuka file dari penyimpanan")
-
             val decodedText = if (resolvedExt == "pdf") {
-                val extractedRes = PdfTextExtractor.extractText(context, rawBytes.inputStream())
-                val extracted = extractedRes.getOrElse { err ->
-                    return@withContext DocumentSaveResult.Error(
-                        err.message?.takeIf { it.isNotBlank() } ?: "Gagal mengekstrak teks PDF"
-                    )
+                val tempPdf = File.createTempFile("pdf_in_", ".pdf", context.cacheDir)
+                try {
+                    val copyErr = FileOutputStream(tempPdf).use { fos ->
+                        copyUriWithByteLimit(resolver, uri, maxInputBytes, fos)
+                    }
+                    if (copyErr != null) {
+                        return@withContext DocumentSaveResult.Error(copyErr)
+                    }
+
+                    val extractedRes = PdfTextExtractor.extractText(context, tempPdf)
+                    val extracted = extractedRes.getOrElse { err ->
+                        return@withContext DocumentSaveResult.Error(
+                            err.message?.takeIf { it.isNotBlank() } ?: "Gagal mengekstrak teks PDF"
+                        )
+                    }
+                    if (extracted.toByteArray(Charsets.UTF_8).size > MAX_DOCUMENT_BYTES) {
+                        return@withContext DocumentSaveResult.Error("Teks PDF hasil ekstrak terlalu besar (maksimal 5 MB)")
+                    }
+                    extracted
+                } finally {
+                    runCatching { tempPdf.delete() }
                 }
-                if (extracted.toByteArray(Charsets.UTF_8).size > MAX_DOCUMENT_BYTES) {
-                    return@withContext DocumentSaveResult.Error("Teks PDF hasil ekstrak terlalu besar (maksimal 5 MB)")
-                }
-                extracted
             } else {
-                ChatDocumentProcessor.decodeUtf8Text(rawBytes)
+                val baos = ByteArrayOutputStream()
+                val copyErr = copyUriWithByteLimit(resolver, uri, maxInputBytes, baos)
+                if (copyErr != null) {
+                    return@withContext DocumentSaveResult.Error(copyErr)
+                }
+                ChatDocumentProcessor.decodeUtf8Text(baos.toByteArray())
                     ?: return@withContext DocumentSaveResult.Error("File kosong atau bukan teks UTF-8 valid")
             }
 
@@ -310,5 +310,29 @@ object ChatAttachmentStorage {
             else -> return bitmap
         }
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    private fun copyUriWithByteLimit(
+        resolver: android.content.ContentResolver,
+        uri: Uri,
+        maxInputBytes: Long,
+        output: java.io.OutputStream
+    ): String? {
+        val input = resolver.openInputStream(uri) ?: return "Gagal membuka file dari penyimpanan"
+        return input.use { stream ->
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxInputBytes) {
+                    val maxMb = maxInputBytes / (1024L * 1024L)
+                    return@use "File terlalu besar (maksimal $maxMb MB)"
+                }
+                output.write(buf, 0, read)
+            }
+            null
+        }
     }
 }

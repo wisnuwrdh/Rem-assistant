@@ -110,6 +110,7 @@ import com.ecosystemku.assistant.device.AndroidDeviceBridge
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.ui.asisten.RemVoiceInputDialog
+import com.ecosystemku.assistant.ui.components.MentionCommandSuggestionsPopup
 import com.ecosystemku.assistant.ui.components.ReasoningEffortMenuSection
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderLight
@@ -156,14 +157,24 @@ class RemAssistOverlayActivity : FragmentActivity() {
 
             LaunchedEffect(viewModel) {
                 viewModel.deviceEvents.collect { event ->
-                    if (event is DeviceActionEvent.RequestPermission) {
-                        devicePermLauncher.launch(event.permission)
-                    } else {
-                        val err = AndroidDeviceBridge.executeAction(this@RemAssistOverlayActivity, event)
-                        if (!err.isNullOrBlank()) {
-                            viewModel.showBannerMessage(err)
-                        } else if (AndroidDeviceBridge.isExternalLaunchEvent(event)) {
-                            finish()
+                    when (event) {
+                        is DeviceActionEvent.RequestPermission -> {
+                            devicePermLauncher.launch(event.permission)
+                        }
+                        is DeviceActionEvent.PlayLocalMusic -> {
+                            viewModel.playLocalMusicByQuery(event.query)
+                        }
+                        is DeviceActionEvent.ControlMedia -> {
+                            viewModel.handleMediaControlCommand(event.command)
+                        }
+                        is DeviceActionEvent.EndCall -> Unit
+                        else -> {
+                            val err = AndroidDeviceBridge.executeAction(this@RemAssistOverlayActivity, event)
+                            if (!err.isNullOrBlank()) {
+                                viewModel.showBannerMessage(err)
+                            } else if (AndroidDeviceBridge.isExternalLaunchEvent(event)) {
+                                finish()
+                            }
                         }
                     }
                 }
@@ -190,6 +201,9 @@ class RemAssistOverlayActivity : FragmentActivity() {
                     inputText = inputText,
                     streamingText = streamingText,
                     thinkingStatus = thinkingStatus,
+                    requestDocumentPickerForListening = uiState.requestDocumentPickerForListening,
+                    onConsumeListeningPickerRequest = viewModel::consumeListeningDocumentPickerRequest,
+                    onCancelPendingListeningUpload = viewModel::cancelPendingListeningUpload,
                     onInputChanged = viewModel::onInputChanged,
                     onToggleVoiceAutoSend = viewModel::toggleVoiceAutoSend,
                     onSetReasoningEffortPreset = viewModel::setReasoningEffortPreset,
@@ -259,6 +273,9 @@ private fun AssistOverlaySheet(
     inputText: String,
     streamingText: String,
     thinkingStatus: String,
+    requestDocumentPickerForListening: Boolean = false,
+    onConsumeListeningPickerRequest: () -> Unit = {},
+    onCancelPendingListeningUpload: () -> Unit = {},
     onInputChanged: (String) -> Unit,
     onToggleVoiceAutoSend: (Boolean) -> Unit,
     onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit,
@@ -298,6 +315,20 @@ private fun AssistOverlaySheet(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onAddDocumentUris(uris)
+        } else {
+            onCancelPendingListeningUpload()
+        }
+    }
+
+    LaunchedEffect(requestDocumentPickerForListening) {
+        if (requestDocumentPickerForListening) {
+            onConsumeListeningPickerRequest()
+            runCatching {
+                documentLauncher.launch(ChatAttachmentStorage.SUPPORTED_DOCUMENT_MIME_TYPES)
+            }.onFailure {
+                onCancelPendingListeningUpload()
+                onBannerMessage("Pemilih dokumen tidak dapat dibuka di perangkat ini")
+            }
         }
     }
 
@@ -620,6 +651,12 @@ private fun AssistOverlaySheet(
                     onClick = onOpenFullRem
                 )
             }
+
+            MentionCommandSuggestionsPopup(
+                inputText = inputText,
+                isThinking = uiState.isThinking,
+                onApplyMention = onInputChanged
+            )
 
             // Pending attachment pills
             if (uiState.pendingAttachments.isNotEmpty()) {

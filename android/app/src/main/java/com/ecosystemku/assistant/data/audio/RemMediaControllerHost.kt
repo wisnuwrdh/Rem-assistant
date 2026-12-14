@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Jembatan ringan antara UI/ViewModel dan [RemMediaPlaybackService].
@@ -27,10 +28,22 @@ object RemMediaControllerHost {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var pendingSource: PlaybackSource? = null
-    private var chatAudioManagerRef: WeakReference<TtsAudioManager>? = null
+    private val chatAudioManagers = CopyOnWriteArrayList<WeakReference<TtsAudioManager>>()
 
     fun registerChatAudioManager(manager: TtsAudioManager) {
-        chatAudioManagerRef = WeakReference(manager)
+        chatAudioManagers.removeAll { it.get() == null || it.get() === manager }
+        chatAudioManagers.add(WeakReference(manager))
+    }
+
+    private fun stopRegisteredChatAudioManagers() {
+        chatAudioManagers.forEach { ref ->
+            val mgr = ref.get()
+            if (mgr != null) {
+                mgr.stop()
+            } else {
+                chatAudioManagers.remove(ref)
+            }
+        }
     }
 
     fun pauseForChatTts() {
@@ -53,11 +66,11 @@ object RemMediaControllerHost {
         pendingSource = null
         when (pending) {
             is PlaybackSource.Document -> {
-                chatAudioManagerRef?.get()?.stop()
+                stopRegisteredChatAudioManagers()
                 service.playDocumentSource(pending)
             }
             is PlaybackSource.AudioPlaylist -> {
-                chatAudioManagerRef?.get()?.stop()
+                stopRegisteredChatAudioManagers()
                 service.playMusicPlaylist(pending)
             }
             else -> Unit
@@ -72,7 +85,7 @@ object RemMediaControllerHost {
 
     fun playDocument(context: Context, source: PlaybackSource.Document) {
         val appCtx = context.applicationContext
-        chatAudioManagerRef?.get()?.stop()
+        stopRegisteredChatAudioManagers()
         ensureControllerConnected(appCtx)
 
         val svc = serviceRef
@@ -86,7 +99,7 @@ object RemMediaControllerHost {
     fun playMusic(context: Context, source: PlaybackSource.AudioPlaylist) {
         if (source.tracks.isEmpty()) return
         val appCtx = context.applicationContext
-        chatAudioManagerRef?.get()?.stop()
+        stopRegisteredChatAudioManagers()
         ensureControllerConnected(appCtx)
 
         val svc = serviceRef
@@ -104,7 +117,7 @@ object RemMediaControllerHost {
             if (ctrl.isPlaying || _state.value.isPlaying) {
                 ctrl.pause()
             } else {
-                chatAudioManagerRef?.get()?.stop()
+                stopRegisteredChatAudioManagers()
                 ctrl.play()
             }
             return
@@ -113,7 +126,7 @@ object RemMediaControllerHost {
             if (_state.value.isPlaying) {
                 activePlayer.pause()
             } else {
-                chatAudioManagerRef?.get()?.stop()
+                stopRegisteredChatAudioManagers()
                 activePlayer.play()
             }
         }
@@ -198,6 +211,39 @@ object RemMediaControllerHost {
 
     fun stopAndClear() {
         serviceRef?.stopAndClearActive() ?: servicePlayer?.stopAndClearSource()
+    }
+
+    fun handleMediaControlCommand(command: String): String {
+        val st = _state.value
+        if (!st.isActive) {
+            return "Tidak ada musik atau bacaan yang sedang diputar"
+        }
+        return when (command.lowercase()) {
+            "stop" -> {
+                stopAndClear()
+                "Pemutaran dihentikan"
+            }
+            "pause" -> {
+                if (st.isPlaying) togglePlayPause()
+                "Pemutaran dijeda"
+            }
+            "resume" -> {
+                if (!st.isPlaying) togglePlayPause()
+                "Pemutaran dilanjutkan"
+            }
+            "next" -> {
+                nextSection()
+                if (st.isMusicMode) "Lanjut ke lagu berikutnya" else "Lanjut ke bagian berikutnya"
+            }
+            "previous" -> {
+                previousSection()
+                if (st.isMusicMode) "Kembali ke lagu sebelumnya" else "Kembali ke bagian sebelumnya"
+            }
+            else -> {
+                stopAndClear()
+                "Pemutaran dihentikan"
+            }
+        }
     }
 
     private fun ensureControllerConnected(appContext: Context) {

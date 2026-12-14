@@ -112,23 +112,6 @@ class RemMediaPlaybackService : MediaSessionService() {
             bookPlayer = it
         }
 
-        val exo = ExoPlayer.Builder(this)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
-            .build()
-            .apply {
-                repeatMode = Player.REPEAT_MODE_ALL
-                addListener(musicPlayerListener)
-            }
-        musicPlayer = exo
-
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_LISTENING_PLAYER, true)
@@ -145,6 +128,27 @@ class RemMediaPlaybackService : MediaSessionService() {
             .build()
 
         RemMediaControllerHost.attachService(this, docPlayer)
+    }
+
+    private fun ensureMusicPlayer(): ExoPlayer {
+        val existing = musicPlayer
+        if (existing != null) return existing
+        return ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ALL
+                addListener(musicPlayerListener)
+            }
+            .also { musicPlayer = it }
     }
 
     fun playDocumentSource(source: PlaybackSource.Document) {
@@ -172,7 +176,7 @@ class RemMediaPlaybackService : MediaSessionService() {
         musicErrorMsg = null
         cancelMusicSleepTimer()
 
-        val exo = musicPlayer ?: return
+        val exo = ensureMusicPlayer()
         if (mediaSession?.player !== exo) {
             mediaSession?.setPlayer(exo)
         }

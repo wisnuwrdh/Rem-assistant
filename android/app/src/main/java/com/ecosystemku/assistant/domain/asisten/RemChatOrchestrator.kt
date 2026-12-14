@@ -2,6 +2,7 @@ package com.ecosystemku.assistant.domain.asisten
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.ecosystemku.assistant.data.audio.CallBargeInVadHelpers
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
@@ -36,8 +37,11 @@ import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
 import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.util.Locale
 
@@ -81,6 +85,7 @@ interface OrchestratorUiCallbacks {
     fun onDevicePermissionNeeded(event: DeviceActionEvent.RequestPermission)
     fun onTemporaryAssistantMessage(message: ChatMessageEntity) {}
     fun onTemporaryActiveSkillsChanged(skillIds: List<String>) {}
+    fun onCallAssistantMessageSaved(messageId: Long, fullContent: String) {}
     fun resetIdleTimer()
     fun hideIdleBubble()
 }
@@ -352,7 +357,9 @@ class RemChatOrchestrator(
         val explicitSkillDismissal = com.ecosystemku.assistant.data.skills.RemSkillSelector
             .isExplicitSkillDismissal(lastUserText.orEmpty())
         val promptTurnCache = PromptTurnCache()
+        var savedAssistantMsgId: Long? = null
 
+        try {
         for (step in 0..8) {
             val snap = callbacks.getSnapshot()
             val effectiveCorrection = listOfNotNull(
@@ -1005,8 +1012,12 @@ class RemChatOrchestrator(
             if (isTemporaryChat) {
                 callbacks.onTemporaryAssistantMessage(assistantMsg)
             } else {
-                chatDao.insert(assistantMsg)
+                val insertedId = chatDao.insert(assistantMsg)
+                savedAssistantMsgId = insertedId
                 chatDao.touchSession(sessionId, replyTs)
+                if (isCallMode) {
+                    callbacks.onCallAssistantMessageSaved(insertedId, finalReplyText)
+                }
             }
         }
 
@@ -1103,6 +1114,9 @@ class RemChatOrchestrator(
                 }
             }
         }
+        if (!roundDispatch.didLaunchExternalIntent && roundDispatch.externalLaunchEvents.isNotEmpty()) {
+            actionDispatcher.emitDeviceEvents(roundDispatch.externalLaunchEvents)
+        }
 
         callbacks.setThinkingStatus("")
         callbacks.setStreamingText("")
@@ -1117,6 +1131,30 @@ class RemChatOrchestrator(
         }
         if (!isTemporaryChat && finalReplyText.isNotEmpty()) {
             compactSessionIfNeeded(sessionId = sessionId)
+        }
+        } catch (cancelEx: CancellationException) {
+            if (isCallMode && !isTemporaryChat && savedAssistantMsgId == null) {
+                val spokenSoFar = audioManager.getSpokenTextSnapshot()
+                if (spokenSoFar.isNotBlank()) {
+                    val interruptedContent = CallBargeInVadHelpers.buildInterruptedAssistantContent(spokenSoFar)
+                    withContext(NonCancellable) {
+                        val interruptedTs = System.currentTimeMillis()
+                        runCatching {
+                            val insertedId = chatDao.insert(
+                                ChatMessageEntity(
+                                    sessionId = sessionId,
+                                    role = "assistant",
+                                    content = interruptedContent,
+                                    createdAt = interruptedTs
+                                )
+                            )
+                            chatDao.touchSession(sessionId, interruptedTs)
+                            callbacks.onCallAssistantMessageSaved(insertedId, interruptedContent)
+                        }
+                    }
+                }
+            }
+            throw cancelEx
         }
     }
 

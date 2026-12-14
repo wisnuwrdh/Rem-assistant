@@ -157,4 +157,36 @@ class LocalPiperOnnxMetadataHelperTest {
         }
         assertTrue(onnxFailed)
     }
+
+    @Test
+    fun resolveLanguageCodeDetectsEnglishIndonesianAndFallback() {
+        val enDir = tempFolder.newFolder("piper_en")
+        File(enDir, "rem_id.onnx.json").writeText(
+            """
+            {
+              "audio": { "sample_rate": 22050 },
+              "espeak": { "voice": "en-us" },
+              "language": { "code": "en_US", "name_english": "English" }
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8
+        )
+        assertEquals("en", LocalPiperOnnxMetadataHelper.resolveLanguageCode(enDir))
+
+        val idDir = tempFolder.newFolder("piper_id")
+        File(idDir, "rem_id.onnx.json").writeText(
+            """
+            {
+              "audio": { "sample_rate": 22050 },
+              "espeak": { "voice": "id" },
+              "language": { "code": "id_ID" }
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8
+        )
+        assertEquals("id", LocalPiperOnnxMetadataHelper.resolveLanguageCode(idDir))
+
+        val emptyDir = tempFolder.newFolder("piper_empty")
+        assertEquals("id", LocalPiperOnnxMetadataHelper.resolveLanguageCode(emptyDir))
+    }
 }

@@ -364,6 +364,8 @@ object SseTagParser {
         data class OpenApp(val appQuery: String) : DeviceChatAction()
         data class OpenSettings(val target: String) : DeviceChatAction()
         data class PlayMusic(val query: String) : DeviceChatAction()
+        data class ControlMedia(val command: String) : DeviceChatAction()
+        data object EndCall : DeviceChatAction()
     }
 
     sealed class SkillChatAction {
@@ -2019,6 +2021,24 @@ object SseTagParser {
             "PLAY_MUSIC", "MUSIC", "PUTAR_MUSIK", "PLAY_SONG" -> {
                 val query = parts.drop(1).joinToString(" ").trim().ifBlank { "acak" }
                 DeviceChatAction.PlayMusic(query = query.take(120))
+            }
+            "STOP_MEDIA", "STOP_MUSIC", "MATIKAN_MUSIK", "HENTIKAN_MUSIK", "STOP_AUDIOBOOK", "STOP_BOOK" -> {
+                DeviceChatAction.ControlMedia("stop")
+            }
+            "PAUSE_MEDIA", "PAUSE_MUSIC", "JEDA_MUSIK", "PAUSE_BOOK" -> {
+                DeviceChatAction.ControlMedia("pause")
+            }
+            "RESUME_MEDIA", "RESUME_MUSIC", "LANJUT_MUSIK", "LANJUTKAN_MUSIK" -> {
+                DeviceChatAction.ControlMedia("resume")
+            }
+            "NEXT_MEDIA", "NEXT_SONG", "LAGU_BERIKUTNYA", "NEXT_SECTION" -> {
+                DeviceChatAction.ControlMedia("next")
+            }
+            "PREV_MEDIA", "PREV_SONG", "PREVIOUS_MEDIA", "LAGU_SEBELUMNYA" -> {
+                DeviceChatAction.ControlMedia("previous")
+            }
+            "END_CALL", "HANG_UP", "TUTUP_TELEPON", "TUTUP_CALL", "AKHIRI_PANGGILAN" -> {
+                DeviceChatAction.EndCall
             }
             else -> null
         }

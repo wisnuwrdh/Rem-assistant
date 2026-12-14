@@ -35,11 +35,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ecosystemku.assistant.data.audio.CallSttMode
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
 import com.ecosystemku.assistant.data.audio.TtsProviderId
 import com.ecosystemku.assistant.data.audio.TtsProviderRegistry
+import com.ecosystemku.assistant.data.audio.TwsMicMode
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
 import com.ecosystemku.assistant.data.local.TtsFieldKind
@@ -61,7 +63,7 @@ import java.util.Locale
 /**
  * Konten sub-halaman Setelan -> AI & Suara (Konfigurasi LLM utama/vision,
  * tool calling, max_tokens, provider TTS cloud & Piper offline,
- * dan tes koneksi API).
+ * Mode Telepon latar belakang/TWS, dan tes koneksi API).
  */
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.setelanAiSuaraItems(
@@ -81,6 +83,9 @@ internal fun LazyListScope.setelanAiSuaraItems(
     isTestingApi: Boolean,
     apiConnectionOk: Boolean,
     apiConnectionLabel: String,
+    callBackgroundEnabled: Boolean,
+    callTwsMicMode: TwsMicMode,
+    callSttMode: CallSttMode,
     onEditAiField: (AiConfigField) -> Unit,
     onSetToolCallMode: (ToolCallMode) -> Unit,
     onSetMaxTokensPreset: (MaxTokensPreset) -> Unit,
@@ -93,7 +98,10 @@ internal fun LazyListScope.setelanAiSuaraItems(
     onLaunchLocalPiperZip: () -> Unit,
     onTestLocalPiperVoice: () -> Unit,
     onRequestDeleteLocalPiper: () -> Unit,
-    onTestApiConnection: () -> Unit
+    onTestApiConnection: () -> Unit,
+    onToggleCallBackground: (Boolean) -> Unit,
+    onSetCallTwsMicMode: (TwsMicMode) -> Unit,
+    onSetCallSttMode: (CallSttMode) -> Unit
 ) {
     item(key = "ai_suara_main") {
         SettingsSection(title = "AI & SUARA", trailing = "Full Custom") {
@@ -269,6 +277,127 @@ internal fun LazyListScope.setelanAiSuaraItems(
                     apiConnectionLabel = apiConnectionLabel,
                     onTestApiConnection = onTestApiConnection
                 )
+            }
+        }
+    }
+
+    item(key = "ai_suara_call_tws") {
+        SettingsSection(
+            title = "MODE TELEPON & TWS",
+            badgeText = if (callBackgroundEnabled) "Aktif" else null
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleCallBackground(!callBackgroundEnabled) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Tetap Jalan Saat Layar Mati",
+                            fontFamily = UiSans,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Jalankan Mode Telepon lewat layanan latar belakang agar ngobrol via TWS tetap hidup saat layar mati (jika mati, balik ke mode layar menyala)",
+                            fontFamily = UiSans,
+                            fontSize = 11.sp,
+                            color = TextMuted
+                        )
+                    }
+                    NotifSwitchPill(checked = callBackgroundEnabled)
+                }
+
+                if (callBackgroundEnabled) {
+                    HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Mikrofon saat Pakai TWS",
+                            fontFamily = UiSans,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextMuted
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TwsMicMode.entries.forEach { mode ->
+                                AiOptionChip(
+                                    label = mode.label,
+                                    active = callTwsMicMode == mode,
+                                    onClick = { onSetCallTwsMicMode(mode) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = callTwsMicMode.description,
+                            fontFamily = UiSans,
+                            fontSize = 10.5.sp,
+                            color = TextSubtle
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Pengenal Suara (STT)",
+                            fontFamily = UiSans,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextMuted
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CallSttMode.entries.forEach { mode ->
+                                AiOptionChip(
+                                    label = mode.label,
+                                    active = callSttMode == mode,
+                                    onClick = { onSetCallSttMode(mode) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = callSttMode.description,
+                            fontFamily = UiSans,
+                            fontSize = 10.5.sp,
+                            color = TextSubtle
+                        )
+                    }
+
+                    if (callSttMode == CallSttMode.CLOUD_WHISPER) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Endpoint Cloud STT (Opsional — kosongkan untuk pakai Base URL & API Key LLM utama)",
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextMuted
+                            )
+                            listOf(
+                                AiConfigField.STT_BASE_URL,
+                                AiConfigField.STT_MODEL,
+                                AiConfigField.STT_API_KEY
+                            ).forEach { field ->
+                                AiConfigRow(
+                                    label = field.title,
+                                    displayValue = aiConfig.displayFor(field),
+                                    filled = aiConfig.isFilled(field),
+                                    isSecret = field.isSecret,
+                                    onClick = { onEditAiField(field) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

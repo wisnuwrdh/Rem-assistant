@@ -7,9 +7,14 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.Executor
+import kotlin.coroutines.resume
 
 /**
  * Rute output audio aktif saat Mode Telepon Rem berlangsung.
@@ -22,17 +27,35 @@ enum class CallAudioRoute {
 }
 
 /**
+ * Aturan murni penentuan jalur SCO Bluetooth berdasarkan mode mik TWS & fase giliran bicara.
+ */
+object CallAudioPolicyHelpers {
+    fun shouldPreferBluetoothSco(
+        twsMicMode: TwsMicMode,
+        isListeningTurnActive: Boolean
+    ): Boolean = when (twsMicMode) {
+        TwsMicMode.PHONE_MIC -> false
+        TwsMicMode.TWS_SCO_INSTANT -> true
+        TwsMicMode.TWS_HYBRID -> isListeningTurnActive
+    }
+}
+
+/**
  * Mengelola routing audio Mode Telepon Rem dengan prioritas:
  * TWS / Bluetooth -> Headset Kabel/USB -> Speaker (default bila tak ada perangkat eksternal) -> Earpiece.
  *
- * Mendukung perangkat BLE Audio (`TYPE_BLE_HEADSET`), Bluetooth HFP/SCO (`TYPE_BLUETOOTH_SCO`),
- * maupun TWS A2DP-only (`TYPE_BLUETOOTH_A2DP`) tanpa mewajibkan izin runtime Bluetooth.
+ * Mendukung mode:
+ * - [TwsMicMode.PHONE_MIC]: A2DP (`MODE_NORMAL` + `USAGE_MEDIA`) untuk suara jernih, mic HP.
+ * - [TwsMicMode.TWS_HYBRID]: SCO saat giliran mendengar (mic TWS), lalu balik ke A2DP saat Rem bicara.
+ * - [TwsMicMode.TWS_SCO_INSTANT]: SCO (`MODE_IN_COMMUNICATION`) terus-menerus tanpa jeda transisi.
  */
 class CallAudioRouter(context: Context) {
 
+    private val appContext = context.applicationContext
     private val audioManager =
-        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainExecutor = Executor { runnable -> mainHandler.post(runnable) }
 
     private var savedMode: Int = AudioManager.MODE_NORMAL
     private var savedSpeakerphoneOn: Boolean = false
@@ -40,6 +63,8 @@ class CallAudioRouter(context: Context) {
     private var forceSpeaker: Boolean = false
     private var callbackRegistered: Boolean = false
     private var scoStarted: Boolean = false
+    private var twsMicMode: TwsMicMode = TwsMicMode.PHONE_MIC
+    private var isListeningTurnActive: Boolean = false
 
     private val _currentRoute = MutableStateFlow(CallAudioRoute.SPEAKER)
     val currentRoute: StateFlow<CallAudioRoute> = _currentRoute.asStateFlow()
@@ -63,6 +88,14 @@ class CallAudioRouter(context: Context) {
         }
     }
 
+    fun setTwsMicMode(mode: TwsMicMode) {
+        if (twsMicMode == mode) return
+        twsMicMode = mode
+        if (isInCallMode) {
+            applyRoute()
+        }
+    }
+
     /**
      * Masuk ke Mode Telepon.
      *
@@ -77,9 +110,112 @@ class CallAudioRouter(context: Context) {
             savedSpeakerphoneOn = runCatching { audioManager.isSpeakerphoneOn }.getOrDefault(false)
             isInCallMode = true
         }
+        isListeningTurnActive = false
         registerDeviceCallbackIfNeeded()
         forceSpeaker = if (hasExternalOutputDevice()) false else preferSpeakerWhenNoExternal
         return applyRoute()
+    }
+
+    /**
+     * Menyiapkan jalur mikrofon sebelum mulai merekam giliran bicara pengguna.
+     * Pada mode [TwsMicMode.TWS_HYBRID] atau [TwsMicMode.TWS_SCO_INSTANT], menunggu
+     * handshake Bluetooth SCO selesai sebelum `AudioRecord`/`SpeechRecognizer` berjalan.
+     */
+    suspend fun prepareMicTurnForBluetooth(): Boolean {
+        isListeningTurnActive = true
+        if (!isInCallMode || forceSpeaker) return true
+        val wantSco = CallAudioPolicyHelpers.shouldPreferBluetoothSco(twsMicMode, isListeningTurnActive = true)
+        if (!wantSco) {
+            applyRoute()
+            return true
+        }
+        applyRoute()
+        if (!hasBluetoothScoDevice()) return true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val currentType = runCatching { audioManager.communicationDevice?.type }.getOrNull()
+            if (currentType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                currentType == AudioDeviceInfo.TYPE_BLE_HEADSET
+            ) {
+                return true
+            }
+            val confirmed = withTimeoutOrNull(1_400L) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    val listener = AudioManager.OnCommunicationDeviceChangedListener { dev ->
+                        val t = dev?.type
+                        if (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                        ) {
+                            if (cont.isActive) cont.resume(true)
+                        }
+                    }
+                    runCatching {
+                        audioManager.addOnCommunicationDeviceChangedListener(mainExecutor, listener)
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(false)
+                        return@suspendCancellableCoroutine
+                    }
+                    cont.invokeOnCancellation {
+                        runCatching { audioManager.removeOnCommunicationDeviceChangedListener(listener) }
+                    }
+                    val recheck = runCatching { audioManager.communicationDevice?.type }.getOrNull()
+                    if (recheck == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        recheck == AudioDeviceInfo.TYPE_BLE_HEADSET
+                    ) {
+                        runCatching { audioManager.removeOnCommunicationDeviceChangedListener(listener) }
+                        if (cont.isActive) cont.resume(true)
+                    }
+                }
+            } ?: false
+            return confirmed
+        } else {
+            @Suppress("DEPRECATION")
+            if (!audioManager.isBluetoothScoOn) {
+                delay(450L)
+            }
+            return true
+        }
+    }
+
+    /**
+     * Dipanggil saat Rem mulai bersuara TTS: pada mode [TwsMicMode.TWS_HYBRID], melepas SCO
+     * agar TTS keluar jernih lewat A2DP.
+     */
+    fun onSpeakingTurnStarting() {
+        isListeningTurnActive = false
+        if (isInCallMode && twsMicMode == TwsMicMode.TWS_HYBRID) {
+            applyRoute()
+        }
+    }
+
+    fun getPreferredBluetoothInputDevice(): AudioDeviceInfo? {
+        if (!isInCallMode || forceSpeaker) return null
+        if (!CallAudioPolicyHelpers.shouldPreferBluetoothSco(twsMicMode, isListeningTurnActive)) {
+            return null
+        }
+        val inputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList() }
+            .getOrDefault(emptyList())
+        return inputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+        }
+    }
+
+    private fun hasBluetoothScoDevice(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val comm = runCatching { audioManager.availableCommunicationDevices }.getOrDefault(emptyList())
+            if (comm.any {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+            ) {
+                return true
+            }
+        }
+        val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
+            .getOrDefault(emptyList())
+        return outputs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
     }
 
     /**
@@ -105,6 +241,7 @@ class CallAudioRouter(context: Context) {
 
     fun exitCallMode() {
         isInCallMode = false
+        isListeningTurnActive = false
         forceSpeaker = false
         unregisterDeviceCallback()
         stopLegacySco()
@@ -182,6 +319,24 @@ class CallAudioRouter(context: Context) {
         val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
             .getOrDefault(emptyList())
 
+        val preferSco = CallAudioPolicyHelpers.shouldPreferBluetoothSco(twsMicMode, isListeningTurnActive)
+        if (preferSco) {
+            val btSco = commDevices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_HEARING_AID
+            }
+            if (btSco != null) {
+                runCatching {
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                    audioManager.setCommunicationDevice(btSco)
+                }
+                _requiresCommunicationUsage.value = true
+                _currentRoute.value = CallAudioRoute.BLUETOOTH
+                return
+            }
+        }
+
         // Mode Telepon bersifat bergantian (mic mati saat Rem bicara): gunakan MODE_NORMAL + USAGE_MEDIA
         // untuk TWS A2DP dan headset kabel agar tidak bentrok dengan lifecycle SCO/SpeechRecognizer.
         val hasBluetoothMedia = outputs.any {
@@ -255,7 +410,22 @@ class CallAudioRouter(context: Context) {
         val hasA2dp = outputs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
         val hasWired = outputs.any { isWiredOutput(it) }
 
+        val preferSco = CallAudioPolicyHelpers.shouldPreferBluetoothSco(twsMicMode, isListeningTurnActive)
+
         when {
+            preferSco && hasSco -> {
+                runCatching {
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                    audioManager.isSpeakerphoneOn = false
+                    if (!scoStarted) {
+                        audioManager.startBluetoothSco()
+                        scoStarted = true
+                    }
+                    audioManager.isBluetoothScoOn = true
+                }
+                _requiresCommunicationUsage.value = true
+                _currentRoute.value = CallAudioRoute.BLUETOOTH
+            }
             hasA2dp -> {
                 stopLegacySco()
                 runCatching {

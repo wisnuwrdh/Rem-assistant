@@ -1,11 +1,5 @@
 package com.ecosystemku.assistant.ui.asisten
 
-import android.content.Context
-import android.content.Intent
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -33,12 +27,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.outlined.BluetoothAudio
@@ -49,19 +43,11 @@ import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material3.Icon
-import com.ecosystemku.assistant.data.audio.CallAudioRoute
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +58,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -80,11 +65,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ecosystemku.assistant.R
+import com.ecosystemku.assistant.data.audio.CallAudioRoute
+import com.ecosystemku.assistant.data.audio.CallListeningSnapshot
+import com.ecosystemku.assistant.domain.asisten.CallTurnEndpointHelper
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderLight
 import com.ecosystemku.assistant.ui.theme.BorderSubtle
@@ -99,11 +84,8 @@ import com.ecosystemku.assistant.ui.theme.TextMuted
 import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class RemCallPhase {
@@ -118,9 +100,11 @@ private enum class RemCallPhase {
 fun RemCallScreen(
     uiState: AsistenUiState,
     mouthLevelFlow: StateFlow<Float>,
+    listeningStateFlow: StateFlow<CallListeningSnapshot> = MutableStateFlow(CallListeningSnapshot()),
     streamingTextFlow: StateFlow<String>,
     thinkingStatusFlow: StateFlow<String> = MutableStateFlow(""),
-    onSendCallMessage: (String) -> Unit,
+    onToggleHandsFreeBargeIn: () -> Unit,
+    onFlushPendingTurn: () -> Unit,
     onToggleMicMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onBargeIn: () -> Unit,
@@ -131,231 +115,33 @@ fun RemCallScreen(
         onEndCall()
     }
 
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
-
     val mouthLevel by mouthLevelFlow.collectAsStateWithLifecycle()
+    val listeningState by listeningStateFlow.collectAsStateWithLifecycle()
     val streamingText by streamingTextFlow.collectAsStateWithLifecycle()
     val thinkingStatus by thinkingStatusFlow.collectAsStateWithLifecycle()
 
-    var isLifecycleResumed by remember {
-        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-    }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, _ ->
-            isLifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val speechAvailable = remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
-    var micRms by remember { mutableFloatStateOf(0f) }
-    var isRecognizerListening by remember { mutableStateOf(false) }
-    var liveTranscript by remember { mutableStateOf("") }
-    var speechError by remember {
-        mutableStateOf(if (speechAvailable) null else "Pengenal suara tidak tersedia di perangkat ini.")
-    }
-    var listenRetryTrigger by remember { mutableIntStateOf(0) }
-    var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
-
     val isSpeakingOrBusy = uiState.isSpeaking || uiState.isCallAudioBusy
-    val shouldListen = isLifecycleResumed &&
-        speechAvailable &&
-        !uiState.isCallMicMuted &&
-        !uiState.isThinking &&
-        !isSpeakingOrBusy
+    val micRms = listeningState.micRms
+    val isRecognizerListening = listeningState.isListening
+    val isTranscribing = listeningState.isTranscribing
+    val liveTranscript = listeningState.liveTranscript
+    val pendingTurnTranscript = listeningState.pendingTurnTranscript
+    val pendingTurnWaitMs = listeningState.pendingTurnWaitMs
+    val speechError = listeningState.speechError
+    val handsFreeBargeInEnabled = listeningState.handsFreeBargeInEnabled
 
-    val currentShouldListen by rememberUpdatedState(shouldListen)
-    val currentOnSendCallMessage by rememberUpdatedState(onSendCallMessage)
-
-    // Satu instance SpeechRecognizer selama sesi telepon berlangsung (di Main thread)
-    var hasDeliveredSessionResult by remember { mutableStateOf(false) }
-    var lastSentTranscript by remember { mutableStateOf("") }
-    var lastSentAtMs by remember { mutableStateOf(0L) }
-
-    DisposableEffect(speechAvailable) {
-        if (!speechAvailable) {
-            onDispose {}
-        } else {
-            var disposed = false
-            val sr = runCatching {
-                SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
-            }.getOrNull()
-            recognizer = sr
-
-            if (sr == null) {
-                speechError = "Gagal menginisialisasi pengenal suara."
-            } else {
-                sr.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        if (disposed) return
-                        hasDeliveredSessionResult = false
-                        isRecognizerListening = true
-                        speechError = null
-                    }
-
-                    override fun onBeginningOfSpeech() {
-                        if (disposed) return
-                        isRecognizerListening = true
-                    }
-
-                    override fun onRmsChanged(rmsdB: Float) {
-                        if (disposed) return
-                        micRms = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                    }
-
-                    override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-                    override fun onEndOfSpeech() {
-                        if (disposed) return
-                        isRecognizerListening = false
-                        micRms = 0f
-                    }
-
-                    override fun onError(error: Int) {
-                        if (disposed) return
-                        isRecognizerListening = false
-                        micRms = 0f
-                        if (!currentShouldListen) return
-
-                        when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                                liveTranscript = ""
-                                listenRetryTrigger++
-                            }
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                            SpeechRecognizer.ERROR_CLIENT -> {
-                                runCatching { sr.cancel() }
-                                scope.launch {
-                                    delay(500L)
-                                    if (!disposed && currentShouldListen) {
-                                        listenRetryTrigger++
-                                    }
-                                }
-                            }
-                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                                speechError = "Izin mikrofon diperlukan untuk mode telepon."
-                            }
-                            SpeechRecognizer.ERROR_AUDIO -> {
-                                speechError = "Gagal merekam audio dari mikrofon."
-                            }
-                            SpeechRecognizer.ERROR_NETWORK,
-                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                                speechError = "Koneksi pengenal suara bermasalah, mencoba ulang..."
-                                scope.launch {
-                                    delay(900L)
-                                    if (!disposed && currentShouldListen) {
-                                        listenRetryTrigger++
-                                    }
-                                }
-                            }
-                            else -> {
-                                scope.launch {
-                                    delay(500L)
-                                    if (!disposed && currentShouldListen) {
-                                        listenRetryTrigger++
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        if (disposed || hasDeliveredSessionResult) return
-                        hasDeliveredSessionResult = true
-                        isRecognizerListening = false
-                        micRms = 0f
-                        val matches = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            .orEmpty()
-                        val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                        val spoken = VoiceTranscriptHelper.pickBestCandidate(matches, scores)
-                            .ifBlank { VoiceTranscriptHelper.normalizeAppTerms(liveTranscript) }
-                            .trim()
-                        liveTranscript = ""
-
-                        val nowMs = System.currentTimeMillis()
-                        val isRapidDuplicate = spoken.isNotBlank() &&
-                            spoken.equals(lastSentTranscript, ignoreCase = true) &&
-                            (nowMs - lastSentAtMs) < 1_500L
-
-                        if (spoken.isNotBlank() && !isRapidDuplicate && currentShouldListen) {
-                            lastSentTranscript = spoken
-                            lastSentAtMs = nowMs
-                            currentOnSendCallMessage(spoken)
-                        } else if (currentShouldListen) {
-                            listenRetryTrigger++
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        if (disposed) return
-                        val rawPartial = partialResults
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (rawPartial.isNotEmpty()) {
-                            liveTranscript = VoiceTranscriptHelper.normalizeAppTerms(rawPartial)
-                        }
-                    }
-
-                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                })
-            }
-
-            onDispose {
-                disposed = true
-                recognizer = null
-                runCatching {
-                    sr?.cancel()
-                    sr?.destroy()
-                }
-            }
-        }
-    }
-
-    // Jeda proteksi gema (~450 ms di Speaker / ~280 ms di TWS/Headset) setelah audio Rem berhenti sebelum mikrofon menyala lagi
-    LaunchedEffect(shouldListen, listenRetryTrigger, recognizer) {
-        val activeSr = recognizer ?: return@LaunchedEffect
-        if (!shouldListen) {
-            isRecognizerListening = false
-            micRms = 0f
-            liveTranscript = ""
-            runCatching { activeSr.cancel() }
-            return@LaunchedEffect
-        }
-        val echoGuardDelayMs = if (uiState.callAudioRoute == CallAudioRoute.SPEAKER) 450L else 280L
-        delay(echoGuardDelayMs)
-        if (!isActive || !currentShouldListen) return@LaunchedEffect
-        speechError = null
-        hasDeliveredSessionResult = false
-        runCatching {
-            activeSr.startListening(buildCallSpeechIntent(context))
-        }.onFailure { err ->
-            isRecognizerListening = false
-            speechError = err.message ?: "Gagal menyalakan mikrofon."
-        }
-    }
-
-    // Timer durasi panggilan
-    var elapsedSeconds by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000L)
-            elapsedSeconds++
-        }
-    }
-    val durationText = remember(elapsedSeconds) {
-        String.format(Locale.US, "%02d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
+    val durationText = remember(listeningState.elapsedSeconds) {
+        String.format(
+            Locale.US,
+            "%02d:%02d",
+            listeningState.elapsedSeconds / 60,
+            listeningState.elapsedSeconds % 60
+        )
     }
 
     val phase = when {
         isSpeakingOrBusy -> RemCallPhase.SPEAKING
-        uiState.isThinking -> RemCallPhase.THINKING
+        uiState.isThinking || isTranscribing -> RemCallPhase.THINKING
         speechError != null -> RemCallPhase.ERROR
         uiState.isCallMicMuted -> RemCallPhase.MUTED
         else -> RemCallPhase.LISTENING
@@ -392,8 +178,19 @@ fun RemCallScreen(
 
     val statusLabel = when (phase) {
         RemCallPhase.SPEAKING -> "Berbicara…"
-        RemCallPhase.THINKING -> thinkingStatus.ifBlank { "Berpikir…" }
-        RemCallPhase.LISTENING -> if (isRecognizerListening) "Mendengarkan…" else "Menyiapkan mikrofon…"
+        RemCallPhase.THINKING -> when {
+            isTranscribing -> "Mentranskripsi suara…"
+            thinkingStatus.isNotBlank() -> thinkingStatus
+            else -> "Berpikir…"
+        }
+        RemCallPhase.LISTENING -> when {
+            pendingTurnTranscript.isNotBlank() && pendingTurnWaitMs > 0L -> {
+                val secText = String.format(Locale.US, "%.1f", pendingTurnWaitMs / 1000.0)
+                "Jeda napas (${secText}d)… lanjut bicara"
+            }
+            isRecognizerListening -> "Mendengarkan…"
+            else -> "Menyiapkan mikrofon…"
+        }
         RemCallPhase.MUTED -> "Mikrofon dibisukan"
         RemCallPhase.ERROR -> speechError ?: "Mikrofon bermasalah"
     }
@@ -569,8 +366,12 @@ fun RemCallScreen(
             Spacer(modifier = Modifier.height(18.dp))
 
             // Pratinjau transkrip / respons aktif yang ringkas
+            val userBufferedPreview = CallTurnEndpointHelper.appendSegment(
+                existing = pendingTurnTranscript,
+                incoming = liveTranscript
+            )
             val displayCaption = when {
-                liveTranscript.isNotBlank() -> "${uiState.profileName}: $liveTranscript"
+                userBufferedPreview.isNotBlank() -> "${uiState.profileName}: $userBufferedPreview"
                 phase == RemCallPhase.SPEAKING || phase == RemCallPhase.THINKING -> latestAssistantText
                 else -> "Bicara santai, Rem otomatis mendengarkan ${uiState.profileName}."
             }
@@ -594,7 +395,7 @@ fun RemCallScreen(
                     fontFamily = UiSans,
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
-                    color = if (liveTranscript.isNotBlank() || phase == RemCallPhase.SPEAKING || phase == RemCallPhase.THINKING) {
+                    color = if (userBufferedPreview.isNotBlank() || phase == RemCallPhase.SPEAKING || phase == RemCallPhase.THINKING) {
                         TextPrimary
                     } else {
                         TextMuted
@@ -605,41 +406,100 @@ fun RemCallScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Tombol Tap untuk Menyela (Barge-in) saat Rem berpikir atau berbicara
+            // Tombol cepat kontekstual: Menyela (saat Rem aktif) atau Kirim Sekarang (saat jeda napas)
             Box(
                 modifier = Modifier.height(42.dp),
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = canBargeIn,
+                    visible = canBargeIn || userBufferedPreview.isNotBlank(),
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(ElevatedSurface)
-                            .border(1.dp, AccentBlue.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                            .clickable(role = Role.Button, onClick = onBargeIn)
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PanTool,
-                            contentDescription = "Sela Bicara Rem",
-                            tint = AccentBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Tap untuk menyela",
-                            fontFamily = UiSans,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary
-                        )
+                    if (canBargeIn) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(ElevatedSurface)
+                                .border(1.dp, AccentBlue.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                .clickable(role = Role.Button, onClick = onBargeIn)
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PanTool,
+                                contentDescription = "Sela Bicara Rem",
+                                tint = AccentBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Tap untuk menyela",
+                                fontFamily = UiSans,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(ElevatedSurface)
+                                .border(1.dp, StatusOnline.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                                .clickable(role = Role.Button, onClick = onFlushPendingTurn)
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Kirim Sekarang",
+                                tint = StatusOnline,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Kirim sekarang",
+                                fontFamily = UiSans,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                        }
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Toggle mode sela suara (Hands-free Barge-in AEC vs Manual)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(SecondarySurface.copy(alpha = 0.85f))
+                    .border(
+                        width = 1.dp,
+                        color = if (handsFreeBargeInEnabled) AccentBlue.copy(alpha = 0.45f) else BorderSubtle,
+                        shape = RoundedCornerShape(999.dp)
+                    )
+                    .clickable(role = Role.Button, onClick = onToggleHandsFreeBargeIn)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (handsFreeBargeInEnabled) Icons.Outlined.GraphicEq else Icons.Outlined.PanTool,
+                    contentDescription = null,
+                    tint = if (handsFreeBargeInEnabled) AccentBlue else TextMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (handsFreeBargeInEnabled) "Sela Suara: Otomatis" else "Sela Suara: Manual",
+                    fontFamily = UiSans,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (handsFreeBargeInEnabled) TextPrimary else TextMuted
+                )
             }
 
             Spacer(modifier = Modifier.weight(1f))
@@ -751,18 +611,5 @@ private fun CallControlCircleButton(
             fontWeight = FontWeight.Medium,
             color = if (active) activeColor else TextMuted
         )
-    }
-}
-
-private fun buildCallSpeechIntent(context: Context): Intent {
-    return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2500L)
-        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
     }
 }

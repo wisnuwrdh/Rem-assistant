@@ -39,4 +39,56 @@ class DocumentBookPlayerHelpersTest {
         assertEquals(1.2f, DocumentBookPlayerHelpers.nextSpeedPreset(1.0f), 0.01f)
         assertEquals(0.8f, DocumentBookPlayerHelpers.nextSpeedPreset(1.5f), 0.01f)
     }
+
+    @Test
+    fun audioFocusActionPausesTransientlyAndAutoResumesOnGain() {
+        assertEquals(
+            BookAudioFocusAction.PAUSE_TRANSIENT,
+            DocumentBookPlayerHelpers.resolveAudioFocusAction(
+                focusChange = -2, // AUDIOFOCUS_LOSS_TRANSIENT
+                isPlaying = true,
+                pausedByTransientFocusLoss = false
+            )
+        )
+        assertEquals(
+            BookAudioFocusAction.PAUSE_TRANSIENT,
+            DocumentBookPlayerHelpers.resolveAudioFocusAction(
+                focusChange = -3, // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                isPlaying = true,
+                pausedByTransientFocusLoss = false
+            )
+        )
+        assertEquals(
+            BookAudioFocusAction.RESUME_FROM_TRANSIENT,
+            DocumentBookPlayerHelpers.resolveAudioFocusAction(
+                focusChange = 1, // AUDIOFOCUS_GAIN
+                isPlaying = false,
+                pausedByTransientFocusLoss = true
+            )
+        )
+        assertEquals(
+            BookAudioFocusAction.NONE,
+            DocumentBookPlayerHelpers.resolveAudioFocusAction(
+                focusChange = 1, // AUDIOFOCUS_GAIN when user manually paused
+                isPlaying = false,
+                pausedByTransientFocusLoss = false
+            )
+        )
+        assertEquals(
+            BookAudioFocusAction.PAUSE_PERMANENT,
+            DocumentBookPlayerHelpers.resolveAudioFocusAction(
+                focusChange = -1, // AUDIOFOCUS_LOSS
+                isPlaying = true,
+                pausedByTransientFocusLoss = false
+            )
+        )
+    }
+
+    @Test
+    fun artworkSampleSizeAndZeroWriteLimitBehaveCorrectly() {
+        assertEquals(1, DocumentBookPlayerHelpers.computeArtworkInSampleSize(256, 256, 256))
+        assertEquals(4, DocumentBookPlayerHelpers.computeArtworkInSampleSize(2048, 2048, 256))
+        assertFalse(DocumentBookPlayerHelpers.isZeroWriteLimitExceeded(5))
+        assertTrue(DocumentBookPlayerHelpers.isZeroWriteLimitExceeded(DocumentBookPlayerHelpers.MAX_ZERO_WRITES + 1))
+    }
 }

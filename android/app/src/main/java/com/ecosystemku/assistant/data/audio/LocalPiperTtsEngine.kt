@@ -26,7 +26,8 @@ import kotlin.math.sqrt
 
 data class LocalPiperAudio(
     val samples: FloatArray,
-    val sampleRate: Int
+    val sampleRate: Int,
+    val spokenText: String = ""
 )
 
 object LocalPiperAudioHelpers {
@@ -160,7 +161,13 @@ class LocalPiperTtsEngine(
                     )
                     val rate = generated.sampleRate.takeIf { it > 0 }
                         ?: LocalPiperAudioHelpers.DEFAULT_SAMPLE_RATE
-                    Result.success(LocalPiperAudio(samples = normalized, sampleRate = rate))
+                    Result.success(
+                        LocalPiperAudio(
+                            samples = normalized,
+                            sampleRate = rate,
+                            spokenText = cleanText
+                        )
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {

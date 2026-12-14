@@ -10,21 +10,31 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ecosystemku.assistant.assist.AssistCallLaunchPolicy
 import com.ecosystemku.assistant.data.audio.BookBookmarkStore
+import com.ecosystemku.assistant.data.audio.BookPlayResolution
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
+import com.ecosystemku.assistant.data.audio.CallBargeInVadHelpers
+import com.ecosystemku.assistant.data.audio.CallListeningSnapshot
+import com.ecosystemku.assistant.data.audio.CallLoopInputState
+import com.ecosystemku.assistant.data.audio.CallSttMode
 import com.ecosystemku.assistant.data.audio.DocumentBookPlayerHelpers
+import com.ecosystemku.assistant.data.audio.ListeningPlaybackActions
 import com.ecosystemku.assistant.data.audio.ListeningPlayerState
 import com.ecosystemku.assistant.data.audio.LocalMusicRepository
-import com.ecosystemku.assistant.data.audio.LocalMusicSearchHelpers
 import com.ecosystemku.assistant.data.audio.LocalMusicTrack
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
+import com.ecosystemku.assistant.data.audio.MusicQueryResolution
 import com.ecosystemku.assistant.data.audio.PlaybackSource
+import com.ecosystemku.assistant.data.audio.RemCallAudioLoopController
+import com.ecosystemku.assistant.data.audio.RemCallServiceHost
 import com.ecosystemku.assistant.data.audio.RemMediaControllerHost
 import com.ecosystemku.assistant.data.audio.SleepTimerPreset
 import com.ecosystemku.assistant.data.audio.TtsAudioManager
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsLanguagePreset
 import com.ecosystemku.assistant.data.audio.TtsProviderId
+import com.ecosystemku.assistant.data.audio.TwsMicMode
 import com.ecosystemku.assistant.data.local.TtsFieldKind
 import com.ecosystemku.assistant.data.backup.EcosystemBackupRepository
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
@@ -245,6 +255,7 @@ data class AsistenUiState(
     val dailyOsState: DailyOsUiState = DailyOsUiState(),
     val kontenKuState: KontenKuUiState = KontenKuUiState(),
     val deviceLocationOptIn: Boolean = false,
+    val twsAssistDirectCallEnabled: Boolean = false,
     val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     val reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
@@ -266,6 +277,9 @@ data class AsistenUiState(
     val callAudioRoute: CallAudioRoute = CallAudioRoute.SPEAKER,
     val isCallAudioBusy: Boolean = false,
     val callEngineLabel: String = "Klip Bawaan",
+    val callBackgroundEnabled: Boolean = false,
+    val callTwsMicMode: TwsMicMode = TwsMicMode.PHONE_MIC,
+    val callSttMode: CallSttMode = CallSttMode.SYSTEM_SPEECH,
     val pendingOpenApp: String? = null,
     val showListeningPlayer: Boolean = false,
     val requestDocumentPickerForListening: Boolean = false,
@@ -307,6 +321,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val dailyOsAiClient = DailyOsAiClient(sseClient.httpClient)
     private val kontenKuAiClient = KontenKuAiClient(sseClient.httpClient)
     private val audioManager = TtsAudioManager(application, sseClient.httpClient)
+    private val callAudioLoopController = RemCallAudioLoopController(
+        appContext = application,
+        scope = viewModelScope,
+        httpClient = sseClient.httpClient,
+        audioManager = audioManager,
+        onSendCallMessage = { text -> sendCallMessage(text) },
+        onBargeIn = { bargeInCall() }
+    )
 
     val stageController = WebViewLive2DStageController(this)
 
@@ -314,6 +336,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<AsistenUiState> = _uiState.asStateFlow()
 
     val mouthLevel: StateFlow<Float> = audioManager.mouthLevel
+    val callListeningState: StateFlow<CallListeningSnapshot> = callAudioLoopController.snapshot
     val listeningPlayerState: StateFlow<ListeningPlayerState> = RemMediaControllerHost.state
     private var pendingListeningAfterUpload: Boolean = false
     private var pendingMusicQueryAfterPermission: String? = null
@@ -343,8 +366,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var exprRevertJob: Job? = null
     private var idleBubbleJob: Job? = null
     private var idleTimerJob: Job? = null
+    private var pendingEndCallJob: Job? = null
+    private var activeCallAssistantMsgId: Long? = null
+    private var activeCallFullReply: String = ""
     private var lastBubbleAt = 0L
     private var isForeground = true
+    private val _isForegroundFlow = MutableStateFlow(true)
     private var isAsistenTabActive = true
 
     private val pipeline = AsistenPipelineFactory.create(
@@ -395,6 +422,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             override fun onTemporaryActiveSkillsChanged(skillIds: List<String>) {
                 _uiState.update { it.copy(temporaryActiveSkillIds = skillIds) }
+            }
+            override fun onCallAssistantMessageSaved(messageId: Long, fullContent: String) {
+                activeCallAssistantMsgId = messageId
+                activeCallFullReply = fullContent
             }
             override fun resetIdleTimer() {
                 this@AsistenViewModel.resetIdleTimer()
@@ -536,6 +567,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     init {
         com.ecosystemku.assistant.data.local.ApiKeyStore.init(application)
         audioManager.onTtsError = { msg -> showBannerMessage(TtsAudioManager.formatErrorBanner(msg)) }
+        RemCallServiceHost.onEndCallRequested = {
+            viewModelScope.launch { endCallMode() }
+        }
         refreshAsistenPrefsIntoState()
         startObservers()
     }
@@ -566,6 +600,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             ?.ifBlank { "Belum pernah diuji" }
             ?: "Belum pernah diuji"
         val locOptIn = asistenPrefs.getBoolean("asisten_device_location_opt_in", false)
+        val twsAssistDirectCall = asistenPrefs.getBoolean(
+            AssistCallLaunchPolicy.PREF_TWS_ASSIST_DIRECT_CALL,
+            false
+        )
+        val callBackground = asistenPrefs.getBoolean("asisten_call_background_enabled", false)
+        val callTwsMic = TwsMicMode.fromKey(
+            asistenPrefs.getString("asisten_call_tws_mic_mode", TwsMicMode.PHONE_MIC.key)
+        )
+        val callStt = CallSttMode.fromKey(
+            asistenPrefs.getString("asisten_call_stt_mode", CallSttMode.SYSTEM_SPEECH.key)
+        )
         val toolMode = ToolCallMode.fromKey(asistenPrefs.getString("asisten_tool_call_mode", ToolCallMode.AUTO.key))
         val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
         val reasoningEffort = ReasoningEffortPreset.fromKey(
@@ -598,6 +643,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
         audioManager.setEngineMode(ttsMode)
+        audioManager.setCallTwsMicMode(callTwsMic)
         audioManager.prewarmLocalPiperIfReady()
         audioManager.setChatAudioSuppressed(false)
         val localPiperSnap = audioManager.getLocalPiperStatus()
@@ -655,6 +701,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 kgWeeklyReflectionTime = kgWeeklyTime,
                 lastSimilarityScoreLabel = lastSimilarityLabel,
                 deviceLocationOptIn = locOptIn,
+                twsAssistDirectCallEnabled = twsAssistDirectCall,
+                callBackgroundEnabled = callBackground,
+                callTwsMicMode = callTwsMic,
+                callSttMode = callStt,
                 toolCallMode = toolMode,
                 maxTokensPreset = maxTok,
                 reasoningEffortPreset = reasoningEffort,
@@ -780,6 +830,41 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                         callAudioRoute = route,
                         isCallSpeakerOn = route == CallAudioRoute.SPEAKER
                     )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                _uiState.map { st ->
+                    CallLoopInputState(
+                        isCallActive = st.isCallModeActive,
+                        isForegroundActive = true,
+                        backgroundEnabled = st.callBackgroundEnabled,
+                        sttMode = st.callSttMode,
+                        twsMicMode = st.callTwsMicMode,
+                        isMicMuted = st.isCallMicMuted,
+                        isThinking = st.isThinking,
+                        isSpeakingOrBusy = st.isSpeaking || st.isCallAudioBusy,
+                        callAudioRoute = st.callAudioRoute,
+                        mouthLevel = 0f
+                    )
+                }.distinctUntilChanged(),
+                _isForegroundFlow
+            ) { base, fg ->
+                base.copy(
+                    isForegroundActive = fg,
+                    mouthLevel = audioManager.mouthLevel.value
+                )
+            }.collect { input ->
+                callAudioLoopController.syncState(input)
+            }
+        }
+
+        viewModelScope.launch {
+            audioManager.mouthLevel.collect { level ->
+                if (_uiState.value.isCallModeActive) {
+                    callAudioLoopController.updateMouthLevel(level)
                 }
             }
         }
@@ -1738,6 +1823,52 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setDeviceLocationOptIn(enabled: Boolean) {
         asistenPrefs.edit().putBoolean("asisten_device_location_opt_in", enabled).apply()
         _uiState.update { it.copy(deviceLocationOptIn = enabled) }
+    }
+
+    fun setTwsAssistDirectCallEnabled(enabled: Boolean) {
+        asistenPrefs.edit()
+            .putBoolean(AssistCallLaunchPolicy.PREF_TWS_ASSIST_DIRECT_CALL, enabled)
+            .apply()
+        _uiState.update { it.copy(twsAssistDirectCallEnabled = enabled) }
+        showBannerMessage(
+            if (enabled) "Ketuk asisten TWS akan langsung membuka Mode Telepon"
+            else "Ketuk asisten TWS kembali membuka overlay Tanya Rem"
+        )
+    }
+
+    fun setCallBackgroundEnabled(enabled: Boolean) {
+        asistenPrefs.edit().putBoolean("asisten_call_background_enabled", enabled).apply()
+        _uiState.update { it.copy(callBackgroundEnabled = enabled) }
+        if (_uiState.value.isCallModeActive) {
+            if (enabled) {
+                RemCallServiceHost.start(getApplication())
+            } else {
+                RemCallServiceHost.stop(getApplication())
+            }
+        }
+        showBannerMessage(
+            if (enabled) "Mode Telepon akan tetap berjalan saat layar HP mati"
+            else "Mode Telepon kembali ke mode normal (hanya saat layar menyala)"
+        )
+    }
+
+    fun setCallTwsMicMode(mode: TwsMicMode) {
+        asistenPrefs.edit().putString("asisten_call_tws_mic_mode", mode.key).apply()
+        audioManager.setCallTwsMicMode(mode)
+        _uiState.update { it.copy(callTwsMicMode = mode) }
+    }
+
+    fun setCallSttMode(mode: CallSttMode) {
+        asistenPrefs.edit().putString("asisten_call_stt_mode", mode.key).apply()
+        _uiState.update { it.copy(callSttMode = mode) }
+    }
+
+    fun toggleCallHandsFreeBargeIn() {
+        callAudioLoopController.toggleHandsFreeBargeIn()
+    }
+
+    fun flushCallPendingTurnNow() {
+        callAudioLoopController.flushPendingTurnNow()
     }
 
     fun setToolCallMode(mode: ToolCallMode) {
@@ -3208,6 +3339,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun setForegroundActive(active: Boolean) {
         isForeground = active
+        _isForegroundFlow.value = active
         val inCall = _uiState.value.isCallModeActive
         syncStageActive()
         if (!active) {
@@ -3270,7 +3402,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         hideIdleBubble()
 
         stageController.setActive(false)
+        audioManager.setCallTwsMicMode(_uiState.value.callTwsMicMode)
         audioManager.enterCallMode(preferSpeakerWhenNoExternal = true)
+        if (_uiState.value.callBackgroundEnabled) {
+            RemCallServiceHost.start(getApplication())
+        }
         val initialRoute = audioManager.callAudioRoute.value
         _uiState.update {
             it.copy(
@@ -3288,7 +3424,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun endCallMode() {
+        RemCallServiceHost.stop(getApplication())
         if (!_uiState.value.isCallModeActive) return
+        pendingEndCallJob?.cancel()
+        pendingEndCallJob = null
+        activeCallAssistantMsgId = null
+        activeCallFullReply = ""
         cancelGeneration()
         audioManager.exitCallMode()
         _uiState.update {
@@ -3312,9 +3453,54 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.toggleCallOutputRoute()
     }
 
+    fun handleMediaControlCommand(command: String) {
+        val statusMsg = RemMediaControllerHost.handleMediaControlCommand(command)
+        showBannerMessage(statusMsg)
+    }
+
+    fun scheduleEndCallAfterSpeech() {
+        if (!_uiState.value.isCallModeActive) return
+        pendingEndCallJob?.cancel()
+        pendingEndCallJob = viewModelScope.launch {
+            delay(350L)
+            val deadline = System.currentTimeMillis() + 8_000L
+            while (_uiState.value.isCallModeActive && System.currentTimeMillis() < deadline) {
+                val st = _uiState.value
+                if (!st.isThinking && !st.isSpeaking && !st.isCallAudioBusy) {
+                    break
+                }
+                delay(180L)
+            }
+            delay(220L)
+            if (_uiState.value.isCallModeActive) {
+                endCallMode()
+            }
+        }
+    }
+
     fun bargeInCall() {
         if (!_uiState.value.isCallModeActive) return
+        pendingEndCallJob?.cancel()
+        pendingEndCallJob = null
+        val prevMsgId = activeCallAssistantMsgId
+        val prevFullReply = activeCallFullReply
+        val wasAudioBusy = _uiState.value.isSpeaking || _uiState.value.isCallAudioBusy
+        val spokenSoFar = audioManager.getSpokenTextSnapshot()
+        activeCallAssistantMsgId = null
+        activeCallFullReply = ""
         cancelGeneration()
+        if (prevMsgId != null &&
+            !_uiState.value.isTemporaryChat &&
+            wasAudioBusy &&
+            spokenSoFar.isNotBlank() &&
+            prevFullReply.isNotBlank() &&
+            spokenSoFar.length < (prevFullReply.length * 0.90).toInt()
+        ) {
+            val truncated = CallBargeInVadHelpers.buildInterruptedAssistantContent(spokenSoFar)
+            viewModelScope.launch {
+                runCatching { chatDao.updateContent(prevMsgId, truncated) }
+            }
+        }
         _uiState.update {
             it.copy(
                 isCallMicMuted = false,
@@ -3326,6 +3512,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun sendCallMessage(spokenText: String) {
         val st = _uiState.value
         if (!st.isCallModeActive || st.isThinking || st.isSpeaking || st.isCallAudioBusy) return
+        pendingEndCallJob?.cancel()
+        pendingEndCallJob = null
+        activeCallAssistantMsgId = null
+        activeCallFullReply = ""
         sendMessageInternal(overrideText = spokenText, isCallMode = true)
     }
 
@@ -3553,18 +3743,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun resolvePlaylistTitle(tracks: List<LocalMusicTrack>): String {
-        val folders = tracks.mapNotNull { it.folderName.trim().takeIf(String::isNotEmpty) }.distinct()
-        return if (folders.size == 1) folders.first() else "Musik Lokal"
-    }
-
     fun playTrackFromLibrary(tracks: List<LocalMusicTrack>, startIndex: Int, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
         RemMediaControllerHost.playMusic(
             context = getApplication(),
             source = PlaybackSource.AudioPlaylist(
                 sourceId = "local_music",
-                title = resolvePlaylistTitle(tracks),
+                title = ListeningPlaybackActions.resolvePlaylistTitle(tracks),
                 tracks = tracks,
                 startIndex = startIndex.coerceIn(0, tracks.lastIndex),
                 shuffleEnabled = shuffle
@@ -3587,56 +3772,43 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun playLocalMusicByQuery(rawQuery: String) {
         val app = getApplication<Application>()
-        if (!LocalMusicRepository.hasLinkedMusicFolder(app)) {
-            pendingMusicQueryAfterPermission = rawQuery
-            showBannerMessage("Pilih folder musik dulu agar Rem bisa memutar lagu")
-            openMusicPickerSheet()
-            return
-        }
-        val folderLabel = LocalMusicRepository.getLinkedMusicFolderLabel(app) ?: "Folder Musik"
         viewModelScope.launch {
-            val snapshot = LocalMusicRepository.queryLibrary(app)
-            val tracks = snapshot.tracks
-            if (tracks.isEmpty()) {
-                showBannerMessage("Belum ada file musik (MP3/FLAC/M4A/WAV/OGG) di folder \"$folderLabel\".")
-                _uiState.update {
-                    it.copy(
-                        showMusicPickerSheet = true,
-                        musicLibraryTracks = emptyList(),
-                        musicLibraryFolders = snapshot.folders,
-                        musicPickerNeedsPermission = !LocalMusicRepository.hasLinkedMusicFolder(app),
-                        linkedMusicFolderName = LocalMusicRepository.getLinkedMusicFolderLabel(app),
-                        isLoadingMusicLibrary = false
-                    )
+            when (val res = ListeningPlaybackActions.resolveAndPlayMusicByQuery(app, rawQuery)) {
+                MusicQueryResolution.NoLinkedFolder -> {
+                    pendingMusicQueryAfterPermission = rawQuery
+                    showBannerMessage("Pilih folder musik dulu agar Rem bisa memutar lagu")
+                    openMusicPickerSheet()
                 }
-                return@launch
-            }
-            val lookup = LocalMusicSearchHelpers.resolveTracks(tracks, rawQuery)
-            if (lookup.primary == null) {
-                showBannerMessage("Lagu \"$rawQuery\" belum ketemu di folder \"$folderLabel\"")
-                _uiState.update {
-                    it.copy(
-                        showMusicPickerSheet = true,
-                        musicLibraryTracks = tracks,
-                        musicLibraryFolders = snapshot.folders,
-                        musicPickerNeedsPermission = false,
-                        linkedMusicFolderName = folderLabel,
-                        isLoadingMusicLibrary = false
-                    )
+                is MusicQueryResolution.EmptyLibrary -> {
+                    showBannerMessage("Belum ada file musik (MP3/FLAC/M4A/WAV/OGG) di folder \"${res.folderLabel}\".")
+                    _uiState.update {
+                        it.copy(
+                            showMusicPickerSheet = true,
+                            musicLibraryTracks = emptyList(),
+                            musicLibraryFolders = emptyList(),
+                            musicPickerNeedsPermission = !LocalMusicRepository.hasLinkedMusicFolder(app),
+                            linkedMusicFolderName = LocalMusicRepository.getLinkedMusicFolderLabel(app),
+                            isLoadingMusicLibrary = false
+                        )
+                    }
                 }
-                return@launch
+                is MusicQueryResolution.NotFound -> {
+                    showBannerMessage("Lagu \"${res.query}\" belum ketemu di folder \"${res.folderLabel}\"")
+                    _uiState.update {
+                        it.copy(
+                            showMusicPickerSheet = true,
+                            musicLibraryTracks = res.snapshot.tracks,
+                            musicLibraryFolders = res.snapshot.folders,
+                            musicPickerNeedsPermission = false,
+                            linkedMusicFolderName = res.folderLabel,
+                            isLoadingMusicLibrary = false
+                        )
+                    }
+                }
+                is MusicQueryResolution.Played -> {
+                    _uiState.update { it.copy(showMusicPickerSheet = false, showListeningPlayer = true) }
+                }
             }
-            RemMediaControllerHost.playMusic(
-                context = app,
-                source = PlaybackSource.AudioPlaylist(
-                    sourceId = "local_music",
-                    title = resolvePlaylistTitle(lookup.queue),
-                    tracks = lookup.queue,
-                    startIndex = lookup.startIndex,
-                    shuffleEnabled = lookup.isShuffle
-                )
-            )
-            _uiState.update { it.copy(showMusicPickerSheet = false, showListeningPlayer = true) }
         }
     }
 
@@ -3671,32 +3843,28 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun startListeningBook(filename: String) {
         if (filename.isBlank() || !ChatAttachmentStorage.isDocumentAttachment(filename)) return
-        if (!audioManager.getLocalPiperStatus().isInstalled) {
-            _uiState.update {
-                it.copy(
-                    errorMessage = "Model Piper lokal belum terpasang. Pasang di Setelan → AI & Suara untuk mendengarkan gratis offline."
-                )
-            }
-            return
-        }
         viewModelScope.launch {
-            val prepared = withContext(Dispatchers.IO) {
-                ChatAttachmentStorage.readPreparedDocument(getApplication(), filename)
-            }
-            if (prepared == null || prepared.chunks.isEmpty()) {
-                showBannerMessage("Dokumen tidak dapat dibaca untuk didengarkan")
-                return@launch
-            }
-            RemMediaControllerHost.playDocument(
-                context = getApplication(),
-                source = PlaybackSource.Document(
-                    storageFilename = prepared.storageFilename,
-                    title = prepared.displayName,
-                    extension = prepared.extension,
-                    chunks = prepared.chunks
+            when (
+                ListeningPlaybackActions.resolveAndPlayDocument(
+                    context = getApplication(),
+                    filename = filename,
+                    isPiperInstalled = audioManager.getLocalPiperStatus().isInstalled
                 )
-            )
-            _uiState.update { it.copy(showListeningPlayer = true) }
+            ) {
+                BookPlayResolution.PiperNotInstalled -> {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = "Model Piper lokal belum terpasang. Pasang di Setelan → AI & Suara untuk mendengarkan gratis offline."
+                        )
+                    }
+                }
+                BookPlayResolution.UnreadableDocument -> {
+                    showBannerMessage("Dokumen tidak dapat dibaca untuk didengarkan")
+                }
+                is BookPlayResolution.Played -> {
+                    _uiState.update { it.copy(showListeningPlayer = true) }
+                }
+            }
         }
     }
 
@@ -3713,23 +3881,26 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             return
         }
-        val pendingDocs = attachments.filter(ChatAttachmentStorage::isDocumentAttachment)
-        if (pendingDocs.isNotEmpty()) {
+        val pendingDoc = ListeningCommandHelper.resolveBookDocumentTarget(attachments, emptyList())
+        if (pendingDoc != null) {
             if (isFromInput) {
                 _inputText.value = ""
                 _uiState.update { it.copy(pendingAttachments = emptyList()) }
             }
             viewModelScope.launch {
                 persistUserMessageWithoutLlm(text.ifBlank { ListeningCommandHelper.COMMAND_LISTENING_BOOK }, attachments)
-                startListeningBook(pendingDocs.first())
+                startListeningBook(pendingDoc)
             }
             return
         }
 
-        val latestSessionDoc = _uiState.value.messages
+        val sessionAttachmentsReversed = _uiState.value.messages
             .asReversed()
             .flatMap { ChatAttachmentsCodec.decode(it.attachmentsJson).asReversed() }
-            .firstOrNull(ChatAttachmentStorage::isDocumentAttachment)
+        val latestSessionDoc = ListeningCommandHelper.resolveBookDocumentTarget(
+            pendingAttachments = emptyList(),
+            sessionAttachmentsReversed = sessionAttachmentsReversed
+        )
         if (latestSessionDoc != null) {
             if (isFromInput) {
                 _inputText.value = ""
@@ -4071,6 +4242,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        RemCallServiceHost.onEndCallRequested = null
+        RemCallServiceHost.stop(getApplication())
         audioManager.release()
     }
 }

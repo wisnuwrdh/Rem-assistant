@@ -133,6 +133,45 @@ object LocalPiperOnnxMetadataHelper {
         }
     }
 
+    fun resolveLanguageCode(modelDir: File): String {
+        val hasSidecar = File(modelDir, "${LocalPiperZipExtractor.MODEL_FILENAME}.json").let {
+            it.isFile && it.length() > 0L
+        } || modelDir.listFiles()?.any {
+            it.isFile && it.name.endsWith(".onnx.json", ignoreCase = true) && it.length() > 0L
+        } == true
+
+        val meta = if (hasSidecar) {
+            resolveSidecarConfig(modelDir).metadata
+        } else {
+            val onnxFile = File(modelDir, LocalPiperZipExtractor.MODEL_FILENAME)
+            if (onnxFile.isFile && onnxFile.length() > 0L) {
+                runCatching { readOnnxMetadata(onnxFile) }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+        }
+
+        val voiceBase = meta["voice"]
+            ?.trim()
+            ?.split('-', '_')
+            ?.firstOrNull()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+        if (voiceBase != null) {
+            return if (voiceBase == "in") TtsLanguagePreset.INDONESIAN else voiceBase
+        }
+
+        val langName = meta["language"]?.trim().orEmpty()
+        val matchedIso = ISO_LANGUAGE_NAMES.entries
+            .firstOrNull { it.value.equals(langName, ignoreCase = true) }
+            ?.key
+        return when (matchedIso) {
+            null -> TtsLanguagePreset.INDONESIAN
+            "in" -> TtsLanguagePreset.INDONESIAN
+            else -> matchedIso
+        }
+    }
+
     internal data class SidecarPiperConfig(
         val metadata: Map<String, String>,
         val inference: PiperInferenceDefaults

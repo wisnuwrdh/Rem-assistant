@@ -79,6 +79,9 @@ interface ChatDao {
     @Query("UPDATE chat_messages SET choicesJson = :choicesJson WHERE id = :id")
     suspend fun updateChoicesJson(id: Long, choicesJson: String?)
 
+    @Query("UPDATE chat_messages SET content = :content WHERE id = :id")
+    suspend fun updateContent(id: Long, content: String)
+
     @Query("DELETE FROM chat_messages WHERE id = :id")
     suspend fun deleteById(id: Long)
 

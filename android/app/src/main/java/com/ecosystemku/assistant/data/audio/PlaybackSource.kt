@@ -133,4 +133,57 @@ object DocumentBookPlayerHelpers {
         val next = (remainingMs - deltaMs.coerceAtLeast(0L)).coerceAtLeast(0L)
         return next to (next == 0L)
     }
+
+    // Nilai literal AudioManager.AUDIOFOCUS_* agar tetap dapat diuji di unit test JVM murni.
+    private const val FOCUS_GAIN = 1
+    private const val FOCUS_LOSS = -1
+    private const val FOCUS_LOSS_TRANSIENT = -2
+    private const val FOCUS_LOSS_TRANSIENT_CAN_DUCK = -3
+
+    const val MAX_ZERO_WRITES = 200
+    const val MAX_TRACK_RECREATIONS = 3
+    const val ARTWORK_MAX_DIM_PX = 256
+
+    fun resolveAudioFocusAction(
+        focusChange: Int,
+        isPlaying: Boolean,
+        pausedByTransientFocusLoss: Boolean
+    ): BookAudioFocusAction {
+        return when (focusChange) {
+            FOCUS_LOSS -> if (isPlaying) BookAudioFocusAction.PAUSE_PERMANENT else BookAudioFocusAction.NONE
+            FOCUS_LOSS_TRANSIENT,
+            FOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (isPlaying) BookAudioFocusAction.PAUSE_TRANSIENT else BookAudioFocusAction.NONE
+            }
+            FOCUS_GAIN -> {
+                if (!isPlaying && pausedByTransientFocusLoss) {
+                    BookAudioFocusAction.RESUME_FROM_TRANSIENT
+                } else {
+                    BookAudioFocusAction.NONE
+                }
+            }
+            else -> BookAudioFocusAction.NONE
+        }
+    }
+
+    fun isZeroWriteLimitExceeded(zeroWrites: Int): Boolean = zeroWrites > MAX_ZERO_WRITES
+
+    fun computeArtworkInSampleSize(width: Int, height: Int, maxDim: Int = ARTWORK_MAX_DIM_PX): Int {
+        var inSampleSize = 1
+        val longest = maxOf(width, height)
+        if (longest > maxDim && maxDim > 0) {
+            var half = longest / 2
+            while (half / inSampleSize >= maxDim) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+}
+
+enum class BookAudioFocusAction {
+    NONE,
+    PAUSE_PERMANENT,
+    PAUSE_TRANSIENT,
+    RESUME_FROM_TRANSIENT
 }

@@ -77,10 +77,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ecosystemku.assistant.BuildConfig
+import com.ecosystemku.assistant.data.audio.CallSttMode
 import com.ecosystemku.assistant.data.audio.LocalPiperModelStatus
 import com.ecosystemku.assistant.data.audio.TtsEngineMode
 import com.ecosystemku.assistant.data.audio.TtsProviderId
 import com.ecosystemku.assistant.data.audio.TtsProviderRegistry
+import com.ecosystemku.assistant.data.audio.TwsMicMode
 import com.ecosystemku.assistant.data.backup.EcosystemZipImportResult
 import com.ecosystemku.assistant.data.cloud.CloudAuthResult
 import com.ecosystemku.assistant.data.cloud.CloudBackupUiState
@@ -199,6 +201,10 @@ fun SetelanScreen(
     kgWeeklyReflectionDay: Int = Calendar.SUNDAY,
     kgWeeklyReflectionTime: String = "20:00",
     deviceLocationOptIn: Boolean = false,
+    twsAssistDirectCallEnabled: Boolean = false,
+    callBackgroundEnabled: Boolean = false,
+    callTwsMicMode: TwsMicMode = TwsMicMode.PHONE_MIC,
+    callSttMode: CallSttMode = CallSttMode.SYSTEM_SPEECH,
     onUpdateProfileName: (String) -> Unit = {},
     onSetThemeMode: (String) -> Unit = {},
     onSetRemCostume: (String) -> Unit = {},
@@ -246,6 +252,10 @@ fun SetelanScreen(
     onToggleKgWeeklyReflection: (Boolean) -> Unit = {},
     onSetKgWeeklyReflectionSchedule: (Int, String) -> Unit = { _, _ -> },
     onSetDeviceLocationOptIn: (Boolean) -> Unit = {},
+    onSetTwsAssistDirectCallEnabled: (Boolean) -> Unit = {},
+    onSetCallBackgroundEnabled: (Boolean) -> Unit = {},
+    onSetCallTwsMicMode: (TwsMicMode) -> Unit = {},
+    onSetCallSttMode: (CallSttMode) -> Unit = {},
     onAddManualMemory: (category: String, label: String, value: String) -> Unit = { _, _, _ -> },
     onDeleteMemory: (Long) -> Unit = {},
     onDeleteSummary: (Long) -> Unit = {},
@@ -379,6 +389,9 @@ fun SetelanScreen(
     var isDefaultAssist by remember {
         mutableStateOf(AndroidDeviceBridge.isDefaultDigitalAssistant(context))
     }
+    var hasBatteryIgnore by remember {
+        mutableStateOf(AndroidDeviceBridge.isIgnoringBatteryOptimizations(context))
+    }
     var pendingTestAfterPerm by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -393,6 +406,7 @@ fun SetelanScreen(
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
                 isDefaultAssist = AndroidDeviceBridge.isDefaultDigitalAssistant(context)
+                hasBatteryIgnore = AndroidDeviceBridge.isIgnoringBatteryOptimizations(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -450,6 +464,15 @@ fun SetelanScreen(
             onShowBanner("Asisten Rem aktif sebagai Asisten Digital Default")
         } else {
             onShowBanner("Pilih Asisten Rem di dialog sistem agar tahan tombol Home memanggil overlay")
+        }
+    }
+
+    val batteryOptLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasBatteryIgnore = AndroidDeviceBridge.isIgnoringBatteryOptimizations(context)
+        if (hasBatteryIgnore) {
+            onShowBanner("Optimasi baterai dinonaktifkan untuk Rem")
         }
     }
 
@@ -1431,6 +1454,9 @@ fun SetelanScreen(
                             isTestingApi = isTestingApi,
                             apiConnectionOk = apiConnectionOk,
                             apiConnectionLabel = apiConnectionLabel,
+                            callBackgroundEnabled = callBackgroundEnabled,
+                            callTwsMicMode = callTwsMicMode,
+                            callSttMode = callSttMode,
                             onEditAiField = { field ->
                                 aiFieldInput = onGetAiConfigValue(field)
                                 editingAiField = field
@@ -1456,7 +1482,18 @@ fun SetelanScreen(
                             },
                             onTestLocalPiperVoice = onTestLocalPiperVoice,
                             onRequestDeleteLocalPiper = { showDeleteLocalPiperConfirm = true },
-                            onTestApiConnection = onTestApiConnection
+                            onTestApiConnection = onTestApiConnection,
+                            onToggleCallBackground = { next ->
+                                onSetCallBackgroundEnabled(next)
+                                if (next) {
+                                    ensureNotificationPermission()
+                                    if (!hasMicPerm) {
+                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                            onSetCallTwsMicMode = onSetCallTwsMicMode,
+                            onSetCallSttMode = onSetCallSttMode
                         )
                     }
 
@@ -1493,7 +1530,9 @@ fun SetelanScreen(
                             deviceLocationOptIn = deviceLocationOptIn,
                             hasLocPerm = hasLocPerm,
                             isDefaultAssist = isDefaultAssist,
+                            twsAssistDirectCallEnabled = twsAssistDirectCallEnabled,
                             hasMicPerm = hasMicPerm,
+                            hasBatteryIgnoreOptIn = hasBatteryIgnore,
                             onPickTime = { current, subtitle, onPicked ->
                                 pickTime(current = current, subtitle = subtitle, onPicked = onPicked)
                             },
@@ -1554,8 +1593,23 @@ fun SetelanScreen(
                                     AndroidDeviceBridge.openSystemSettings(context, "assistant")
                                 }
                             },
+                            onToggleTwsAssistDirectCall = { next ->
+                                onSetTwsAssistDirectCallEnabled(next)
+                                if (next && !hasMicPerm) {
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
                             onRequestMicPermission = {
                                 micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onRequestBatteryIgnore = {
+                                runCatching {
+                                    batteryOptLauncher.launch(
+                                        AndroidDeviceBridge.createIgnoreBatteryOptimizationsIntent(context)
+                                    )
+                                }.onFailure {
+                                    AndroidDeviceBridge.openSystemSettings(context, "baterai")
+                                }
                             }
                         )
                     }

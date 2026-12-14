@@ -217,9 +217,10 @@ fun EcosystemKuShell(
             }
         }
 
-        DisposableEffect(asistenState.isCallModeActive) {
+        val keepScreenOnForCall = asistenState.isCallModeActive && !asistenState.callBackgroundEnabled
+        DisposableEffect(keepScreenOnForCall) {
             val win = (context as? Activity)?.window
-            if (asistenState.isCallModeActive) {
+            if (keepScreenOnForCall) {
                 win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -379,6 +380,12 @@ fun EcosystemKuShell(
                     is DeviceActionEvent.PlayLocalMusic -> {
                         asistenViewModel.playLocalMusicByQuery(event.query)
                     }
+                    is DeviceActionEvent.ControlMedia -> {
+                        asistenViewModel.handleMediaControlCommand(event.command)
+                    }
+                    is DeviceActionEvent.EndCall -> {
+                        asistenViewModel.scheduleEndCallAfterSpeech()
+                    }
                     else -> {
                         val err = AndroidDeviceBridge.executeAction(context, event)
                         if (!err.isNullOrBlank()) {
@@ -531,9 +538,11 @@ fun EcosystemKuShell(
                 RemCallScreen(
                     uiState = asistenState,
                     mouthLevelFlow = asistenViewModel.mouthLevel,
+                    listeningStateFlow = asistenViewModel.callListeningState,
                     streamingTextFlow = asistenViewModel.streamingText,
                     thinkingStatusFlow = asistenViewModel.thinkingStatus,
-                    onSendCallMessage = asistenViewModel::sendCallMessage,
+                    onToggleHandsFreeBargeIn = asistenViewModel::toggleCallHandsFreeBargeIn,
+                    onFlushPendingTurn = asistenViewModel::flushCallPendingTurnNow,
                     onToggleMicMute = asistenViewModel::toggleCallMicMute,
                     onToggleSpeaker = asistenViewModel::toggleCallSpeaker,
                     onBargeIn = asistenViewModel::bargeInCall,
@@ -924,6 +933,10 @@ private fun SetelanTabHost(
         kgWeeklyReflectionDay = asistenState.kgWeeklyReflectionDay,
         kgWeeklyReflectionTime = asistenState.kgWeeklyReflectionTime,
         deviceLocationOptIn = asistenState.deviceLocationOptIn,
+        twsAssistDirectCallEnabled = asistenState.twsAssistDirectCallEnabled,
+        callBackgroundEnabled = asistenState.callBackgroundEnabled,
+        callTwsMicMode = asistenState.callTwsMicMode,
+        callSttMode = asistenState.callSttMode,
         onUpdateProfileName = asistenViewModel::setProfileName,
         onSetThemeMode = asistenViewModel::setThemeMode,
         onSetRemCostume = asistenViewModel::setRemCostume,
@@ -971,6 +984,10 @@ private fun SetelanTabHost(
         onToggleKgWeeklyReflection = asistenViewModel::setKgWeeklyReflectionEnabled,
         onSetKgWeeklyReflectionSchedule = asistenViewModel::setKgWeeklyReflectionSchedule,
         onSetDeviceLocationOptIn = asistenViewModel::setDeviceLocationOptIn,
+        onSetTwsAssistDirectCallEnabled = asistenViewModel::setTwsAssistDirectCallEnabled,
+        onSetCallBackgroundEnabled = asistenViewModel::setCallBackgroundEnabled,
+        onSetCallTwsMicMode = asistenViewModel::setCallTwsMicMode,
+        onSetCallSttMode = asistenViewModel::setCallSttMode,
         onAddManualMemory = asistenViewModel::addManualMemory,
         onDeleteMemory = asistenViewModel::deleteMemory,
         onDeleteSummary = asistenViewModel::deleteSummary,

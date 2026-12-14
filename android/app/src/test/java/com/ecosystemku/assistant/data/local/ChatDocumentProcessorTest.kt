@@ -175,4 +175,23 @@ class ChatDocumentProcessorTest {
         val naturalEqualsRes = ChatDocumentProcessor.queryDocuments(listOf(doc), "CAC = 45.000")
         assertFalse(naturalEqualsRes.output.contains("Daftar Bagian:"))
     }
+
+    @Test
+    fun formatExtractedPagesStripsRepeatedHeadersFootersAndPageNumbers() {
+        val formatted = PdfTextExtractor.formatExtractedPages(
+            listOf(
+                1 to "Laporan Tahunan 2026\nParagraf pembuka halaman pertama.\nHalaman 1",
+                2 to "Laporan Tahunan 2026\nPembahasan inti pada halaman kedua.\nHalaman 2",
+                3 to "Laporan Tahunan 2026\nKesimpulan penting halaman ketiga.\nHalaman 3",
+                4 to "Laporan Tahunan 2026\nLampiran data halaman keempat.\n- 4 -"
+            )
+        )
+
+        assertFalse(formatted.contains("Laporan Tahunan 2026"))
+        assertFalse(formatted.contains("\nHalaman 1"))
+        assertFalse(formatted.contains("- 4 -"))
+        assertTrue(formatted.contains("## Halaman 1"))
+        assertTrue(formatted.contains("Paragraf pembuka halaman pertama."))
+        assertTrue(formatted.contains("Kesimpulan penting halaman ketiga."))
+    }
 }

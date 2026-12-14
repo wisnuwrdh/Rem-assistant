@@ -49,6 +49,8 @@ sealed interface DeviceActionEvent {
     data class OpenAppPackage(val packageName: String, val appLabel: String) : DeviceActionEvent
     data class OpenSystemSettings(val target: String) : DeviceActionEvent
     data class PlayLocalMusic(val query: String) : DeviceActionEvent
+    data class ControlMedia(val command: String) : DeviceActionEvent
+    data object EndCall : DeviceActionEvent
     data class RequestPermission(val permission: String, val reasonLabel: String) : DeviceActionEvent
 }
 
@@ -79,6 +81,8 @@ object AndroidDeviceBridge {
         is DeviceActionEvent.OpenAppPackage,
         is DeviceActionEvent.OpenSystemSettings -> true
         is DeviceActionEvent.PlayLocalMusic,
+        is DeviceActionEvent.ControlMedia,
+        DeviceActionEvent.EndCall,
         is DeviceActionEvent.RequestPermission -> false
     }
 
@@ -99,6 +103,8 @@ object AndroidDeviceBridge {
             is DeviceActionEvent.OpenAppPackage -> openInstalledPackage(context, event.packageName, event.appLabel)
             is DeviceActionEvent.OpenSystemSettings -> openSystemSettings(context, event.target)
             is DeviceActionEvent.PlayLocalMusic,
+            is DeviceActionEvent.ControlMedia,
+            DeviceActionEvent.EndCall,
             is DeviceActionEvent.RequestPermission -> null
         }
     }
@@ -275,6 +281,19 @@ object AndroidDeviceBridge {
             return null
         }
         return runCatching { roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT) }.getOrNull()
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }
+            .getOrDefault(true)
+    }
+
+    fun createIgnoreBatteryOptimizationsIntent(context: Context): Intent {
+        return Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+        }
     }
 
     fun openSystemSettings(context: Context, target: String): String? {

@@ -66,7 +66,9 @@ internal fun LazyListScope.setelanNotifIzinItems(
     deviceLocationOptIn: Boolean,
     hasLocPerm: Boolean,
     isDefaultAssist: Boolean,
+    twsAssistDirectCallEnabled: Boolean,
     hasMicPerm: Boolean,
+    hasBatteryIgnoreOptIn: Boolean,
     onPickTime: (current: String, subtitle: String, onPicked: (String) -> Unit) -> Unit,
     onSetNotifTimes: (String, String) -> Unit,
     onToggleNotifHabit: (Boolean) -> Unit,
@@ -79,7 +81,9 @@ internal fun LazyListScope.setelanNotifIzinItems(
     onRequestCalPermission: () -> Unit,
     onToggleDeviceLocation: () -> Unit,
     onRequestAssistRole: () -> Unit,
-    onRequestMicPermission: () -> Unit
+    onToggleTwsAssistDirectCall: (Boolean) -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onRequestBatteryIgnore: () -> Unit
 ) {
     val defaultDailySubtitle = "Rem akan mengingatkan $profileName setiap hari"
 
@@ -347,6 +351,33 @@ internal fun LazyListScope.setelanNotifIzinItems(
 
                 HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleTwsAssistDirectCall(!twsAssistDirectCallEnabled) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Ketuk Asisten TWS → Mode Telepon",
+                            fontFamily = UiSans,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Saat TWS tersambung, pemicu Asisten langsung masuk Mode Telepon (jika mati, buka overlay Tanya Rem)",
+                            fontFamily = UiSans,
+                            fontSize = 11.sp,
+                            color = TextMuted
+                        )
+                    }
+                    NotifSwitchPill(checked = twsAssistDirectCallEnabled)
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
                 DevicePermissionRow(
                     title = "Izin Mikrofon",
                     subtitle = if (hasMicPerm) {
@@ -360,13 +391,29 @@ internal fun LazyListScope.setelanNotifIzinItems(
                     alwaysShowAction = false,
                     onAction = onRequestMicPermission
                 )
+
+                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                DevicePermissionRow(
+                    title = "Abaikan Optimasi Baterai",
+                    subtitle = if (hasBatteryIgnoreOptIn) {
+                        "Aktif • Jaringan & Mode Telepon tetap stabil saat layar HP mati"
+                    } else {
+                        "Disarankan agar HP (HiOS) tidak memutus Mode Telepon saat layar mati"
+                    },
+                    granted = hasBatteryIgnoreOptIn,
+                    grantedLabel = "Tanpa Batas",
+                    actionLabel = "Atur",
+                    alwaysShowAction = false,
+                    onAction = onRequestBatteryIgnore
+                )
             }
         }
     }
 }
 
 @Composable
-private fun NotifSwitchPill(
+internal fun NotifSwitchPill(
     checked: Boolean,
     modifier: Modifier = Modifier
 ) {

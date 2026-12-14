@@ -155,9 +155,9 @@ import com.ecosystemku.assistant.data.local.PreparedDocument
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.data.skills.SkillUiItem
-import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.ui.components.LocalRemToast
+import com.ecosystemku.assistant.ui.components.MentionCommandSuggestionsPopup
 import com.ecosystemku.assistant.ui.components.reasoningPresetSubtitle
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
@@ -2250,56 +2250,11 @@ private fun ChatInputCapsule(
             .padding(bottom = 12.dp, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val mentionSuggestions = remember(inputText) {
-            ListeningCommandHelper.getMentionSuggestions(inputText)
-        }
-        if (mentionSuggestions.isNotEmpty() && !isThinking) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                mentionSuggestions.forEach { suggestion ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ElevatedSurface)
-                            .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .clickable {
-                                onInputChanged(
-                                    ListeningCommandHelper.applyCommandMention(inputText, suggestion.command)
-                                )
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (suggestion.isMusic) {
-                                Icons.Outlined.MusicNote
-                            } else {
-                                Icons.AutoMirrored.Outlined.MenuBook
-                            },
-                            contentDescription = null,
-                            tint = AccentBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = suggestion.command,
-                                fontFamily = UiSans,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AccentBlue
-                            )
-                            Text(
-                                text = suggestion.description,
-                                fontFamily = UiSans,
-                                fontSize = 11.sp,
-                                color = TextMuted
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        MentionCommandSuggestionsPopup(
+            inputText = inputText,
+            isThinking = isThinking,
+            onApplyMention = onInputChanged
+        )
 
         if (pendingAttachments.isNotEmpty()) {
             Row(

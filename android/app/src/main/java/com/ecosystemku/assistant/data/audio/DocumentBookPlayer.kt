@@ -93,27 +93,57 @@ class DocumentBookPlayer(
     @Volatile
     private var artworkBytes: ByteArray? = null
 
+    @Volatile
+    private var cachedModelLangDir: String? = null
+
+    @Volatile
+    private var cachedModelLanguageCode: String = TtsLanguagePreset.INDONESIAN
+
     private var focusRequest: AudioFocusRequest? = null
     private var hasAudioFocus: Boolean = false
+    private var pausedByTransientFocusLoss: Boolean = false
     private var noisyReceiverRegistered = false
     private var deviceCallbackRegistered = false
+    private var idleUnloadJob: Job? = null
+
+    private var cachedPlaylist: List<MediaItemData> = emptyList()
+    private var cachedPlaylistSpeed: Float = 1.0f
+    private var cachedPlaylistHasArt: Boolean = false
+    private var cachedSectionTitles: List<String> = emptyList()
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && playWhenReadyState) {
+                pausedByTransientFocusLoss = false
                 pausePlaybackInternal()
             }
         }
     }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (playWhenReadyState) {
-                    pausePlaybackInternal()
+        scope.launch(Dispatchers.Main.immediate) {
+            when (
+                DocumentBookPlayerHelpers.resolveAudioFocusAction(
+                    focusChange = focusChange,
+                    isPlaying = playWhenReadyState,
+                    pausedByTransientFocusLoss = pausedByTransientFocusLoss
+                )
+            ) {
+                BookAudioFocusAction.PAUSE_PERMANENT -> {
+                    pausedByTransientFocusLoss = false
+                    pausePlaybackInternal(abandonFocus = true)
                 }
+                BookAudioFocusAction.PAUSE_TRANSIENT -> {
+                    pausedByTransientFocusLoss = true
+                    pausePlaybackInternal(abandonFocus = false)
+                }
+                BookAudioFocusAction.RESUME_FROM_TRANSIENT -> {
+                    pausedByTransientFocusLoss = false
+                    if (sections.isNotEmpty()) {
+                        startPlaybackFromCurrentPosition()
+                    }
+                }
+                BookAudioFocusAction.NONE -> Unit
             }
         }
     }
@@ -133,17 +163,23 @@ class DocumentBookPlayer(
         scope.launch(Dispatchers.IO) {
             artworkBytes = loadRemArtworkBytes()
             withContext(Dispatchers.Main.immediate) {
-                if (sections.isNotEmpty()) invalidateState()
+                if (sections.isNotEmpty()) {
+                    rebuildPlaylistCache()
+                    invalidateState()
+                }
             }
         }
     }
 
     fun loadAndPlay(source: PlaybackSource.Document) {
+        pausedByTransientFocusLoss = false
         val planned = DocumentSpeechPlanner.plan(source.chunks)
         if (planned.isEmpty()) {
             errorMsg = "Dokumen ini tidak memiliki teks yang bisa dibacakan."
             activeSource = source
             sections = emptyList()
+            cachedSectionTitles = emptyList()
+            cachedPlaylist = emptyList()
             playbackStateValue = Player.STATE_IDLE
             playWhenReadyState = false
             invalidateState()
@@ -162,11 +198,13 @@ class DocumentBookPlayer(
 
         activeSource = source
         sections = planned
+        cachedSectionTitles = planned.map { it.title }
         currentSectionIndex = targetChunk
         currentSentenceIndex = targetSentence
         playbackSpeed = targetSpeed
         errorMsg = null
         playbackStateValue = Player.STATE_READY
+        rebuildPlaylistCache()
 
         startPlaybackFromCurrentPosition()
     }
@@ -233,10 +271,14 @@ class DocumentBookPlayer(
     }
 
     fun stopAndClearSource() {
+        pausedByTransientFocusLoss = false
         cancelPlaybackCoroutineOnly()
         abandonAudioFocus()
+        scheduleIdleUnload()
         activeSource = null
         sections = emptyList()
+        cachedSectionTitles = emptyList()
+        cachedPlaylist = emptyList()
         currentSectionIndex = 0
         currentSentenceIndex = 0
         playWhenReadyState = false
@@ -249,6 +291,7 @@ class DocumentBookPlayer(
 
     fun pausePlaybackIfActive() {
         if (playWhenReadyState) {
+            pausedByTransientFocusLoss = false
             pausePlaybackInternal()
         }
     }
@@ -285,6 +328,42 @@ class DocumentBookPlayer(
         return "Speaker" to false
     }
 
+    private fun rebuildPlaylistCache() {
+        if (sections.isEmpty()) {
+            cachedPlaylist = emptyList()
+            return
+        }
+        val sourceTitle = activeSource?.title.orEmpty()
+        val storageId = activeSource?.storageFilename ?: "book"
+        val art = artworkBytes
+        val speedNow = playbackSpeed
+        cachedPlaylistSpeed = speedNow
+        cachedPlaylistHasArt = art != null
+        cachedPlaylist = sections.mapIndexed { idx, sec ->
+            val metadata = MediaMetadata.Builder()
+                .setTitle(sec.title)
+                .setAlbumTitle(sourceTitle)
+                .setArtist("Rem Reader")
+                .apply {
+                    if (art != null) {
+                        setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
+                }
+                .build()
+            val item = MediaItem.Builder()
+                .setMediaId("$storageId#$idx")
+                .setMediaMetadata(metadata)
+                .build()
+            val secTotalMs = DocumentSpeechPlanner.estimateDurationMs(sec.totalChars, speedNow)
+            MediaItemData.Builder("$storageId#$idx")
+                .setMediaItem(item)
+                .setMediaMetadata(metadata)
+                .setDurationUs(if (secTotalMs > 0L) secTotalMs * 1000L else C.TIME_UNSET)
+                .setIsSeekable(true)
+                .build()
+        }
+    }
+
     override fun getState(): State {
         val builder = State.Builder()
         val commands = Player.Commands.Builder().apply {
@@ -309,31 +388,15 @@ class DocumentBookPlayer(
             }
         }.build()
 
-        val sourceTitle = activeSource?.title.orEmpty()
-        val art = artworkBytes
-        val playlist = sections.mapIndexed { idx, sec ->
-            val metadata = MediaMetadata.Builder()
-                .setTitle(sec.title)
-                .setAlbumTitle(sourceTitle)
-                .setArtist("Rem Reader")
-                .apply {
-                    if (art != null) {
-                        setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    }
-                }
-                .build()
-            val item = MediaItem.Builder()
-                .setMediaId("${activeSource?.storageFilename ?: "book"}#$idx")
-                .setMediaMetadata(metadata)
-                .build()
-            val secTotalMs = DocumentSpeechPlanner.estimateDurationMs(sec.totalChars, playbackSpeed)
-            MediaItemData.Builder("${activeSource?.storageFilename ?: "book"}#$idx")
-                .setMediaItem(item)
-                .setMediaMetadata(metadata)
-                .setDurationUs(if (secTotalMs > 0L) secTotalMs * 1000L else C.TIME_UNSET)
-                .setIsSeekable(true)
-                .build()
+        val hasArtNow = artworkBytes != null
+        if (sections.isNotEmpty() &&
+            (cachedPlaylist.size != sections.size ||
+                kotlin.math.abs(cachedPlaylistSpeed - playbackSpeed) >= 0.01f ||
+                cachedPlaylistHasArt != hasArtNow)
+        ) {
+            rebuildPlaylistCache()
         }
+        val playlist = cachedPlaylist
 
         val (elapsedMs, _) = DocumentBookPlayerHelpers.computeElapsedMsForSection(
             section = sections.getOrNull(currentSectionIndex),
@@ -365,6 +428,7 @@ class DocumentBookPlayer(
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        pausedByTransientFocusLoss = false
         if (playWhenReady) {
             if (sections.isNotEmpty()) {
                 startPlaybackFromCurrentPosition()
@@ -427,6 +491,7 @@ class DocumentBookPlayer(
         val nextSpeed = playbackParameters.speed.coerceIn(0.8f, 1.5f)
         if (kotlin.math.abs(nextSpeed - playbackSpeed) >= 0.01f) {
             playbackSpeed = nextSpeed
+            rebuildPlaylistCache()
             persistBookmark()
             if (playWhenReadyState && sections.isNotEmpty()) {
                 startPlaybackFromCurrentPosition()
@@ -439,6 +504,7 @@ class DocumentBookPlayer(
     }
 
     override fun handleStop(): ListenableFuture<*> {
+        pausedByTransientFocusLoss = false
         pausePlaybackInternal()
         return Futures.immediateVoidFuture()
     }
@@ -446,6 +512,7 @@ class DocumentBookPlayer(
     override fun handleRelease(): ListenableFuture<*> {
         cancelPlaybackCoroutineOnly()
         sleepTimerJob?.cancel()
+        idleUnloadJob?.cancel()
         abandonAudioFocus()
         unregisterSystemCallbacks()
         if (!engineReleased) {
@@ -461,6 +528,7 @@ class DocumentBookPlayer(
 
     private fun seekInternal(targetChunk: Int, targetSentence: Int) {
         if (sections.isEmpty()) return
+        pausedByTransientFocusLoss = false
         val safeChunk = targetChunk.coerceIn(0, sections.lastIndex)
         val safeSent = targetSentence.coerceIn(0, sections[safeChunk].sentences.lastIndex.coerceAtLeast(0))
         currentSectionIndex = safeChunk
@@ -476,15 +544,18 @@ class DocumentBookPlayer(
         }
     }
 
-    private fun pausePlaybackInternal() {
+    private fun pausePlaybackInternal(abandonFocus: Boolean = true) {
         cancelPlaybackCoroutineOnly()
-        abandonAudioFocus()
+        if (abandonFocus) {
+            abandonAudioFocus()
+        }
         playWhenReadyState = false
         isBufferingAudio = false
         if (sections.isNotEmpty()) {
             playbackStateValue = Player.STATE_READY
             persistBookmark()
         }
+        scheduleIdleUnload()
         invalidateState()
         emitCurrentState()
     }
@@ -492,6 +563,9 @@ class DocumentBookPlayer(
     private fun startPlaybackFromCurrentPosition() {
         val source = activeSource ?: return
         if (sections.isEmpty()) return
+        pausedByTransientFocusLoss = false
+        idleUnloadJob?.cancel()
+        idleUnloadJob = null
         val status = localPiperStore.readStatus()
         val modelDirPath = status.modelDirPath
         if (!status.isInstalled || modelDirPath == null) {
@@ -539,6 +613,7 @@ class DocumentBookPlayer(
             var track: AudioTrack? = null
             var trackRate = 0
             try {
+                val modelLanguageCode = resolveModelLanguageCodeCached(modelDir)
                 var c = startChunk
                 var s = startSent
                 var prefetchedKey: Triple<Int, Int, Float>? = null
@@ -579,7 +654,11 @@ class DocumentBookPlayer(
                         prefetchedAudio.await()
                     } else {
                         prefetchedAudio?.cancel()
-                        val normalized = IndonesianTtsNormalizer.normalize(rawSentence)
+                        val normalized = IndonesianTtsNormalizer.normalizeForLanguage(rawSentence, modelLanguageCode)
+                        if (normalized.isBlank() || !normalized.any { it.isLetterOrDigit() }) {
+                            s++
+                            continue
+                        }
                         localPiperEngine.synthesize(normalized, modelDir, speed = speedNow)
                     }
 
@@ -595,15 +674,22 @@ class DocumentBookPlayer(
                         return@launch
                     }
 
-                    // Lookahead kalimat berikutnya secara paralel selagi AudioTrack memutar kalimat ini.
+                    // Lookahead kalimat berikutnya secara paralel selagi AudioTrack memutar kalimat ini;
+                    // jeda ringan mencegah antrean native terbuang saat user skip cepat.
                     val nextPos = findNextSentencePosition(c, s)
                     if (nextPos != null) {
                         val (nc, ns) = nextPos
                         val nextRaw = sections[nc].sentences[ns]
-                        val nextNorm = IndonesianTtsNormalizer.normalize(nextRaw)
-                        prefetchedKey = Triple(nc, ns, speedNow)
-                        prefetchedAudio = async(Dispatchers.IO) {
-                            localPiperEngine.synthesize(nextNorm, modelDir, speed = speedNow)
+                        val nextNorm = IndonesianTtsNormalizer.normalizeForLanguage(nextRaw, modelLanguageCode)
+                        if (nextNorm.isNotBlank() && nextNorm.any { it.isLetterOrDigit() }) {
+                            prefetchedKey = Triple(nc, ns, speedNow)
+                            prefetchedAudio = async(Dispatchers.IO) {
+                                delay(LOOKAHEAD_DEBOUNCE_MS)
+                                localPiperEngine.synthesize(nextNorm, modelDir, speed = speedNow)
+                            }
+                        } else {
+                            prefetchedKey = null
+                            prefetchedAudio = null
                         }
                     } else {
                         prefetchedKey = null
@@ -626,8 +712,12 @@ class DocumentBookPlayer(
                         }
                     }
 
-                    val ok = writeAudioToTrack(track, audio.samples, myGen)
-                    if (!ok || !isActive || myGen != playGen.get()) break
+                    val updatedTrack = writeAudioToTrack(track, trackRate, audio.samples, myGen)
+                    if (updatedTrack == null || !isActive || myGen != playGen.get()) {
+                        track = null
+                        break
+                    }
+                    track = updatedTrack
 
                     s++
                     if (s >= sec.sentences.size) {
@@ -670,6 +760,7 @@ class DocumentBookPlayer(
                             isBufferingAudio = false
                             playbackStateValue = Player.STATE_ENDED
                             abandonAudioFocus()
+                            scheduleIdleUnload()
                             invalidateState()
                             emitCurrentState()
                         }
@@ -703,29 +794,76 @@ class DocumentBookPlayer(
         } else null
     }
 
+    private fun resolveModelLanguageCodeCached(modelDir: File): String {
+        val dirPath = modelDir.absolutePath
+        if (cachedModelLangDir == dirPath) {
+            return cachedModelLanguageCode
+        }
+        val resolved = runCatching {
+            LocalPiperOnnxMetadataHelper.resolveLanguageCode(modelDir)
+        }.getOrDefault(TtsLanguagePreset.INDONESIAN)
+        cachedModelLangDir = dirPath
+        cachedModelLanguageCode = resolved
+        return resolved
+    }
+
     private suspend fun writeAudioToTrack(
-        track: AudioTrack,
+        initialTrack: AudioTrack,
+        sampleRate: Int,
         samples: FloatArray,
         myGen: Int
-    ): Boolean {
+    ): AudioTrack? {
         val shortSamples = ShortArray(samples.size) { i ->
             (samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
         }
+        var currentTrack = initialTrack
+        var recreations = 0
+        var zeroWrites = 0
         var offset = 0
+
         while (offset < shortSamples.size) {
             if (!coroutineContext.isActive || myGen != playGen.get() || !playWhenReadyState) {
-                return false
+                return null
             }
-            val count = minOf(512, shortSamples.size - offset)
-            val written = track.write(shortSamples, offset, count)
-            if (written < 0) return false
+            val count = minOf(AUDIO_WRITE_CHUNK_SAMPLES, shortSamples.size - offset)
+            val written = currentTrack.write(shortSamples, offset, count)
+            if (written < 0) {
+                if (!coroutineContext.isActive || myGen != playGen.get() || !playWhenReadyState) {
+                    return null
+                }
+                if (LocalPiperAudioHelpers.isRecoverableTrackWriteError(written) &&
+                    recreations < DocumentBookPlayerHelpers.MAX_TRACK_RECREATIONS
+                ) {
+                    recreations++
+                    Log.w(TAG, "AudioTrack.write gagal ($written); membuat ulang track ke-$recreations")
+                    stopAndReleaseTrack(currentTrack)
+                    currentTrack = createMediaTrack(sampleRate)
+                    synchronized(audioTrackLock) { activeTrack = currentTrack }
+                    currentTrack.play()
+                    continue
+                }
+                stopAndReleaseTrack(currentTrack)
+                synchronized(audioTrackLock) {
+                    if (activeTrack === currentTrack) activeTrack = null
+                }
+                throw IllegalStateException("Gagal memutar audio dokumen (kode AudioTrack $written).")
+            }
             if (written == 0) {
+                zeroWrites++
+                if (DocumentBookPlayerHelpers.isZeroWriteLimitExceeded(zeroWrites)) {
+                    stopAndReleaseTrack(currentTrack)
+                    synchronized(audioTrackLock) {
+                        if (activeTrack === currentTrack) activeTrack = null
+                    }
+                    throw IllegalStateException("AudioTrack tidak menerima data audio.")
+                }
                 delay(5L)
                 continue
             }
+            zeroWrites = 0
             offset += written
         }
-        return true
+        return currentTrack
     }
 
     private fun createMediaTrack(sampleRate: Int): AudioTrack {
@@ -812,7 +950,7 @@ class DocumentBookPlayer(
                 documentTitle = src?.title.orEmpty(),
                 documentExtension = src?.extension.orEmpty(),
                 sectionTitle = curSec?.title.orEmpty(),
-                sectionTitles = sections.map { it.title },
+                sectionTitles = cachedSectionTitles,
                 currentSectionIndex = currentSectionIndex,
                 totalSections = sections.size,
                 currentSentenceIndex = currentSentenceIndex,
@@ -829,6 +967,16 @@ class DocumentBookPlayer(
                 errorMessage = errorMsg
             )
         )
+    }
+
+    private fun scheduleIdleUnload() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = scope.launch {
+            delay(PIPER_IDLE_UNLOAD_MS)
+            if (!playWhenReadyState) {
+                localPiperEngine.unloadIfIdle(PIPER_IDLE_UNLOAD_MS)
+            }
+        }
     }
 
     private fun requestAudioFocus(): Boolean {
@@ -885,10 +1033,23 @@ class DocumentBookPlayer(
 
     private fun loadRemArtworkBytes(): ByteArray? {
         return runCatching {
-            val bmp = BitmapFactory.decodeResource(appContext.resources, R.drawable.rem_chat_avatar)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(appContext.resources, R.drawable.rem_chat_avatar, bounds)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    DocumentBookPlayerHelpers.computeArtworkInSampleSize(
+                        bounds.outWidth,
+                        bounds.outHeight,
+                        DocumentBookPlayerHelpers.ARTWORK_MAX_DIM_PX
+                    )
+                } else {
+                    1
+                }
+            }
+            val bmp = BitmapFactory.decodeResource(appContext.resources, R.drawable.rem_chat_avatar, opts)
                 ?: return@runCatching null
             val baos = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 80, baos)
             bmp.recycle()
             baos.toByteArray()
         }.getOrNull()
@@ -896,5 +1057,8 @@ class DocumentBookPlayer(
 
     companion object {
         private const val TAG = "DocumentBookPlayer"
+        private const val AUDIO_WRITE_CHUNK_SAMPLES = 2048
+        private const val LOOKAHEAD_DEBOUNCE_MS = 150L
+        private const val PIPER_IDLE_UNLOAD_MS = 10L * 60L * 1000L
     }
 }

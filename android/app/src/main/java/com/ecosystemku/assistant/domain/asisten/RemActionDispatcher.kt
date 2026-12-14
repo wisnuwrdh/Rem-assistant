@@ -1123,6 +1123,13 @@ class RemActionDispatcher(
                     onDeviceEvent(ev)
                 }
             }
+            fun emitInlineDevice(ev: DeviceActionEvent) {
+                if (deferExternalLaunches) {
+                    deferredExternalEvents.add(ev)
+                } else {
+                    onDeviceEvent(ev)
+                }
+            }
             parsed.deviceActions.forEach { act ->
                 when (act) {
                     is SseTagParser.DeviceChatAction.OpenUrl -> {
@@ -1223,6 +1230,22 @@ class RemActionDispatcher(
                     is SseTagParser.DeviceChatAction.PlayMusic -> {
                         emitExternal(DeviceActionEvent.PlayLocalMusic(act.query))
                         deviceLabels.add("Putar musik (${act.query.ifBlank { "acak" }})")
+                    }
+                    is SseTagParser.DeviceChatAction.ControlMedia -> {
+                        emitInlineDevice(DeviceActionEvent.ControlMedia(act.command))
+                        val label = when (act.command) {
+                            "stop" -> "Hentikan pemutaran"
+                            "pause" -> "Jeda pemutaran"
+                            "resume" -> "Lanjutkan pemutaran"
+                            "next" -> "Berikutnya"
+                            "previous" -> "Sebelumnya"
+                            else -> "Kontrol pemutaran"
+                        }
+                        deviceLabels.add(label)
+                    }
+                    SseTagParser.DeviceChatAction.EndCall -> {
+                        emitInlineDevice(DeviceActionEvent.EndCall)
+                        deviceLabels.add("Tutup telepon")
                     }
                 }
             }
