@@ -47,7 +47,9 @@ enum class CuciCardStyle(
 ) {
     SEABANK("theme-seabank", "SeaBank (Oranye Gelombang)", Color(0xFFFF7A1A)),
     DANA("theme-dana", "DANA (Tiket Biru)", Color(0xFF2F9BF5)),
+    GOPAY("theme-gopay", "GoPay (Dompet Cyan)", Color(0xFF00AED6)),
     SHOPEEPAY("theme-shopeepay", "ShopeePay (Coral)", Color(0xFFEE4D2D)),
+    BNI("theme-bni", "BNI (Teal & Oranye)", Color(0xFFF15A23)),
     DANA_CASH("theme-danacash", "Dana Cash (Uang Kertas)", Color(0xFF12A874)),
     LIME("lime", "Lime Volt (Debit)", Color(0xFFB8F85B)),
     SKY("sky", "Sky Ice (Debit)", Color(0xFF93C5FD)),
@@ -452,6 +454,8 @@ object CuciMoneyHelpers {
         val lower = acc.name.lowercase(idLocale)
         return when {
             "seabank" in lower -> CuciCardStyle.SEABANK
+            "gopay" in lower || "go-pay" in lower -> CuciCardStyle.GOPAY
+            "bni" in lower || "tapcash" in lower -> CuciCardStyle.BNI
             "dana cash" in lower || "tunai" in lower || "kas" in lower || "dompet" in lower -> CuciCardStyle.DANA_CASH
             "dana" in lower -> CuciCardStyle.DANA
             "shopee" in lower -> CuciCardStyle.SHOPEEPAY

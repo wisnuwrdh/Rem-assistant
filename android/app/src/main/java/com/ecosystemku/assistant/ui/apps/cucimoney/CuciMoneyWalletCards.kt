@@ -344,6 +344,26 @@ internal fun CuciVisualWalletCard(
             onClick = onClick,
             modifier = sizedModifier
         )
+        CuciCardStyle.GOPAY -> GoPayBrandCard(
+            account = account,
+            typeLabel = typeLabel,
+            periodText = periodText,
+            accIn = accIn,
+            accOut = accOut,
+            visible = visible,
+            onClick = onClick,
+            modifier = sizedModifier
+        )
+        CuciCardStyle.BNI -> BniBrandCard(
+            account = account,
+            typeLabel = typeLabel,
+            periodText = periodText,
+            accIn = accIn,
+            accOut = accOut,
+            visible = visible,
+            onClick = onClick,
+            modifier = sizedModifier
+        )
         CuciCardStyle.DANA_CASH -> DanaCashBanknoteCard(
             account = account,
             typeLabel = typeLabel,
@@ -888,64 +908,412 @@ private fun WaveBrandCard(
                 )
             }
 
-            // Dark translucent split tray
+            CardIncomeOutTray(
+                accIn = accIn,
+                accOut = accOut,
+                visible = visible,
+                bgColor = Color(0x8F0B0D0C)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardIncomeOutTray(
+    accIn: Long,
+    accOut: Long,
+    visible: Boolean,
+    bgColor: Color
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x8F0B0D0C))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(Icons.Outlined.ArrowUpward, null, tint = Color(0xFFE2E8F0), modifier = Modifier.size(10.dp))
+                Text("Pemasukan", color = Color(0xFFE2E8F0), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text(
+                text = CuciMoneyHelpers.formatRp(accIn, visible),
+                color = Color(0xFF86EFAC),
+                style = CuciMoneyTypography.TabularStyle,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(24.dp)
+                .background(Color.White.copy(alpha = 0.18f))
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(Icons.Outlined.ArrowDownward, null, tint = Color(0xFFE2E8F0), modifier = Modifier.size(10.dp))
+                Text("Pengeluaran", color = Color(0xFFE2E8F0), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text(
+                text = CuciMoneyHelpers.formatRp(accOut, visible),
+                color = Color(0xFFFECACA),
+                style = CuciMoneyTypography.TabularStyle,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun GoPayBrandCard(
+    account: CuciAccountEntity,
+    typeLabel: String,
+    periodText: String,
+    accIn: Long,
+    accOut: Long,
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val brandCyan = Color(0xFF00AED6)
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF006D92), Color(0xFF005777), Color(0xFF003F57))
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.20f), shape)
+            .clickable(onClick = onClick)
+    ) {
+        // GoPay subtle geometric arc motif on right edge
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.92f
+            val cy = h * 0.26f
+            drawCircle(
+                color = brandCyan.copy(alpha = 0.22f),
+                radius = h * 0.42f,
+                center = Offset(cx, cy)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.12f),
+                radius = h * 0.56f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(Icons.Outlined.ArrowUpward, null, tint = Color(0xFFE2E8F0), modifier = Modifier.size(10.dp))
-                        Text("Pemasukan", color = Color(0xFFE2E8F0), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(
-                        text = CuciMoneyHelpers.formatRp(accIn, visible),
-                        color = Color(0xFF86EFAC),
-                        style = CuciMoneyTypography.TabularStyle,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(24.dp)
-                        .background(Color.White.copy(alpha = 0.18f))
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 12.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(Icons.Outlined.ArrowDownward, null, tint = Color(0xFFE2E8F0), modifier = Modifier.size(10.dp))
-                        Text("Pengeluaran", color = Color(0xFFE2E8F0), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    GoPayWalletEmblem(badgeColor = brandCyan)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = account.name,
+                            color = Color.White,
+                            fontFamily = CuciMoneyTypography.Family,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "GOPAY",
+                            color = Color(0xFFA5F3FC),
+                            fontFamily = CuciMoneyTypography.Family,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
                     }
-                    Text(
-                        text = CuciMoneyHelpers.formatRp(accOut, visible),
-                        color = Color(0xFFFECACA),
-                        style = CuciMoneyTypography.TabularStyle,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PeriodPillBadge(text = periodText)
+                    NfcWaveIcon(tint = Color.White.copy(alpha = 0.9f))
                 }
             }
+
+            Column {
+                Text(
+                    text = "Saldo $typeLabel",
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontFamily = CuciMoneyTypography.Family,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = CuciMoneyHelpers.formatRp(account.balance, visible),
+                    color = Color.White,
+                    style = CuciMoneyTypography.TabularStyle,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            CardIncomeOutTray(
+                accIn = accIn,
+                accOut = accOut,
+                visible = visible,
+                bgColor = Color(0x99031922)
+            )
         }
+    }
+}
+
+@Composable
+private fun GoPayWalletEmblem(badgeColor: Color) {
+    Canvas(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .border(1.2.dp, Color.White.copy(alpha = 0.88f), CircleShape)
+    ) {
+        drawCircle(color = badgeColor)
+        val s = size.minDimension / 32f
+        // Upper folded wallet flap
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(6.5f * s, 7.5f * s),
+            size = Size(14.5f * s, 7.5f * s),
+            cornerRadius = CornerRadius(4.2f * s, 4.2f * s)
+        )
+        // Main wallet body
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(6.5f * s, 11.2f * s),
+            size = Size(19.0f * s, 13.3f * s),
+            cornerRadius = CornerRadius(4.6f * s, 4.6f * s)
+        )
+        // Horizontal flap fold slot
+        drawRoundRect(
+            color = badgeColor,
+            topLeft = Offset(10.0f * s, 11.1f * s),
+            size = Size(11.4f * s, 2.0f * s),
+            cornerRadius = CornerRadius(1.0f * s, 1.0f * s)
+        )
+        // Keyhole circle + slot on the right side
+        drawCircle(
+            color = badgeColor,
+            radius = 1.65f * s,
+            center = Offset(21.4f * s, 17.5f * s)
+        )
+        drawRoundRect(
+            color = badgeColor,
+            topLeft = Offset(20.55f * s, 18.1f * s),
+            size = Size(1.7f * s, 2.9f * s),
+            cornerRadius = CornerRadius(0.85f * s, 0.85f * s)
+        )
+    }
+}
+
+@Composable
+private fun BniBrandCard(
+    account: CuciAccountEntity,
+    typeLabel: String,
+    periodText: String,
+    accIn: Long,
+    accOut: Long,
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val bniOrange = Color(0xFFF15A23)
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF005E6A), Color(0xFF004954), Color(0xFF00323A))
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
+            .clickable(onClick = onClick)
+    ) {
+        // Subtle diagonal BNI 46 orange-and-teal ribbon accent on the right
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val ribbon = Path().apply {
+                moveTo(w * 0.72f, 0f)
+                lineTo(w, 0f)
+                lineTo(w, h * 0.62f)
+                cubicTo(w * 0.84f, h * 0.56f, w * 0.74f, h * 0.30f, w * 0.72f, 0f)
+                close()
+            }
+            drawPath(ribbon, bniOrange.copy(alpha = 0.16f))
+            val arcStroke = Path().apply {
+                moveTo(w * 0.65f, 0f)
+                cubicTo(w * 0.69f, h * 0.34f, w * 0.82f, h * 0.62f, w * 1.02f, h * 0.70f)
+            }
+            drawPath(
+                arcStroke,
+                Color.White.copy(alpha = 0.10f),
+                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    BniSquareEmblem(orangeColor = bniOrange)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = account.name,
+                            color = Color.White,
+                            fontFamily = CuciMoneyTypography.Family,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "BNI",
+                            color = Color(0xFFFFB599),
+                            fontFamily = CuciMoneyTypography.Family,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.6.sp
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PeriodPillBadge(text = periodText)
+                    NfcWaveIcon(tint = Color.White.copy(alpha = 0.9f))
+                }
+            }
+
+            Column {
+                Text(
+                    text = "Saldo $typeLabel",
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontFamily = CuciMoneyTypography.Family,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = CuciMoneyHelpers.formatRp(account.balance, visible),
+                    color = Color.White,
+                    style = CuciMoneyTypography.TabularStyle,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            CardIncomeOutTray(
+                accIn = accIn,
+                accOut = accOut,
+                visible = visible,
+                bgColor = Color(0x9902181C)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BniSquareEmblem(orangeColor: Color) {
+    Canvas(
+        modifier = Modifier
+            .size(27.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(orangeColor)
+            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(6.dp))
+    ) {
+        val s = size.minDimension / 32f
+        val stroke = Stroke(width = 3.1f * s, cap = StrokeCap.Butt, join = StrokeJoin.Round)
+        // Diagonal '4' stem from left edge down to bottom edge
+        drawLine(
+            color = Color.White,
+            start = Offset(-1f * s, 10.5f * s),
+            end = Offset(20.5f * s, 33.5f * s),
+            strokeWidth = 3.2f * s
+        )
+        // Diagonal '4' crossbar from bottom-left up-right
+        drawLine(
+            color = Color.White,
+            start = Offset(3.5f * s, 33.5f * s),
+            end = Offset(16.5f * s, 19.5f * s),
+            strokeWidth = 3.0f * s
+        )
+        // Outer sweeping '6' curve from top edge to right edge
+        val outerSix = Path().apply {
+            moveTo(14.5f * s, -1f * s)
+            cubicTo(11.5f * s, 12f * s, 20f * s, 24.5f * s, 33.5f * s, 21.5f * s)
+        }
+        drawPath(outerSix, Color.White, style = stroke)
+        // Inner curved bowl of '6'
+        val innerSix = Path().apply {
+            moveTo(20.5f * s, 18.5f * s)
+            cubicTo(17.5f * s, 10.5f * s, 24f * s, 5.5f * s, 33.5f * s, 9.5f * s)
+        }
+        drawPath(
+            innerSix,
+            Color.White,
+            style = Stroke(width = 2.7f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 
