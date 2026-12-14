@@ -430,6 +430,29 @@ fun AsistenScreen(
                             shape = sheetShape
                         )
                 ) {
+                var showSkillPicker by remember { mutableStateOf(false) }
+                val activeSession = uiState.chatSessions.firstOrNull { it.id == uiState.currentSessionId }
+                val activeSkillIds = remember(
+                    uiState.isTemporaryChat,
+                    uiState.temporaryActiveSkillIds,
+                    activeSession?.activeSkillIdsJson
+                ) {
+                    if (uiState.isTemporaryChat) {
+                        uiState.temporaryActiveSkillIds
+                    } else {
+                        SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
+                    }
+                }
+                val pinnedSkillIds = if (uiState.isTemporaryChat) {
+                    uiState.temporaryPinnedSkillIds
+                } else {
+                    uiState.pinnedSkillIds
+                }
+                val selectableSkills = remember(uiState.skills) {
+                    uiState.skills.filter { it.enabled && !it.isExclusive }
+                }
+                val hasSelectableSkills = selectableSkills.isNotEmpty()
+
                 // Drag Handle + Header Mini Sheet Chat
                 val headerDragModifier = if (!uiState.isStageHidden) {
                     Modifier
@@ -461,9 +484,7 @@ fun AsistenScreen(
 
                     var menuExpanded by remember { mutableStateOf(false) }
                     var showSessionsDialog by remember { mutableStateOf(false) }
-                    var showSkillPicker by remember { mutableStateOf(false) }
                     var confirmClearChat by remember { mutableStateOf(false) }
-                    val activeSession = uiState.chatSessions.firstOrNull { it.id == uiState.currentSessionId }
 
                     Row(
                         modifier = Modifier
@@ -788,27 +809,6 @@ fun AsistenScreen(
                             }
                         }
                     }
-
-                    val activeSkillIds = remember(
-                        uiState.isTemporaryChat,
-                        uiState.temporaryActiveSkillIds,
-                        activeSession?.activeSkillIdsJson
-                    ) {
-                        if (uiState.isTemporaryChat) {
-                            uiState.temporaryActiveSkillIds
-                        } else {
-                            SkillJsonListCodec.decode(activeSession?.activeSkillIdsJson)
-                        }
-                    }
-                    val pinnedSkillIds = if (uiState.isTemporaryChat) {
-                        uiState.temporaryPinnedSkillIds
-                    } else {
-                        uiState.pinnedSkillIds
-                    }
-                    val selectableSkills = remember(uiState.skills) {
-                        uiState.skills.filter { it.enabled && !it.isExclusive }
-                    }
-                    val hasSelectableSkills = selectableSkills.isNotEmpty()
 
                     if (uiState.skillsEnabled && activeSkillIds.isNotEmpty()) {
                         ActiveSessionSkillsBar(
