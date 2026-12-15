@@ -1207,7 +1207,15 @@ private fun TransactionDetailDialog(
                         Text("Transfer", color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 } else {
-                    Text("${cat?.emoji ?: "📌"} ${cat?.name ?: "Transaksi"}", color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            imageVector = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(cat?.name ?: "Transaksi", color = CuciMoneyColors.InkOnDark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    }
                 }
                 CuciHeaderIconButton(onClick = onClose, size = 36.dp) {
                     Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
@@ -1231,10 +1239,10 @@ private fun TransactionDetailDialog(
                 val toName = if (trx.direction == "in") acc?.name else pairAcc.name
                 DetailRow("Dari → Ke", "${fromName ?: "-"} → ${toName ?: "-"}")
             } else {
-                DetailRow("Dompet", "${CuciMoneyHelpers.accountIcon(acc)} ${acc?.name ?: "-"}")
+                DetailRow("Dompet", acc?.name ?: "-", leadingIcon = CuciMoneyHelpers.accountIconVector(acc))
             }
             DetailRow("Tanggal", CuciMoneyHelpers.formatLongDate(trx.date))
-            DetailRow("Anggota", "${member?.emoji ?: "😄"} ${member?.name ?: "-"}")
+            DetailRow("Anggota", member?.name ?: "-", leadingIcon = CuciMoneyHelpers.memberIconVector(member?.emoji))
 
             Spacer(modifier = Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1274,20 +1282,35 @@ private fun TransactionDetailDialog(
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
+private fun DetailRow(label: String, value: String, leadingIcon: ImageVector? = null) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp)
-        Text(
-            value,
-            color = CuciMoneyColors.InkOnDark,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f).padding(start = 12.dp)
-        )
+        Row(
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = CuciMoneyColors.AccentLime,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+            }
+            Text(
+                value,
+                color = CuciMoneyColors.InkOnDark,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.End
+            )
+        }
     }
 }
 
@@ -1372,7 +1395,7 @@ private fun SearchTransactionsModal(
                             .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
                     ) {
                         CuciTransactionRow(
-                            emoji = cat?.emoji ?: "📌",
+                            icon = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
                             isTransfer = t.transferPair != null,
                             iconBg = if (t.transferPair != null) Color(0x24BCE0FD) else if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
                             title = t.title,
@@ -1437,7 +1460,7 @@ private fun AllTransactionsSheet(
                             .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
                     ) {
                         CuciTransactionRow(
-                            emoji = cat?.emoji ?: "📌",
+                            icon = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
                             isTransfer = t.transferPair != null,
                             iconBg = if (t.transferPair != null) Color(0x24BCE0FD) else if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
                             title = t.title,

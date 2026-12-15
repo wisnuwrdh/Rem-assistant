@@ -598,7 +598,8 @@ fun EcosystemKuShell(
                     entries = asistenState.kronikEntries,
                     actions = kronikActions,
                     onClose = { showKronik = false },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    defaultOwnerName = asistenState.profileName
                 )
             }
         }

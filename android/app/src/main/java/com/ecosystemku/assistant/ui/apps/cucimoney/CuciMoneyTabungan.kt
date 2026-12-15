@@ -465,7 +465,12 @@ private fun WishlistCard(
                         .background(CuciMoneyColors.PrimaryDim),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(CuciMoneyHelpers.svIconEmoji(item.image), fontSize = 20.sp)
+                    Icon(
+                        imageVector = CuciMoneyHelpers.svIconVector(item.image),
+                        contentDescription = item.title,
+                        tint = CuciMoneyColors.AccentLime,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -615,7 +620,12 @@ internal fun WishlistDetailSheet(
                         .background(CuciMoneyColors.PrimaryDim),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(CuciMoneyHelpers.svIconEmoji(item.image), fontSize = 24.sp)
+                    Icon(
+                        imageVector = CuciMoneyHelpers.svIconVector(item.image),
+                        contentDescription = item.title,
+                        tint = CuciMoneyColors.AccentLime,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -903,7 +913,12 @@ internal fun WishlistFormSheet(
                             .clickable { image = ic.key },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(ic.emoji, fontSize = 20.sp)
+                        Icon(
+                            imageVector = ic.icon,
+                            contentDescription = ic.label,
+                            tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
@@ -1038,7 +1053,12 @@ internal fun WishlistDepositSheet(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(CuciMoneyHelpers.accountIcon(acc), fontSize = 18.sp)
+                        Icon(
+                            imageVector = CuciMoneyHelpers.accountIconVector(acc),
+                            contentDescription = acc.name,
+                            tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(acc.name, color = CuciMoneyColors.InkOnDark, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text(
@@ -1187,7 +1207,12 @@ internal fun WishlistWithdrawSheet(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(CuciMoneyHelpers.accountIcon(acc), fontSize = 18.sp)
+                        Icon(
+                            imageVector = CuciMoneyHelpers.accountIconVector(acc),
+                            contentDescription = acc.name,
+                            tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(acc.name, color = CuciMoneyColors.InkOnDark, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text(

@@ -1,5 +1,6 @@
 package com.ecosystemku.assistant.ui.apps.kronik
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,17 +56,14 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import com.ecosystemku.assistant.ui.components.LocalRemToast
-import com.ecosystemku.assistant.ui.components.RemDatePickerDialog
-import java.time.LocalDate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,8 +90,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -101,31 +100,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.network.KronikMoodDetectResult
+import com.ecosystemku.assistant.ui.components.LocalRemToast
+import com.ecosystemku.assistant.ui.components.RemDatePickerDialog
+import com.ecosystemku.assistant.ui.theme.isEcosystemLightTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-// ── Palet Autentik Kronik (dari index_90c418be.html) ───────────────────────
-private val KronikBackdropTop = Color(0xFF1C1008)
-private val KronikBackdropBottom = Color(0xFF080503)
-private val KronikLeatherTop = Color(0xFF3D2008)
-private val KronikLeatherMid = Color(0xFF2A1405)
-private val KronikLeatherDark = Color(0xFF1A0D03)
-private val KronikSpineDark = Color(0xFF120701)
-private val KronikSpineBorder = Color(0xFF5A3010)
+import java.time.LocalDate
 
 private val KronikGold = Color(0xFFC8A050)
 private val KronikGoldBright = Color(0xFFC9A84C)
-private val KronikGoldDim = Color(0xFF7A5F28)
-
-private val PaperLight = Color(0xFFF6EDDA)
-private val PaperDark = Color(0xFFEFE3C6)
-private val InkColor = Color(0xFF3A2510)
-private val InkMid = Color(0x8C503214)
-private val InkLight = Color(0x59503214)
-private val RuleLineColor = Color(0x2EA07846)
-private val MarginLineColor = Color(0x38D27878)
 
 private enum class KronikPhase {
     COVER,
@@ -139,11 +125,18 @@ fun KronikScreen(
     entries: List<KronikEntryEntity>,
     actions: KronikActions,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    defaultOwnerName: String = KronikCoverConfig.DEFAULT_OWNER
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val remToast = LocalRemToast.current
+
+    var coverConfig by remember {
+        mutableStateOf(KronikCoverStore.load(context, defaultOwnerName))
+    }
+    val activeTheme = coverConfig.theme
 
     var phase by rememberSaveable { mutableStateOf(KronikPhase.COVER) }
     var isCoverFlipping by remember { mutableStateOf(false) }
@@ -151,6 +144,7 @@ fun KronikScreen(
     var flipDirection by remember { mutableIntStateOf(1) } // 1 = forward, -1 = backward
 
     var showSettingsMenu by remember { mutableStateOf(false) }
+    var showCoverPicker by remember { mutableStateOf(false) }
     var selectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
 
@@ -159,9 +153,33 @@ fun KronikScreen(
     var aiMoodHint by remember { mutableStateOf("") }
     var aiSuggestedMood by remember { mutableStateOf<KronikMood?>(null) }
 
+    // Sync Android status bar & navigation bar icon contrast with active screen surface
+    val useLightSystemBars = (phase == KronikPhase.EDITOR) || activeTheme.isLightStudio
+    DisposableEffect(view, useLightSystemBars) {
+        if (!view.isInEditMode) {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = useLightSystemBars
+                controller.isAppearanceLightNavigationBars = useLightSystemBars
+            }
+        }
+        onDispose {
+            if (!view.isInEditMode) {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = isEcosystemLightTheme
+                    controller.isAppearanceLightNavigationBars = isEcosystemLightTheme
+                }
+            }
+        }
+    }
+
     // Android Back button navigation inside Kronik
     BackHandler {
         when {
+            showCoverPicker -> showCoverPicker = false
             showMoodSheet -> showMoodSheet = false
             phase == KronikPhase.EDITOR -> phase = KronikPhase.SPREAD
             phase == KronikPhase.SPREAD -> {
@@ -259,12 +277,12 @@ fun KronikScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(KronikBackdropTop, KronikBackdropBottom)
+                    colors = listOf(activeTheme.studioTop, activeTheme.studioBottom)
                 )
             )
             .imePadding()
     ) {
-        // Ambient candlelight glow
+        // Ambient studio accent glow
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -272,7 +290,7 @@ fun KronikScreen(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            KronikGold.copy(alpha = 0.10f),
+                            activeTheme.studioAccent.copy(alpha = if (activeTheme.isLightStudio) 0.14f else 0.10f),
                             Color.Transparent
                         ),
                         radius = 900f
@@ -288,17 +306,17 @@ fun KronikScreen(
                     .navigationBarsPadding()
             ) {
                 val bookWidth = minOf(310.dp, maxWidth * 0.86f)
-                val bookHeight = minOf(390.dp, (maxHeight - 130.dp).coerceAtLeast(240.dp))
+                val bookHeight = minOf(430.dp, (maxHeight - 116.dp).coerceAtLeast(260.dp))
 
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Top bar tombol kembali ke Apps Hub
+                    // Top bar tombol kembali ke Apps Hub + info + tombol Ganti Cover
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -306,6 +324,7 @@ fun KronikScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { onClose() }
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -313,33 +332,70 @@ fun KronikScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Kembali",
-                                tint = KronikGold.copy(alpha = 0.72f),
-                                modifier = Modifier.size(15.dp)
+                                tint = activeTheme.studioInk.copy(alpha = 0.85f),
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Apps",
                                 fontFamily = FontFamily.Serif,
-                                fontSize = 13.sp,
-                                letterSpacing = 1.2.sp,
-                                color = KronikGold.copy(alpha = 0.72f)
+                                fontSize = 13.5.sp,
+                                letterSpacing = 1.sp,
+                                color = activeTheme.studioInk.copy(alpha = 0.85f)
                             )
                         }
-                        Text(
-                            text = if (chapters.size > 1) {
-                                "${chapters.size} BAB · ${entries.size} LEMBARAN"
-                            } else {
-                                "${entries.size} LEMBARAN"
-                            },
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 10.sp,
-                            letterSpacing = 2.4.sp,
-                            color = KronikGold.copy(alpha = 0.45f)
-                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (chapters.size > 1) {
+                                    "${chapters.size} BAB · ${entries.size} HAL"
+                                } else {
+                                    "${entries.size} LEMBARAN"
+                                },
+                                fontFamily = FontFamily.Serif,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.8.sp,
+                                color = activeTheme.studioInkMuted.copy(alpha = 0.85f)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (activeTheme.isLightStudio) Color.White.copy(alpha = 0.72f)
+                                        else Color.Black.copy(alpha = 0.34f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        activeTheme.studioInk.copy(alpha = 0.22f),
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable { showCoverPicker = true }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = "Ganti Cover",
+                                    tint = activeTheme.studioInk,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Cover",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = activeTheme.studioInk
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    // Book container (Cover + Spread — proporsi min(310dp, 86vw) x min(390dp, 100vh - 130dp))
+                    // Book container (Cover + Spread)
                     Box(
                         modifier = Modifier
                             .size(width = bookWidth, height = bookHeight)
@@ -348,12 +404,16 @@ fun KronikScreen(
                     ) {
                         if (phase == KronikPhase.COVER) {
                             KronikBookCover(
+                                config = coverConfig,
+                                entryCount = entries.size,
+                                chapterCount = chapters.size,
                                 isFlipping = isCoverFlipping,
                                 onOpen = ::triggerOpenBook,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
                             KronikBookSpread(
+                                theme = activeTheme,
                                 chapters = chapters,
                                 showSettingsMenu = showSettingsMenu,
                                 selectMode = selectMode,
@@ -364,6 +424,10 @@ fun KronikScreen(
                                         selectMode = false
                                         selectedIds = emptySet()
                                     }
+                                },
+                                onOpenCoverPicker = {
+                                    showSettingsMenu = false
+                                    showCoverPicker = true
                                 },
                                 onToggleSelectMode = {
                                     selectMode = !selectMode
@@ -397,37 +461,38 @@ fun KronikScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     if (phase == KronikPhase.COVER) {
                         Text(
-                            text = "— JURNAL & LEGENDA —",
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 11.sp,
-                            letterSpacing = 3.5.sp,
-                            color = KronikGold.copy(alpha = 0.28f)
+                            text = "KETUK / GESER UNTUK MEMBUKA",
+                            fontFamily = if (activeTheme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 2.6.sp,
+                            color = activeTheme.studioInkMuted.copy(alpha = 0.82f)
                         )
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { triggerCloseBook() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = null,
-                                tint = KronikGold.copy(alpha = 0.45f),
-                                modifier = Modifier.size(13.dp)
+                                tint = activeTheme.studioInk.copy(alpha = 0.78f),
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = "KEMBALI KE COVER",
-                                fontFamily = FontFamily.Serif,
+                                fontFamily = if (activeTheme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif,
                                 fontSize = 10.5.sp,
-                                letterSpacing = 2.6.sp,
-                                color = KronikGold.copy(alpha = 0.45f)
+                                letterSpacing = 2.2.sp,
+                                color = activeTheme.studioInk.copy(alpha = 0.78f)
                             )
                         }
                     }
@@ -461,6 +526,7 @@ fun KronikScreen(
                     val pageIdx = orderedEntries.indexOfFirst { it.id == entryForPage.id }.coerceAtLeast(0)
 
                     KronikJournalPageEditor(
+                        theme = activeTheme,
                         entry = entryForPage,
                         entryNumber = pageIdx + 1,
                         totalEntries = orderedEntries.size.coerceAtLeast(1),
@@ -686,15 +752,31 @@ fun KronikScreen(
                 }
             }
         }
+
+        if (showCoverPicker) {
+            KronikCoverPickerSheet(
+                config = coverConfig,
+                onUpdateConfig = { next ->
+                    coverConfig = next
+                    KronikCoverStore.save(context, next)
+                },
+                onDismiss = { showCoverPicker = false },
+                defaultOwnerName = defaultOwnerName
+            )
+        }
     }
 }
 
 @Composable
 private fun KronikBookCover(
+    config: KronikCoverConfig,
+    entryCount: Int,
+    chapterCount: Int,
     isFlipping: Boolean,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val theme = config.theme
     val rotation by animateFloatAsState(
         targetValue = if (isFlipping) -155f else 0f,
         animationSpec = tween(durationMillis = 520),
@@ -721,7 +803,7 @@ private fun KronikBookCover(
                 .fillMaxSize()
                 .padding(start = 22.dp)
                 .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
-                .background(Brush.verticalGradient(listOf(PaperLight, PaperDark)))
+                .background(Brush.verticalGradient(listOf(theme.paperLight, theme.paperDark)))
         )
 
         // Tepian halaman di sebelah kanan
@@ -732,11 +814,7 @@ private fun KronikBookCover(
                 .width(12.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color(0xFFC8B48A), Color(0xFFEDE0C4), Color(0xFFF5EAD4))
-                    )
-                )
+                .background(Brush.horizontalGradient(theme.pageEdgeColors))
         )
 
         // Spine buku di kiri
@@ -746,25 +824,25 @@ private fun KronikBookCover(
                 .width(24.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(topStart = 7.dp, bottomStart = 7.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(KronikSpineDark, KronikLeatherTop, Color(0xFF261205))
-                    )
-                )
-                .border(1.dp, KronikSpineBorder, RoundedCornerShape(topStart = 7.dp, bottomStart = 7.dp)),
+                .background(Brush.horizontalGradient(theme.spineColors))
+                .border(1.dp, theme.spineBorder, RoundedCornerShape(topStart = 7.dp, bottomStart = 7.dp)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "KRONIK",
-                fontFamily = FontFamily.Serif,
-                fontSize = 9.sp,
-                letterSpacing = 2.5.sp,
-                color = KronikGold.copy(alpha = 0.38f),
+                fontFamily = if (theme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif,
+                fontSize = 8.5.sp,
+                letterSpacing = 2.4.sp,
+                color = if (theme.isLightStudio || theme == KronikBookTheme.ORBIT || theme == KronikBookTheme.BAUHAUS || theme == KronikBookTheme.HIGHLIGHTER || theme == KronikBookTheme.DUNE || theme == KronikBookTheme.SISYPHUS) {
+                    theme.inkLight
+                } else {
+                    Color.White.copy(alpha = 0.42f)
+                },
                 modifier = Modifier.graphicsLayer { rotationZ = -90f }
             )
         }
 
-        // Cover kulit depan dengan animasi putar 3D
+        // Cover depan dengan animasi putar 3D
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -775,82 +853,15 @@ private fun KronikBookCover(
                     cameraDistance = 14f * density
                 }
                 .clip(RoundedCornerShape(topEnd = 9.dp, bottomEnd = 9.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(KronikLeatherTop, KronikLeatherMid, KronikLeatherDark)
-                    )
-                )
-                .border(1.dp, KronikSpineBorder, RoundedCornerShape(topEnd = 9.dp, bottomEnd = 9.dp)),
+                .background(Brush.linearGradient(colors = theme.coverColors))
+                .border(1.dp, theme.coverBorder, RoundedCornerShape(topEnd = 9.dp, bottomEnd = 9.dp)),
             contentAlignment = Alignment.Center
         ) {
-            // Emboss outer & inner frames
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(12.dp)
-                    .border(1.dp, Color(0x33B47832), RoundedCornerShape(6.dp))
-                    .padding(7.dp)
-                    .border(1.dp, Color(0x1AB47832), RoundedCornerShape(4.dp))
-            )
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = Modifier.padding(horizontal = 24.dp)
-            ) {
-                KronikFourPointStarRow(
-                    color = KronikGold.copy(alpha = 0.5f),
-                    starSize = 11.dp,
-                    spacing = 10.dp
-                )
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "Kronik",
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 27.sp,
-                        letterSpacing = 1.sp,
-                        color = KronikGold
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(56.dp)
-                            .height(1.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.Transparent, KronikGold.copy(alpha = 0.5f), Color.Transparent)
-                                )
-                            )
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "jurnal pribadi",
-                        fontFamily = FontFamily.Serif,
-                        fontStyle = FontStyle.Italic,
-                        fontSize = 12.sp,
-                        letterSpacing = 2.sp,
-                        color = KronikGold.copy(alpha = 0.45f)
-                    )
-                }
-
-                KronikFourPointStarRow(
-                    color = KronikGold.copy(alpha = 0.5f),
-                    starSize = 11.dp,
-                    spacing = 10.dp
-                )
-            }
-
-            Text(
-                text = "KETUK / GESER UNTUK MEMBUKA",
-                fontFamily = FontFamily.Serif,
-                fontSize = 9.sp,
-                letterSpacing = 2.2.sp,
-                color = KronikGold.copy(alpha = 0.36f),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 22.dp)
+            KronikThemedCoverFace(
+                config = config,
+                entryCount = entryCount,
+                chapterCount = chapterCount,
+                modifier = Modifier.fillMaxSize()
             )
         }
     }
@@ -859,11 +870,13 @@ private fun KronikBookCover(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun KronikBookSpread(
+    theme: KronikBookTheme,
     chapters: List<KronikChapter>,
     showSettingsMenu: Boolean,
     selectMode: Boolean,
     selectedIds: Set<String>,
     onToggleSettings: () -> Unit,
+    onOpenCoverPicker: () -> Unit,
     onToggleSelectMode: () -> Unit,
     onToggleSelectItem: (String) -> Unit,
     onDeleteSelected: () -> Unit,
@@ -883,6 +896,7 @@ private fun KronikBookSpread(
         mutableStateOf(latestChapterKey?.let(::setOf).orEmpty())
     }
     val listState = rememberLazyListState()
+    val paperFont = if (theme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
 
     LaunchedEffect(latestChapterKey, chapters.size) {
         if (chapters.size > 1 && latestChapterKey != null) {
@@ -904,42 +918,36 @@ private fun KronikBookSpread(
                 )
             }
     ) {
-        // Cover strip di kiri
+        // Cover strip di kiri (mengikuti tema cover aktif)
         Box(
             modifier = Modifier
-                .width(22.dp)
+                .width(20.dp)
                 .fillMaxHeight()
-                .background(Brush.verticalGradient(listOf(Color(0xFF3A1E07), Color(0xFF221003))))
+                .background(Brush.verticalGradient(theme.spineColors))
         )
 
-        // Kertas Daftar Isi bergaris
+        // Kertas Daftar Isi mengikuti tema aktif
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .background(Brush.verticalGradient(listOf(PaperLight, PaperDark)))
+                .background(Brush.verticalGradient(listOf(theme.paperLight, theme.paperDark)))
                 .drawBehind {
-                    val stepPx = 28.dp.toPx()
-                    var y = 54.dp.toPx()
-                    while (y < size.height) {
-                        drawLine(RuleLineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                        y += stepPx
-                    }
-                    val marginX = 34.dp.toPx()
-                    drawLine(MarginLineColor, Offset(marginX, 0f), Offset(marginX, size.height), strokeWidth = 1.2f)
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color(0x2E000000), Color.Transparent),
-                            startX = 0f,
-                            endX = 16.dp.toPx()
-                        )
+                    drawKronikPaperBackground(
+                        theme = theme,
+                        lineStepPx = 28.dp.toPx(),
+                        topOffsetPx = 54.dp.toPx(),
+                        marginXPx = 34.dp.toPx(),
+                        spineShadowWidthPx = 16.dp.toPx(),
+                        cornerSizePx = 18.dp.toPx()
                     )
                 }
         ) {
+            val contentStartPad = if (theme.paperMarginColor.alpha > 0f) 44.dp else 18.dp
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 44.dp, end = 14.dp, top = 16.dp, bottom = 14.dp)
+                    .padding(start = contentStartPad, end = 14.dp, top = 16.dp, bottom = 14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -949,29 +957,29 @@ private fun KronikBookSpread(
                     Column {
                         Text(
                             text = "Daftar Isi",
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = paperFont,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            letterSpacing = 0.8.sp,
-                            color = InkColor
+                            fontSize = 16.sp,
+                            letterSpacing = 0.6.sp,
+                            color = theme.inkColor
                         )
                         Text(
                             text = "CATATAN HARIAN",
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = paperFont,
                             fontSize = 9.sp,
-                            letterSpacing = 2.6.sp,
-                            color = InkLight
+                            letterSpacing = 2.4.sp,
+                            color = theme.inkLight
                         )
                     }
 
                     Icon(
                         imageVector = Icons.Outlined.MoreHoriz,
                         contentDescription = "Pengaturan Daftar Isi",
-                        tint = if (showSettingsMenu) InkColor else InkLight,
+                        tint = if (showSettingsMenu) theme.inkColor else theme.inkMid,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { onToggleSettings() }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                             .size(20.dp)
                     )
                 }
@@ -983,7 +991,7 @@ private fun KronikBookSpread(
                         .height(1.dp)
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color(0x4D966432), Color.Transparent)
+                                listOf(theme.paperAccent.copy(alpha = 0.35f), Color.Transparent)
                             )
                         )
                 )
@@ -995,20 +1003,30 @@ private fun KronikBookSpread(
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFFF5EDDA))
-                            .border(1.dp, Color(0x33A07846), RoundedCornerShape(6.dp))
+                            .background(theme.paperLight)
+                            .border(1.dp, theme.chapterBorder, RoundedCornerShape(6.dp))
                     ) {
+                        SpreadMenuItem(
+                            icon = Icons.Outlined.Palette,
+                            label = "Ganti Cover & Kertas",
+                            tint = theme.paperAccent,
+                            fontFamily = paperFont,
+                            onClick = onOpenCoverPicker
+                        )
+                        HorizontalDivider(thickness = 1.dp, color = theme.chapterBorder.copy(alpha = 0.45f))
                         SpreadMenuItem(
                             icon = Icons.Outlined.CheckBox,
                             label = if (selectMode) "Mode Pilih: Aktif" else "Pilih Lembaran",
-                            tint = if (selectMode) Color(0xFF8C501E) else InkColor,
+                            tint = if (selectMode) theme.paperAccent else theme.inkColor,
+                            fontFamily = paperFont,
                             onClick = onToggleSelectMode
                         )
                         if (selectMode) {
                             SpreadMenuItem(
                                 icon = Icons.Outlined.Close,
                                 label = if (confirmBatchDelete) "Yakin hapus ${selectedIds.size} lembaran?" else "Hapus Dipilih (${selectedIds.size})",
-                                tint = Color(0xFFA0321E),
+                                tint = Color(0xFFB3261E),
+                                fontFamily = paperFont,
                                 onClick = {
                                     if (selectedIds.isNotEmpty()) {
                                         if (!confirmBatchDelete) confirmBatchDelete = true
@@ -1020,9 +1038,9 @@ private fun KronikBookSpread(
                                 }
                             )
                         } else {
-                            HorizontalDivider(thickness = 1.dp, color = Color(0x26A07846))
-                            SpreadMenuItem(icon = Icons.Outlined.FileUpload, label = "Export Data (JSON)", tint = InkColor, onClick = onExport)
-                            SpreadMenuItem(icon = Icons.Outlined.FileDownload, label = "Import Data (JSON)", tint = InkColor, onClick = onImport)
+                            HorizontalDivider(thickness = 1.dp, color = theme.chapterBorder.copy(alpha = 0.45f))
+                            SpreadMenuItem(icon = Icons.Outlined.FileUpload, label = "Export Data (JSON)", tint = theme.inkColor, fontFamily = paperFont, onClick = onExport)
+                            SpreadMenuItem(icon = Icons.Outlined.FileDownload, label = "Import Data (JSON)", tint = theme.inkColor, fontFamily = paperFont, onClick = onImport)
                         }
                     }
                 }
@@ -1038,14 +1056,14 @@ private fun KronikBookSpread(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            KronikFourPointStar(color = InkLight, modifier = Modifier.size(12.dp))
+                            KronikFourPointStar(color = theme.inkLight, modifier = Modifier.size(12.dp))
                             Text(
                                 text = "Belum ada lembaran.\nKetuk tombol di bawah untuk mulai",
-                                fontFamily = FontFamily.Serif,
+                                fontFamily = paperFont,
                                 fontStyle = FontStyle.Italic,
                                 fontSize = 11.5.sp,
                                 lineHeight = 19.sp,
-                                color = InkLight,
+                                color = theme.inkMid,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -1056,12 +1074,13 @@ private fun KronikBookSpread(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                        contentPadding = PaddingValues(vertical = 2.dp)
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp)
                     ) {
                         chapters.forEach { chapter ->
                             val isExpanded = chapter.key in expandedChapterKeys
                             item(key = "chapter_${chapter.key}") {
                                 KronikChapterHeaderRow(
+                                    theme = theme,
                                     chapter = chapter,
                                     isExpanded = isExpanded,
                                     onToggle = {
@@ -1076,6 +1095,7 @@ private fun KronikBookSpread(
                             if (isExpanded) {
                                 itemsIndexed(chapter.entries, key = { _, item -> item.id }) { idx, entry ->
                                     KronikSpreadEntryRow(
+                                        theme = theme,
                                         entry = entry,
                                         pageNumber = chapter.startPageNumber + idx,
                                         selectMode = selectMode,
@@ -1097,30 +1117,32 @@ private fun KronikBookSpread(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0x1A8C501E))
-                        .border(1.dp, Color(0x40A06428), RoundedCornerShape(5.dp))
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(theme.chapterBg)
+                        .border(1.dp, theme.chapterBorder, RoundedCornerShape(6.dp))
                         .clickable { onNewEntry() }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     KronikFourPointStar(
-                        color = Color(0xFF7A5030),
+                        color = theme.paperAccent,
                         modifier = Modifier.size(10.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "+ Lembaran Baru",
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = paperFont,
                         fontStyle = FontStyle.Italic,
-                        fontSize = 11.5.sp,
-                        color = Color(0xFF7A5030)
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = theme.paperAccent
                     )
                 }
             }
@@ -1130,10 +1152,12 @@ private fun KronikBookSpread(
 
 @Composable
 private fun KronikChapterHeaderRow(
+    theme: KronikBookTheme,
     chapter: KronikChapter,
     isExpanded: Boolean,
     onToggle: () -> Unit
 ) {
+    val paperFont = if (theme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1143,33 +1167,33 @@ private fun KronikChapterHeaderRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(5.dp))
-                .background(if (isExpanded) Color(0x1A8C501E) else Color(0x0B8C501E))
-                .border(0.8.dp, Color(0x2EA07846), RoundedCornerShape(5.dp))
+                .background(if (isExpanded) theme.chapterBg else theme.chapterBg.copy(alpha = 0.45f))
+                .border(0.8.dp, theme.chapterBorder, RoundedCornerShape(5.dp))
                 .clickable(onClick = onToggle)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = if (isExpanded) "▾" else "▸",
-                fontFamily = FontFamily.Serif,
+                fontFamily = paperFont,
                 fontSize = 11.sp,
-                color = Color(0xFF7A5030),
+                color = theme.paperAccent,
                 modifier = Modifier.width(14.dp)
             )
             Text(
                 text = "Bab ${chapter.romanNumeral}",
-                fontFamily = FontFamily.Serif,
+                fontFamily = paperFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
-                color = InkColor
+                color = theme.inkColor
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = "· ${chapter.periodLabel}",
-                fontFamily = FontFamily.Serif,
+                fontFamily = paperFont,
                 fontStyle = FontStyle.Italic,
                 fontSize = 10.sp,
-                color = InkMid,
+                color = theme.inkMid,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -1177,9 +1201,9 @@ private fun KronikChapterHeaderRow(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "${chapter.entries.size}",
-                fontFamily = FontFamily.Serif,
-                fontSize = 9.5.sp,
-                color = InkLight
+                fontFamily = paperFont,
+                fontSize = 10.sp,
+                color = theme.inkLight
             )
         }
     }
@@ -1188,6 +1212,7 @@ private fun KronikChapterHeaderRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun KronikSpreadEntryRow(
+    theme: KronikBookTheme,
     entry: KronikEntryEntity,
     pageNumber: Int,
     selectMode: Boolean,
@@ -1196,7 +1221,8 @@ private fun KronikSpreadEntryRow(
     onLongClick: () -> Unit
 ) {
     val mood = KronikMood.fromStatus(entry.moodStatus)
-    val rowBg = if (entry.pinned) Color(0x12C8963C) else Color.Transparent
+    val paperFont = if (theme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
+    val rowBg = if (entry.pinned) theme.chapterBg.copy(alpha = 0.55f) else Color.Transparent
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1217,7 +1243,7 @@ private fun KronikSpreadEntryRow(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
-                .padding(vertical = 6.dp, horizontal = if (mood != null) 7.dp else 4.dp),
+                .padding(vertical = 7.dp, horizontal = if (mood != null) 7.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (selectMode) {
@@ -1226,15 +1252,15 @@ private fun KronikSpreadEntryRow(
                         .padding(end = 6.dp)
                         .size(14.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(if (isSelected) Color(0x268C501E) else Color.Transparent)
-                        .border(1.dp, Color(0x66A07846), RoundedCornerShape(3.dp)),
+                        .background(if (isSelected) theme.chapterBg else Color.Transparent)
+                        .border(1.dp, theme.chapterBorder, RoundedCornerShape(3.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Outlined.Check,
                             contentDescription = "Dipilih",
-                            tint = Color(0xFF7A5030),
+                            tint = theme.paperAccent,
                             modifier = Modifier.size(10.dp)
                         )
                     }
@@ -1243,18 +1269,18 @@ private fun KronikSpreadEntryRow(
 
             Text(
                 text = "$pageNumber",
-                fontFamily = FontFamily.Serif,
+                fontFamily = paperFont,
                 fontStyle = FontStyle.Italic,
-                fontSize = 9.5.sp,
-                color = InkLight,
+                fontSize = 10.sp,
+                color = theme.inkLight,
                 modifier = Modifier.width(22.dp)
             )
 
             Text(
                 text = entry.title.ifBlank { "(tanpa judul)" },
-                fontFamily = FontFamily.Serif,
+                fontFamily = paperFont,
                 fontSize = 12.sp,
-                color = InkColor,
+                color = theme.inkColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -1264,10 +1290,10 @@ private fun KronikSpreadEntryRow(
 
             Text(
                 text = KronikHelpers.formatShortIdDate(entry.date),
-                fontFamily = FontFamily.Serif,
+                fontFamily = paperFont,
                 fontStyle = FontStyle.Italic,
-                fontSize = 9.sp,
-                color = InkLight
+                fontSize = 9.5.sp,
+                color = theme.inkLight
             )
 
             if (entry.pinned) {
@@ -1281,14 +1307,14 @@ private fun KronikSpreadEntryRow(
             if (mood != null) {
                 KronikMoodIcon(
                     mood = mood,
-                    tint = Color(0xFF7A5030).copy(alpha = 0.65f),
+                    tint = theme.paperAccent.copy(alpha = 0.85f),
                     modifier = Modifier
                         .padding(start = 5.dp)
                         .size(13.dp)
                 )
             }
         }
-        HorizontalDivider(thickness = 0.6.dp, color = Color(0x33A07846))
+        HorizontalDivider(thickness = 0.6.dp, color = theme.paperPatternColor)
     }
 }
 
@@ -1336,24 +1362,26 @@ private fun SpreadMenuItem(
     icon: ImageVector,
     label: String,
     tint: Color,
+    fontFamily: FontFamily = FontFamily.Serif,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-        Text(label, fontFamily = FontFamily.Serif, fontSize = 11.5.sp, color = tint)
+        Text(label, fontFamily = fontFamily, fontSize = 11.5.sp, color = tint)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun KronikJournalPageEditor(
+    theme: KronikBookTheme,
     entry: KronikEntryEntity,
     entryNumber: Int,
     totalEntries: Int,
@@ -1372,12 +1400,16 @@ private fun KronikJournalPageEditor(
     var dateText by remember(entry.id) { mutableStateOf(entry.date) }
 
     var isTypingIndicator by remember { mutableStateOf(false) }
+    var showPageMenu by remember(entry.id) { mutableStateOf(false) }
     var confirmArchive by remember(entry.id) { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showSwipeHint by remember(entry.id) { mutableStateOf(true) }
 
     val mood = KronikMood.fromStatus(entry.moodStatus)
     val habitLogs = remember(entry.habitsLogJson) { KronikHelpers.parseHabitLogs(entry.habitsLogJson) }
+    val paperFont = if (theme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
+    val hasMarginLine = theme.paperMarginColor.alpha > 0f
+    val contentStartPad = if (hasMarginLine) 60.dp else 22.dp
 
     LaunchedEffect(entry.id) {
         delay(2600)
@@ -1386,7 +1418,7 @@ private fun KronikJournalPageEditor(
 
     LaunchedEffect(confirmArchive) {
         if (confirmArchive) {
-            delay(2500)
+            delay(3000)
             confirmArchive = false
         }
     }
@@ -1404,23 +1436,15 @@ private fun KronikJournalPageEditor(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(PaperLight, PaperDark)))
+            .background(Brush.verticalGradient(listOf(theme.paperLight, theme.paperDark)))
             .drawBehind {
-                val lineHeightPx = 32.sp.toPx()
-                val topOffsetPx = 112.dp.toPx()
-                var y = topOffsetPx
-                while (y < size.height) {
-                    drawLine(RuleLineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                    y += lineHeightPx
-                }
-                val marginX = 50.dp.toPx()
-                drawLine(MarginLineColor, Offset(marginX, 0f), Offset(marginX, size.height), strokeWidth = 1.2f)
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color(0x28000000), Color.Transparent),
-                        startX = 0f,
-                        endX = 20.dp.toPx()
-                    )
+                drawKronikPaperBackground(
+                    theme = theme,
+                    lineStepPx = 32.sp.toPx(),
+                    topOffsetPx = 112.dp.toPx(),
+                    marginXPx = 50.dp.toPx(),
+                    spineShadowWidthPx = 20.dp.toPx(),
+                    cornerSizePx = 22.dp.toPx()
                 )
             }
             .pointerInput(entry.id) {
@@ -1448,7 +1472,7 @@ private fun KronikJournalPageEditor(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(start = 60.dp, end = 22.dp, top = 12.dp, bottom = 90.dp)
+                .padding(start = contentStartPad, end = 22.dp, top = 12.dp, bottom = 90.dp)
         ) {
             // Topbar editor
             Row(
@@ -1458,47 +1482,29 @@ private fun KronikJournalPageEditor(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            onFlushSave(titleText, contentText, dateText)
+                            onBackToSpread()
+                        }
+                        .padding(vertical = 6.dp, horizontal = 6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                onFlushSave(titleText, contentText, dateText)
-                                onBackToSpread()
-                            }
-                            .padding(vertical = 4.dp, horizontal = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Tutup",
-                            tint = InkLight,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "TUTUP",
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.6.sp,
-                            color = InkLight
-                        )
-                    }
-
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Kembali ke Daftar Isi",
+                        tint = theme.inkMid,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = if (confirmArchive) "ARSIP?" else "HAPUS",
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.sp,
-                        color = if (confirmArchive) Color(0xCCA0321E) else Color(0x66A04632),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                if (!confirmArchive) confirmArchive = true
-                                else onArchive()
-                            }
-                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                        text = "Daftar Isi",
+                        fontFamily = paperFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.6.sp,
+                        color = theme.inkMid
                     )
                 }
 
@@ -1511,62 +1517,129 @@ private fun KronikJournalPageEditor(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x668C6428))
+                                .background(theme.paperAccent.copy(alpha = 0.65f))
                         )
                     }
 
                     // Tombol pilih mood
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0x148C501E))
+                            .defaultMinSize(minHeight = 36.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(theme.chapterBg)
                             .border(
                                 1.dp,
-                                if (mood != null) Color(0x66A06428) else Color(0x33A06428),
-                                RoundedCornerShape(4.dp)
+                                if (mood != null) theme.paperAccent.copy(alpha = 0.65f) else theme.chapterBorder,
+                                RoundedCornerShape(6.dp)
                             )
                             .clickable {
                                 onFlushSave(titleText, contentText, dateText)
                                 onOpenMoodPicker()
                             }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         KronikMoodIcon(
                             mood = mood,
-                            tint = if (mood != null) Color(0xFF6B421D) else InkMid,
+                            tint = if (mood != null) theme.paperAccent else theme.inkMid,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = mood?.status ?: "mood",
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 10.5.sp,
-                            color = if (mood != null) InkColor else InkMid
+                            fontFamily = paperFont,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (mood != null) theme.inkColor else theme.inkMid
                         )
                     }
 
                     Text(
                         text = "$entryNumber / $totalEntries",
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = paperFont,
                         fontSize = 10.5.sp,
-                        letterSpacing = 1.4.sp,
-                        color = InkLight
+                        letterSpacing = 1.sp,
+                        color = theme.inkMid
                     )
 
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color(0x148C501E))
-                            .border(1.dp, Color(0x33A06428), CircleShape)
+                            .background(theme.chapterBg)
+                            .border(1.dp, theme.chapterBorder, CircleShape)
                             .clickable {
                                 onFlushSave(titleText, contentText, dateText)
                                 onNewEntry()
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("+", fontSize = 15.sp, color = Color(0xFF8B5A2B))
+                        Text("+", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = theme.paperAccent)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                showPageMenu = !showPageMenu
+                                confirmArchive = false
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreHoriz,
+                            contentDescription = "Opsi Lembaran",
+                            tint = if (showPageMenu) theme.inkColor else theme.inkMid,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (showPageMenu) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(theme.paperLight)
+                        .border(1.dp, theme.chapterBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (confirmArchive) "Arsipkan lembaran ini?" else "Opsi lembaran",
+                        fontFamily = paperFont,
+                        fontSize = 11.5.sp,
+                        color = theme.inkColor
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (confirmArchive) Color(0xFFB3261E) else Color(0x1AB3261E)
+                                )
+                                .clickable {
+                                    if (!confirmArchive) {
+                                        confirmArchive = true
+                                    } else {
+                                        showPageMenu = false
+                                        onArchive()
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (confirmArchive) "Ya, Arsipkan" else "Arsipkan",
+                                fontFamily = paperFont,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (confirmArchive) Color.White else Color(0xFFB3261E)
+                            )
+                        }
                     }
                 }
             }
@@ -1583,10 +1656,10 @@ private fun KronikJournalPageEditor(
                     if (titleText.isEmpty()) {
                         Text(
                             text = "Judul lembaran...",
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = paperFont,
                             fontStyle = FontStyle.Italic,
                             fontSize = 20.sp,
-                            color = Color(0x38644628)
+                            color = theme.inkLight
                         )
                     }
                     BasicTextField(
@@ -1598,12 +1671,12 @@ private fun KronikJournalPageEditor(
                         },
                         singleLine = true,
                         textStyle = TextStyle(
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = paperFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
-                            color = InkColor
+                            color = theme.inkColor
                         ),
-                        cursorBrush = SolidColor(Color(0xFF8B3A1A)),
+                        cursorBrush = SolidColor(theme.paperAccent),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1612,19 +1685,19 @@ private fun KronikJournalPageEditor(
 
                 Text(
                     text = KronikHelpers.formatShortIdDate(dateText),
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = paperFont,
                     fontStyle = FontStyle.Italic,
                     fontSize = 12.sp,
-                    letterSpacing = 0.8.sp,
-                    color = Color(0x8C5C3D1E),
+                    letterSpacing = 0.6.sp,
+                    color = theme.inkMid,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { showDatePicker = true }
-                        .padding(vertical = 2.dp)
+                        .padding(vertical = 4.dp)
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
-                HorizontalDivider(thickness = 1.dp, color = Color(0x2E966432))
+                HorizontalDivider(thickness = 1.dp, color = theme.chapterBorder)
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -1633,16 +1706,16 @@ private fun KronikJournalPageEditor(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 360.dp)
+                    .heightIn(min = 380.dp)
             ) {
                 if (contentText.isEmpty()) {
                     Text(
                         text = "Tulis sesuatu...",
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = paperFont,
                         fontStyle = FontStyle.Italic,
                         fontSize = 15.sp,
                         lineHeight = 32.sp,
-                        color = Color(0x47644628)
+                        color = theme.inkLight
                     )
                 }
                 BasicTextField(
@@ -1653,54 +1726,69 @@ private fun KronikJournalPageEditor(
                         onUpdateLive(null, it, null)
                     },
                     textStyle = TextStyle(
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = paperFont,
                         fontSize = 15.sp,
                         lineHeight = 32.sp,
-                        letterSpacing = 0.3.sp,
-                        color = InkColor
+                        letterSpacing = 0.2.sp,
+                        color = theme.inkColor
                     ),
-                    cursorBrush = SolidColor(Color(0xFF8B3A1A)),
+                    cursorBrush = SolidColor(theme.paperAccent),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 360.dp)
+                        .heightIn(min = 380.dp)
                 )
             }
 
             // Quest Log (habits_log)
-            Spacer(modifier = Modifier.height(20.dp))
-            HorizontalDivider(thickness = 1.dp, color = Color(0x26966432))
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "QUEST LOG",
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 2.6.sp,
-                    color = Color(0x80966432)
-                )
-                HorizontalDivider(
-                    modifier = Modifier.weight(1f),
-                    thickness = 1.dp,
-                    color = Color(0x1F966432)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(thickness = 1.dp, color = theme.chapterBorder.copy(alpha = 0.6f))
+            Spacer(modifier = Modifier.height(10.dp))
 
             if (habitLogs.isEmpty()) {
-                Text(
-                    text = "Belum ada aktivitas tercatat hari ini.",
-                    fontFamily = FontFamily.Serif,
-                    fontStyle = FontStyle.Italic,
-                    fontSize = 11.5.sp,
-                    color = Color(0x4D644628)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "QUEST LOG",
+                        fontFamily = paperFont,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 2.2.sp,
+                        color = theme.inkLight
+                    )
+                    Text(
+                        text = "Belum ada aktivitas tercatat",
+                        fontFamily = paperFont,
+                        fontStyle = FontStyle.Italic,
+                        fontSize = 11.sp,
+                        color = theme.inkLight
+                    )
+                }
             } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "QUEST LOG",
+                        fontFamily = paperFont,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 2.4.sp,
+                        color = theme.inkMid
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        thickness = 1.dp,
+                        color = theme.chapterBorder.copy(alpha = 0.5f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     habitLogs.forEach { item ->
                         Row(
@@ -1709,7 +1797,7 @@ private fun KronikJournalPageEditor(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             KronikFourPointStar(
-                                color = Color(0x80966432),
+                                color = theme.paperAccent.copy(alpha = 0.75f),
                                 modifier = Modifier
                                     .padding(top = 3.dp)
                                     .size(9.dp)
@@ -1717,17 +1805,17 @@ private fun KronikJournalPageEditor(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = item.habitName,
-                                    fontFamily = FontFamily.Serif,
+                                    fontFamily = paperFont,
                                     fontSize = 12.sp,
-                                    color = Color(0xBF644628)
+                                    color = theme.inkColor
                                 )
                                 if (item.category.isNotBlank()) {
                                     Text(
                                         text = item.category,
-                                        fontFamily = FontFamily.Serif,
+                                        fontFamily = paperFont,
                                         fontStyle = FontStyle.Italic,
                                         fontSize = 10.sp,
-                                        color = Color(0x66644628)
+                                        color = theme.inkLight
                                     )
                                 }
                             }
@@ -1735,9 +1823,9 @@ private fun KronikJournalPageEditor(
                             if (timeStr.isNotEmpty()) {
                                 Text(
                                     text = timeStr,
-                                    fontFamily = FontFamily.Serif,
+                                    fontFamily = paperFont,
                                     fontSize = 10.sp,
-                                    color = Color(0x59644628)
+                                    color = theme.inkLight
                                 )
                             }
                         }
@@ -1757,20 +1845,20 @@ private fun KronikJournalPageEditor(
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = null,
-                    tint = Color(0x33785028),
+                    tint = theme.inkLight,
                     modifier = Modifier.size(11.dp)
                 )
                 Text(
                     text = "GESER HALAMAN",
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = paperFont,
                     fontSize = 9.sp,
-                    letterSpacing = 2.6.sp,
-                    color = Color(0x33785028)
+                    letterSpacing = 2.4.sp,
+                    color = theme.inkLight
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                     contentDescription = null,
-                    tint = Color(0x33785028),
+                    tint = theme.inkLight,
                     modifier = Modifier.size(11.dp)
                 )
             }

@@ -30,7 +30,7 @@ data class CuciCategoryEntity(
     @PrimaryKey val id: Long,
     val name: String,
     val type: String = "expense", // expense | income | both
-    val emoji: String = "📌",
+    val emoji: String = "pin",
     val sortOrder: Int = 0
 )
 
@@ -38,7 +38,7 @@ data class CuciCategoryEntity(
 data class CuciMemberEntity(
     @PrimaryKey val id: String,
     val name: String,
-    val emoji: String = "😄",
+    val emoji: String = "person",
     val sortOrder: Int = 0
 )
 

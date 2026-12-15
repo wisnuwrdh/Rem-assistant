@@ -524,15 +524,23 @@ class TtsAudioManager(
         }
     }
 
+    private var lastExoUsage: Int = C.USAGE_MEDIA
+    private var lastExoHandleAudioFocus: Boolean = true
+
     private fun applyPlayerAudioUsage(inCall: Boolean) {
-        val useCommunication = inCall && callAudioRouter.requiresCommunicationUsage.value
-        val exoUsage = if (useCommunication) C.USAGE_VOICE_COMMUNICATION else C.USAGE_MEDIA
+        val (exoUsage, handleAudioFocus) = resolveExoAudioConfig(
+            inCall = inCall,
+            requiresCommunicationUsage = callAudioRouter.requiresCommunicationUsage.value
+        )
+        if (exoUsage == lastExoUsage && handleAudioFocus == lastExoHandleAudioFocus) return
+        lastExoUsage = exoUsage
+        lastExoHandleAudioFocus = handleAudioFocus
         exoPlayer.setAudioAttributes(
             AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                 .setUsage(exoUsage)
                 .build(),
-            true
+            handleAudioFocus
         )
     }
 
@@ -1806,5 +1814,19 @@ class TtsAudioManager(
                 CallAudioRoute.BLUETOOTH -> !hasA2dp
                 CallAudioRoute.EARPIECE -> true
             }
+
+        /**
+         * Media3 [androidx.media3.exoplayer.AudioFocusManager] hanya mendukung automatic audio focus
+         * untuk `USAGE_MEDIA` dan `USAGE_GAME`; `USAGE_VOICE_COMMUNICATION` wajib memakai `handleAudioFocus = false`.
+         */
+        internal fun resolveExoAudioConfig(
+            inCall: Boolean,
+            requiresCommunicationUsage: Boolean
+        ): Pair<Int, Boolean> {
+            val useCommunication = inCall && requiresCommunicationUsage
+            val exoUsage = if (useCommunication) C.USAGE_VOICE_COMMUNICATION else C.USAGE_MEDIA
+            val handleAudioFocus = !useCommunication
+            return exoUsage to handleAudioFocus
+        }
     }
 }

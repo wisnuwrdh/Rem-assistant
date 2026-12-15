@@ -1,6 +1,7 @@
 package com.ecosystemku.assistant.ui.apps.cucimoney
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import com.ecosystemku.assistant.data.local.BoundedLruCache
@@ -59,23 +60,6 @@ enum class CuciCardStyle(
         fun fromId(id: String?): CuciCardStyle? = entries.firstOrNull { it.id == id }
     }
 }
-
-data class CuciAccountTypeDef(
-    val id: String,
-    val label: String,
-    val icon: String,
-    val group: String
-)
-
-data class CuciEmojiGroup(
-    val label: String,
-    val emojis: List<String>
-)
-
-data class CuciSvIconItem(
-    val key: String,
-    val emoji: String
-)
 
 data class CuciMoneyUiState(
     val books: List<CuciBookEntity> = emptyList(),
@@ -263,40 +247,23 @@ object CuciMoneyHelpers {
         "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
     )
 
-    val ACCOUNT_TYPES = listOf(
-        CuciAccountTypeDef("cash", "Tunai", "💵", "Tunai"),
-        CuciAccountTypeDef("bank", "Bank", "🏦", "Bank"),
-        CuciAccountTypeDef("ewallet", "E-Wallet", "📱", "Akun Virtual"),
-        CuciAccountTypeDef("digital", "Digital", "🏪", "Akun Virtual"),
-        CuciAccountTypeDef("credit", "Kredit", "💳", "Kredit"),
-        CuciAccountTypeDef("investment", "Investasi", "📈", "Investasi")
-    )
+    val ACCOUNT_TYPES = CuciMoneyIcons.ACCOUNT_TYPES
 
     val ACC_GROUP_ORDER = listOf("Tunai", "Bank", "Akun Virtual", "Kredit", "Investasi", "Lainnya")
 
-    val ACC_ICONS_MAP = mapOf(
-        "cash" to "💵",
-        "bank" to "🏦",
-        "ewallet" to "📱",
-        "credit" to "💳",
-        "saving" to "🐷",
-        "digital" to "🏪",
-        "investment" to "📈"
-    )
-
     val DEFAULT_CATEGORIES = listOf(
-        CuciCategoryEntity(1L, "Makanan", "expense", "🍔", 0),
-        CuciCategoryEntity(2L, "Minuman", "expense", "☕", 1),
-        CuciCategoryEntity(3L, "Transport", "expense", "🚗", 2),
-        CuciCategoryEntity(4L, "Belanja", "expense", "🛍️", 3),
-        CuciCategoryEntity(5L, "Hiburan", "expense", "🎮", 4),
-        CuciCategoryEntity(6L, "Kesehatan", "expense", "💊", 5),
-        CuciCategoryEntity(7L, "Pendidikan", "expense", "📚", 6),
-        CuciCategoryEntity(8L, "Tagihan", "expense", "⚡", 7),
-        CuciCategoryEntity(9L, "Gaji", "income", "💼", 8),
-        CuciCategoryEntity(10L, "Freelance", "income", "💻", 9),
-        CuciCategoryEntity(11L, "Investasi", "income", "📈", 10),
-        CuciCategoryEntity(12L, "Lainnya", "both", "📌", 11)
+        CuciCategoryEntity(1L, "Makanan", "expense", "restaurant", 0),
+        CuciCategoryEntity(2L, "Minuman", "expense", "coffee", 1),
+        CuciCategoryEntity(3L, "Transport", "expense", "car", 2),
+        CuciCategoryEntity(4L, "Belanja", "expense", "shopping_bag", 3),
+        CuciCategoryEntity(5L, "Hiburan", "expense", "gamepad", 4),
+        CuciCategoryEntity(6L, "Kesehatan", "expense", "health", 5),
+        CuciCategoryEntity(7L, "Pendidikan", "expense", "school", 6),
+        CuciCategoryEntity(8L, "Tagihan", "expense", "bolt", 7),
+        CuciCategoryEntity(9L, "Gaji", "income", "work", 8),
+        CuciCategoryEntity(10L, "Freelance", "income", "laptop", 9),
+        CuciCategoryEntity(11L, "Investasi", "income", "trending_up", 10),
+        CuciCategoryEntity(12L, "Lainnya", "both", "pin", 11)
     )
 
     val DEFAULT_BOOKS = listOf(
@@ -310,74 +277,16 @@ object CuciMoneyHelpers {
     )
 
     val DEFAULT_MEMBERS = listOf(
-        CuciMemberEntity("m1", "diri sendiri", "😄", 0)
+        CuciMemberEntity("m1", "diri sendiri", "person", 0)
     )
 
-    val ACC_ICON_GROUPS = listOf(
-        CuciEmojiGroup("💰 Uang & Bank", listOf("💵", "💴", "💶", "💷", "💰", "💸", "🪙", "💳", "🏧", "🏦", "💹", "📈", "📉", "📊", "🤑", "💎", "🏆")),
-        CuciEmojiGroup("📱 Digital & E-Wallet", listOf("📱", "💻", "🖥️", "📲", "📡", "🔌", "🔋", "💾", "🌐", "⚡", "🛒", "🏪", "🏬")),
-        CuciEmojiGroup("👜 Dompet & Tas", listOf("👛", "👜", "🎒", "🧳", "💼", "🗃️", "🗂️", "📦", "📁", "🗄️")),
-        CuciEmojiGroup("🏠 Properti & Aset", listOf("🏠", "🏡", "🏢", "🏣", "🏨", "🏫", "🏭", "🏯", "🏰", "🏗️", "🏘️")),
-        CuciEmojiGroup("🚗 Kendaraan", listOf("🚗", "🚕", "🚙", "🏎️", "🛻", "🚌", "🛵", "🏍️", "🚲", "✈️", "🚢", "⛽")),
-        CuciEmojiGroup("🎯 Tabungan & Tujuan", listOf("🎯", "🐷", "🏆", "🥇", "🎖️", "🌟", "⭐", "💫", "✨", "🎁", "🎀", "🏅"))
-    )
+    val ACC_ICON_GROUPS = CuciMoneyIcons.ACC_ICON_GROUPS
 
-    val CAT_EMOJI_GROUPS = listOf(
-        CuciEmojiGroup("🍽️ Makanan", listOf("🍔", "🍟", "🌮", "🌯", "🍕", "🍣", "🍱", "🍜", "🍝", "🍛", "🍲", "🥩", "🥗", "🍗", "🥚", "🍞", "🥪", "🌭", "🍿", "🥟")),
-        CuciEmojiGroup("🍰 Dessert & Snack", listOf("🍦", "🍧", "🍨", "🍩", "🍪", "🎂", "🍰", "🧁", "🍮", "🍭", "🍬", "🍫", "🍯", "🥜")),
-        CuciEmojiGroup("🥤 Minuman", listOf("☕", "🍵", "🧉", "🧋", "🥤", "🍺", "🍷", "🍹", "🧊", "🧃")),
-        CuciEmojiGroup("🚗 Transportasi", listOf("🚗", "🚕", "🚙", "🚌", "🛵", "🏍️", "🚲", "🛴", "🚂", "🚢", "✈️", "⛽", "🅿️")),
-        CuciEmojiGroup("🛍️ Belanja & Fashion", listOf("🛍️", "🛒", "👗", "👕", "👛", "👜", "🎒", "👟", "💍", "💎", "⌚", "🕶️", "💄")),
-        CuciEmojiGroup("🎮 Hiburan", listOf("🎮", "🕹️", "🎲", "🎯", "🎳", "🎭", "🎬", "📺", "🎵", "🎸", "🎧", "🎨", "🎟️")),
-        CuciEmojiGroup("⚽ Olahraga", listOf("⚽", "🏀", "🎾", "🏐", "🎱", "🏓", "🏸", "🥊", "🏋️", "🧘", "🏊", "🚴")),
-        CuciEmojiGroup("💊 Kesehatan", listOf("💊", "🩺", "🏥", "🩹", "💉", "🧬", "🧪", "💪", "🧴", "🪥")),
-        CuciEmojiGroup("📚 Pendidikan", listOf("📚", "📖", "📝", "✏️", "🖊️", "📓", "📐", "🔬", "🎓", "🏫")),
-        CuciEmojiGroup("⚡ Tagihan & Utilitas", listOf("⚡", "💡", "💧", "🌊", "🔥", "📡", "📶", "📱", "💻", "🔌", "🔋")),
-        CuciEmojiGroup("🏠 Rumah & Properti", listOf("🏠", "🏡", "🏢", "🛋️", "🛁", "🚿", "🔨", "🛠️", "🔧", "🧹", "🪴")),
-        CuciEmojiGroup("💰 Keuangan & Investasi", listOf("💰", "💵", "💸", "💳", "🪙", "🏧", "💹", "📈", "📉", "📊", "💼", "🏦", "💎")),
-        CuciEmojiGroup("✈️ Perjalanan & Wisata", listOf("✈️", "🌍", "🗺️", "🏖️", "🏕️", "🏔️", "🏝️", "📸", "🧳")),
-        CuciEmojiGroup("🎉 Sosial & Hadiah", listOf("🎉", "🎊", "🎈", "🎁", "🎀", "❤️", "💖", "🙏", "🕌", "🎂", "🥳")),
-        CuciEmojiGroup("📦 Lainnya", listOf("📦", "🔑", "🔐", "🎯", "⚙️", "📌", "🗓️", "🔔", "🏷️", "🧾"))
-    )
+    val CAT_ICON_GROUPS = CuciMoneyIcons.CAT_ICON_GROUPS
 
-    val MEMBER_EMOJI_GROUPS = listOf(
-        CuciEmojiGroup("😄 Ekspresi", listOf("😄", "😎", "🤩", "🥳", "😇", "🤗", "😍", "🤓", "😊", "🥰", "😆", "😅", "🤪", "🫡", "😌", "🤑")),
-        CuciEmojiGroup("🧑 Orang & Keluarga", listOf("👦", "👧", "🧑", "👨", "👩", "🧔", "👴", "👵", "👶", "👪", "👫", "🤝")),
-        CuciEmojiGroup("💼 Profesi", listOf("🧑‍💼", "👩‍💼", "👨‍💼", "🧑‍🍳", "🧑‍🎓", "🧑‍🏫", "🧑‍⚕️", "🧑‍🔧", "🧑‍💻", "🥷")),
-        CuciEmojiGroup("🐶 Hewan & Simbol", listOf("🐶", "🐱", "🐰", "🦊", "🐻", "🐼", "🐯", "🦁", "🐸", "🐧", "🏠", "🌟", "🎮", "🚀", "💎", "🏆"))
-    )
+    val MEMBER_ICON_GROUPS = CuciMoneyIcons.MEMBER_ICON_GROUPS
 
-    val SV_ICONS = listOf(
-        CuciSvIconItem("bag", "🛍️"),
-        CuciSvIconItem("phone", "📱"),
-        CuciSvIconItem("laptop", "💻"),
-        CuciSvIconItem("headphone", "🎧"),
-        CuciSvIconItem("watch", "⌚"),
-        CuciSvIconItem("camera", "📷"),
-        CuciSvIconItem("shirt", "👕"),
-        CuciSvIconItem("shoe", "👟"),
-        CuciSvIconItem("book", "📚"),
-        CuciSvIconItem("gamepad", "🎮"),
-        CuciSvIconItem("furniture", "🛋️"),
-        CuciSvIconItem("food", "🍔"),
-        CuciSvIconItem("bike", "🚲"),
-        CuciSvIconItem("tool", "🔧"),
-        CuciSvIconItem("gift", "🎁"),
-        CuciSvIconItem("beauty", "💄"),
-        CuciSvIconItem("sport", "⚽"),
-        CuciSvIconItem("car", "🚗"),
-        CuciSvIconItem("music", "🎵"),
-        CuciSvIconItem("health", "💊"),
-        CuciSvIconItem("star", "⭐"),
-        CuciSvIconItem("other", "📦"),
-        CuciSvIconItem("tv", "📺"),
-        CuciSvIconItem("glasses", "👓"),
-        CuciSvIconItem("ring", "💍"),
-        CuciSvIconItem("toy", "🧸"),
-        CuciSvIconItem("plant", "🪴"),
-        CuciSvIconItem("palette", "🎨"),
-        CuciSvIconItem("pen", "✏️")
-    )
+    val SV_ICONS = CuciMoneyIcons.SV_ICONS
 
     val SV_PRIORITIES = listOf("Penting", "Nanti", "Kapan-kapan")
 
@@ -394,8 +303,7 @@ object CuciMoneyHelpers {
         else -> 3
     }
 
-    fun svIconEmoji(key: String): String =
-        SV_ICONS.firstOrNull { it.key == key }?.emoji ?: "🛍️"
+    fun svIconVector(key: String?): ImageVector = CuciMoneyIcons.resolveWishlistIcon(key)
 
     private val accountIdsCache = BoundedLruCache<String, List<Long>>(64)
     private val fmtShortDate = DateTimeFormatter.ofPattern("d MMM yyyy", idLocale)
@@ -434,10 +342,26 @@ object CuciMoneyHelpers {
         json.encodeToString(items)
     }.getOrDefault("[]")
 
-    fun accountIcon(acc: CuciAccountEntity?): String {
-        if (acc == null) return "💰"
-        return acc.icon?.takeIf { it.isNotBlank() } ?: ACC_ICONS_MAP[acc.type] ?: "💰"
-    }
+    fun accountIconVector(acc: CuciAccountEntity?): ImageVector =
+        CuciMoneyIcons.resolveAccountIcon(acc)
+
+    fun accountIconVector(customIcon: String?, typeId: String): ImageVector =
+        CuciMoneyIcons.resolveAccountIcon(customIcon, typeId)
+
+    fun categoryIconVector(raw: String?): ImageVector =
+        CuciMoneyIcons.resolveCategoryIcon(raw)
+
+    fun memberIconVector(raw: String?): ImageVector =
+        CuciMoneyIcons.resolveMemberIcon(raw)
+
+    fun normalizeCategoryIconKey(raw: String?): String =
+        CuciMoneyIcons.normalizeCategoryIconKey(raw)
+
+    fun normalizeMemberIconKey(raw: String?): String =
+        CuciMoneyIcons.normalizeMemberIconKey(raw)
+
+    fun normalizeAccountCustomIconKey(raw: String?): String? =
+        CuciMoneyIcons.normalizeAccountCustomIconKey(raw)
 
     fun accountTypeLabel(typeId: String): String =
         ACCOUNT_TYPES.firstOrNull { it.id == typeId }?.label

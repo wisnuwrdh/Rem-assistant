@@ -698,7 +698,6 @@ internal fun BukuTabContent(
                                         val fromAcc = accById[outTrx?.accountId]?.name ?: "Akun"
                                         val toAcc = accById[inTrx?.accountId]?.name ?: "Akun"
                                         CuciTransactionRow(
-                                            emoji = "",
                                             isTransfer = true,
                                             iconBg = CuciMoneyColors.SheetLightMuted,
                                             title = "$fromAcc → $toAcc",
@@ -714,7 +713,7 @@ internal fun BukuTabContent(
                                         val isIn = t.direction == "in"
                                         val sign = if (isIn) "+ " else "- "
                                         CuciTransactionRow(
-                                            emoji = cat?.emoji ?: "📌",
+                                            icon = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
                                             iconBg = CuciMoneyColors.SheetLightMuted,
                                             title = t.title,
                                             subtitle = "${cat?.name ?: "Lainnya"} · ${acc?.name ?: ""} · ${CuciMoneyHelpers.formatDayMonthShort(t.date)}",
@@ -1043,7 +1042,12 @@ internal fun DompetTabContent(
                                                     .border(1.dp, style.accentColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(CuciMoneyHelpers.accountIcon(acc), fontSize = 19.sp)
+                                                Icon(
+                                                    imageVector = CuciMoneyHelpers.accountIconVector(acc),
+                                                    contentDescription = acc.name,
+                                                    tint = style.accentColor,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
                                             }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
@@ -1419,7 +1423,7 @@ internal fun AccountDetailModal(
                             val isIn = t.direction == "in"
                             val sign = if (isIn) "+" else "−"
                             CuciTransactionRow(
-                                emoji = cat?.emoji ?: "📌",
+                                icon = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
                                 iconBg = if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
                                 title = t.title,
                                 subtitle = "${cat?.name ?: "Lainnya"} · ${CuciMoneyHelpers.formatDayMonthShort(t.date)}",
@@ -1544,7 +1548,9 @@ internal fun AddEditAccountModal(
     var balanceText by remember(editingAccount?.id) { mutableStateOf(editingAccount?.balance?.toString() ?: "") }
     var notes by remember(editingAccount?.id) { mutableStateOf(editingAccount?.notes ?: "") }
     var selectedType by remember(editingAccount?.id) { mutableStateOf(editingAccount?.type ?: "bank") }
-    var customIcon by remember(editingAccount?.id) { mutableStateOf(editingAccount?.icon) }
+    var customIcon by remember(editingAccount?.id) {
+        mutableStateOf(CuciMoneyHelpers.normalizeAccountCustomIconKey(editingAccount?.icon))
+    }
     var selectedCardStyleId by remember(editingAccount?.id) {
         mutableStateOf(
             editingAccount?.let { CuciMoneyHelpers.resolveCardStyle(it, cardStyles).id }
@@ -1561,7 +1567,7 @@ internal fun AddEditAccountModal(
     var showIconPicker by remember { mutableStateOf(false) }
 
     val typeDef = CuciMoneyHelpers.ACCOUNT_TYPES.firstOrNull { it.id == selectedType }
-    val previewIcon = customIcon?.takeIf { it.isNotBlank() } ?: typeDef?.icon ?: "🏦"
+    val previewIcon = CuciMoneyHelpers.accountIconVector(customIcon, selectedType)
     val previewBalance = balanceText.toLongOrNull() ?: 0L
 
     Box(
@@ -1619,7 +1625,12 @@ internal fun AddEditAccountModal(
                             .clickable { showIconPicker = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(previewIcon, fontSize = 24.sp)
+                        Icon(
+                            imageVector = previewIcon,
+                            contentDescription = "Ubah ikon akun",
+                            tint = CuciMoneyColors.AccentLime,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1793,7 +1804,12 @@ internal fun AddEditAccountModal(
                                     .padding(vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(t.icon, fontSize = 20.sp)
+                                Icon(
+                                    imageVector = t.icon,
+                                    contentDescription = t.label,
+                                    tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
+                                    modifier = Modifier.size(20.dp)
+                                )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = t.label,
@@ -1978,14 +1994,25 @@ internal fun AddEditAccountModal(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CuciMoneyHelpers.ACC_ICON_GROUPS.forEach { grp ->
                             item {
-                                Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = grp.groupIcon,
+                                        contentDescription = null,
+                                        tint = CuciMoneyColors.InkMutedDark,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    grp.emojis.forEach { emoji ->
-                                        val isSel = customIcon == emoji
+                                    grp.icons.forEach { ic ->
+                                        val isSel = customIcon == ic.key
                                         Box(
                                             modifier = Modifier
                                                 .size(42.dp)
@@ -1997,12 +2024,17 @@ internal fun AddEditAccountModal(
                                                     RoundedCornerShape(10.dp)
                                                 )
                                                 .clickable {
-                                                    customIcon = emoji
+                                                    customIcon = ic.key
                                                     showIconPicker = false
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(emoji, fontSize = 20.sp)
+                                            Icon(
+                                                imageVector = ic.icon,
+                                                contentDescription = ic.label,
+                                                tint = if (isSel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
                                 }

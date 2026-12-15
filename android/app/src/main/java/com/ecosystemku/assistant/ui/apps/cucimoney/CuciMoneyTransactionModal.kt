@@ -396,7 +396,12 @@ internal fun AddEditTransactionModal(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.Center
                                             ) {
-                                                Text(cat.emoji, fontSize = 20.sp)
+                                                Icon(
+                                                    imageVector = CuciMoneyHelpers.categoryIconVector(cat.emoji),
+                                                    contentDescription = cat.name,
+                                                    tint = if (isSel) modeColor else CuciMoneyColors.InkMutedDark,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
                                                 Spacer(modifier = Modifier.height(3.dp))
                                                 Text(
                                                     text = cat.name,
@@ -514,7 +519,12 @@ internal fun AddEditTransactionModal(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(CuciMoneyHelpers.accountIcon(fromAcc), fontSize = 14.sp)
+                        Icon(
+                            imageVector = CuciMoneyHelpers.accountIconVector(fromAcc),
+                            contentDescription = null,
+                            tint = CuciMoneyColors.AccentLime,
+                            modifier = Modifier.size(15.dp)
+                        )
                         Text(
                             text = if (trxType == "transfer") {
                                 "${fromAcc?.name ?: "-"} → ${toAcc?.name ?: "-"}"
@@ -577,7 +587,12 @@ internal fun AddEditTransactionModal(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Text(member?.emoji ?: "😄", fontSize = 14.sp)
+                        Icon(
+                            imageVector = CuciMoneyHelpers.memberIconVector(member?.emoji),
+                            contentDescription = null,
+                            tint = CuciMoneyColors.AccentLime,
+                            modifier = Modifier.size(15.dp)
+                        )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = member?.name ?: "Saya",
@@ -871,7 +886,12 @@ internal fun WalletPickerModal(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(CuciMoneyHelpers.accountIcon(acc), fontSize = 20.sp)
+                        Icon(
+                            imageVector = CuciMoneyHelpers.accountIconVector(acc),
+                            contentDescription = acc.name,
+                            tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(acc.name, color = CuciMoneyColors.InkOnDark, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -1006,7 +1026,12 @@ internal fun CategoryModal(
                                 .background(CuciMoneyColors.SurfaceDark2),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(cat.emoji, fontSize = 18.sp)
+                            Icon(
+                                imageVector = CuciMoneyHelpers.categoryIconVector(cat.emoji),
+                                contentDescription = cat.name,
+                                tint = CuciMoneyColors.AccentLime,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -1050,7 +1075,9 @@ internal fun CategoryCreateEditModal(
     onClose: () -> Unit
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
-    var selectedEmoji by remember(existing) { mutableStateOf(existing?.emoji ?: "📌") }
+    var selectedIconKey by remember(existing) {
+        mutableStateOf(CuciMoneyHelpers.normalizeCategoryIconKey(existing?.emoji))
+    }
 
     Box(
         modifier = Modifier
@@ -1102,7 +1129,12 @@ internal fun CategoryCreateEditModal(
                         .border(1.dp, CuciMoneyColors.AccentLime, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(selectedEmoji, fontSize = 24.sp)
+                    Icon(
+                        imageVector = CuciMoneyHelpers.categoryIconVector(selectedIconKey),
+                        contentDescription = null,
+                        tint = CuciMoneyColors.AccentLime,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -1128,23 +1160,39 @@ internal fun CategoryCreateEditModal(
             }
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CuciMoneyHelpers.CAT_EMOJI_GROUPS.forEach { grp ->
+                CuciMoneyHelpers.CAT_ICON_GROUPS.forEach { grp ->
                     item {
-                        Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = grp.groupIcon,
+                                contentDescription = null,
+                                tint = CuciMoneyColors.InkMutedDark,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            grp.emojis.forEach { e ->
-                                val sel = selectedEmoji == e
+                            grp.icons.forEach { ic ->
+                                val sel = selectedIconKey == ic.key
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
                                         .border(1.5.dp, if (sel) CuciMoneyColors.AccentLime else Color.Transparent, RoundedCornerShape(10.dp))
-                                        .clickable { selectedEmoji = e },
+                                        .clickable { selectedIconKey = ic.key },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(e, fontSize = 18.sp)
+                                    Icon(
+                                        imageVector = ic.icon,
+                                        contentDescription = ic.label,
+                                        tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -1158,7 +1206,7 @@ internal fun CategoryCreateEditModal(
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(CuciMoneyColors.AccentLime)
-                    .clickable { if (name.isNotBlank()) onSave(name.trim(), selectedEmoji) }
+                    .clickable { if (name.isNotBlank()) onSave(name.trim(), selectedIconKey) }
                     .padding(vertical = 13.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1247,7 +1295,12 @@ internal fun MemberModal(
                                 .background(CuciMoneyColors.SurfaceDark2),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(m.emoji, fontSize = 18.sp)
+                            Icon(
+                                imageVector = CuciMoneyHelpers.memberIconVector(m.emoji),
+                                contentDescription = m.name,
+                                tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkMutedDark,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(m.name, color = CuciMoneyColors.InkOnDark, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -1289,7 +1342,9 @@ internal fun MemberCreateEditModal(
     onClose: () -> Unit
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
-    var selectedEmoji by remember(existing) { mutableStateOf(existing?.emoji ?: "😄") }
+    var selectedIconKey by remember(existing) {
+        mutableStateOf(CuciMoneyHelpers.normalizeMemberIconKey(existing?.emoji))
+    }
 
     Box(
         modifier = Modifier
@@ -1341,7 +1396,12 @@ internal fun MemberCreateEditModal(
                         .border(1.dp, CuciMoneyColors.AccentLime, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(selectedEmoji, fontSize = 24.sp)
+                    Icon(
+                        imageVector = CuciMoneyHelpers.memberIconVector(selectedIconKey),
+                        contentDescription = null,
+                        tint = CuciMoneyColors.AccentLime,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -1367,23 +1427,39 @@ internal fun MemberCreateEditModal(
             }
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CuciMoneyHelpers.MEMBER_EMOJI_GROUPS.forEach { grp ->
+                CuciMoneyHelpers.MEMBER_ICON_GROUPS.forEach { grp ->
                     item {
-                        Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = grp.groupIcon,
+                                contentDescription = null,
+                                tint = CuciMoneyColors.InkMutedDark,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(grp.label, color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            grp.emojis.forEach { e ->
-                                val sel = selectedEmoji == e
+                            grp.icons.forEach { ic ->
+                                val sel = selectedIconKey == ic.key
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (sel) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
                                         .border(1.5.dp, if (sel) CuciMoneyColors.AccentLime else Color.Transparent, RoundedCornerShape(10.dp))
-                                        .clickable { selectedEmoji = e },
+                                        .clickable { selectedIconKey = ic.key },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(e, fontSize = 18.sp)
+                                    Icon(
+                                        imageVector = ic.icon,
+                                        contentDescription = ic.label,
+                                        tint = if (sel) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -1397,7 +1473,7 @@ internal fun MemberCreateEditModal(
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(CuciMoneyColors.AccentLime)
-                    .clickable { if (name.isNotBlank()) onSave(name.trim(), selectedEmoji) }
+                    .clickable { if (name.isNotBlank()) onSave(name.trim(), selectedIconKey) }
                     .padding(vertical = 13.dp),
                 contentAlignment = Alignment.Center
             ) {

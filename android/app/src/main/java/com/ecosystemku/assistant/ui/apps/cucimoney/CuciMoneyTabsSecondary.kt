@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +84,7 @@ import kotlin.math.roundToInt
 private data class CatAggregate(
     val categoryId: Long,
     val name: String,
-    val emoji: String,
+    val icon: ImageVector,
     val total: Long,
     val color: Color
 )
@@ -750,7 +751,7 @@ internal fun AnalisisTabContent(
                             CatAggregate(
                                 categoryId = cid,
                                 name = cat?.name ?: "Lainnya",
-                                emoji = cat?.emoji ?: "📌",
+                                icon = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
                                 total = list.sumOf { it.amount },
                                 color = Color.Transparent
                             )
@@ -812,15 +813,26 @@ internal fun AnalisisTabContent(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = "${cat.emoji} ${cat.name}",
-                                                color = CuciMoneyColors.InkOnDark,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.weight(1f)
-                                            )
+                                            ) {
+                                                Icon(
+                                                    imageVector = cat.icon,
+                                                    contentDescription = null,
+                                                    tint = cat.color,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = cat.name,
+                                                    color = CuciMoneyColors.InkOnDark,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
                                                 text = "${CuciMoneyHelpers.formatRp(cat.total, uiState.visibility)} ($pct%)",
@@ -1207,12 +1219,23 @@ internal fun CategoryTransactionsModal(
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "${cat?.emoji ?: "📌"} ${cat?.name ?: "Kategori"}",
-                    color = CuciMoneyColors.InkOnDark,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
+                        contentDescription = null,
+                        tint = CuciMoneyColors.AccentLime,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = cat?.name ?: "Kategori",
+                        color = CuciMoneyColors.InkOnDark,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
@@ -1258,7 +1281,7 @@ internal fun CategoryTransactionsModal(
                                 HorizontalDivider(color = CuciMoneyColors.BorderDark)
                                 val isIn = t.direction == "in"
                                 CuciTransactionRow(
-                                    emoji = cat?.emoji ?: "📌",
+                                    icon = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
                                     iconBg = if (isIn) CuciMoneyColors.IncomeDim else CuciMoneyColors.ExpenseDim,
                                     title = t.title,
                                     subtitle = accById[t.accountId]?.name ?: "",
@@ -1310,8 +1333,17 @@ internal fun BudgetDetailSheet(
                 else t.date.startsWith(monthPrefix)
         }
         .groupBy { it.categoryId }
-        .map { (cid, list) -> Triple(catById[cid]?.emoji ?: "📌", catById[cid]?.name ?: "Lainnya", list.sumOf { it.amount }) }
-        .sortedByDescending { it.third }
+        .map { (cid, list) ->
+            val cat = catById[cid]
+            CatAggregate(
+                categoryId = cid,
+                name = cat?.name ?: "Lainnya",
+                icon = CuciMoneyHelpers.categoryIconVector(cat?.emoji),
+                total = list.sumOf { it.amount },
+                color = ringColor
+            )
+        }
+        .sortedByDescending { it.total }
 
     Box(
         modifier = Modifier
@@ -1397,8 +1429,8 @@ internal fun BudgetDetailSheet(
             Text("RINCIAN PER KATEGORI", color = CuciMoneyColors.InkMutedDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
             LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(expByCat, key = { (emoji, name, _) -> "${emoji}_${name}" }) { (emoji, name, amt) ->
-                    val share = if (budget.limitAmount > 0) (amt.toFloat() / budget.limitAmount.toFloat()).coerceIn(0f, 1f) else 0f
+                items(expByCat, key = { it.categoryId }) { cat ->
+                    val share = if (budget.limitAmount > 0) (cat.total.toFloat() / budget.limitAmount.toFloat()).coerceIn(0f, 1f) else 0f
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1407,10 +1439,34 @@ internal fun BudgetDetailSheet(
                             .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
                             .padding(12.dp)
                     ) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("$emoji $name", color = CuciMoneyColors.InkOnDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = cat.icon,
+                                    contentDescription = null,
+                                    tint = ringColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    cat.name,
+                                    color = CuciMoneyColors.InkOnDark,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                CuciMoneyHelpers.formatRp(amt, uiState.visibility),
+                                CuciMoneyHelpers.formatRp(cat.total, uiState.visibility),
                                 color = CuciMoneyColors.SemanticOutDark,
                                 style = CuciMoneyTypography.TabularStyle,
                                 fontSize = 13.sp,

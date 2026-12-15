@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1510,7 +1512,7 @@ internal fun CuciCircleNavButton(
 
 @Composable
 internal fun CuciTransactionRow(
-    emoji: String,
+    icon: ImageVector = Icons.Outlined.PushPin,
     iconBg: Color,
     title: String,
     subtitle: String,
@@ -1553,7 +1555,12 @@ internal fun CuciTransactionRow(
                     modifier = Modifier.size(20.dp)
                 )
             } else {
-                Text(emoji, fontSize = 19.sp)
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (onLightSurface) CuciMoneyColors.InkOnLight else amountColor,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
         Spacer(modifier = Modifier.width(12.dp))

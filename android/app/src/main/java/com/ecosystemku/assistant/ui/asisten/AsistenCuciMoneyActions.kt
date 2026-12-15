@@ -178,7 +178,7 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
                     id = id,
                     name = clean,
                     type = existing?.type ?: type,
-                    emoji = emoji.ifBlank { "📌" },
+                    emoji = emoji.ifBlank { "pin" },
                     sortOrder = sortOrder
                 )
             )
@@ -213,7 +213,7 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
                     CuciMemberEntity(
                         id = id,
                         name = clean,
-                        emoji = emoji.ifBlank { "😄" },
+                        emoji = emoji.ifBlank { "person" },
                         sortOrder = sortOrder
                     )
                 )
