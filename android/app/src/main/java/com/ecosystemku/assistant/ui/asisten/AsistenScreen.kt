@@ -161,6 +161,7 @@ import com.ecosystemku.assistant.ui.components.MentionCommandSuggestionsPopup
 import com.ecosystemku.assistant.ui.components.reasoningPresetSubtitle
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
+import com.ecosystemku.assistant.ui.components.RemFormattedText
 import com.ecosystemku.assistant.ui.components.RemInputDialog
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderLight
@@ -1657,7 +1658,7 @@ private fun ChatBubbleRow(
                             )
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text(
+                        RemFormattedText(
                             text = text,
                             fontFamily = UiSans,
                             fontSize = 13.5.sp,
@@ -1771,7 +1772,7 @@ private fun ChatChoicesCard(
                 val pickedOrdered = choices.items.filter { it in draftSelected }
                 Text(
                     text = when {
-                        isLocked -> "Kamu memilih: ${choices.selected.joinToString(", ")}"
+                        isLocked -> "Dipilih: ${choices.selected.joinToString(", ")}"
                         pickedOrdered.isNotEmpty() -> "Dipilih: ${pickedOrdered.joinToString(", ")}"
                         else -> "Dipilih: Belum ada"
                     },
@@ -1851,7 +1852,7 @@ private fun ChatChoicesCard(
 
             if (isLocked) {
                 Text(
-                    text = "Kamu memilih: ${choices.selected.joinToString(", ")}",
+                    text = "Dipilih: ${choices.selected.joinToString(", ")}",
                     fontFamily = UiSans,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,

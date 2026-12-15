@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.ecosystemku.assistant.R
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.network.ChatTurnDto
 import com.ecosystemku.assistant.data.network.DirectLlmClient
@@ -483,6 +484,15 @@ class TtsAudioManager(
     }
 
     suspend fun prepareCallMicTurn(): Boolean = callAudioRouter.prepareMicTurnForBluetooth()
+
+    suspend fun playCallListeningCue() {
+        if (!isCallModeActive || isEffectiveTtsMuted(inCall = true)) return
+        CallEarconPlayer.playWavResource(
+            context = appContext,
+            rawResId = R.raw.call_start_listening,
+            useCommunicationUsage = callAudioRouter.requiresCommunicationUsage.value
+        )
+    }
 
     fun notifyCallSpeakingTurnStarting() {
         callAudioRouter.onSpeakingTurnStarting()

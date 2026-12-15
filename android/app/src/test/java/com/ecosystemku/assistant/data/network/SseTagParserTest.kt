@@ -567,4 +567,63 @@ class SseTagParserTest {
         val nextMedia = SseTagParser.parseFinal("Lanjut lagu berikutnya. [DEVICE:NEXT_MEDIA]")
         assertEquals(listOf(SseTagParser.DeviceChatAction.ControlMedia("next")), nextMedia.deviceActions)
     }
+
+    @Test
+    fun directXmlToolCallTagsAreStrippedAndRecoveredWithoutTouchingNormalProse() {
+        val raw = """<load_skill>{"id":"ideku-execution-strategist"}</load_skill>"""
+        assertEquals("", SseTagParser.visibleTextDuringStream("<load_skill"))
+        assertEquals("", SseTagParser.visibleTextDuringStream("""<load_skill>{"id":"ideku-"""))
+        assertEquals("", SseTagParser.visibleTextDuringStream(raw))
+
+        val parsed = SseTagParser.parseFinal(raw)
+        assertEquals("", parsed.cleanText)
+
+        val leaked = SseTagParser.extractLeakedToolCalls(raw)
+        assertEquals(1, leaked.size)
+        assertEquals("load_skill", leaked.single().function.name)
+
+        val mapped = ToolCallMapper.mapToolCalls(leaked)
+        assertEquals(1, mapped.searchActions.size)
+        assertEquals("skills", mapped.searchActions.single().scope)
+        assertEquals("skill=ideku-execution-strategist", mapped.searchActions.single().query)
+
+        val withProse = """Sebentar Tuan. <search_archive>{"scope":"ideku","query":"Belum"}</search_archive>"""
+        assertEquals("Sebentar Tuan.", SseTagParser.visibleTextDuringStream(withProse))
+        val leakedSearch = SseTagParser.extractLeakedToolCalls(withProse)
+        assertEquals("search_archive", leakedSearch.single().function.name)
+        assertEquals("ideku", ToolCallMapper.mapToolCalls(leakedSearch).searchActions.single().scope)
+
+        val bareSkill = SseTagParser.extractLeakedToolCalls("<load_skill>ideku-execution-strategist</load_skill>")
+        assertEquals("skill=ideku-execution-strategist", ToolCallMapper.mapToolCalls(bareSkill).searchActions.single().query)
+
+        val normalProse = "Nilai x < 10 dan catatan <penting> tetap utuh."
+        assertEquals(normalProse, SseTagParser.parseFinal(normalProse).cleanText)
+    }
+
+    @Test
+    fun displayTextKeepsLightweightMarkdownWhileSpeechTextStripsItCleanly() {
+        val raw = """
+            ### Ringkasan Keuangan
+            - **Pemasukan:** Rp 500.000 — stabil
+            - Catatan *penting* di `Personal` [EXPR:explain]
+        """.trimIndent()
+
+        val parsed = SseTagParser.parseFinal(raw)
+        assertTrue(parsed.cleanText.contains("### Ringkasan Keuangan"))
+        assertTrue(parsed.cleanText.contains("**Pemasukan:**"))
+        assertTrue(parsed.cleanText.contains("*penting*"))
+        assertTrue(parsed.cleanText.contains("`Personal`"))
+        assertFalse(parsed.cleanText.contains("—"))
+        assertEquals("explain", parsed.expression)
+
+        val speechStream = SseTagParser.extractSpeechStreamText(raw)
+        assertFalse(speechStream.contains("###"))
+        assertFalse(speechStream.contains("**"))
+        assertFalse(speechStream.contains("*"))
+        assertFalse(speechStream.contains("`"))
+        assertTrue(speechStream.contains("Pemasukan: Rp 500.000"))
+
+        val plainPiper = SseTagParser.extractPlainSpeechText(raw)
+        assertEquals(speechStream, plainPiper)
+    }
 }

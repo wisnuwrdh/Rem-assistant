@@ -47,9 +47,13 @@ object SseTagParser {
     private val HARMONY_TAIL_CHANNEL_REGEX = Regex("""<\|channel\|>\s*(?:analysis|commentary)[\s\S]*?(?:<\|call\|>|<\|return\|>|<\|end\|>|$)""", RegexOption.IGNORE_CASE)
     private val HARMONY_CONTROL_TOKEN_REGEX = Regex("""<\|(?:start\|>[^<\n]*|end\|>|channel\|>[^<\s]*|constrain\|>[^<\s]*|message\|>|call\|>|return\|>)""", RegexOption.IGNORE_CASE)
     private val HARMONY_COMMENTARY_FN_REGEX = Regex("""<\|channel\|>\s*commentary[\s\S]*?to\s*=\s*(?:functions\.)?([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
+    private const val KNOWN_DIRECT_XML_TOOLS =
+        "search_archive|read_url|load_skill|read_document|stress_test|manage_cucimoney|manage_dailyos|manage_kronik|manage_ideku|manage_linkku|manage_konten|manage_memory_kg|manage_skill|device_action"
     private val XML_TOOL_CALL_STREAM_REGEX = Regex("""<(?:tool_call|function_calls)>[\s\S]*?(?:</(?:tool_call|function_calls)>|$)""", RegexOption.IGNORE_CASE)
+    private val DIRECT_XML_TOOL_STREAM_REGEX = Regex("""<($KNOWN_DIRECT_XML_TOOLS)(?:\s[^>]*)?(?:/>|>[\s\S]*?(?:</\1\s*>|$))""", RegexOption.IGNORE_CASE)
     private val XML_TOOL_CALL_COMPLETE_REGEX = Regex("""<tool_call>([\s\S]*?)</tool_call>""", RegexOption.IGNORE_CASE)
-    private val TRAILING_PARTIAL_MODEL_TAG_REGEX = Regex("""<(?:$|\s*[|｜][^>\r\n]*$|/?(?:tool_call|function_calls)[^>\r\n]*$)""", RegexOption.IGNORE_CASE)
+    private val DIRECT_XML_TOOL_COMPLETE_REGEX = Regex("""<($KNOWN_DIRECT_XML_TOOLS)(?:\s[^>]*)?>([\s\S]*?)</\1\s*>""", RegexOption.IGNORE_CASE)
+    private val TRAILING_PARTIAL_MODEL_TAG_REGEX = Regex("""<(?:$|\s*[|｜][^>\r\n]*$|/?(?:tool_call|function_calls|$KNOWN_DIRECT_XML_TOOLS)[^>\r\n]*$)""", RegexOption.IGNORE_CASE)
 
     private val VALID_EXPRS = setOf(
         "happy", "smile", "shame", "sad", "cry", "angry",
@@ -394,21 +398,32 @@ object SseTagParser {
 
     private val ITALIC_STAR_REGEX = Regex("""\*([^*\r\n]+)\*""")
     private val BACKTICK_REGEX = Regex("""`([^`\r\n]+)`""")
-    private val HEADING_REGEX = Regex("""(?m)^#{1,6}\s+""")
+    private val HEADING_REGEX = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
+    private val SPEECH_BULLET_REGEX = Regex("""(?m)^(\s*)[-*•]\s+""")
     private val EM_DASH_START_REGEX = Regex("""(^|\n)\s*\u2014\s*""")
     private val EM_DASH_AFTER_PUNCT_REGEX = Regex("""([.!?,:;(\[])\s*\u2014\s*""")
     private val EM_DASH_MID_REGEX = Regex("""\s*\u2014\s*""")
 
-    private fun cleanChatFormatting(text: String): String {
+    private fun normalizeEmDashes(text: String): String {
         return text
-            .replace("**", "")
-            .replace("__", "")
-            .replace(ITALIC_STAR_REGEX, "$1")
-            .replace(BACKTICK_REGEX, "$1")
-            .replace(HEADING_REGEX, "")
             .replace(EM_DASH_START_REGEX, "$1")
             .replace(EM_DASH_AFTER_PUNCT_REGEX, "$1 ")
             .replace(EM_DASH_MID_REGEX, ", ")
+    }
+
+    private fun cleanDisplayFormatting(text: String): String =
+        normalizeEmDashes(text)
+
+    private fun cleanSpeechFormatting(text: String): String {
+        return normalizeEmDashes(
+            text
+                .replace("**", "")
+                .replace("__", "")
+                .replace(ITALIC_STAR_REGEX, "$1")
+                .replace(BACKTICK_REGEX, "$1")
+                .replace(HEADING_REGEX, "")
+                .replace(SPEECH_BULLET_REGEX, "$1")
+        )
     }
 
     fun stripLeakedModelMarkup(raw: String): String {
@@ -416,6 +431,7 @@ object SseTagParser {
             .replace(DSML_BLOCK_REGEX, "")
             .replace(DSML_TAG_REGEX, "")
             .replace(XML_TOOL_CALL_STREAM_REGEX, "")
+            .replace(DIRECT_XML_TOOL_STREAM_REGEX, "")
             .replace(HARMONY_PRE_FINAL_REGEX, "")
             .replace(HARMONY_TAIL_CHANNEL_REGEX, "")
             .replace(HARMONY_CONTROL_TOKEN_REGEX, "")
@@ -456,17 +472,22 @@ object SseTagParser {
             .replace(TTS_SEG_OPEN_REGEX, "")
             .replace(TTS_SEG_CLOSE_REGEX, "")
         val v = stripTrailingUnclosedBracket(withoutTags)
-        val cleaned = cleanChatFormatting(v)
+        val cleaned = cleanDisplayFormatting(v)
         return if (v.length != raw.length) cleaned.trimEnd() else cleaned
     }
 
     fun extractSpeechStreamText(raw: String): String {
         val v = stripTrailingUnclosedBracket(stripHiddenNonSpeechTags(raw))
-        return cleanChatFormatting(v).trim()
+        return cleanSpeechFormatting(v).trim()
     }
 
-    fun extractPlainSpeechText(raw: String): String =
-        visibleTextDuringStream(raw).trim()
+    fun extractPlainSpeechText(raw: String): String {
+        val withoutTags = stripHiddenNonSpeechTags(raw)
+            .replace(TTS_SEG_OPEN_REGEX, "")
+            .replace(TTS_SEG_CLOSE_REGEX, "")
+        val v = stripTrailingUnclosedBracket(withoutTags)
+        return cleanSpeechFormatting(v).trim()
+    }
 
     fun extractSpeechSegments(raw: String, defaultLanguage: String): List<SpeechSegment> {
         val baseLang = TtsLanguagePreset.normalizeCode(defaultLanguage)
@@ -584,7 +605,7 @@ object SseTagParser {
                 ?.let(::parseSkillActionJson)
         }.toList()
 
-        val clean = cleanChatFormatting(
+        val clean = cleanDisplayFormatting(
             stripHiddenNonSpeechTags(rawText)
                 .replace(TTS_SEG_OPEN_REGEX, "")
                 .replace(TTS_SEG_CLOSE_REGEX, "")
@@ -673,6 +694,23 @@ object SseTagParser {
                 if (jsonText != null) {
                     parseWrappedToolCallJson(jsonText)?.let { (n, a) -> addCall(n, a) }
                 }
+            }
+        }
+
+        DIRECT_XML_TOOL_COMPLETE_REGEX.findAll(raw).forEach { match ->
+            val toolName = match.groupValues[1].trim().lowercase()
+            val inner = match.groupValues[2].trim()
+            val braceStart = inner.indexOf('{')
+            if (braceStart >= 0) {
+                val jsonText = extractFirstBalancedJsonObject(inner, braceStart)
+                if (jsonText != null) {
+                    addCall(toolName, jsonText)
+                }
+            } else if (toolName == "load_skill" && inner.isNotBlank() && !inner.contains('<')) {
+                val obj = buildJsonObject {
+                    put("skill_id", inner)
+                }
+                addCall(toolName, obj.toString())
             }
         }
 

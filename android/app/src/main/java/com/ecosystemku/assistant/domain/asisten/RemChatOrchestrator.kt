@@ -466,6 +466,14 @@ class RemChatOrchestrator(
             }
             callbacks.setThinkingStatus(preStepStatus)
 
+            val adaptiveTemperature = resolveAdaptiveTemperature(
+                userMessage = lastUserText.orEmpty(),
+                hasSessionDocuments = hasSessionDocuments,
+                hasAccumulatedSearch = accumulatedSearch.isNotBlank(),
+                isCorrectionOrWriteConfirm = correctionAttempts > 0 || executedWriteRoundResult != null,
+                isCallMode = isCallMode
+            )
+
             sseClient.streamChat(
                 messages = conversationTurns,
                 systemPrompt = personalizedPrompt,
@@ -474,7 +482,8 @@ class RemChatOrchestrator(
                 maxTokens = effectiveMaxTokens,
                 tools = activeTools,
                 toolChoice = if (activeTools != null) "auto" else null,
-                reasoningEffort = useReasoningEffort
+                reasoningEffort = useReasoningEffort,
+                temperature = adaptiveTemperature
             ).collect { event ->
                 when (event) {
                     is ChatStreamEvent.Thinking -> {
@@ -965,38 +974,18 @@ class RemChatOrchestrator(
         val hadWriteIntent = hasWriteActions(parsed) || executedWriteRoundResult != null
         val blockedInTemporary = isWriteBlockedInTemporary(isTemporaryChat, parsed)
 
-        val finalReplyText = when {
-            blockedInTemporary && replyText.isBlank() ->
-                "Maaf Tuan, obrolan ini sedang dalam Mode Temporary (Read-Only), jadi Rem tidak bisa mencatat atau mengubah data. Keluar ke obrolan biasa dulu jika ingin menyimpannya ya."
-            blockedInTemporary -> {
-                callbacks.showBanner("Mode Temporary Read-Only: perubahan tidak disimpan")
-                "$replyText\n\n(Mode Temporary Read-Only: permintaan perubahan data tidak dijalankan.)"
-            }
-            replyText.isBlank() && roundDispatch.executedSummaries.isNotEmpty() ->
-                "Baik Tuan, sudah Rem proses: ${roundDispatch.executedSummaries.joinToString("; ")}."
-            replyText.isBlank() && roundDispatch.ambiguousHints.isNotEmpty() ->
-                "Tuan, ada beberapa item yang cocok: ${roundDispatch.ambiguousHints.joinToString("; ")}. Yang mana yang dimaksud?"
-            replyText.isBlank() && accumulatedSearch.isNotBlank() ->
-                "Maaf Tuan, Rem sudah mengecek data lokal tetapi gagal menyusun ringkasannya. Coba ulangi pertanyaan dengan kata kunci lebih spesifik ya."
-            replyText.isBlank() -> ""
-            !isTemporaryChat && roundDispatch.ambiguousHints.isNotEmpty() && !didMutateModuleAction -> {
-                callbacks.showBanner("Target ambigu — pilih item spesifik")
-                "$replyText\n\n(Catatan sistem: ${roundDispatch.ambiguousHints.joinToString("; ")})"
-            }
-            !isTemporaryChat && hadWriteIntent && !didMutateModuleAction -> {
-                callbacks.showBanner("Target aksi tidak ditemukan — belum ada perubahan")
-                "$replyText\n\n(Catatan sistem: target tidak ditemukan di database sehingga belum ada perubahan yang tersimpan.)"
-            }
-            !isTemporaryChat && !hadWriteIntent && parsed.choices == null && SseTagParser.claimsActionPerformed(replyText) -> {
-                callbacks.showBanner("Belum tersimpan ke database — silakan ulangi perintah")
-                "$replyText\n\n(Catatan sistem: belum ada data yang tersimpan ke database karena perintah aksi belum terbaca. Coba ulangi dengan nominal atau detail yang jelas ya.)"
-            }
-            !hadWriteIntent && parsed.choices == null && SseTagParser.claimsPendingSearch(replyText) -> {
-                callbacks.showBanner("Pencarian belum selesai — coba tanyakan lebih spesifik")
-                "$replyText\n\n(Catatan sistem: pencarian arsip belum menghasilkan jawaban akhir. Coba sebutkan nama buku, rentang bulan, atau kata kunci lebih spesifik ya.)"
-            }
-            else -> replyText
-        }
+        val finalized = finalizeReplyAndSpeech(
+            replyText = replyText,
+            isTemporaryChat = isTemporaryChat,
+            blockedInTemporary = blockedInTemporary,
+            roundDispatch = roundDispatch,
+            hadWriteIntent = hadWriteIntent,
+            didMutateModuleAction = didMutateModuleAction,
+            hasChoices = parsed.choices != null,
+            hasAccumulatedSearch = accumulatedSearch.isNotBlank()
+        )
+        finalized.bannerMessage?.let(callbacks::showBanner)
+        val finalReplyText = finalized.displayText
 
         if (finalReplyText.isNotEmpty()) {
             val replyTs = System.currentTimeMillis()
@@ -1049,8 +1038,13 @@ class RemChatOrchestrator(
             callbacks.applyExpression("none", autoRevert = false)
         }
 
-        val finalSpeechStreamable = SseTagParser.extractSpeechStreamText(finalSpeechSource)
-            .ifBlank { finalReplyText }
+        if (finalized.speechOverride != null) {
+            resetCallStreamForRetry()
+        }
+        val finalSpeechStreamable = finalized.speechOverride
+            ?: SseTagParser.extractSpeechStreamText(finalSpeechSource).ifBlank { finalReplyText }
+        val effectiveDoneTts = if (finalized.speechOverride != null) "" else finalDoneTts
+        val effectiveDoneTtsLang = if (finalized.speechOverride != null) "" else finalDoneTtsLang
 
         if (roundDispatch.didLaunchExternalIntent) {
             resetCallStreamForRetry()
@@ -1069,12 +1063,12 @@ class RemChatOrchestrator(
                     audioManager.finishSpeechStream(tail, fallbackClip = null)
                 } else if (hasSpeechTts && !isVoiceSuppressed) {
                     resetCallStreamForRetry()
-                    val ttsTarget = finalDoneTts.ifBlank { finalSpeechStreamable }
-                    val targetLang = finalDoneTtsLang.ifBlank { activeTtsLang }
+                    val ttsTarget = effectiveDoneTts.ifBlank { finalSpeechStreamable }
+                    val targetLang = effectiveDoneTtsLang.ifBlank { activeTtsLang }
                     audioManager.playTts(
                         text = ttsTarget,
                         targetLanguage = targetLang,
-                        needsTranslation = finalDoneTts.isBlank() && !isStreamingLanguage,
+                        needsTranslation = effectiveDoneTts.isBlank() && !isStreamingLanguage,
                         fallbackClip = null,
                         fallbackIndonesianText = finalSpeechStreamable
                     )
@@ -1101,13 +1095,13 @@ class RemChatOrchestrator(
                 audioManager.finishSpeechStream(tail, fallbackClip = fallbackClip)
             } else {
                 resetCallStreamForRetry()
-                val ttsTarget = finalDoneTts.ifBlank { finalSpeechStreamable }
-                val targetLang = finalDoneTtsLang.ifBlank { activeTtsLang }
+                val ttsTarget = effectiveDoneTts.ifBlank { finalSpeechStreamable }
+                val targetLang = effectiveDoneTtsLang.ifBlank { activeTtsLang }
                 if (ttsTarget.isNotBlank() || fallbackClip.isNotBlank()) {
                     audioManager.playTts(
                         text = ttsTarget,
                         targetLanguage = targetLang,
-                        needsTranslation = finalDoneTts.isBlank() && !isStreamingLanguage,
+                        needsTranslation = effectiveDoneTts.isBlank() && !isStreamingLanguage,
                         fallbackClip = fallbackClip,
                         fallbackIndonesianText = finalSpeechStreamable
                     )
@@ -1359,17 +1353,131 @@ class RemChatOrchestrator(
             parsed: SseTagParser.ParsedFinal
         ): Boolean = isReadOnlyTemporary && hasWriteActions(parsed)
 
+        fun resolveAdaptiveTemperature(
+            userMessage: String,
+            hasSessionDocuments: Boolean,
+            hasAccumulatedSearch: Boolean,
+            isCorrectionOrWriteConfirm: Boolean,
+            isCallMode: Boolean
+        ): Double {
+            if (isCallMode) return 0.72
+            if (hasSessionDocuments || hasAccumulatedSearch || isCorrectionOrWriteConfirm) {
+                return 0.35
+            }
+            val domains = RemPromptBuilder.detectFocusedDomains(userMessage)
+            val isPrecisionDomain = (
+                RemPromptBuilder.FocusDomain.CUCI in domains ||
+                    RemPromptBuilder.FocusDomain.DEVICE in domains
+                ) &&
+                RemPromptBuilder.FocusDomain.KONTEN !in domains &&
+                RemPromptBuilder.FocusDomain.IDEKU !in domains &&
+                RemPromptBuilder.FocusDomain.KRONIK !in domains
+            return if (isPrecisionDomain) 0.4 else 0.75
+        }
+
+        data class FinalizedReply(
+            val displayText: String,
+            val speechOverride: String? = null,
+            val bannerMessage: String? = null
+        )
+
+        fun formatAmbiguousHintsForUser(hints: List<String>): String {
+            return hints
+                .map { it.replace(Regex("""\[id=[^\]]+]\s*"""), "").trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("; ")
+        }
+
         fun buildWriteFallbackReply(dispatch: ActionDispatchResult): String? {
             if (dispatch.executedSummaries.isNotEmpty()) {
-                return "Baik Tuan, sudah Rem proses: ${dispatch.executedSummaries.joinToString("; ")}."
+                return "Baik Tuan, sudah Rem catat ya: ${dispatch.executedSummaries.joinToString("; ")}."
             }
             if (dispatch.ambiguousHints.isNotEmpty()) {
-                return "Tuan, ada beberapa item yang cocok: ${dispatch.ambiguousHints.joinToString("; ")}. Yang mana yang dimaksud?"
+                return "Maaf Tuan, Rem menemukan beberapa item yang mirip (${formatAmbiguousHintsForUser(dispatch.ambiguousHints)}). Yang mana yang Tuan maksud?"
             }
             if (dispatch.didMutateModuleAction || dispatch.didLaunchExternalIntent) {
-                return "Baik Tuan, permintaan sudah Rem proses."
+                return "Baik Tuan, permintaan sudah Rem bereskan."
             }
             return null
+        }
+
+        fun finalizeReplyAndSpeech(
+            replyText: String,
+            isTemporaryChat: Boolean,
+            blockedInTemporary: Boolean,
+            roundDispatch: ActionDispatchResult,
+            hadWriteIntent: Boolean,
+            didMutateModuleAction: Boolean,
+            hasChoices: Boolean,
+            hasAccumulatedSearch: Boolean
+        ): FinalizedReply {
+            if (blockedInTemporary) {
+                return if (replyText.isBlank()) {
+                    val msg = "Maaf Tuan, selama Mode Temporary aktif, Rem hanya bisa membaca tanpa menyimpan atau mengubah catatan apa pun ya."
+                    FinalizedReply(displayText = msg, speechOverride = msg)
+                } else {
+                    val note = "Maaf Tuan, selama Mode Temporary aktif, perubahan datanya belum Rem simpan ya."
+                    val speechOverride = if (SseTagParser.claimsActionPerformed(replyText)) note else null
+                    FinalizedReply(
+                        displayText = "$replyText\n\n$note",
+                        speechOverride = speechOverride,
+                        bannerMessage = "Mode Temporary: perubahan tidak disimpan"
+                    )
+                }
+            }
+
+            if (replyText.isBlank()) {
+                val writeFallback = buildWriteFallbackReply(roundDispatch)
+                if (writeFallback != null) {
+                    return FinalizedReply(displayText = writeFallback, speechOverride = writeFallback)
+                }
+                if (hasAccumulatedSearch) {
+                    val msg = "Maaf Tuan, Rem sudah sempat mengecek datanya, tapi masih kesulitan merangkum jawabannya. Coba ulangi dengan kata kunci yang lebih spesifik ya."
+                    return FinalizedReply(displayText = msg, speechOverride = msg)
+                }
+                return FinalizedReply(displayText = "")
+            }
+
+            if (!isTemporaryChat && roundDispatch.ambiguousHints.isNotEmpty() && !didMutateModuleAction) {
+                val hintsText = formatAmbiguousHintsForUser(roundDispatch.ambiguousHints)
+                val clarification = "Supaya tidak salah ubah, yang Tuan maksud yang mana ya? ($hintsText)"
+                val speechOverride = if (SseTagParser.claimsActionPerformed(replyText)) clarification else null
+                return FinalizedReply(
+                    displayText = "$replyText\n\n$clarification",
+                    speechOverride = speechOverride,
+                    bannerMessage = "Target ambigu — pilih item spesifik"
+                )
+            }
+
+            if (!isTemporaryChat && hadWriteIntent && !didMutateModuleAction) {
+                val notFoundNote = "Maaf Tuan, item yang dimaksud belum Rem temukan di catatan, jadi belum ada yang Rem ubah ya."
+                val speechOverride = if (SseTagParser.claimsActionPerformed(replyText)) notFoundNote else null
+                return FinalizedReply(
+                    displayText = "$replyText\n\n$notFoundNote",
+                    speechOverride = speechOverride,
+                    bannerMessage = "Target tidak ditemukan — belum ada perubahan"
+                )
+            }
+
+            if (!isTemporaryChat && !hadWriteIntent && !hasChoices && SseTagParser.claimsActionPerformed(replyText)) {
+                val retryNote = "Maaf Tuan, perintahnya tadi belum sempat tereksekusi, jadi belum ada data yang tersimpan ya. Boleh ulangi sekali lagi dengan detail atau nominal yang jelas?"
+                return FinalizedReply(
+                    displayText = "$replyText\n\n$retryNote",
+                    speechOverride = retryNote,
+                    bannerMessage = "Belum tersimpan — silakan ulangi perintah"
+                )
+            }
+
+            if (!hadWriteIntent && !hasChoices && SseTagParser.claimsPendingSearch(replyText)) {
+                val searchNote = "Maaf Tuan, Rem belum berhasil menarik datanya. Boleh sebutkan nama buku, rentang bulan, atau kata kunci yang lebih spesifik?"
+                return FinalizedReply(
+                    displayText = "$replyText\n\n$searchNote",
+                    speechOverride = searchNote,
+                    bannerMessage = "Pencarian belum selesai — coba tanyakan lebih spesifik"
+                )
+            }
+
+            return FinalizedReply(displayText = replyText)
         }
 
         fun buildInitialTraceItems(builtPrompt: BuiltPromptResult): List<ChatContextTraceItem> {

@@ -65,4 +65,19 @@ class RemSessionStoreTest {
             )
         )
     }
+
+    @Test
+    fun buildGreetingMessageAdaptsToTimeOfDayAndProfileName() {
+        val morning = RemSessionStore.buildGreetingMessage("Wisnu", hour = 8)
+        assertTrue(morning.contains("Selamat pagi, Tuan Wisnu"))
+
+        val afternoon = RemSessionStore.buildGreetingMessage("Wisnu", hour = 13)
+        assertTrue(afternoon.contains("Selamat siang, Tuan Wisnu"))
+
+        val evening = RemSessionStore.buildGreetingMessage("", hour = 16)
+        assertTrue(evening.contains("Selamat sore, Tuan."))
+
+        val night = RemSessionStore.buildGreetingMessage("Wisnu", hour = 22)
+        assertTrue(night.contains("Selamat malam, Tuan Wisnu"))
+    }
 }

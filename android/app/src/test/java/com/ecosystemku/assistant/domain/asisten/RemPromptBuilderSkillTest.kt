@@ -144,6 +144,14 @@ class RemPromptBuilderSkillTest {
         assertFalse(compact.contains("pemicu:"))
         assertFalse(compact.contains("ref:"))
         assertFalse(compact.contains("kecuali:"))
+
+        val compactTextTags = RemPromptBuilder.assembleInstalledSkillCatalogSection(
+            catalog = catalog,
+            compact = true,
+            useNativeTools = false
+        )
+        assertTrue(compactTextTags.contains("[SEARCH:skills|skill=id_skill]"))
+        assertFalse(compactTextTags.contains("load_skill"))
     }
 
     @Test

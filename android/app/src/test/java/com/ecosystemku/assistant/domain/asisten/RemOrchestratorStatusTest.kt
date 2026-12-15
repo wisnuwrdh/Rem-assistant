@@ -133,18 +133,111 @@ class RemOrchestratorStatusTest {
             executedSummaries = listOf("CuciMoney+: Hasil (Rp 133.000)")
         )
         assertEquals(
-            "Baik Tuan, sudah Rem proses: CuciMoney+: Hasil (Rp 133.000).",
+            "Baik Tuan, sudah Rem catat ya: CuciMoney+: Hasil (Rp 133.000).",
             RemChatOrchestrator.buildWriteFallbackReply(mutated)
         )
 
         val ambiguous = ActionDispatchResult(
-            ambiguousHints = listOf("Dompet Utama", "Dompet Tabungan")
+            ambiguousHints = listOf("[id=acc_1] Dompet Utama", "[id=acc_2] Dompet Tabungan")
         )
-        assertTrue(
-            RemChatOrchestrator.buildWriteFallbackReply(ambiguous)?.contains("Dompet Utama") == true
-        )
+        val ambiguousReply = RemChatOrchestrator.buildWriteFallbackReply(ambiguous).orEmpty()
+        assertTrue(ambiguousReply.contains("Dompet Utama"))
+        assertTrue(!ambiguousReply.contains("[id=acc_1]"))
 
         assertEquals(null, RemChatOrchestrator.buildWriteFallbackReply(ActionDispatchResult()))
+    }
+
+    @Test
+    fun finalizeReplyAndSpeechKeepsPersonaAndIsolatesFalseTtsClaims() {
+        val falseClaim = RemChatOrchestrator.finalizeReplyAndSpeech(
+            replyText = "Sudah Rem catat kopi Rp25.000 ya, Tuan.",
+            isTemporaryChat = false,
+            blockedInTemporary = false,
+            roundDispatch = ActionDispatchResult(),
+            hadWriteIntent = false,
+            didMutateModuleAction = false,
+            hasChoices = false,
+            hasAccumulatedSearch = false
+        )
+        assertTrue(!falseClaim.displayText.contains("Catatan sistem", ignoreCase = true))
+        assertTrue(!falseClaim.displayText.contains("database", ignoreCase = true))
+        assertTrue(falseClaim.speechOverride != null)
+        assertTrue(!falseClaim.speechOverride!!.contains("Sudah Rem catat"))
+
+        val notFound = RemChatOrchestrator.finalizeReplyAndSpeech(
+            replyText = "Sudah Rem hapus catatannya.",
+            isTemporaryChat = false,
+            blockedInTemporary = false,
+            roundDispatch = ActionDispatchResult(),
+            hadWriteIntent = true,
+            didMutateModuleAction = false,
+            hasChoices = false,
+            hasAccumulatedSearch = false
+        )
+        assertTrue(!notFound.displayText.contains("Catatan sistem", ignoreCase = true))
+        assertTrue(!notFound.displayText.contains("database", ignoreCase = true))
+        assertTrue(notFound.speechOverride?.contains("belum Rem temukan") == true)
+
+        val tempWithReply = RemChatOrchestrator.finalizeReplyAndSpeech(
+            replyText = "Kopi Rp25.000 ya.",
+            isTemporaryChat = true,
+            blockedInTemporary = true,
+            roundDispatch = ActionDispatchResult(),
+            hadWriteIntent = true,
+            didMutateModuleAction = false,
+            hasChoices = false,
+            hasAccumulatedSearch = false
+        )
+        assertEquals(null, tempWithReply.speechOverride)
+        assertTrue(tempWithReply.displayText.contains("Mode Temporary"))
+    }
+
+    @Test
+    fun resolveAdaptiveTemperatureUsesPrecisionForDocsSearchAndFinanceAndWarmForChat() {
+        assertEquals(
+            0.35,
+            RemChatOrchestrator.resolveAdaptiveTemperature(
+                userMessage = "Tolong ringkas bagian kedua",
+                hasSessionDocuments = true,
+                hasAccumulatedSearch = false,
+                isCorrectionOrWriteConfirm = false,
+                isCallMode = false
+            ),
+            0.001
+        )
+        assertEquals(
+            0.4,
+            RemChatOrchestrator.resolveAdaptiveTemperature(
+                userMessage = "Berapa total pengeluaran bulan ini di Personal?",
+                hasSessionDocuments = false,
+                hasAccumulatedSearch = false,
+                isCorrectionOrWriteConfirm = false,
+                isCallMode = false
+            ),
+            0.001
+        )
+        assertEquals(
+            0.75,
+            RemChatOrchestrator.resolveAdaptiveTemperature(
+                userMessage = "Bantu bikin hook TikTok baru dong",
+                hasSessionDocuments = false,
+                hasAccumulatedSearch = false,
+                isCorrectionOrWriteConfirm = false,
+                isCallMode = false
+            ),
+            0.001
+        )
+        assertEquals(
+            0.72,
+            RemChatOrchestrator.resolveAdaptiveTemperature(
+                userMessage = "Cek saldo Personal",
+                hasSessionDocuments = false,
+                hasAccumulatedSearch = true,
+                isCorrectionOrWriteConfirm = false,
+                isCallMode = true
+            ),
+            0.001
+        )
     }
 }
 

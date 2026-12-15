@@ -113,6 +113,7 @@ import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.ui.asisten.RemVoiceInputDialog
 import com.ecosystemku.assistant.ui.components.MentionCommandSuggestionsPopup
 import com.ecosystemku.assistant.ui.components.ReasoningEffortMenuSection
+import com.ecosystemku.assistant.ui.components.RemFormattedText
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderLight
 import com.ecosystemku.assistant.ui.theme.BorderSubtle
@@ -619,7 +620,7 @@ private fun AssistOverlaySheet(
                                         )
                                     }
                                     if (streamingText.isNotEmpty()) {
-                                        Text(
+                                        RemFormattedText(
                                             text = streamingText,
                                             fontFamily = UiSans,
                                             fontSize = 14.sp,
@@ -1047,7 +1048,7 @@ private fun OverlayMessageItem(
         }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
+            RemFormattedText(
                 text = msg.content,
                 fontFamily = UiSans,
                 fontSize = 14.sp,

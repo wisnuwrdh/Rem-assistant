@@ -26,12 +26,17 @@ object RemSessionStore {
     const val PREF_ACTIVE_SESSION_ID = "asisten_current_session_id"
     private const val SESSION_ROLLOVER_GAP_HOURS = 5L
 
-    fun buildGreetingMessage(profileName: String): String {
+    fun buildGreetingMessage(
+        profileName: String,
+        hour: Int = java.time.LocalDateTime.now().hour
+    ): String {
         val name = profileName.trim()
-        return if (name.isNotBlank()) {
-            "Selamat datang, Tuan $name. Rem siap melayani Tuan kapan saja. 💙"
-        } else {
-            "Selamat datang. Rem adalah pelayan Tuan. Ada yang bisa Rem bantu? 💙"
+        val salutation = if (name.isNotBlank()) "Tuan $name" else "Tuan"
+        return when (hour) {
+            in 4..10 -> "Selamat pagi, $salutation. Ada yang ingin kita kerjakan atau catat pagi ini?"
+            in 11..14 -> "Selamat siang, $salutation. Ada yang bisa Rem bantu bereskan hari ini?"
+            in 15..17 -> "Selamat sore, $salutation. Bagaimana harinya? Rem siap mendengarkan atau membantu."
+            else -> "Selamat malam, $salutation. Ada yang ingin dicatat atau dibahas sebelum istirahat?"
         }
     }
 

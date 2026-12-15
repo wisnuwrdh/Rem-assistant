@@ -286,6 +286,11 @@ class RemCallAudioLoopController(
             audioManager.prepareCallMicTurn()
             if (!isActive || !isCurrentlyListeningEligible()) return@launch
 
+            if (!hasPending) {
+                audioManager.playCallListeningCue()
+                if (!isActive || !isCurrentlyListeningEligible()) return@launch
+            }
+
             when (activeSttMode) {
                 CallSttMode.CLOUD_WHISPER -> runCloudWhisperLoop()
                 CallSttMode.SYSTEM_SPEECH -> runSystemSpeechLoop()

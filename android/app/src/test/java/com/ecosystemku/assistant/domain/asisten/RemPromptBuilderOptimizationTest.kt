@@ -142,6 +142,10 @@ class RemPromptBuilderOptimizationTest {
 
         val step0 = builder.buildPersonalizedPromptWithMeta(baseReq)
         assertTrue(step0.systemPrompt.contains("Mode Tool Calling Native Aktif"))
+        assertFalse(step0.systemPrompt.contains("Protokol Tag Teks Modul & Aksi"))
+        assertFalse(step0.systemPrompt.contains("[KRONIK:ADD|"))
+        assertTrue(step0.systemPrompt.contains("ATURAN IZIN EKSPLISIT (ANTI-INISIATIF SIMPAN)"))
+        assertTrue(step0.systemPrompt.contains("[EXPR:happy]"))
         assertTrue(step0.systemPrompt.contains("minuman_favorit: kopi susu"))
         assertTrue(step0.systemPrompt.contains("Jurnal Kronik Tuan (3 entri aktif; gunakan pencarian kronik jika butuh detail)"))
         // Focused on CuciMoney+ ("saldo Personal") -> must NOT load 60 Kronik entries
@@ -157,6 +161,8 @@ class RemPromptBuilderOptimizationTest {
             )
         )
         assertFalse(step1.systemPrompt.contains("Mode Tool Calling Native Aktif"))
+        assertTrue(step1.systemPrompt.contains("Protokol Tag Teks Modul & Aksi"))
+        assertTrue(step1.systemPrompt.contains("[KRONIK:ADD|"))
         assertTrue(step1.systemPrompt.contains("Saldo Personal: Rp 500.000"))
         assertTrue(step1.systemPrompt.contains("Batas pencarian tercapai."))
         assertTrue(step1.systemPrompt.contains("Gunakan data saldo di atas."))

@@ -135,7 +135,8 @@ class ChatSseClient {
         maxTokens: Int = 1800,
         tools: List<LlmToolDefinitionDto>? = null,
         toolChoice: String? = null,
-        reasoningEffort: String? = null
+        reasoningEffort: String? = null,
+        temperature: Double = 0.75
     ): Flow<ChatStreamEvent> = callbackFlow {
         val sanitized = normalizeTurnsForLlm(trimConversationWindow(messages, maxTurns = 16))
 
@@ -167,7 +168,7 @@ class ChatSseClient {
         val bodyJson = VisionPayloadHelper.buildChatRequestJson(
             model = config.model,
             messages = fullMessages,
-            temperature = 0.75,
+            temperature = temperature.coerceIn(0.0, 1.5),
             maxTokens = maxTokens.coerceIn(500, 8192),
             stream = true,
             tools = if (hasTools) tools else null,
