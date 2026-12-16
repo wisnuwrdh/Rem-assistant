@@ -12,6 +12,8 @@ import com.ecosystemku.assistant.data.local.CuciWishlistEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import java.time.Instant
 import java.time.ZoneId
@@ -25,6 +27,7 @@ object RemSessionStore {
 
     const val PREF_ACTIVE_SESSION_ID = "asisten_current_session_id"
     private const val SESSION_ROLLOVER_GAP_HOURS = 5L
+    private val sessionMutex = Mutex()
 
     fun buildGreetingMessage(
         profileName: String,
@@ -58,6 +61,20 @@ object RemSessionStore {
         profileName: String,
         title: String = "Obrolan Baru",
         initialActiveSkills: List<String> = emptyList()
+    ): Long = sessionMutex.withLock {
+        createSessionWithGreetingLocked(
+            chatDao = chatDao,
+            profileName = profileName,
+            title = title,
+            initialActiveSkills = initialActiveSkills
+        )
+    }
+
+    private suspend fun createSessionWithGreetingLocked(
+        chatDao: ChatDao,
+        profileName: String,
+        title: String = "Obrolan Baru",
+        initialActiveSkills: List<String> = emptyList()
     ): Long {
         val now = System.currentTimeMillis()
         val sessionId = chatDao.insertSession(
@@ -68,22 +85,46 @@ object RemSessionStore {
                 activeSkillIdsJson = SkillJsonListCodec.encode(initialActiveSkills)
             )
         )
+        if (chatDao.countBySession(sessionId) == 0) {
+            chatDao.insert(
+                ChatMessageEntity(
+                    role = "assistant",
+                    content = buildGreetingMessage(profileName),
+                    createdAt = now,
+                    sessionId = sessionId
+                )
+            )
+        }
+        return sessionId
+    }
+
+    /**
+     * Memastikan sapaan awal hanya disisipkan satu kali ketika sesi benar-benar masih kosong di DB
+     * (menghindari duplikasi sapaan akibat race `Flow.combine` atau pemanggilan serentak).
+     */
+    suspend fun ensureSessionGreetingIfEmpty(
+        chatDao: ChatDao,
+        sessionId: Long,
+        profileName: String
+    ): Boolean = sessionMutex.withLock {
+        if (sessionId <= 0L) return@withLock false
+        if (chatDao.getSessionById(sessionId) == null) return@withLock false
+        if (chatDao.countBySession(sessionId) > 0) return@withLock false
         chatDao.insert(
             ChatMessageEntity(
                 role = "assistant",
                 content = buildGreetingMessage(profileName),
-                createdAt = now,
                 sessionId = sessionId
             )
         )
-        return sessionId
+        true
     }
 
     suspend fun resolveOrCreateActiveSessionId(
         asistenPrefs: SharedPreferences,
         chatDao: ChatDao,
         profileName: String
-    ): Long {
+    ): Long = sessionMutex.withLock {
         val existingSessions = chatDao.getAllSessions()
         val savedId = asistenPrefs.getLong(PREF_ACTIVE_SESSION_ID, 0L)
         var activeId = existingSessions.firstOrNull { it.id == savedId }?.id
@@ -91,17 +132,17 @@ object RemSessionStore {
             ?: 0L
 
         if (activeId == 0L) {
-            activeId = createSessionWithGreeting(chatDao, profileName)
+            activeId = createSessionWithGreetingLocked(chatDao, profileName)
         } else {
             val hasUserTurn = chatDao.countBySessionAndRole(activeId, "user") > 0
             val lastMsgAt = chatDao.getLatestCreatedAtBySession(activeId) ?: 0L
             if (shouldRolloverSession(hasUserTurn, lastMsgAt)) {
-                activeId = createSessionWithGreeting(chatDao, profileName)
+                activeId = createSessionWithGreetingLocked(chatDao, profileName)
             }
         }
 
         asistenPrefs.edit().putLong(PREF_ACTIVE_SESSION_ID, activeId).apply()
-        return activeId
+        activeId
     }
 
     suspend fun syncIdekuWishlistToCuciMoney(

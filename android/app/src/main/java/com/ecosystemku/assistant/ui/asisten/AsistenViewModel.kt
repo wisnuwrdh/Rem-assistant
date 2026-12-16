@@ -747,8 +747,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun buildRemGreeting(): String = RemSessionStore.buildGreetingMessage(_uiState.value.profileName)
-
     private suspend fun createSessionWithGreeting(
         title: String = "Obrolan Baru",
         initialActiveSkills: List<String> = emptyList()
@@ -785,26 +783,21 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
             combine(
                 _activeSessionId.flatMapLatest { sid ->
-                    if (sid <= 0L) flowOf(emptyList())
-                    else chatDao.observeRecentBySession(sid, 150)
+                    if (sid <= 0L) flowOf(sid to emptyList())
+                    else chatDao.observeRecentBySession(sid, 150).map { sid to it }
                 },
                 _temporaryMessages,
                 _uiState.map { it.isTemporaryChat }.distinctUntilChanged()
-            ) { dbMsgs, tempMsgs, isTemp ->
-                isTemp to (if (isTemp) tempMsgs else dbMsgs)
-            }.collect { (isTemp, list) ->
-                if (!isTemp) {
-                    val sid = _activeSessionId.value
-                    if (sid > 0L && list.isEmpty()) {
-                        chatDao.insert(
-                            ChatMessageEntity(
-                                role = "assistant",
-                                content = buildRemGreeting(),
-                                sessionId = sid
-                            )
-                        )
-                        return@collect
-                    }
+            ) { (sid, dbMsgs), tempMsgs, isTemp ->
+                Triple(isTemp, sid, if (isTemp) tempMsgs else dbMsgs)
+            }.collect { (isTemp, sid, list) ->
+                if (!isTemp && sid > 0L && list.isEmpty()) {
+                    val seeded = RemSessionStore.ensureSessionGreetingIfEmpty(
+                        chatDao = chatDao,
+                        sessionId = sid,
+                        profileName = _uiState.value.profileName
+                    )
+                    if (seeded) return@collect
                 }
                 _uiState.update { it.copy(messages = list) }
             }
