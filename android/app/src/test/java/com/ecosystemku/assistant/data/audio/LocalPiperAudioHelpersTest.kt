@@ -38,6 +38,33 @@ class LocalPiperAudioHelpersTest {
     }
 
     @Test
+    fun applyDeclickEnvelopeTapersEdgesToZeroWithoutAlteringMiddleSpeech() {
+        val sampleRate = 22_050
+        val total = sampleRate / 5 // 200ms = 4410 samples
+        val raw = FloatArray(total) { 0.6f }
+
+        val smoothed = LocalPiperAudioHelpers.applyDeclickEnvelope(raw, sampleRate = sampleRate)
+        assertEquals(total, smoothed.size)
+        assertEquals(0f, smoothed.first(), 1e-5f)
+        assertEquals(0f, smoothed.last(), 1e-5f)
+        assertTrue(smoothed[10] in 0.001f..0.3f)
+        assertTrue(smoothed[total - 20] in 0.0001f..0.2f)
+        assertEquals(0.6f, smoothed[total / 2], 1e-5f)
+        // Original array must remain untouched
+        assertEquals(0.6f, raw.first(), 1e-5f)
+        assertEquals(0.6f, raw.last(), 1e-5f)
+    }
+
+    @Test
+    fun applyDeclickEnvelopeSkipsTinyOrInvalidArrays() {
+        val tiny = floatArrayOf(0.5f, -0.5f, 0.25f)
+        val out = LocalPiperAudioHelpers.applyDeclickEnvelope(tiny, sampleRate = 22_050)
+        assertEquals(tiny.size, out.size)
+        assertEquals(0.5f, out[0], 1e-6f)
+        assertEquals(0.25f, out[2], 1e-6f)
+    }
+
+    @Test
     fun resolveNumThreadsClampsBetweenTwoAndFour() {
         assertEquals(2, LocalPiperAudioHelpers.resolveNumThreads(1))
         assertEquals(2, LocalPiperAudioHelpers.resolveNumThreads(2))

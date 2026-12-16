@@ -129,49 +129,62 @@ class CallAudioRouter(context: Context) {
             applyRoute()
             return true
         }
+        val wasScoAlreadyActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val typeBefore = runCatching { audioManager.communicationDevice?.type }.getOrNull()
+            typeBefore == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                typeBefore == AudioDeviceInfo.TYPE_BLE_HEADSET
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { audioManager.isBluetoothScoOn }.getOrDefault(false)
+        }
         applyRoute()
         if (!hasBluetoothScoDevice()) return true
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val currentType = runCatching { audioManager.communicationDevice?.type }.getOrNull()
-            if (currentType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            val confirmed = if (currentType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
                 currentType == AudioDeviceInfo.TYPE_BLE_HEADSET
             ) {
-                return true
-            }
-            val confirmed = withTimeoutOrNull(1_400L) {
-                suspendCancellableCoroutine<Boolean> { cont ->
-                    val listener = AudioManager.OnCommunicationDeviceChangedListener { dev ->
-                        val t = dev?.type
-                        if (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                            t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                true
+            } else {
+                withTimeoutOrNull(1_400L) {
+                    suspendCancellableCoroutine<Boolean> { cont ->
+                        val listener = AudioManager.OnCommunicationDeviceChangedListener { dev ->
+                            val t = dev?.type
+                            if (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                                t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                            ) {
+                                if (cont.isActive) cont.resume(true)
+                            }
+                        }
+                        runCatching {
+                            audioManager.addOnCommunicationDeviceChangedListener(mainExecutor, listener)
+                        }.onFailure {
+                            if (cont.isActive) cont.resume(false)
+                            return@suspendCancellableCoroutine
+                        }
+                        cont.invokeOnCancellation {
+                            runCatching { audioManager.removeOnCommunicationDeviceChangedListener(listener) }
+                        }
+                        val recheck = runCatching { audioManager.communicationDevice?.type }.getOrNull()
+                        if (recheck == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            recheck == AudioDeviceInfo.TYPE_BLE_HEADSET
                         ) {
+                            runCatching { audioManager.removeOnCommunicationDeviceChangedListener(listener) }
                             if (cont.isActive) cont.resume(true)
                         }
                     }
-                    runCatching {
-                        audioManager.addOnCommunicationDeviceChangedListener(mainExecutor, listener)
-                    }.onFailure {
-                        if (cont.isActive) cont.resume(false)
-                        return@suspendCancellableCoroutine
-                    }
-                    cont.invokeOnCancellation {
-                        runCatching { audioManager.removeOnCommunicationDeviceChangedListener(listener) }
-                    }
-                    val recheck = runCatching { audioManager.communicationDevice?.type }.getOrNull()
-                    if (recheck == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                        recheck == AudioDeviceInfo.TYPE_BLE_HEADSET
-                    ) {
-                        runCatching { audioManager.removeOnCommunicationDeviceChangedListener(listener) }
-                        if (cont.isActive) cont.resume(true)
-                    }
-                }
-            } ?: false
+                } ?: false
+            }
+            if (confirmed && !wasScoAlreadyActive) {
+                // TWS Bluetooth butuh waktu ~350-450ms setelah OS melaporkan SCO aktif
+                // untuk memindahkan DSP internal dari A2DP ke HFP dan membuka mute speaker/mik.
+                delay(SCO_AUDIO_SETTLE_MS)
+            }
             return confirmed
         } else {
-            @Suppress("DEPRECATION")
-            if (!audioManager.isBluetoothScoOn) {
-                delay(450L)
+            if (!wasScoAlreadyActive) {
+                delay(LEGACY_SCO_AUDIO_SETTLE_MS)
             }
             return true
         }
@@ -519,5 +532,10 @@ class CallAudioRouter(context: Context) {
         runCatching {
             audioManager.unregisterAudioDeviceCallback(deviceCallback)
         }
+    }
+
+    private companion object {
+        private const val SCO_AUDIO_SETTLE_MS = 380L
+        private const val LEGACY_SCO_AUDIO_SETTLE_MS = 500L
     }
 }

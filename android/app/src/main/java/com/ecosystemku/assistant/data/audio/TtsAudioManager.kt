@@ -532,8 +532,8 @@ class TtsAudioManager(
         callAudioRouter.getPreferredBluetoothInputDevice()
 
     fun enterCallMode(preferSpeakerWhenNoExternal: Boolean = true) {
+        isCallModeActive = true
         scope.launch {
-            isCallModeActive = true
             stopImmediateInternal()
             callAudioRouter.enterCallMode(preferSpeakerWhenNoExternal)
             applyPlayerAudioUsage(inCall = true)
@@ -1312,6 +1312,7 @@ class TtsAudioManager(
                     if (oldTrack != null) {
                         drainAndReleaseTrack(
                             track = oldTrack,
+                            sampleRate = currentRate,
                             totalFramesWritten = totalFramesWritten,
                             myGen = myGen,
                             inCall = inCall,
@@ -1409,6 +1410,7 @@ class TtsAudioManager(
             if (!interrupted && !shouldAbort() && track != null && totalFramesWritten > 0L) {
                 drainAndReleaseTrack(
                     track = track,
+                    sampleRate = currentRate,
                     totalFramesWritten = totalFramesWritten,
                     myGen = myGen,
                     inCall = inCall,
@@ -1437,11 +1439,28 @@ class TtsAudioManager(
 
     private suspend fun drainAndReleaseTrack(
         track: AudioTrack,
+        sampleRate: Int,
         totalFramesWritten: Long,
         myGen: Int,
         inCall: Boolean,
         ignoreMute: Boolean
     ) {
+        val silenceFrames = if (sampleRate > 0) {
+            ((sampleRate.toLong() * 45L) / 1_000L).toInt().coerceIn(0, 4096)
+        } else {
+            0
+        }
+        val writtenSilence = if (silenceFrames > 0) {
+            val zeros = ShortArray(silenceFrames)
+            runCatching { track.write(zeros, 0, zeros.size) }
+                .getOrDefault(0)
+                .coerceAtLeast(0)
+                .toLong()
+        } else {
+            0L
+        }
+        val expectedFrames = totalFramesWritten + writtenSilence
+
         runCatching {
             if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
                 track.stop()
@@ -1455,8 +1474,8 @@ class TtsAudioManager(
             waitedMs < 1200L
         ) {
             val head = runCatching { track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL }
-                .getOrDefault(totalFramesWritten)
-            if (head >= totalFramesWritten) break
+                .getOrDefault(expectedFrames)
+            if (head >= expectedFrames) break
             delay(25L)
             waitedMs += 25L
         }

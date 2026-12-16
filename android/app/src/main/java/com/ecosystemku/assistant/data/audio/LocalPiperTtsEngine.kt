@@ -21,6 +21,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.sqrt
 
@@ -34,6 +35,9 @@ object LocalPiperAudioHelpers {
     private const val SILENCE_AMP_FLOOR = 1e-4f
     private const val MAX_PEAK_CEILING = 0.95f
     private const val MAX_NORMALIZE_GAIN = 1.5f
+    private const val DECLICK_FADE_IN_MS = 5
+    private const val DECLICK_FADE_OUT_MS = 22
+    private const val MIN_DECLICK_SAMPLES = 32
     const val DEFAULT_SAMPLE_RATE = 22050
 
     fun normalizeAudio(samples: FloatArray, targetPeak: Float = 0.94f): FloatArray {
@@ -47,6 +51,42 @@ object LocalPiperAudioHelpers {
         val safeTarget = targetPeak.coerceIn(0.01f, MAX_PEAK_CEILING)
         val gain = (safeTarget / maxAmp).coerceAtMost(MAX_NORMALIZE_GAIN)
         return FloatArray(samples.size) { i -> samples[i] * gain }
+    }
+
+    /**
+     * Menerapkan fade-in dan fade-out raised-cosine (Hann) singkat pada awal & akhir chunk audio
+     * agar diskontinuitas DC atau ekor vocoder VITS turun mulus ke 0 tanpa bunyi klik/pop ("krek").
+     */
+    fun applyDeclickEnvelope(
+        samples: FloatArray,
+        sampleRate: Int,
+        fadeInMs: Int = DECLICK_FADE_IN_MS,
+        fadeOutMs: Int = DECLICK_FADE_OUT_MS
+    ): FloatArray {
+        if (samples.size < MIN_DECLICK_SAMPLES || sampleRate <= 0) return samples
+        val reqIn = ((sampleRate.toLong() * fadeInMs.coerceAtLeast(0)) / 1_000L).toInt()
+        val reqOut = ((sampleRate.toLong() * fadeOutMs.coerceAtLeast(0)) / 1_000L).toInt()
+        val fadeInFrames = minOf(reqIn, samples.size / 4)
+        val fadeOutFrames = minOf(reqOut, samples.size / 3)
+        if (fadeInFrames <= 1 && fadeOutFrames <= 1) return samples
+
+        val out = samples.copyOf()
+        if (fadeInFrames > 1) {
+            val denom = (fadeInFrames - 1).toDouble()
+            for (i in 0 until fadeInFrames) {
+                val gain = (0.5 * (1.0 - cos(Math.PI * (i.toDouble() / denom)))).toFloat()
+                out[i] = out[i] * gain
+            }
+        }
+        if (fadeOutFrames > 1) {
+            val start = out.size - fadeOutFrames
+            val denom = (fadeOutFrames - 1).toDouble()
+            for (i in 0 until fadeOutFrames) {
+                val gain = (0.5 * (1.0 + cos(Math.PI * (i.toDouble() / denom)))).toFloat()
+                out[start + i] = out[start + i] * gain
+            }
+        }
+        return out
     }
 
     fun resolveNumThreads(availableProcessors: Int): Int =
@@ -164,15 +204,19 @@ class LocalPiperTtsEngine(
                     if (generated.samples.isEmpty()) {
                         throw IllegalStateException("Piper TTS menghasilkan audio kosong.")
                     }
+                    val rate = generated.sampleRate.takeIf { it > 0 }
+                        ?: LocalPiperAudioHelpers.DEFAULT_SAMPLE_RATE
                     val normalized = LocalPiperAudioHelpers.normalizeAudio(
                         samples = generated.samples,
                         targetPeak = 0.94f
                     )
-                    val rate = generated.sampleRate.takeIf { it > 0 }
-                        ?: LocalPiperAudioHelpers.DEFAULT_SAMPLE_RATE
+                    val smoothed = LocalPiperAudioHelpers.applyDeclickEnvelope(
+                        samples = normalized,
+                        sampleRate = rate
+                    )
                     Result.success(
                         LocalPiperAudio(
-                            samples = normalized,
+                            samples = smoothed,
                             sampleRate = rate,
                             spokenText = cleanText
                         )
