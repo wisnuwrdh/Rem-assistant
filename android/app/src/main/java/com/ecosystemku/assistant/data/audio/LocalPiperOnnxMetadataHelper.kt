@@ -69,7 +69,7 @@ object LocalPiperOnnxMetadataHelper {
         }
 
         val tokensFile = File(modelDir, LocalPiperZipExtractor.TOKENS_FILENAME)
-        validateAndSanitizeTokensFile(tokensFile, maxSymbolCodePoints = 1)
+        validateAndSanitizeTokensFile(tokensFile, dropMultiCodePointTokens = true)
 
         val idSidecar = resolveSidecarConfigForModel(
             modelDir = modelDir,
@@ -83,7 +83,7 @@ object LocalPiperOnnxMetadataHelper {
 
         if (LocalPiperZipExtractor.hasEnglishAssets(modelDir)) {
             val enTokensFile = File(modelDir, LocalPiperZipExtractor.EN_TOKENS_FILENAME)
-            validateAndSanitizeTokensFile(enTokensFile, maxSymbolCodePoints = MAX_ENGLISH_TOKEN_CODEPOINTS)
+            validateAndSanitizeTokensFile(enTokensFile, dropMultiCodePointTokens = true)
 
             val enSidecar = resolveSidecarConfigForModel(
                 modelDir = modelDir,
@@ -120,15 +120,16 @@ object LocalPiperOnnxMetadataHelper {
         }
     }
 
-    private const val MAX_ENGLISH_TOKEN_CODEPOINTS = 3
+    private const val MAX_DIPHTHONG_TOKEN_CODEPOINTS = 3
 
     internal fun validateAndSanitizeTokensFile(
         tokensFile: File,
-        maxSymbolCodePoints: Int = 1
+        dropMultiCodePointTokens: Boolean = false
     ) {
         val fileName = tokensFile.name
         val rawText = tokensFile.readText(StandardCharsets.UTF_8)
-        val nonBlankLines = rawText.lineSequence()
+        val cleanText = rawText.removePrefix("\uFEFF")
+        val nonBlankLines = cleanText.lineSequence()
             .map { it.trimEnd('\r') }
             .filter { it.isNotBlank() }
             .toList()
@@ -137,7 +138,9 @@ object LocalPiperOnnxMetadataHelper {
         }
 
         val seenSymbols = HashSet<String>(nonBlankLines.size)
-        var changed = rawText.contains('\r') || rawText.lineSequence().any { it.isBlank() }
+        var changed = cleanText != rawText ||
+            rawText.contains('\r') ||
+            cleanText.lineSequence().any { it.isBlank() }
         val normalizedLines = ArrayList<String>(nonBlankLines.size)
 
         for ((idx, rawLine) in nonBlankLines.withIndex()) {
@@ -157,14 +160,17 @@ object LocalPiperOnnxMetadataHelper {
                 )
             }
             val cpCount = symbol.codePointCount(0, symbol.length)
-            if (symbol != "<BLNK>" && cpCount !in 1..maxSymbolCodePoints) {
-                val limitDesc = if (maxSymbolCodePoints == 1) {
-                    "1 karakter Unicode"
-                } else {
-                    "1..$maxSymbolCodePoints karakter Unicode"
+            if (symbol != "<BLNK>" && cpCount != 1) {
+                // sherpa-onnx ReadTokens() exits immediately via SHERPA_ONNX_EXIT(-1) for any
+                // non-<BLNK> token with u32string::size() != 1. Piper phonemization looks up each
+                // char32_t codepoint individually using the 1-codepoint entries in phoneme_id_map,
+                // so stripping 2-3 codepoint IPA diphthong aliases preserves full phoneme coverage.
+                if (dropMultiCodePointTokens && cpCount in 2..MAX_DIPHTHONG_TOKEN_CODEPOINTS) {
+                    changed = true
+                    continue
                 }
                 throw IllegalArgumentException(
-                    "Simbol token harus $limitDesc pada baris ${idx + 1} $fileName."
+                    "Simbol token harus 1 karakter Unicode pada baris ${idx + 1} $fileName."
                 )
             }
             if (!seenSymbols.add(symbol)) {

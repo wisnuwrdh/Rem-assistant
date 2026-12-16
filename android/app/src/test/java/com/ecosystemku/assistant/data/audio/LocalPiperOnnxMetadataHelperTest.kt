@@ -191,7 +191,7 @@ class LocalPiperOnnxMetadataHelperTest {
     }
 
     @Test
-    fun prepareAndValidateForSherpaPatchesBilingualEnglishOnnxAndAcceptsDiphthongTokens() {
+    fun prepareAndValidateForSherpaPatchesBilingualEnglishOnnxAndStripsDiphthongTokens() {
         val modelDir = tempFolder.newFolder("piper_bilingual")
         val idOnnx = File(modelDir, "rem_id.onnx").apply { writeBytes(buildMinimalOnnxModelBytes()) }
         val enOnnx = File(modelDir, "rem_en.onnx").apply { writeBytes(buildMinimalOnnxModelBytes()) }
@@ -223,7 +223,10 @@ class LocalPiperOnnxMetadataHelperTest {
 
         File(modelDir, "tokens.txt").writeText("_ 0\n^ 1\n$ 2\n  3\na 4\n", StandardCharsets.UTF_8)
         val enTokens = File(modelDir, "tokens_en.txt").apply {
-            writeText("_ 0\r\n^ 1\r\n$ 2\r\n  3\naɪ 4\r\naʊ 5\r\nɔɪ 6\r\neɪ 7\r\noʊ 8\r\n", StandardCharsets.UTF_8)
+            writeText(
+                "\uFEFF_ 0\r\n^ 1\r\n$ 2\r\n  3\na 9\r\nɪ 10\r\naɪ 4\r\naʊ 5\r\nɔɪ 6\r\neɪ 7\r\noʊ 8\r\n",
+                StandardCharsets.UTF_8
+            )
         }
         createValidEspeakDir(modelDir)
 
@@ -250,30 +253,39 @@ class LocalPiperOnnxMetadataHelperTest {
 
         val cleanedEnTokens = enTokens.readText(StandardCharsets.UTF_8)
         assertFalse(cleanedEnTokens.contains("\r"))
-        assertTrue(cleanedEnTokens.contains("aɪ 4"))
-        assertTrue(cleanedEnTokens.contains("oʊ 8"))
+        assertFalse(cleanedEnTokens.contains("\uFEFF"))
+        assertTrue(cleanedEnTokens.contains("a 9"))
+        assertTrue(cleanedEnTokens.contains("ɪ 10"))
+        assertFalse(cleanedEnTokens.contains("aɪ 4"))
+        assertFalse(cleanedEnTokens.contains("oʊ 8"))
     }
 
     @Test
-    fun validateAndSanitizeTokensFileRejectsOverlongTokensAndAllowsMultiCharOnlyWhenPermitted() {
+    fun validateAndSanitizeTokensFileDropsDiphthongsOnlyWhenPermittedAndRejectsOverlongTokens() {
         val dir = tempFolder.newFolder("tokens_len")
         val strictFile = File(dir, "tokens.txt").apply {
             writeText("_ 0\n^ 1\n$ 2\naɪ 3\n", StandardCharsets.UTF_8)
         }
         var strictFailed = false
         try {
-            LocalPiperOnnxMetadataHelper.validateAndSanitizeTokensFile(strictFile, maxSymbolCodePoints = 1)
+            LocalPiperOnnxMetadataHelper.validateAndSanitizeTokensFile(strictFile, dropMultiCodePointTokens = false)
         } catch (_: IllegalArgumentException) {
             strictFailed = true
         }
         assertTrue(strictFailed)
+
+        val droppableFile = File(dir, "tokens_droppable.txt").apply {
+            writeText("\uFEFF_ 0\n^ 1\n$ 2\na 3\naɪ 4\n", StandardCharsets.UTF_8)
+        }
+        LocalPiperOnnxMetadataHelper.validateAndSanitizeTokensFile(droppableFile, dropMultiCodePointTokens = true)
+        assertEquals("_ 0\n^ 1\n$ 2\na 3\n", droppableFile.readText(StandardCharsets.UTF_8))
 
         val tooLongEnFile = File(dir, "tokens_en.txt").apply {
             writeText("_ 0\n^ 1\n$ 2\ninvalid 3\n", StandardCharsets.UTF_8)
         }
         var longEnFailed = false
         try {
-            LocalPiperOnnxMetadataHelper.validateAndSanitizeTokensFile(tooLongEnFile, maxSymbolCodePoints = 3)
+            LocalPiperOnnxMetadataHelper.validateAndSanitizeTokensFile(tooLongEnFile, dropMultiCodePointTokens = true)
         } catch (_: IllegalArgumentException) {
             longEnFailed = true
         }
