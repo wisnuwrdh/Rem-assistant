@@ -103,6 +103,7 @@ import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
+import com.ecosystemku.assistant.domain.asisten.RemVoiceClipSelector
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
@@ -527,13 +528,28 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         BubbleLine("💙 Rem siap, Tuan.", "body_2.mp3"),
         BubbleLine("💙 Tuan mencari Rem?", "body_3.mp3"),
         BubbleLine("💙 Ada sesuatu yang ingin Tuan sampaikan?", "body_4.mp3"),
+        BubbleLine("💙 Eh… Tuan, ada apa tiba-tiba?", "body_5.mp3"),
     )
 
     private val legLines = listOf(
         BubbleLine("💙 T-Tuan… ke mana Tuan melihat?", "leg_1.mp3"),
         BubbleLine("💙 Rem harap Tuan menjaga pandangan.", "leg_2.mp3"),
         BubbleLine("💙 Rem… jadi malu.", "leg_3.mp3"),
+        BubbleLine("💙 I-ih… Tuan ini jahil sekali ya.", "leg_4.mp3"),
+        BubbleLine("💙 Di-di situ geli, Tuan…", "leg_5.mp3"),
     )
+
+    private val recentStageClipsLock = Any()
+    private val recentStageClips = ArrayDeque<String>()
+
+    private fun pickStageBubbleLine(lines: List<BubbleLine>): BubbleLine =
+        synchronized(recentStageClipsLock) {
+            RemVoiceClipSelector.pickWithoutRecentRepeat(
+                pool = lines,
+                recentKeys = recentStageClips,
+                maxHistory = RemVoiceClipSelector.STAGE_HISTORY_LIMIT
+            ) { it.audio }
+        }
 
     private fun buildOrchestratorSnapshot(): OrchestratorSnapshot {
         val st = _uiState.value
@@ -4179,7 +4195,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         idleTimerJob = viewModelScope.launch {
             delay(30_000)
             if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return@launch
-            showIdleBubble(idleLines.random(), 5_000L)
+            showIdleBubble(pickStageBubbleLine(idleLines), 5_000L)
             val startHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             if (startHour >= 22 || startHour < 5) {
                 applyExpression("sleepy", autoRevert = true)
@@ -4189,7 +4205,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive && !_uiState.value.isStageHidden) {
                 delay((25_000L..40_000L).random())
                 if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) break
-                showIdleBubble(idleLines.random(), 5_000L)
+                showIdleBubble(pickStageBubbleLine(idleLines), 5_000L)
                 val loopHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 if ((loopHour >= 22 || loopHour < 5) && (0..1).random() == 0) {
                     applyExpression("sleepy", autoRevert = true)
@@ -4222,17 +4238,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
         when (zone) {
             "head" -> {
-                showIdleBubble(headLines.random(), 3_500L)
+                showIdleBubble(pickStageBubbleLine(headLines), 3_500L)
                 val expr = if ((0..1).random() == 0) "shame" else "nervous"
                 applyExpression(expr, autoRevert = true)
             }
             "body" -> {
-                showIdleBubble(bodyLines.random(), 3_000L)
+                showIdleBubble(pickStageBubbleLine(bodyLines), 3_000L)
                 stageController.triggerNudge()
                 applyExpression("surprise", autoRevert = true)
             }
             "leg" -> {
-                showIdleBubble(legLines.random(), 3_000L)
+                showIdleBubble(pickStageBubbleLine(legLines), 3_000L)
                 applyExpression("appeal", autoRevert = true)
             }
         }
@@ -4240,7 +4256,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onPetTriggered() {
         resetIdleTimer()
-        showIdleBubble(petLines.random(), 3_000L)
+        showIdleBubble(pickStageBubbleLine(petLines), 3_000L)
         applyExpression("happy", autoRevert = true)
     }
 

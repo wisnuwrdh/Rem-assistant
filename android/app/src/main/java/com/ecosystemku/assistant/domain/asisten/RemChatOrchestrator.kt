@@ -109,6 +109,9 @@ class RemChatOrchestrator(
     @Volatile
     var lastBehavioralKgSyncAt: Long = 0L
 
+    private val recentChatClipsLock = Any()
+    private val recentChatClips = ArrayDeque<String>()
+
     private fun capabilityPrefKey(prefix: String, forVision: Boolean = false): String? {
         val cfg = DirectLlmClient.resolveActiveConfig(forVision) ?: return null
         return "${prefix}_${cfg.url}_${cfg.model}"
@@ -1084,13 +1087,28 @@ class RemChatOrchestrator(
             }
         } else {
             val isFirstTurnInSession = baseRecent.count { it.role == "user" } <= 1
+            val isReturnAfterGap = if (isFirstTurnInSession && !isTemporaryChat) {
+                val prevUserTs = runCatching {
+                    chatDao.getLatestCreatedAtByRoleExcludingId("user", sourceUserMsgId)
+                }.getOrNull()
+                prevUserTs != null && (System.currentTimeMillis() - prevUserTs) >= 4L * 60L * 60L * 1000L
+            } else {
+                false
+            }
+            val didWarn = blockedInTemporary ||
+                roundDispatch.ambiguousHints.isNotEmpty() ||
+                (hadWriteIntent && !didMutateModuleAction)
             val fallbackClip = selectChatVoiceClip(
                 userMessage = lastUserMsg,
+                replyText = finalReplyText,
                 expression = expr,
                 didRealizeWishlist = didRealizeWishlist,
                 didMutateAction = didMutateModuleAction,
+                didWarn = didWarn,
                 didOpenApp = didOpenApp,
-                isFirstTurn = isFirstTurnInSession
+                hasChoices = parsed.choices != null,
+                isFirstTurn = isFirstTurnInSession,
+                isReturnAfterGap = isReturnAfterGap
             )
             if (isVoiceSuppressed) {
                 resetCallStreamForRetry()
@@ -1273,60 +1291,38 @@ class RemChatOrchestrator(
 
     private fun selectChatVoiceClip(
         userMessage: String,
+        replyText: String,
         expression: String?,
         didRealizeWishlist: Boolean,
         didMutateAction: Boolean,
+        didWarn: Boolean,
         didOpenApp: Boolean,
-        isFirstTurn: Boolean
+        hasChoices: Boolean,
+        isFirstTurn: Boolean,
+        isReturnAfterGap: Boolean
     ): String {
-        if (didRealizeWishlist) return "action_wishlist_1.mp3"
-        if (didMutateAction) {
-            return if ((System.currentTimeMillis() and 1L) == 0L) "action_done_1.mp3" else "action_done_2.mp3"
+        val pool = RemVoiceClipSelector.resolveCandidatePool(
+            ChatVoiceClipContext(
+                userMessage = userMessage,
+                replyText = replyText,
+                expression = expression,
+                didRealizeWishlist = didRealizeWishlist,
+                didMutateAction = didMutateAction,
+                didWarn = didWarn,
+                didOpenApp = didOpenApp,
+                hasChoices = hasChoices,
+                isFirstTurn = isFirstTurn,
+                isReturnAfterGap = isReturnAfterGap,
+                hourOfDay = LocalDateTime.now().hour
+            )
+        )
+        return synchronized(recentChatClipsLock) {
+            RemVoiceClipSelector.pickWithoutRecentRepeat(
+                pool = pool,
+                recentKeys = recentChatClips,
+                maxHistory = RemVoiceClipSelector.CHAT_HISTORY_LIMIT
+            ) { it }
         }
-
-        val lower = userMessage.trim().lowercase(Locale.ROOT)
-        if (Regex("""\b(selamat tidur|tidur dulu|mau tidur|good\s?night|oyasumi|oyasuminasai)\b""").containsMatchIn(lower)) {
-            return "goodnight_1.mp3"
-        }
-        if (Regex("""\b(terima\s?kasih|makasih|thanks|thank\s?you|thx|arigatou|nuhun|suwun)\b""").containsMatchIn(lower)) {
-            return "thanks_1.mp3"
-        }
-        if (Regex("""\b(selamat pagi|ohayou?|good morning)\b|^pagi[!?. ]*$""").containsMatchIn(lower)) {
-            return "greet_morning.mp3"
-        }
-        if (Regex("""\b(selamat siang|selamat sore|konnichiwa|good afternoon)\b|^(siang|sore)[!?. ]*$""").containsMatchIn(lower)) {
-            return "greet_afternoon.mp3"
-        }
-        if (Regex("""\b(selamat malam|konbanwa|good evening)\b|^malam[!?. ]*$""").containsMatchIn(lower)) {
-            return "greet_night.mp3"
-        }
-        if (isFirstTurn && Regex("""^(hai|halo|hello|hi|rem|p|permisi)[!?. ]*$""").containsMatchIn(lower)) {
-            return greetingClipForHour(LocalDateTime.now().hour)
-        }
-        if (didOpenApp || Regex("""^(oke|ok|siap|baik|lanjut|ya|iya|gas|sip)[!?. ]*$""").containsMatchIn(lower)) {
-            return "ack_1.mp3"
-        }
-
-        return when (expression?.lowercase(Locale.ROOT)) {
-            "happy" -> "chat_happy_1.mp3"
-            "proud" -> "chat_proud_1.mp3"
-            "serious", "angry" -> "chat_serious_1.mp3"
-            "sad", "cry", "upset" -> "chat_sad_1.mp3"
-            "surprise" -> "chat_surprise_1.mp3"
-            "puzzle", "doubt" -> "chat_puzzle_1.mp3"
-            "shame", "nervous" -> "chat_shame_1.mp3"
-            "nod" -> "ack_1.mp3"
-            "bow" -> "thanks_1.mp3"
-            "sleepy" -> "goodnight_1.mp3"
-            "wave" -> greetingClipForHour(LocalDateTime.now().hour)
-            else -> if ((System.currentTimeMillis() and 1L) == 0L) "chat_smile_1.mp3" else "chat_smile_2.mp3"
-        }
-    }
-
-    private fun greetingClipForHour(hour: Int): String = when (hour) {
-        in 4..10 -> "greet_morning.mp3"
-        in 11..17 -> "greet_afternoon.mp3"
-        else -> "greet_night.mp3"
     }
 
     private fun toolPreparingLabel(toolName: String): String {

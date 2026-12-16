@@ -47,6 +47,7 @@ import com.ecosystemku.assistant.data.local.AiConfigSnapshot
 import com.ecosystemku.assistant.data.local.TtsFieldKind
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.ToolCallMode
+import com.ecosystemku.assistant.domain.asisten.RemVoiceClipSelector
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderSubtle
 import com.ecosystemku.assistant.ui.theme.ElevatedSurface
@@ -432,7 +433,7 @@ private fun TtsModeDetailSection(
                     .padding(10.dp)
             ) {
                 Text(
-                    text = "Mode Klip Bawaan aktif: Rem hanya memutar 43 klip suara karakter pendek (.mp3) bawaan tanpa memanggil API TTS cloud maupun lokal.",
+                    text = "Mode Klip Bawaan aktif: Rem hanya memutar ${RemVoiceClipSelector.TOTAL_BUNDLED_CLIPS} klip suara karakter pendek (.mp3) bawaan tanpa memanggil API TTS cloud maupun lokal.",
                     fontFamily = UiSans,
                     fontSize = 11.sp,
                     color = TextMuted
