@@ -412,4 +412,78 @@ class LocalPiperModelStoreTest {
         assertNull(LocalPiperZipExtractor.consumeCrashLoopIfPending(prefs, path, 2L))
         assertNull(prefs.getInitFailedReason())
     }
+
+    @Test
+    fun bilingualZipInstallsBothIndonesianAndEnglishModelsAndReportsIdPlusEnStatus() {
+        val filesDir = tempFolder.newFolder("files")
+        val modelsRoot = File(filesDir, "tts_models")
+        val targetDir = File(modelsRoot, "rem_id")
+        val prefs = FakeLocalPiperPrefs()
+
+        val zipBytes = buildZip(
+            listOf(
+                "rem_piper_bilingual_pack/" to ByteArray(0),
+                "rem_piper_bilingual_pack/rem_id.onnx" to byteArrayOf(1, 2, 3, 4),
+                "rem_piper_bilingual_pack/rem_id.onnx.json" to "{}".toByteArray(),
+                "rem_piper_bilingual_pack/tokens.txt" to "_ 0\n^ 1\n$ 2\n  3\na 4\n".toByteArray(),
+                "rem_piper_bilingual_pack/rem_en.onnx" to byteArrayOf(5, 6, 7, 8, 9, 10),
+                "rem_piper_bilingual_pack/rem_en.onnx.json" to "{}".toByteArray(),
+                "rem_piper_bilingual_pack/tokens_en.txt" to "_ 0\n^ 1\n$ 2\n  3\naɪ 4\n".toByteArray(),
+                "rem_piper_bilingual_pack/espeak-ng-data/phontab" to byteArrayOf(9, 8, 7)
+            )
+        )
+
+        val result = LocalPiperZipExtractor.extractAndInstall(
+            zipStream = ByteArrayInputStream(zipBytes),
+            modelsRootDir = modelsRoot,
+            targetDir = targetDir,
+            prefs = prefs
+        )
+
+        assertTrue(result.isSuccess)
+        val status = result.getOrThrow()
+        assertTrue(status.isInstalled)
+        assertTrue(status.hasEnglishModel)
+        assertTrue(status.isBilingual)
+        assertEquals("Aktif: ID + EN", status.displayLabel)
+        assertEquals(4L, status.modelFileSizeBytes)
+        assertEquals(6L, status.englishModelFileSizeBytes)
+        assertEquals(10L, status.totalModelFileSizeBytes)
+        assertTrue(File(targetDir, "rem_en.onnx").isFile)
+        assertTrue(File(targetDir, "tokens_en.txt").isFile)
+
+        val reread = LocalPiperZipExtractor.readStatus(targetDir, prefs)
+        assertTrue(reread.hasEnglishModel)
+        assertEquals("Aktif: ID + EN", reread.displayLabel)
+        assertEquals(6L, reread.englishModelFileSizeBytes)
+    }
+
+    @Test
+    fun partialEnglishAssetsInZipAreRejectedWhileIndonesianOnlyZipRemainsSupported() {
+        val filesDir = tempFolder.newFolder("files")
+        val modelsRoot = File(filesDir, "tts_models")
+        val targetDir = File(modelsRoot, "rem_id")
+        val prefs = FakeLocalPiperPrefs()
+
+        val brokenBilingualZip = buildZip(
+            listOf(
+                "rem_id.onnx" to byteArrayOf(1, 2, 3),
+                "tokens.txt" to "_ 0\n^ 1\n$ 2\n".toByteArray(),
+                "rem_en.onnx" to byteArrayOf(4, 5, 6),
+                "espeak-ng-data/phontab" to byteArrayOf(7)
+            )
+        )
+
+        val failedRes = LocalPiperZipExtractor.extractAndInstall(
+            zipStream = ByteArrayInputStream(brokenBilingualZip),
+            modelsRootDir = modelsRoot,
+            targetDir = targetDir,
+            prefs = prefs
+        )
+
+        assertTrue(failedRes.isFailure)
+        assertTrue(failedRes.exceptionOrNull()?.message?.contains("tokens_en.txt") == true)
+        assertFalse(targetDir.exists())
+    }
 }
+

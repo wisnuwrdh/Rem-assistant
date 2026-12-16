@@ -606,6 +606,7 @@ class DocumentBookPlayer(
         emitCurrentState()
 
         val modelDir = File(modelDirPath)
+        val hasEnglishModel = status.hasEnglishModel
         val startChunk = currentSectionIndex.coerceIn(0, sections.lastIndex)
         val startSent = currentSentenceIndex.coerceIn(0, sections[startChunk].sentences.lastIndex.coerceAtLeast(0))
 
@@ -617,7 +618,7 @@ class DocumentBookPlayer(
                 var c = startChunk
                 var s = startSent
                 var prefetchedKey: Triple<Int, Int, Float>? = null
-                var prefetchedAudio: kotlinx.coroutines.Deferred<Result<LocalPiperAudio>>? = null
+                var prefetchedAudio: kotlinx.coroutines.Deferred<Result<List<LocalPiperAudio>>>? = null
 
                 while (isActive && myGen == playGen.get() && c < sections.size) {
                     val sec = sections[c]
@@ -654,17 +655,17 @@ class DocumentBookPlayer(
                         prefetchedAudio.await()
                     } else {
                         prefetchedAudio?.cancel()
-                        val normalized = IndonesianTtsNormalizer.normalizeForLanguage(rawSentence, modelLanguageCode)
-                        if (normalized.isBlank() || !normalized.any { it.isLetterOrDigit() }) {
+                        val chunks = prepareBookChunks(rawSentence, modelLanguageCode, hasEnglishModel)
+                        if (chunks.isEmpty()) {
                             s++
                             continue
                         }
-                        localPiperEngine.synthesize(normalized, modelDir, speed = speedNow)
+                        synthesizeBookChunks(chunks, modelDir, speedNow)
                     }
 
                     if (!isActive || myGen != playGen.get()) break
 
-                    val audio = synthResult.getOrElse { err ->
+                    val audios = synthResult.getOrElse { err ->
                         withContext(Dispatchers.Main.immediate) {
                             if (myGen == playGen.get()) {
                                 errorMsg = err.message ?: "Gagal menyintesis kalimat."
@@ -680,12 +681,12 @@ class DocumentBookPlayer(
                     if (nextPos != null) {
                         val (nc, ns) = nextPos
                         val nextRaw = sections[nc].sentences[ns]
-                        val nextNorm = IndonesianTtsNormalizer.normalizeForLanguage(nextRaw, modelLanguageCode)
-                        if (nextNorm.isNotBlank() && nextNorm.any { it.isLetterOrDigit() }) {
+                        val nextChunks = prepareBookChunks(nextRaw, modelLanguageCode, hasEnglishModel)
+                        if (nextChunks.isNotEmpty()) {
                             prefetchedKey = Triple(nc, ns, speedNow)
                             prefetchedAudio = async(Dispatchers.IO) {
                                 delay(LOOKAHEAD_DEBOUNCE_MS)
-                                localPiperEngine.synthesize(nextNorm, modelDir, speed = speedNow)
+                                synthesizeBookChunks(nextChunks, modelDir, speedNow)
                             }
                         } else {
                             prefetchedKey = null
@@ -696,28 +697,35 @@ class DocumentBookPlayer(
                         prefetchedAudio = null
                     }
 
-                    if (track == null || trackRate != audio.sampleRate) {
-                        stopAndReleaseTrack(track)
-                        trackRate = audio.sampleRate
-                        track = createMediaTrack(trackRate)
-                        synchronized(audioTrackLock) { activeTrack = track }
-                        track.play()
-                    }
-
-                    withContext(Dispatchers.Main.immediate) {
-                        if (myGen == playGen.get()) {
-                            isBufferingAudio = false
-                            invalidateState()
-                            emitCurrentState()
+                    var abortedTrack = false
+                    for (audio in audios) {
+                        if (track == null || trackRate != audio.sampleRate) {
+                            stopAndReleaseTrack(track)
+                            trackRate = audio.sampleRate
+                            track = createMediaTrack(trackRate)
+                            synchronized(audioTrackLock) { activeTrack = track }
+                            track.play()
                         }
-                    }
 
-                    val updatedTrack = writeAudioToTrack(track, trackRate, audio.samples, myGen)
-                    if (updatedTrack == null || !isActive || myGen != playGen.get()) {
-                        track = null
-                        break
+                        if (isBufferingAudio) {
+                            withContext(Dispatchers.Main.immediate) {
+                                if (myGen == playGen.get()) {
+                                    isBufferingAudio = false
+                                    invalidateState()
+                                    emitCurrentState()
+                                }
+                            }
+                        }
+
+                        val updatedTrack = writeAudioToTrack(track, trackRate, audio.samples, myGen)
+                        if (updatedTrack == null || !isActive || myGen != playGen.get()) {
+                            track = null
+                            abortedTrack = true
+                            break
+                        }
+                        track = updatedTrack
                     }
-                    track = updatedTrack
+                    if (abortedTrack) break
 
                     s++
                     if (s >= sec.sentences.size) {
@@ -901,6 +909,44 @@ class DocumentBookPlayer(
         }
         runCatching { track.stop() }
         runCatching { track.release() }
+    }
+
+    private fun prepareBookChunks(
+        rawSentence: String,
+        modelLanguageCode: String,
+        hasEnglishModel: Boolean
+    ): List<TtsAudioManager.PiperChunkRequest> {
+        return if (modelLanguageCode == TtsLanguagePreset.INDONESIAN) {
+            TtsAudioManager.prepareLocalPiperChunks(
+                rawText = rawSentence,
+                hasEnglishModel = hasEnglishModel
+            )
+        } else {
+            val normalized = IndonesianTtsNormalizer.normalizeForLanguage(rawSentence, modelLanguageCode)
+            if (normalized.isBlank() || !normalized.any { it.isLetterOrDigit() }) {
+                emptyList()
+            } else {
+                listOf(TtsAudioManager.PiperChunkRequest(text = normalized, languageCode = modelLanguageCode))
+            }
+        }
+    }
+
+    private suspend fun synthesizeBookChunks(
+        chunks: List<TtsAudioManager.PiperChunkRequest>,
+        modelDir: File,
+        speed: Float
+    ): Result<List<LocalPiperAudio>> {
+        val audios = ArrayList<LocalPiperAudio>(chunks.size)
+        for (chunk in chunks) {
+            val audio = localPiperEngine.synthesize(
+                cleanText = chunk.text,
+                modelDir = modelDir,
+                speed = speed,
+                languageCode = chunk.languageCode
+            ).getOrElse { return Result.failure(it) }
+            audios += audio
+        }
+        return Result.success(audios)
     }
 
     private fun cancelPlaybackCoroutineOnly() {

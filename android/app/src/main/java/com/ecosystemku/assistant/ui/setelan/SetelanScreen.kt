@@ -224,6 +224,7 @@ fun SetelanScreen(
     onImportLocalPiperZip: (Uri) -> Unit = {},
     onDeleteLocalPiperModel: () -> Unit = {},
     onTestLocalPiperVoice: () -> Unit = {},
+    onTestLocalPiperBilingualVoice: () -> Unit = {},
     onSetNotifHabitEnabled: (Boolean) -> Unit = {},
     onSetNotifTodoEnabled: (Boolean) -> Unit = {},
     onSetNotifTimes: (String, String) -> Unit = { _, _ -> },
@@ -1481,6 +1482,7 @@ fun SetelanScreen(
                                 )
                             },
                             onTestLocalPiperVoice = onTestLocalPiperVoice,
+                            onTestLocalPiperBilingualVoice = onTestLocalPiperBilingualVoice,
                             onRequestDeleteLocalPiper = { showDeleteLocalPiperConfirm = true },
                             onTestApiConnection = onTestApiConnection,
                             onToggleCallBackground = { next ->

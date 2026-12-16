@@ -176,5 +176,16 @@ class RemPromptBuilderSkillTest {
         assertTrue(byName.getValue("manage_cucimoney").contains("transaksi nyata"))
         assertTrue(byName.getValue("manage_dailyos").contains("Aksi 'check' boleh langsung dijalankan"))
     }
+
+    @Test
+    fun localPiperBilingualAddendumEmitsEnglishSegmentRulesOnlyWhenEnabled() {
+        assertTrue(RemPromptBuilder.localPiperBilingualAddendum(false).isEmpty())
+        val rule = RemPromptBuilder.localPiperBilingualAddendum(true)
+        assertTrue(rule.contains("[TTS_SEG:en]"))
+        assertTrue(rule.contains("[/TTS_SEG]"))
+        assertTrue(rule.contains("PENCERMINAN BAHASA OTOMATIS"))
+        assertTrue(rule.contains("JANGAN membungkus kata serapan"))
+    }
 }
+
 

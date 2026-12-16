@@ -97,6 +97,7 @@ internal fun LazyListScope.setelanAiSuaraItems(
     onTestCloudTtsVoice: (TtsProviderId) -> Unit,
     onLaunchLocalPiperZip: () -> Unit,
     onTestLocalPiperVoice: () -> Unit,
+    onTestLocalPiperBilingualVoice: () -> Unit,
     onRequestDeleteLocalPiper: () -> Unit,
     onTestApiConnection: () -> Unit,
     onToggleCallBackground: (Boolean) -> Unit,
@@ -268,6 +269,7 @@ internal fun LazyListScope.setelanAiSuaraItems(
                     localPiperTestStatusOk = localPiperTestStatusOk,
                     onLaunchLocalPiperZip = onLaunchLocalPiperZip,
                     onTestLocalPiperVoice = onTestLocalPiperVoice,
+                    onTestLocalPiperBilingualVoice = onTestLocalPiperBilingualVoice,
                     onRequestDeleteLocalPiper = onRequestDeleteLocalPiper
                 )
 
@@ -453,10 +455,13 @@ private fun TtsModeDetailSection(
                     .padding(10.dp)
             ) {
                 Text(
-                    text = if (localPiperStatus.isInstalled) {
-                        "Mode Lokal (Piper) aktif: Rem berbicara sepenuhnya offline memakai model lokal di perangkat tanpa internet."
-                    } else {
-                        "Mode Lokal (Piper) dipilih, namun model suara belum terpasang. Impor paket .zip model Piper di kartu di bawah ini."
+                    text = when {
+                        localPiperStatus.isBilingual ->
+                            "Mode Lokal (Piper Dwibahasa ID + EN) aktif: Rem berbicara offline memakai model Indonesia & Inggris di perangkat tanpa internet."
+                        localPiperStatus.isInstalled ->
+                            "Mode Lokal (Piper ID) aktif: Rem berbicara sepenuhnya offline memakai model Indonesia lokal di perangkat tanpa internet."
+                        else ->
+                            "Mode Lokal (Piper) dipilih, namun model suara belum terpasang. Impor paket .zip model Piper di kartu di bawah ini."
                     },
                     fontFamily = UiSans,
                     fontSize = 11.sp,
@@ -688,6 +693,7 @@ private fun LocalPiperCard(
     localPiperTestStatusOk: Boolean,
     onLaunchLocalPiperZip: () -> Unit,
     onTestLocalPiperVoice: () -> Unit,
+    onTestLocalPiperBilingualVoice: () -> Unit,
     onRequestDeleteLocalPiper: () -> Unit
 ) {
     Column(
@@ -723,15 +729,24 @@ private fun LocalPiperCard(
         }
 
         Text(
-            text = if (localPiperStatus.isInstalled) {
-                val sizeMb = String.format(
-                    Locale.US,
-                    "%.1f MB",
-                    localPiperStatus.modelFileSizeBytes / (1024.0 * 1024.0)
-                )
-                "Terpasang di tts_models/rem_id ($sizeMb). Siap untuk Chat, Mode Telepon, & failover otomatis saat offline."
-            } else {
-                "Belum terpasang. Impor rem_piper_android_pack.zip (berisi rem_id.onnx, tokens.txt, dan espeak-ng-data) untuk suara offline tanpa memperbesar APK."
+            text = when {
+                localPiperStatus.isBilingual -> {
+                    val idMb = String.format(Locale.US, "%.1f MB", localPiperStatus.modelFileSizeBytes / (1024.0 * 1024.0))
+                    val enMb = String.format(Locale.US, "%.1f MB", localPiperStatus.englishModelFileSizeBytes / (1024.0 * 1024.0))
+                    val totalMb = String.format(Locale.US, "%.1f MB", localPiperStatus.totalModelFileSizeBytes / (1024.0 * 1024.0))
+                    "Paket dwibahasa ID + EN terpasang (ID $idMb + EN $enMb = $totalMb). Siap untuk Chat, Mode Telepon, & failover otomatis saat offline."
+                }
+                localPiperStatus.isInstalled -> {
+                    val sizeMb = String.format(
+                        Locale.US,
+                        "%.1f MB",
+                        localPiperStatus.modelFileSizeBytes / (1024.0 * 1024.0)
+                    )
+                    "Paket Indonesia (ID) terpasang di tts_models/rem_id ($sizeMb). Siap untuk Chat, Mode Telepon, & failover otomatis saat offline."
+                }
+                else -> {
+                    "Belum terpasang. Impor rem_piper_bilingual_pack.zip (ID + EN) atau rem_piper_android_pack.zip (ID) untuk suara offline tanpa memperbesar APK."
+                }
             },
             fontFamily = UiSans,
             fontSize = 10.5.sp,
@@ -783,13 +798,29 @@ private fun LocalPiperCard(
             if (localPiperStatus.isInstalled) {
                 AiActionChip(
                     icon = Icons.AutoMirrored.Outlined.VolumeUp,
-                    text = if (isTestingTts) "Menguji…" else "Test Suara",
+                    text = when {
+                        isTestingTts -> "Menguji…"
+                        localPiperStatus.hasEnglishModel -> "Test Suara (ID)"
+                        else -> "Test Suara"
+                    },
                     accentColor = AccentBlue,
                     backgroundColor = AccentBlue.copy(alpha = 0.14f),
                     borderColor = AccentBlue.copy(alpha = 0.35f),
                     enabled = !isTestingTts && !isImportingLocalPiper,
                     onClick = onTestLocalPiperVoice
                 )
+
+                if (localPiperStatus.hasEnglishModel) {
+                    AiActionChip(
+                        icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                        text = if (isTestingTts) "Menguji…" else "Test Dwibahasa (ID+EN)",
+                        accentColor = SemanticSuccess,
+                        backgroundColor = SemanticSuccess.copy(alpha = 0.14f),
+                        borderColor = SemanticSuccess.copy(alpha = 0.35f),
+                        enabled = !isTestingTts && !isImportingLocalPiper,
+                        onClick = onTestLocalPiperBilingualVoice
+                    )
+                }
 
                 AiActionChip(
                     icon = Icons.Outlined.DeleteOutline,

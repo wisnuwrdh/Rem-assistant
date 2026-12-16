@@ -309,6 +309,9 @@ class RemChatOrchestrator(
         var useNativeTools = shouldUseNativeTools(snap0.toolCallMode, forVision = hasVisionInputs)
         val hasSpeechTts = audioManager.isSpeechTtsReady()
         val activeTtsLang = audioManager.getActiveLanguageCode()
+        val localPiperBilingualEn = !isVoiceSuppressed &&
+            audioManager.isLocalPiperPrimary() &&
+            audioManager.getLocalPiperStatus().hasEnglishModel
         val effectivePromptTtsLang = if (!isVoiceSuppressed && hasSpeechTts) {
             activeTtsLang
         } else {
@@ -386,6 +389,7 @@ class RemChatOrchestrator(
                     actionRetryCorrection = effectiveCorrection,
                     isCallMode = isCallMode,
                     ttsLanguage = effectivePromptTtsLang,
+                    localPiperBilingualEn = localPiperBilingualEn,
                     isTemporaryReadOnly = isTemporaryChat,
                     currentUserTextOverride = if (isTemporaryChat) lastUserText else null,
                     sessionDocumentDisplayNames = sessionDocDisplayNames,

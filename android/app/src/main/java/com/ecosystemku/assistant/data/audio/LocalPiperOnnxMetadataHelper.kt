@@ -69,22 +69,71 @@ object LocalPiperOnnxMetadataHelper {
         }
 
         val tokensFile = File(modelDir, LocalPiperZipExtractor.TOKENS_FILENAME)
-        validateAndSanitizeTokensFile(tokensFile)
+        validateAndSanitizeTokensFile(tokensFile, maxSymbolCodePoints = 1)
 
-        val sidecarMeta = resolveSidecarConfig(modelDir)
-        val onnxFile = File(modelDir, LocalPiperZipExtractor.MODEL_FILENAME)
-        ensureSherpaPiperMetadata(onnxFile, sidecarMeta.metadata)
-        return sidecarMeta.inference
+        val idSidecar = resolveSidecarConfigForModel(
+            modelDir = modelDir,
+            modelFilename = LocalPiperZipExtractor.MODEL_FILENAME,
+            defaultLanguageName = "Indonesian",
+            defaultVoice = "id",
+            allowWildcardFallback = true
+        )
+        val idOnnxFile = File(modelDir, LocalPiperZipExtractor.MODEL_FILENAME)
+        ensureSherpaPiperMetadata(idOnnxFile, idSidecar.metadata)
+
+        if (LocalPiperZipExtractor.hasEnglishAssets(modelDir)) {
+            val enTokensFile = File(modelDir, LocalPiperZipExtractor.EN_TOKENS_FILENAME)
+            validateAndSanitizeTokensFile(enTokensFile, maxSymbolCodePoints = MAX_ENGLISH_TOKEN_CODEPOINTS)
+
+            val enSidecar = resolveSidecarConfigForModel(
+                modelDir = modelDir,
+                modelFilename = LocalPiperZipExtractor.EN_MODEL_FILENAME,
+                defaultLanguageName = "English",
+                defaultVoice = "en-us",
+                allowWildcardFallback = false
+            )
+            val enOnnxFile = File(modelDir, LocalPiperZipExtractor.EN_MODEL_FILENAME)
+            ensureSherpaPiperMetadata(enOnnxFile, enSidecar.metadata)
+        }
+
+        return idSidecar.inference
     }
 
-    internal fun validateAndSanitizeTokensFile(tokensFile: File) {
+    fun resolveInferenceDefaults(modelDir: File, languageCode: String): PiperInferenceDefaults {
+        val lang = TtsLanguagePreset.normalizeCode(languageCode)
+        return if (lang == TtsLanguagePreset.ENGLISH && LocalPiperZipExtractor.hasEnglishAssets(modelDir)) {
+            resolveSidecarConfigForModel(
+                modelDir = modelDir,
+                modelFilename = LocalPiperZipExtractor.EN_MODEL_FILENAME,
+                defaultLanguageName = "English",
+                defaultVoice = "en-us",
+                allowWildcardFallback = false
+            ).inference
+        } else {
+            resolveSidecarConfigForModel(
+                modelDir = modelDir,
+                modelFilename = LocalPiperZipExtractor.MODEL_FILENAME,
+                defaultLanguageName = "Indonesian",
+                defaultVoice = "id",
+                allowWildcardFallback = true
+            ).inference
+        }
+    }
+
+    private const val MAX_ENGLISH_TOKEN_CODEPOINTS = 3
+
+    internal fun validateAndSanitizeTokensFile(
+        tokensFile: File,
+        maxSymbolCodePoints: Int = 1
+    ) {
+        val fileName = tokensFile.name
         val rawText = tokensFile.readText(StandardCharsets.UTF_8)
         val nonBlankLines = rawText.lineSequence()
             .map { it.trimEnd('\r') }
             .filter { it.isNotBlank() }
             .toList()
         if (nonBlankLines.isEmpty()) {
-            throw IllegalArgumentException("File tokens.txt kosong.")
+            throw IllegalArgumentException("File $fileName kosong.")
         }
 
         val seenSymbols = HashSet<String>(nonBlankLines.size)
@@ -99,22 +148,28 @@ object LocalPiperOnnxMetadataHelper {
                 1 -> " " to parts[0]
                 2 -> parts[0] to parts[1]
                 else -> throw IllegalArgumentException(
-                    "Format tokens.txt tidak valid pada baris ${idx + 1}."
+                    "Format $fileName tidak valid pada baris ${idx + 1}."
                 )
             }
             if (idToken.toIntOrNull() == null) {
                 throw IllegalArgumentException(
-                    "ID token tidak valid pada baris ${idx + 1} tokens.txt."
+                    "ID token tidak valid pada baris ${idx + 1} $fileName."
                 )
             }
-            if (symbol != "<BLNK>" && symbol.codePointCount(0, symbol.length) != 1) {
+            val cpCount = symbol.codePointCount(0, symbol.length)
+            if (symbol != "<BLNK>" && cpCount !in 1..maxSymbolCodePoints) {
+                val limitDesc = if (maxSymbolCodePoints == 1) {
+                    "1 karakter Unicode"
+                } else {
+                    "1..$maxSymbolCodePoints karakter Unicode"
+                }
                 throw IllegalArgumentException(
-                    "Simbol token harus 1 karakter Unicode pada baris ${idx + 1} tokens.txt."
+                    "Simbol token harus $limitDesc pada baris ${idx + 1} $fileName."
                 )
             }
             if (!seenSymbols.add(symbol)) {
                 throw IllegalArgumentException(
-                    "Token duplikat '$symbol' ditemukan di tokens.txt."
+                    "Token duplikat '$symbol' ditemukan di $fileName."
                 )
             }
             normalizedLines += if (symbol == " ") "  $idToken" else "$symbol $idToken"
@@ -123,7 +178,7 @@ object LocalPiperOnnxMetadataHelper {
         for (required in listOf("_", "^", "$")) {
             if (required !in seenSymbols) {
                 throw IllegalArgumentException(
-                    "Token wajib '$required' tidak ditemukan di tokens.txt."
+                    "Token wajib '$required' tidak ditemukan di $fileName."
                 )
             }
         }
@@ -134,10 +189,13 @@ object LocalPiperOnnxMetadataHelper {
     }
 
     fun resolveLanguageCode(modelDir: File): String {
-        val hasSidecar = File(modelDir, "${LocalPiperZipExtractor.MODEL_FILENAME}.json").let {
+        val hasSidecar = File(modelDir, LocalPiperZipExtractor.MODEL_JSON_FILENAME).let {
             it.isFile && it.length() > 0L
         } || modelDir.listFiles()?.any {
-            it.isFile && it.name.endsWith(".onnx.json", ignoreCase = true) && it.length() > 0L
+            it.isFile &&
+                it.name.endsWith(".onnx.json", ignoreCase = true) &&
+                !it.name.equals(LocalPiperZipExtractor.EN_MODEL_JSON_FILENAME, ignoreCase = true) &&
+                it.length() > 0L
         } == true
 
         val meta = if (hasSidecar) {
@@ -177,17 +235,40 @@ object LocalPiperOnnxMetadataHelper {
         val inference: PiperInferenceDefaults
     )
 
-    internal fun resolveSidecarConfig(modelDir: File): SidecarPiperConfig {
-        val candidates = listOf(File(modelDir, "${LocalPiperZipExtractor.MODEL_FILENAME}.json")) +
-            modelDir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".onnx.json", ignoreCase = true) }
+    internal fun resolveSidecarConfig(modelDir: File): SidecarPiperConfig =
+        resolveSidecarConfigForModel(
+            modelDir = modelDir,
+            modelFilename = LocalPiperZipExtractor.MODEL_FILENAME,
+            defaultLanguageName = "Indonesian",
+            defaultVoice = "id",
+            allowWildcardFallback = true
+        )
+
+    internal fun resolveSidecarConfigForModel(
+        modelDir: File,
+        modelFilename: String,
+        defaultLanguageName: String,
+        defaultVoice: String,
+        allowWildcardFallback: Boolean = false
+    ): SidecarPiperConfig {
+        val exactJson = File(modelDir, "$modelFilename.json")
+        val candidates = if (allowWildcardFallback) {
+            listOf(exactJson) + modelDir.listFiles()
+                ?.filter {
+                    it.isFile &&
+                        it.name.endsWith(".onnx.json", ignoreCase = true) &&
+                        !it.name.equals(LocalPiperZipExtractor.EN_MODEL_JSON_FILENAME, ignoreCase = true)
+                }
                 .orEmpty()
+        } else {
+            listOf(exactJson)
+        }
         val jsonFile = candidates.firstOrNull { it.isFile && it.length() > 0L }
 
         var sampleRate = 22050
         var numSpeakers = 1
-        var languageName = "Indonesian"
-        var voice = "id"
+        var languageName = defaultLanguageName
+        var voice = defaultVoice
         var noiseScale = 0.45f
         var noiseScaleW = 0.6f
         var lengthScale = 1.0f
@@ -216,7 +297,7 @@ object LocalPiperOnnxMetadataHelper {
                 val espeakObj = root["espeak"] as? JsonObject
                 val explicitLangCode = (root["lang_code"] as? JsonPrimitive)?.content?.trim().orEmpty()
                 val espeakVoice = (espeakObj?.get("voice") as? JsonPrimitive)?.content?.trim().orEmpty()
-                voice = explicitLangCode.ifBlank { espeakVoice }.ifBlank { langCode.ifBlank { "id" } }
+                voice = explicitLangCode.ifBlank { espeakVoice }.ifBlank { langCode.ifBlank { defaultVoice } }
 
                 val infObj = root["inference"] as? JsonObject
                 (infObj?.get("noise_scale") as? JsonPrimitive)?.doubleOrNull

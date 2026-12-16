@@ -380,4 +380,71 @@ class TtsAudioHelpersTest {
         assertFalse(midFailRes.abortedOnInitialFailure)
         assertEquals(listOf("c0", "c2"), enqueuedAfterFirst)
     }
+
+    @Test
+    fun foreignPronunciationDictionaryAppliesOnlyWhenEnabledForLocalPiper() {
+        val raw = "Besok kita ada meeting jam 09:00 bahas update budget di Google dengan AI."
+        // Default (Cloud TTS): preserves English words like "budget" and "meeting"
+        assertEquals(
+            "Besok kita ada meeting jam sembilan bahas update budget di Google dengan AI.",
+            IndonesianTtsNormalizer.normalize(raw)
+        )
+        // Local Piper Indonesian: respells single foreign words/acronyms for Indonesian espeak
+        val local = IndonesianTtsNormalizer.normalize(raw, applyForeignPronunciation = true)
+        assertTrue(local.contains("miting"))
+        assertTrue(local.contains("apdet"))
+        assertTrue(local.contains("bajet"))
+        assertTrue(local.contains("gugel"))
+        assertTrue(local.contains("e ai"))
+
+        // English segments skip Indonesian normalizer and loanword respelling completely
+        assertEquals(
+            "Let's check the budget at 09:00 on Google.",
+            IndonesianTtsNormalizer.normalizeForLanguage(
+                "**Let's** check the budget at 09:00 on Google.",
+                "en",
+                applyForeignPronunciation = true
+            )
+        )
+    }
+
+    @Test
+    fun prepareLocalPiperChunksPreservesExplicitTtsSegEnAndDetectsUntaggedEnglishSentencesAndQuotes() {
+        val tagged = "Untuk meminta garam, bilang \"[TTS_SEG:en]Could you pass the salt, please?[/TTS_SEG]\" ya Tuan."
+        val taggedChunks = TtsAudioManager.prepareLocalPiperChunks(tagged, hasEnglishModel = true)
+        assertEquals(3, taggedChunks.size)
+        assertEquals("id", taggedChunks[0].languageCode)
+        assertEquals("en", taggedChunks[1].languageCode)
+        assertEquals("Could you pass the salt, please?", taggedChunks[1].text)
+        assertEquals("id", taggedChunks[2].languageCode)
+
+        val untaggedQuote = "Untuk menolak halus, Tuan bisa bilang \"I appreciate the offer, but I have to pass.\" di rapat."
+        val quoteChunks = TtsAudioManager.prepareLocalPiperChunks(untaggedQuote, hasEnglishModel = true)
+        assertEquals(3, quoteChunks.size)
+        assertEquals("id", quoteChunks[0].languageCode)
+        assertEquals("en", quoteChunks[1].languageCode)
+        assertEquals("I appreciate the offer, but I have to pass.", quoteChunks[1].text)
+        assertEquals("id", quoteChunks[2].languageCode)
+
+        val untaggedSentence = "Good morning! How are you feeling today? Hari ini jadwal meeting jam 10:00."
+        val sentChunks = TtsAudioManager.prepareLocalPiperChunks(untaggedSentence, hasEnglishModel = true)
+        assertEquals(2, sentChunks.size)
+        assertEquals("en", sentChunks[0].languageCode)
+        assertTrue(sentChunks[0].text.contains("Good morning!"))
+        assertTrue(sentChunks[0].text.contains("How are you feeling today?"))
+        assertEquals("id", sentChunks[1].languageCode)
+        assertTrue(sentChunks[1].text.contains("miting"))
+        assertTrue(sentChunks[1].text.contains("jam sepuluh"))
+
+        // When English model is NOT installed, all chunks route to Indonesian model
+        // while explicit [TTS_SEG:en] still skips Indonesian number expansion.
+        val idOnlyChunks = TtsAudioManager.prepareLocalPiperChunks(
+            "Harga: Rp 10.000. [TTS_SEG:en]It costs 10 dollars.[/TTS_SEG]",
+            hasEnglishModel = false
+        )
+        assertTrue(idOnlyChunks.all { it.languageCode == "id" })
+        assertTrue(idOnlyChunks.any { it.text.contains("sepuluh ribu rupiah") })
+        assertTrue(idOnlyChunks.any { it.text.contains("It costs 10 dollars.") })
+    }
 }
+

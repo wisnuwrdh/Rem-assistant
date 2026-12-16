@@ -13,10 +13,22 @@ import java.util.zip.ZipInputStream
 data class LocalPiperModelStatus(
     val isInstalled: Boolean = false,
     val modelDirPath: String? = null,
-    val modelFileSizeBytes: Long = 0L
+    val modelFileSizeBytes: Long = 0L,
+    val hasEnglishModel: Boolean = false,
+    val englishModelFileSizeBytes: Long = 0L
 ) {
+    val isBilingual: Boolean
+        get() = isInstalled && hasEnglishModel
+
+    val totalModelFileSizeBytes: Long
+        get() = modelFileSizeBytes + englishModelFileSizeBytes
+
     val displayLabel: String
-        get() = if (isInstalled) "Aktif: ${LocalPiperZipExtractor.MODEL_FILENAME}" else "Belum terpasang"
+        get() = when {
+            !isInstalled -> "Belum terpasang"
+            hasEnglishModel -> "Aktif: ID + EN"
+            else -> "Aktif: ${LocalPiperZipExtractor.MODEL_FILENAME}"
+        }
 }
 
 interface LocalPiperPrefs {
@@ -116,7 +128,11 @@ private class SharedPrefsLocalPiperPrefs(
 
 object LocalPiperZipExtractor {
     const val MODEL_FILENAME = "rem_id.onnx"
+    const val MODEL_JSON_FILENAME = "rem_id.onnx.json"
     const val TOKENS_FILENAME = "tokens.txt"
+    const val EN_MODEL_FILENAME = "rem_en.onnx"
+    const val EN_MODEL_JSON_FILENAME = "rem_en.onnx.json"
+    const val EN_TOKENS_FILENAME = "tokens_en.txt"
     const val ESPEAK_DIRNAME = "espeak-ng-data"
 
     private const val COPY_BUFFER_SIZE = 16 * 1024
@@ -127,6 +143,37 @@ object LocalPiperZipExtractor {
     )
 
     fun isValidModelDir(dir: File): Boolean = findMissingAssets(dir).isEmpty()
+
+    fun hasAnyEnglishAsset(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        return File(dir, EN_MODEL_FILENAME).exists() ||
+            File(dir, EN_TOKENS_FILENAME).exists() ||
+            File(dir, EN_MODEL_JSON_FILENAME).exists()
+    }
+
+    fun hasEnglishAssets(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        val enModel = File(dir, EN_MODEL_FILENAME)
+        val enTokens = File(dir, EN_TOKENS_FILENAME)
+        return enModel.isFile && enModel.length() > 0L &&
+            enTokens.isFile && enTokens.length() > 0L
+    }
+
+    fun findMissingEnglishAssets(dir: File): List<String> {
+        if (!dir.isDirectory) {
+            return listOf(EN_MODEL_FILENAME, EN_TOKENS_FILENAME)
+        }
+        val missing = mutableListOf<String>()
+        val enModel = File(dir, EN_MODEL_FILENAME)
+        if (!enModel.isFile || enModel.length() <= 0L) {
+            missing += EN_MODEL_FILENAME
+        }
+        val enTokens = File(dir, EN_TOKENS_FILENAME)
+        if (!enTokens.isFile || enTokens.length() <= 0L) {
+            missing += EN_TOKENS_FILENAME
+        }
+        return missing
+    }
 
     fun findMissingAssets(dir: File): List<String> {
         if (!dir.isDirectory) {
@@ -147,7 +194,23 @@ object LocalPiperZipExtractor {
         if (!hasEspeakContents) {
             missing += "$ESPEAK_DIRNAME/ (kosong atau tidak ditemukan)"
         }
+        if (hasAnyEnglishAsset(dir)) {
+            missing += findMissingEnglishAssets(dir)
+        }
         return missing
+    }
+
+    internal fun buildInstalledStatus(dir: File): LocalPiperModelStatus {
+        val modelFile = File(dir, MODEL_FILENAME)
+        val hasEn = hasEnglishAssets(dir)
+        val enModelFile = File(dir, EN_MODEL_FILENAME)
+        return LocalPiperModelStatus(
+            isInstalled = true,
+            modelDirPath = dir.absolutePath,
+            modelFileSizeBytes = modelFile.length(),
+            hasEnglishModel = hasEn,
+            englishModelFileSizeBytes = if (hasEn && enModelFile.isFile) enModelFile.length() else 0L
+        )
     }
 
     fun readStatus(targetDir: File, prefs: LocalPiperPrefs): LocalPiperModelStatus {
@@ -159,12 +222,7 @@ object LocalPiperZipExtractor {
             if (!prefInstalled || savedPath != candidateDir.absolutePath) {
                 prefs.saveInstalled(candidateDir.absolutePath)
             }
-            val modelFile = File(candidateDir, MODEL_FILENAME)
-            return LocalPiperModelStatus(
-                isInstalled = true,
-                modelDirPath = candidateDir.absolutePath,
-                modelFileSizeBytes = modelFile.length()
-            )
+            return buildInstalledStatus(candidateDir)
         }
 
         if (prefInstalled || savedPath != null) {
@@ -307,14 +365,7 @@ object LocalPiperZipExtractor {
                 backupDir.deleteRecursively()
             }
             prefs.saveInstalled(targetDir.absolutePath)
-            val modelFile = File(targetDir, MODEL_FILENAME)
-            Result.success(
-                LocalPiperModelStatus(
-                    isInstalled = true,
-                    modelDirPath = targetDir.absolutePath,
-                    modelFileSizeBytes = modelFile.length()
-                )
-            )
+            Result.success(buildInstalledStatus(targetDir))
         } catch (t: Throwable) {
             if (movedOldToBackup && backupDir.exists()) {
                 if (targetDir.exists()) {

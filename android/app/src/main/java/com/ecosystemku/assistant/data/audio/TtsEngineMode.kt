@@ -127,6 +127,198 @@ object IndonesianTtsNormalizer {
         "juli", "agustus", "september", "oktober", "november", "desember"
     )
 
+    private val UPPERCASE_ACRONYM_PRONUNCIATIONS = mapOf(
+        "AI" to "e ai",
+        "API" to "e pi ai",
+        "CPU" to "si pi yu",
+        "GPU" to "ji pi yu",
+        "HP" to "ha pe",
+        "LLM" to "el el em",
+        "OS" to "o es",
+        "PC" to "pi si",
+        "PDF" to "pi di ef",
+        "RAM" to "ram",
+        "STT" to "es ti ti",
+        "TTS" to "ti ti es",
+        "TWS" to "ti dabel yu es",
+        "UI" to "yu ai",
+        "URL" to "yu ar el",
+        "UX" to "yu eks"
+    )
+
+    private val FOREIGN_WORD_PRONUNCIATIONS = mapOf(
+        "account" to "akaun",
+        "android" to "android",
+        "app" to "ep",
+        "apps" to "eps",
+        "backup" to "bekap",
+        "balance" to "belens",
+        "bilingual" to "bailinggual",
+        "bluetooth" to "blutut",
+        "brainstorming" to "breinstorming",
+        "branch" to "brenc",
+        "budget" to "bajet",
+        "bug" to "bag",
+        "burnout" to "bernaut",
+        "cache" to "kes",
+        "cafe" to "kafe",
+        "call" to "kol",
+        "cancel" to "kensel",
+        "cashflow" to "kesflou",
+        "chat" to "cet",
+        "chatgpt" to "cet ji pi ti",
+        "claude" to "klod",
+        "click" to "klik",
+        "cloud" to "klaud",
+        "coffee" to "kofi",
+        "commit" to "komit",
+        "content" to "konten",
+        "cool" to "kul",
+        "dashboard" to "desbord",
+        "database" to "databes",
+        "deadline" to "dedlain",
+        "deepseek" to "dip sik",
+        "deploy" to "diploi",
+        "design" to "disain",
+        "discord" to "diskord",
+        "docker" to "doker",
+        "download" to "daunlod",
+        "draft" to "draf",
+        "earphone" to "irfon",
+        "elevenlabs" to "ilevenlebs",
+        "email" to "imel",
+        "error" to "eror",
+        "expense" to "ekspens",
+        "failover" to "feilover",
+        "feature" to "ficer",
+        "feedback" to "fidbek",
+        "file" to "fail",
+        "focus" to "fokus",
+        "gemini" to "jeminai",
+        "github" to "git hab",
+        "good" to "gud",
+        "google" to "gugel",
+        "guide" to "gaid",
+        "habit" to "hebit",
+        "headset" to "hedset",
+        "healing" to "hiling",
+        "hook" to "huk",
+        "income" to "inkam",
+        "insight" to "insait",
+        "ipad" to "aiped",
+        "iphone" to "aifon",
+        "javascript" to "java skrip",
+        "layout" to "leiaut",
+        "light" to "lait",
+        "link" to "ling",
+        "linkedin" to "lingk in",
+        "llama" to "lama",
+        "loading" to "loding",
+        "local" to "lokal",
+        "login" to "log in",
+        "logout" to "log aut",
+        "macbook" to "mekbuk",
+        "meeting" to "miting",
+        "merge" to "merj",
+        "mic" to "maik",
+        "microphone" to "maikrofon",
+        "mindset" to "maindset",
+        "mute" to "myut",
+        "native" to "neitif",
+        "nice" to "nais",
+        "note" to "nout",
+        "notes" to "nouts",
+        "notion" to "nosyen",
+        "offline" to "oflain",
+        "okay" to "oke",
+        "online" to "onlain",
+        "onnx" to "on eks",
+        "openai" to "open e ai",
+        "overthinking" to "overtingking",
+        "pause" to "pos",
+        "piper" to "paiper",
+        "play" to "plei",
+        "playlist" to "pleilist",
+        "please" to "plis",
+        "podcast" to "podkes",
+        "preview" to "privyu",
+        "profile" to "profail",
+        "project" to "projek",
+        "prompt" to "prom",
+        "publish" to "pablis",
+        "python" to "paiton",
+        "qwen" to "kyuwen",
+        "react" to "riek",
+        "ready" to "redi",
+        "release" to "rilis",
+        "reminder" to "rimainder",
+        "repeat" to "ripit",
+        "restore" to "ristor",
+        "review" to "rivyu",
+        "roadmap" to "rodmep",
+        "save" to "seif",
+        "schedule" to "skejul",
+        "script" to "skrip",
+        "scroll" to "skrol",
+        "search" to "serc",
+        "setting" to "seting",
+        "settings" to "setings",
+        "setup" to "setap",
+        "share" to "syer",
+        "sherpa" to "syerpa",
+        "shuffle" to "syafel",
+        "sleep" to "slip",
+        "sorry" to "sori",
+        "speaker" to "spiker",
+        "spotify" to "spotifai",
+        "streaming" to "striming",
+        "summary" to "sameri",
+        "swipe" to "swaip",
+        "tap" to "tep",
+        "thank" to "teng",
+        "thanks" to "tengs",
+        "theme" to "tim",
+        "timeline" to "taimlain",
+        "timeout" to "taimaut",
+        "timer" to "taimer",
+        "tool" to "tul",
+        "tools" to "tuls",
+        "touch" to "tac",
+        "trading" to "treding",
+        "typescript" to "taip skrip",
+        "update" to "apdet",
+        "upgrade" to "apgred",
+        "upload" to "aplod",
+        "user" to "yuser",
+        "voice" to "vois",
+        "weekend" to "wikend",
+        "whatsapp" to "wotsap",
+        "wifi" to "waifai",
+        "windows" to "windous",
+        "wishlist" to "wislist",
+        "workflow" to "werkflou",
+        "youtube" to "yutub",
+        "zoom" to "zum"
+    )
+
+    private val ACRONYM_REGEX = Regex(
+        """\b(${UPPERCASE_ACRONYM_PRONUNCIATIONS.keys.joinToString("|") { Regex.escape(it) }})\b"""
+    )
+    private val FOREIGN_WORD_REGEX = Regex(
+        """\b(${FOREIGN_WORD_PRONUNCIATIONS.keys.joinToString("|") { Regex.escape(it) }})\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun applyForeignPronunciationHints(input: String): String {
+        if (input.isBlank()) return input
+        val withAcronyms = ACRONYM_REGEX.replace(input) { m ->
+            UPPERCASE_ACRONYM_PRONUNCIATIONS[m.value] ?: m.value
+        }
+        return FOREIGN_WORD_REGEX.replace(withAcronyms) { m ->
+            FOREIGN_WORD_PRONUNCIATIONS[m.value.lowercase(Locale.ROOT)] ?: m.value
+        }
+    }
+
     fun stripMarkdown(raw: String): String = raw
         .replace(BOLD_REGEX, "$1")
         .replace(ITALIC_REGEX, "$1")
@@ -140,16 +332,25 @@ object IndonesianTtsNormalizer {
         .replace(MULTI_SPACE_REGEX, " ")
         .trim()
 
-    fun normalizeForLanguage(raw: String, languageCode: String): String {
+    fun normalizeForLanguage(
+        raw: String,
+        languageCode: String,
+        applyForeignPronunciation: Boolean = false
+    ): String {
         val lang = TtsLanguagePreset.normalizeCode(languageCode)
         return if (lang == TtsLanguagePreset.INDONESIAN) {
-            normalize(raw)
+            normalize(raw, applyForeignPronunciation = applyForeignPronunciation)
         } else {
-            stripMarkdown(raw)
+            stripEmojisAndNonSpeechSymbols(stripMarkdown(raw))
+                .replace(MULTI_SPACE_REGEX, " ")
+                .trim()
         }
     }
 
-    fun normalize(raw: String): String {
+    fun normalize(
+        raw: String,
+        applyForeignPronunciation: Boolean = false
+    ): String {
         var text = raw
             .replace(BOLD_REGEX, "$1")
             .replace(ITALIC_REGEX, "$1")
@@ -221,6 +422,10 @@ object IndonesianTtsNormalizer {
         text = INTEGER_REGEX.replace(text) { m ->
             val n = m.groupValues[1].toLongOrNull() ?: return@replace m.value
             numberToWordsId(n)
+        }
+
+        if (applyForeignPronunciation) {
+            text = applyForeignPronunciationHints(text)
         }
 
         return stripEmojisAndNonSpeechSymbols(text)

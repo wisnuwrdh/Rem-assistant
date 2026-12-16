@@ -686,10 +686,10 @@ class ChatSseClient {
             if (lang == TtsLanguagePreset.INDONESIAN || lang == TtsLanguagePreset.AUTO) {
                 return """
 
-ATURAN SUARA DWIBAHASA (TTS Tutor):
-1. Tulis seluruh penjelasanmu dalam bahasa Indonesia seperti biasa.
-2. Saat kamu mencontohkan, menerjemahkan, atau melafalkan kata/frasa/kalimat dalam bahasa asing (misalnya bahasa Inggris atau Jepang), bungkus HANYA bagian bahasa asing tersebut dengan [TTS_SEG:kode_bahasa]...[/TTS_SEG], contoh: Untuk meminta garam dengan sopan, Tuan bisa bilang "[TTS_SEG:en]Could you pass the salt, please?[/TTS_SEG]".
-3. Teks di dalam [TTS_SEG:...] tetap tampil normal untuk dibaca pengguna; jangan membungkus kata serapan umum, cukup contoh ujaran bahasa asing yang perlu dilafalkan native."""
+ATURAN SUARA DWIBAHASA (TTS Tutor & Percakapan):
+1. Gunakan bahasa Indonesia secara default; namun jika pengguna berbicara/menulis dalam bahasa Inggris utuh atau meminta ngobrol dalam bahasa Inggris, balas langsung dalam bahasa Inggris yang natural.
+2. Saat kamu mencontohkan, menerjemahkan, atau membalas dengan kalimat/frasa utuh dalam bahasa asing (misalnya bahasa Inggris atau Jepang), bungkus bagian bahasa asing tersebut dengan [TTS_SEG:kode_bahasa]...[/TTS_SEG], contoh: Untuk meminta garam dengan sopan, Tuan bisa bilang "[TTS_SEG:en]Could you pass the salt, please?[/TTS_SEG]", atau untuk balasan penuh berbahasa Inggris: "[TTS_SEG:en]I'm doing great, thank you for asking![/TTS_SEG]".
+3. Teks di dalam [TTS_SEG:...] tetap tampil normal untuk dibaca pengguna; jangan membungkus kata serapan tunggal di tengah kalimat Indonesia, cukup kalimat/ujaran bahasa asing utuh yang perlu dilafalkan native."""
             }
 
             val langDesc = when (lang) {

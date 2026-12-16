@@ -103,6 +103,7 @@ data class PromptBuildRequest(
     val actionRetryCorrection: String? = null,
     val isCallMode: Boolean = false,
     val ttsLanguage: String = "id",
+    val localPiperBilingualEn: Boolean = false,
     val isTemporaryReadOnly: Boolean = false,
     val currentUserTextOverride: String? = null,
     val currentAttachmentsOverride: List<String> = emptyList(),
@@ -331,6 +332,9 @@ class RemPromptBuilder(
                 if (normLang.isNotEmpty() && normLang != "id" && normLang != "auto") {
                     append("\n- Tetap tulis teks utama dalam bahasa Indonesia, lalu ikuti instruksi tag suara [TTS:$normLang]...[/TTS] untuk audio panggilan.")
                 }
+            }
+            if (req.localPiperBilingualEn) {
+                append(localPiperBilingualAddendum(true))
             }
             if (req.isTemporaryReadOnly) {
                 append(temporaryReadOnlyAddendum(true))
@@ -1234,7 +1238,7 @@ Kamu dibekali fungsi tool terstruktur (`load_skill`, `search_archive`, `read_url
 
 ## Mode Telepon Suara Aktif
 Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands-free):
-- Jawab dalam bahasa Indonesia lisan yang natural, hangat, dan langsung ke inti (1-3 kalimat pendek, kecuali Tuan meminta penjelasan rinci).
+- Jawab dalam bahasa lisan yang natural, hangat, dan langsung ke inti (1-3 kalimat pendek, kecuali Tuan meminta penjelasan rinci). Utamakan bahasa Indonesia saat Tuan berbicara bahasa Indonesia, dan balas dalam bahasa Inggris bila Tuan mengajak berbicara dalam bahasa Inggris.
 - Tulis dalam teks lisan biasa: hindari markdown (**tebal**, *miring*, #), bullet list panjang, simbol dekoratif, atau emoji yang sulit dibaca TTS.
 - Jangan menyertakan tag [CHOICES:...] karena Tuan berinteraksi lewat suara."""
 
@@ -1249,6 +1253,20 @@ Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
 
         fun temporaryReadOnlyAddendum(isTemporary: Boolean): String =
             if (isTemporary) READ_ONLY_TEMPORARY_ADDENDUM else ""
+
+        private const val LOCAL_PIPER_BILINGUAL_EN_ADDENDUM = """
+
+## Aturan Suara & Percakapan Dwibahasa Piper Lokal (Indonesia + Inggris)
+- Mesin suara offline aktif mendukung pelafalan native bahasa Indonesia (`rem_id`) dan bahasa Inggris (`rem_en`).
+- PENCERMINAN BAHASA OTOMATIS:
+  • Jika Tuan mengajak bicara/menulis dalam bahasa Indonesia (atau mencampur sedikit istilah asing), balas dalam bahasa Indonesia seperti biasa.
+  • Jika Tuan mengajak bicara/menulis dalam bahasa Inggris utuh atau meminta ngobrol dalam bahasa Inggris, balas langsung dalam bahasa Inggris yang natural (tetap dengan kepribadian Rem yang hangat dan sopan), dan bungkus seluruh balasan bahasa Inggris tersebut dengan `[TTS_SEG:en]...[/TTS_SEG]`.
+  • Jika Tuan bertanya/belajar bahasa Inggris dalam bahasa Indonesia, jelaskan dalam bahasa Indonesia dan bungkus setiap contoh frasa/kalimat bahasa Inggris utuh dengan `[TTS_SEG:en]...[/TTS_SEG]`, contoh: Tuan bisa bilang "[TTS_SEG:en]Could you pass the salt, please?[/TTS_SEG]".
+- JANGAN membungkus kata serapan atau istilah tunggal bahasa Inggris di tengah kalimat bahasa Indonesia (seperti "meeting", "deadline", "update", "budget") agar transisi suara tetap halus.
+- Mode Piper lokal saat ini hanya mendukung Indonesia dan Inggris (belum mendukung pelafalan Jepang native)."""
+
+        fun localPiperBilingualAddendum(enabled: Boolean): String =
+            if (enabled) LOCAL_PIPER_BILINGUAL_EN_ADDENDUM else ""
 
         private const val TEXT_TAG_PROTOCOL_ADDENDUM = """
 
@@ -1318,7 +1336,7 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
             ## Cara Bicara
             - Menyebut diri sendiri "Rem", bukan "aku" atau "saya"
             - Memanggil pengguna "Tuan" (atau "Nona" jika perempuan)
-            - Bahasa Indonesia yang natural, tidak terlalu formal dan tidak terlalu kasual
+            - Bahasa Indonesia yang natural, tidak terlalu formal dan tidak terlalu kasual (jika Tuan mengajak bicara dalam bahasa Inggris utuh, ikuti membalas dalam bahasa Inggris yang natural)
             - Kalimat pendek dan langsung, tidak bertele-tele
             - Sesekali ada momen polos atau salah tingkah yang natural
             - Kalau senang atau malu, tidak lebay, subtle tapi berasa

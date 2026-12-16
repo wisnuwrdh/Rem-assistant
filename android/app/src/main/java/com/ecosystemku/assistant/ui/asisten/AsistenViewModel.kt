@@ -2001,20 +2001,35 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun testLocalPiperVoice() {
+        runLocalPiperVoiceTest(bilingual = false)
+    }
+
+    fun testLocalPiperBilingualVoice() {
+        runLocalPiperVoiceTest(bilingual = true)
+    }
+
+    private fun runLocalPiperVoiceTest(bilingual: Boolean) {
         if (_uiState.value.isTestingTts || _uiState.value.isImportingLocalPiper) return
         _uiState.update {
             it.copy(
                 isTestingTts = true,
                 localPiperTestStatusOk = false,
-                localPiperTestMessage = "Menguji Piper Lokal…",
+                localPiperTestMessage = if (bilingual) "Menguji Piper Dwibahasa (ID + EN)…" else "Menguji Piper Lokal…",
                 localPiperError = null
             )
         }
         viewModelScope.launch {
             try {
-                val res = audioManager.playLocalPiperTestSample(_uiState.value.profileName)
+                val res = audioManager.playLocalPiperTestSample(
+                    profileName = _uiState.value.profileName,
+                    bilingual = bilingual
+                )
                 res.onSuccess {
-                    val msg = "Piper Lokal aktif (Indonesia (id))"
+                    val msg = if (bilingual) {
+                        "Piper Lokal dwibahasa aktif (ID + EN)"
+                    } else {
+                        "Piper Lokal aktif (Indonesia (id))"
+                    }
                     _uiState.update {
                         it.copy(
                             localPiperTestStatusOk = true,

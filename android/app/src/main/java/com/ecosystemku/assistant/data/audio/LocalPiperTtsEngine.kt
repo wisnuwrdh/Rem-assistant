@@ -112,9 +112,14 @@ class LocalPiperTtsEngine(
     private val onNativeInitSuccess: (() -> Unit)? = null,
     private val onNativeInitKotlinFailure: (() -> Unit)? = null
 ) {
+    private data class LoadedSlot(
+        val tts: OfflineTts,
+        val modelDirPath: String,
+        val slotKey: String
+    )
+
     private val mutex = Mutex()
-    private var activeTts: OfflineTts? = null
-    private var activeModelDirPath: String? = null
+    private val loadedSlots = LinkedHashMap<String, LoadedSlot>(2)
 
     // Semua panggilan native `generate()` berjalan serial di satu thread khusus supaya bisa
     // diberi watchdog (future.get dengan timeout) dan tidak pernah paralel pada OfflineTts yang sama.
@@ -124,10 +129,13 @@ class LocalPiperTtsEngine(
     @Volatile
     private var lastUsedAtMs: Long = nowMs()
 
-    suspend fun ensureInitialized(modelDir: File): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun ensureInitialized(
+        modelDir: File,
+        languageCode: String = TtsLanguagePreset.INDONESIAN
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
-                ensureInitializedLocked(modelDir)
+                ensureInitializedLocked(modelDir, languageCode)
                 touch()
                 Result.success(Unit)
             } catch (e: CancellationException) {
@@ -141,7 +149,8 @@ class LocalPiperTtsEngine(
     suspend fun synthesize(
         cleanText: String,
         modelDir: File,
-        speed: Float = 1.0f
+        speed: Float = 1.0f,
+        languageCode: String = TtsLanguagePreset.INDONESIAN
     ): Result<LocalPiperAudio> =
         withContext(Dispatchers.IO) {
             if (cleanText.isBlank()) {
@@ -150,8 +159,8 @@ class LocalPiperTtsEngine(
             val safeSpeed = speed.coerceIn(0.5f, 2.0f)
             mutex.withLock {
                 try {
-                    val tts = ensureInitializedLocked(modelDir)
-                    val generated = generateWithWatchdog(tts, cleanText, safeSpeed)
+                    val (tts, slotKey) = ensureInitializedLocked(modelDir, languageCode)
+                    val generated = generateWithWatchdog(tts, slotKey, cleanText, safeSpeed)
                     if (generated.samples.isEmpty()) {
                         throw IllegalStateException("Piper TTS menghasilkan audio kosong.")
                     }
@@ -192,7 +201,7 @@ class LocalPiperTtsEngine(
      */
     suspend fun unloadIfIdle(minIdleMs: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (activeTts == null) return@withLock true
+            if (loadedSlots.isEmpty()) return@withLock true
             if (!LocalPiperAudioHelpers.isIdleLongEnough(nowMs(), lastUsedAtMs, minIdleMs)) {
                 return@withLock false
             }
@@ -215,6 +224,7 @@ class LocalPiperTtsEngine(
 
     private suspend fun generateWithWatchdog(
         tts: OfflineTts,
+        slotKey: String,
         text: String,
         speed: Float = 1.0f
     ): GeneratedAudio {
@@ -226,8 +236,8 @@ class LocalPiperTtsEngine(
             inFlightGenerate = null
             return result
         } catch (e: TimeoutException) {
-            Log.e(TAG, "Piper generate() macet lebih dari ${timeoutMs}ms; instance ditinggalkan dan dibuat ulang.")
-            abandonActiveLocked()
+            Log.e(TAG, "Piper generate() macet lebih dari ${timeoutMs}ms (slot=$slotKey); instance ditinggalkan dan dibuat ulang.")
+            abandonSlotLocked(slotKey)
             throw IllegalStateException(
                 "Sintesis Piper lokal macet (> ${timeoutMs / 1000} detik) dan dihentikan. Coba lagi."
             )
@@ -239,22 +249,42 @@ class LocalPiperTtsEngine(
         // tidak bisa diinterupsi, dan inFlightGenerate tetap tercatat agar release menunggunya.
     }
 
-    private fun ensureInitializedLocked(modelDir: File): OfflineTts {
+    private fun ensureInitializedLocked(
+        modelDir: File,
+        languageCode: String
+    ): Pair<OfflineTts, String> {
         val canonicalPath = modelDir.absolutePath
-        val existing = activeTts
-        if (existing != null && activeModelDirPath == canonicalPath) {
-            return existing
+        val requestedLang = TtsLanguagePreset.normalizeCode(languageCode)
+        val useEnglish = requestedLang == TtsLanguagePreset.ENGLISH &&
+            LocalPiperZipExtractor.hasEnglishAssets(modelDir)
+        val slotKey = if (useEnglish) TtsLanguagePreset.ENGLISH else TtsLanguagePreset.INDONESIAN
+
+        if (loadedSlots.values.any { it.modelDirPath != canonicalPath }) {
+            releaseLocked()
         }
 
-        releaseLocked()
+        loadedSlots[slotKey]?.let { existing ->
+            return existing.tts to slotKey
+        }
 
-        val inference = LocalPiperOnnxMetadataHelper.prepareAndValidateForSherpa(modelDir)
+        LocalPiperOnnxMetadataHelper.prepareAndValidateForSherpa(modelDir)
+        val inference = LocalPiperOnnxMetadataHelper.resolveInferenceDefaults(modelDir, slotKey)
         val numThreads = LocalPiperAudioHelpers.resolveNumThreads(
             Runtime.getRuntime().availableProcessors()
         )
+        val modelFilename = if (useEnglish) {
+            LocalPiperZipExtractor.EN_MODEL_FILENAME
+        } else {
+            LocalPiperZipExtractor.MODEL_FILENAME
+        }
+        val tokensFilename = if (useEnglish) {
+            LocalPiperZipExtractor.EN_TOKENS_FILENAME
+        } else {
+            LocalPiperZipExtractor.TOKENS_FILENAME
+        }
         val vitsConfig = OfflineTtsVitsModelConfig(
-            model = File(modelDir, LocalPiperZipExtractor.MODEL_FILENAME).absolutePath,
-            tokens = File(modelDir, LocalPiperZipExtractor.TOKENS_FILENAME).absolutePath,
+            model = File(modelDir, modelFilename).absolutePath,
+            tokens = File(modelDir, tokensFilename).absolutePath,
             dataDir = File(modelDir, LocalPiperZipExtractor.ESPEAK_DIRNAME).absolutePath,
             noiseScale = inference.noiseScale,
             noiseScaleW = inference.noiseScaleW,
@@ -275,31 +305,34 @@ class LocalPiperTtsEngine(
             throw t
         }
         onNativeInitSuccess?.invoke()
-        activeTts = created
-        activeModelDirPath = canonicalPath
-        return created
+        loadedSlots[slotKey] = LoadedSlot(
+            tts = created,
+            modelDirPath = canonicalPath,
+            slotKey = slotKey
+        )
+        return created to slotKey
     }
 
     private fun releaseLocked() {
-        val tts = activeTts ?: return
-        activeTts = null
-        activeModelDirPath = null
+        if (loadedSlots.isEmpty()) return
+        val slotsToFree = loadedSlots.values.map { it.tts }
+        loadedSlots.clear()
         val pending = inFlightGenerate
         if (pending != null && !pending.isDone) {
-            deferFreeLocked(tts)
+            deferFreeAllLocked(slotsToFree)
         } else {
             inFlightGenerate = null
-            runCatching { tts.free() }
+            for (tts in slotsToFree) {
+                runCatching { tts.free() }
+            }
         }
     }
 
     /** Dipakai saat generate() macet: instance dibuang tanpa free() sekarang (bisa crash native). */
-    private fun abandonActiveLocked() {
-        val tts = activeTts
-        activeTts = null
-        activeModelDirPath = null
-        if (tts != null) {
-            deferFreeLocked(tts)
+    private fun abandonSlotLocked(slotKey: String) {
+        val removed = loadedSlots.remove(slotKey)
+        if (removed != null) {
+            deferFreeAllLocked(listOf(removed.tts))
         } else {
             replaceExecutorLocked()
         }
@@ -309,10 +342,14 @@ class LocalPiperTtsEngine(
      * free() baru dijalankan setelah generate() yang sedang berjalan selesai (antre di executor
      * lama), sementara panggilan berikutnya memakai executor baru.
      */
-    private fun deferFreeLocked(tts: OfflineTts) {
+    private fun deferFreeAllLocked(instances: List<OfflineTts>) {
         val old = generateExecutor
         replaceExecutorLocked()
-        old.execute { runCatching { tts.free() } }
+        old.execute {
+            for (tts in instances) {
+                runCatching { tts.free() }
+            }
+        }
         old.shutdown()
     }
 

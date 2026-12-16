@@ -189,4 +189,95 @@ class LocalPiperOnnxMetadataHelperTest {
         val emptyDir = tempFolder.newFolder("piper_empty")
         assertEquals("id", LocalPiperOnnxMetadataHelper.resolveLanguageCode(emptyDir))
     }
+
+    @Test
+    fun prepareAndValidateForSherpaPatchesBilingualEnglishOnnxAndAcceptsDiphthongTokens() {
+        val modelDir = tempFolder.newFolder("piper_bilingual")
+        val idOnnx = File(modelDir, "rem_id.onnx").apply { writeBytes(buildMinimalOnnxModelBytes()) }
+        val enOnnx = File(modelDir, "rem_en.onnx").apply { writeBytes(buildMinimalOnnxModelBytes()) }
+
+        File(modelDir, "rem_id.onnx.json").writeText(
+            """
+            {
+              "audio": { "sample_rate": 22050 },
+              "espeak": { "voice": "id" },
+              "language": { "code": "id" },
+              "inference": { "noise_scale": 0.45, "length_scale": 1.0, "noise_w": 0.6 },
+              "num_speakers": 1
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8
+        )
+        File(modelDir, "rem_en.onnx.json").writeText(
+            """
+            {
+              "audio": { "sample_rate": 22050 },
+              "espeak": { "voice": "en-us" },
+              "language": { "code": "en_US", "name_english": "English" },
+              "inference": { "noise_scale": 0.667, "length_scale": 1.05, "noise_w": 0.8 },
+              "num_speakers": 1
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8
+        )
+
+        File(modelDir, "tokens.txt").writeText("_ 0\n^ 1\n$ 2\n  3\na 4\n", StandardCharsets.UTF_8)
+        val enTokens = File(modelDir, "tokens_en.txt").apply {
+            writeText("_ 0\r\n^ 1\r\n$ 2\r\n  3\naɪ 4\r\naʊ 5\r\nɔɪ 6\r\neɪ 7\r\noʊ 8\r\n", StandardCharsets.UTF_8)
+        }
+        createValidEspeakDir(modelDir)
+
+        val idDefaults = LocalPiperOnnxMetadataHelper.prepareAndValidateForSherpa(modelDir)
+        assertEquals(0.45f, idDefaults.noiseScale, 1e-5f)
+
+        val enDefaults = LocalPiperOnnxMetadataHelper.resolveInferenceDefaults(modelDir, "en")
+        assertEquals(0.667f, enDefaults.noiseScale, 1e-5f)
+        assertEquals(0.8f, enDefaults.noiseScaleW, 1e-5f)
+        assertEquals(1.05f, enDefaults.lengthScale, 1e-5f)
+
+        val idMeta = LocalPiperOnnxMetadataHelper.readOnnxMetadata(idOnnx)
+        assertEquals("Indonesian", idMeta["language"])
+        assertEquals("id", idMeta["voice"])
+
+        val enMeta = LocalPiperOnnxMetadataHelper.readOnnxMetadata(enOnnx)
+        assertEquals("vits", enMeta["model_type"])
+        assertEquals("piper", enMeta["comment"])
+        assertEquals("English", enMeta["language"])
+        assertEquals("en-us", enMeta["voice"])
+        assertEquals("1", enMeta["has_espeak"])
+        assertEquals("1", enMeta["add_blank"])
+        assertEquals("22050", enMeta["sample_rate"])
+
+        val cleanedEnTokens = enTokens.readText(StandardCharsets.UTF_8)
+        assertFalse(cleanedEnTokens.contains("\r"))
+        assertTrue(cleanedEnTokens.contains("aɪ 4"))
+        assertTrue(cleanedEnTokens.contains("oʊ 8"))
+    }
+
+    @Test
+    fun validateAndSanitizeTokensFileRejectsOverlongTokensAndAllowsMultiCharOnlyWhenPermitted() {
+        val dir = tempFolder.newFolder("tokens_len")
+        val strictFile = File(dir, "tokens.txt").apply {
+            writeText("_ 0\n^ 1\n$ 2\naɪ 3\n", StandardCharsets.UTF_8)
+        }
+        var strictFailed = false
+        try {
+            LocalPiperOnnxMetadataHelper.validateAndSanitizeTokensFile(strictFile, maxSymbolCodePoints = 1)
+        } catch (_: IllegalArgumentException) {
+            strictFailed = true
+        }
+        assertTrue(strictFailed)
+
+        val tooLongEnFile = File(dir, "tokens_en.txt").apply {
+            writeText("_ 0\n^ 1\n$ 2\ninvalid 3\n", StandardCharsets.UTF_8)
+        }
+        var longEnFailed = false
+        try {
+            LocalPiperOnnxMetadataHelper.validateAndSanitizeTokensFile(tooLongEnFile, maxSymbolCodePoints = 3)
+        } catch (_: IllegalArgumentException) {
+            longEnFailed = true
+        }
+        assertTrue(longEnFailed)
+    }
 }
+

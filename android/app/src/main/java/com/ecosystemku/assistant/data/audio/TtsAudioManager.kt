@@ -46,6 +46,7 @@ import okhttp3.Protocol
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -385,8 +386,17 @@ class TtsAudioManager(
         }
         if (prewarmJob?.isActive == true) return
         prewarmJob = scope.launch(Dispatchers.IO) {
-            localPiperEngine.ensureInitialized(File(modelDirPath))
-                .onSuccess { scheduleIdleUnload() }
+            val dir = File(modelDirPath)
+            localPiperEngine.ensureInitialized(dir, TtsLanguagePreset.INDONESIAN)
+                .onSuccess {
+                    if (status.hasEnglishModel) {
+                        localPiperEngine.ensureInitialized(dir, TtsLanguagePreset.ENGLISH)
+                            .onFailure { err ->
+                                Log.w(TAG, "Gagal pre-warm model EN Piper lokal: ${err.message}")
+                            }
+                    }
+                    scheduleIdleUnload()
+                }
                 .onFailure { err ->
                     Log.w(TAG, "Gagal pre-warm Piper lokal: ${err.message}")
                 }
@@ -437,11 +447,20 @@ class TtsAudioManager(
         val status = res.getOrElse { return Result.failure(it) }
         val modelDirPath = status.modelDirPath
         if (modelDirPath != null) {
-            val initRes = localPiperEngine.ensureInitialized(File(modelDirPath))
-            if (initRes.isFailure) {
-                val err = initRes.exceptionOrNull()
+            val dir = File(modelDirPath)
+            val initIdRes = localPiperEngine.ensureInitialized(dir, TtsLanguagePreset.INDONESIAN)
+            if (initIdRes.isFailure) {
+                val err = initIdRes.exceptionOrNull()
                     ?: IllegalStateException("Gagal memuat mesin Piper lokal setelah impor.")
                 return Result.failure(err)
+            }
+            if (status.hasEnglishModel) {
+                val initEnRes = localPiperEngine.ensureInitialized(dir, TtsLanguagePreset.ENGLISH)
+                if (initEnRes.isFailure) {
+                    val err = initEnRes.exceptionOrNull()
+                        ?: IllegalStateException("Gagal memuat model Inggris (rem_en.onnx) setelah impor.")
+                    return Result.failure(err)
+                }
             }
         }
         return Result.success(status)
@@ -470,7 +489,13 @@ class TtsAudioManager(
 
     fun getCallEngineLabel(): String {
         if (isTtsMuted) return "Suara Dibisukan"
-        if (isLocalPiperPrimary()) return "Lokal · Piper"
+        if (isLocalPiperPrimary()) {
+            return if (localPiperStore.readStatus().hasEnglishModel) {
+                "Lokal · Piper (ID+EN)"
+            } else {
+                "Lokal · Piper"
+            }
+        }
         val active = getActiveProviderAndConfig()
         return if (active != null) {
             "${active.first.spec.displayName} · Cloud"
@@ -826,7 +851,10 @@ class TtsAudioManager(
         }
     }
 
-    suspend fun playLocalPiperTestSample(profileName: String = ""): Result<Unit> {
+    suspend fun playLocalPiperTestSample(
+        profileName: String = "",
+        bilingual: Boolean = false
+    ): Result<Unit> {
         val status = localPiperStore.readStatus()
         val modelDirPath = status.modelDirPath
         if (!status.isInstalled || modelDirPath == null) {
@@ -834,11 +862,40 @@ class TtsAudioManager(
                 IllegalStateException("Model Piper lokal belum terpasang. Impor paket .zip terlebih dahulu.")
             )
         }
+        if (bilingual && !status.hasEnglishModel) {
+            return Result.failure(
+                IllegalStateException("Model bahasa Inggris (rem_en.onnx) belum terpasang di paket Piper.")
+            )
+        }
         val cleanName = profileName.trim()
-        val sampleText = if (cleanName.isNotBlank()) {
-            "Halo Tuan $cleanName, suara offline Piper Rem aktif dan siap menemani."
+        val sampleChunks = if (bilingual) {
+            val idIntro = if (cleanName.isNotBlank()) {
+                "Halo Tuan $cleanName, suara dwibahasa Piper Rem aktif."
+            } else {
+                "Halo Tuan, suara dwibahasa Piper Rem aktif."
+            }
+            listOf(
+                PiperChunkRequest(
+                    text = IndonesianTtsNormalizer.normalize(idIntro, applyForeignPronunciation = true),
+                    languageCode = TtsLanguagePreset.INDONESIAN
+                ),
+                PiperChunkRequest(
+                    text = "Hello! My English voice is ready to practice with you anytime.",
+                    languageCode = TtsLanguagePreset.ENGLISH
+                )
+            )
         } else {
-            "Halo Tuan, suara offline Piper Rem aktif dan siap menemani."
+            val idOnly = if (cleanName.isNotBlank()) {
+                "Halo Tuan $cleanName, suara offline Piper Rem aktif dan siap menemani."
+            } else {
+                "Halo Tuan, suara offline Piper Rem aktif dan siap menemani."
+            }
+            listOf(
+                PiperChunkRequest(
+                    text = IndonesianTtsNormalizer.normalize(idOnly, applyForeignPronunciation = true),
+                    languageCode = TtsLanguagePreset.INDONESIAN
+                )
+            )
         }
 
         RemMediaControllerHost.pauseForChatTts()
@@ -852,33 +909,43 @@ class TtsAudioManager(
         }
         val myGen = playbackGen.incrementAndGet()
         localPiperStore.clearInitFailure()
-        val normalized = IndonesianTtsNormalizer.normalize(sampleText)
-        val synthRes = localPiperEngine.synthesize(normalized, File(modelDirPath))
-        if (synthRes.isSuccess) scheduleIdleUnload()
-        return synthRes.mapCatching { audio ->
-            if (myGen != playbackGen.get()) {
-                throw IllegalStateException("Pemutaran uji dibatalkan.")
-            }
-            activeFetchJob = scope.launch(Dispatchers.IO) {
-                try {
-                    val queue = Channel<LocalPiperAudio>(1)
+        val modelDir = File(modelDirPath)
+        val audios = mutableListOf<LocalPiperAudio>()
+        for (chunk in sampleChunks) {
+            val synthRes = localPiperEngine.synthesize(
+                cleanText = chunk.text,
+                modelDir = modelDir,
+                languageCode = chunk.languageCode
+            )
+            val audio = synthRes.getOrElse { return Result.failure(it) }
+            audios += audio
+        }
+        scheduleIdleUnload()
+        if (myGen != playbackGen.get()) {
+            return Result.failure(IllegalStateException("Pemutaran uji dibatalkan."))
+        }
+        activeFetchJob = scope.launch(Dispatchers.IO) {
+            try {
+                val queue = Channel<LocalPiperAudio>(audios.size.coerceAtLeast(1))
+                for (audio in audios) {
                     queue.send(audio)
-                    queue.close()
-                    playAudioQueueWithTrack(
-                        myGen = myGen,
-                        inCall = isCallModeActive,
-                        queue = queue,
-                        ignoreMute = true
-                    )
-                } finally {
-                    if (myGen == playbackGen.get() && activeBundledClip == null) {
-                        _isSpeaking.value = false
-                        _mouthLevel.value = 0f
-                        refreshCallAudioBusy()
-                    }
+                }
+                queue.close()
+                playAudioQueueWithTrack(
+                    myGen = myGen,
+                    inCall = isCallModeActive,
+                    queue = queue,
+                    ignoreMute = true
+                )
+            } finally {
+                if (myGen == playbackGen.get() && activeBundledClip == null) {
+                    _isSpeaking.value = false
+                    _mouthLevel.value = 0f
+                    refreshCallAudioBusy()
                 }
             }
         }
+        return Result.success(Unit)
     }
 
     fun setTtsMuted(muted: Boolean) {
@@ -1032,7 +1099,7 @@ class TtsAudioManager(
         }
     }
 
-    private fun resolveReadyLocalPiperDir(): Result<File> {
+    private fun resolveReadyLocalPiperStatus(): Result<Pair<LocalPiperModelStatus, File>> {
         val status = localPiperStore.readStatus()
         val modelDirPath = status.modelDirPath
         if (!status.isInstalled || modelDirPath == null) {
@@ -1042,7 +1109,7 @@ class TtsAudioManager(
         if (quarantineReason != null) {
             return Result.failure(IllegalStateException(quarantineReason))
         }
-        return Result.success(File(modelDirPath))
+        return Result.success(status to File(modelDirPath))
     }
 
     private suspend fun playTextWithLocalPiper(
@@ -1050,19 +1117,11 @@ class TtsAudioManager(
         myGen: Int,
         inCall: Boolean
     ): Result<Unit> {
-        val modelDir = resolveReadyLocalPiperDir().getOrElse { return Result.failure(it) }
-        val cleaned = SseTagParser.extractPlainSpeechText(rawText).ifBlank { rawText }
-        val normalized = IndonesianTtsNormalizer.normalize(cleaned)
-        if (!hasSpeakableContent(normalized)) {
-            return Result.failure(IllegalStateException("Teks TTS kosong."))
-        }
-        val rawChunks = SseTagParser.splitForTts(
-            text = normalized,
-            minLen = 28,
-            maxChunks = LOCAL_PIPER_MAX_CHUNKS,
-            maxTotalChars = LOCAL_PIPER_MAX_TOTAL_CHARS
+        val (status, modelDir) = resolveReadyLocalPiperStatus().getOrElse { return Result.failure(it) }
+        val chunks = prepareLocalPiperChunks(
+            rawText = rawText,
+            hasEnglishModel = status.hasEnglishModel
         )
-        val chunks = mergeAndFilterPiperChunks(rawChunks)
         if (chunks.isEmpty()) {
             return Result.failure(IllegalStateException("Teks TTS kosong."))
         }
@@ -1084,7 +1143,11 @@ class TtsAudioManager(
                 try {
                     for (chunk in chunks) {
                         if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                        val res = localPiperEngine.synthesize(chunk, modelDir)
+                        val res = localPiperEngine.synthesize(
+                            cleanText = chunk.text,
+                            modelDir = modelDir,
+                            languageCode = chunk.languageCode
+                        )
                         val audio = res.getOrNull()
                         if (audio != null) {
                             if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
@@ -1126,7 +1189,7 @@ class TtsAudioManager(
         initialBatch: String?,
         channel: Channel<String>
     ): Result<Unit> {
-        val modelDir = resolveReadyLocalPiperDir().getOrElse { return Result.failure(it) }
+        val (status, modelDir) = resolveReadyLocalPiperStatus().getOrElse { return Result.failure(it) }
 
         withContext(Dispatchers.Main.immediate) {
             activeBundledClip = null
@@ -1144,19 +1207,17 @@ class TtsAudioManager(
             val producer = launch(Dispatchers.IO) {
                 try {
                     suspend fun processRawBatch(rawBatch: String) {
-                        val cleaned = SseTagParser.extractPlainSpeechText(rawBatch).ifBlank { rawBatch }
-                        val normalized = IndonesianTtsNormalizer.normalize(cleaned)
-                        if (!hasSpeakableContent(normalized)) return
-                        val rawSubChunks = SseTagParser.splitForTts(
-                            text = normalized,
-                            minLen = 28,
-                            maxChunks = LOCAL_PIPER_MAX_CHUNKS,
-                            maxTotalChars = LOCAL_PIPER_MAX_TOTAL_CHARS
+                        val subChunks = prepareLocalPiperChunks(
+                            rawText = rawBatch,
+                            hasEnglishModel = status.hasEnglishModel
                         )
-                        val subChunks = mergeAndFilterPiperChunks(rawSubChunks)
                         for (sub in subChunks) {
                             if (isEffectiveTtsMuted(inCall) || myGen != playbackGen.get() || (inCall && !isCallModeActive)) break
-                            localPiperEngine.synthesize(sub, modelDir)
+                            localPiperEngine.synthesize(
+                                cleanText = sub.text,
+                                modelDir = modelDir,
+                                languageCode = sub.languageCode
+                            )
                                 .onSuccess { audio ->
                                     if (!isEffectiveTtsMuted(inCall) && myGen == playbackGen.get() && (!inCall || isCallModeActive)) {
                                         anyProduced.set(true)
@@ -1737,6 +1798,207 @@ class TtsAudioManager(
         private const val LOCAL_PIPER_IDLE_UNLOAD_MS = 10L * 60L * 1000L
         private const val TRIM_UNLOAD_MIN_IDLE_MS = 15_000L
         private const val LOCAL_PIPER_MIN_ALNUM_CHARS = 3
+
+        internal data class PiperChunkRequest(
+            val text: String,
+            val languageCode: String
+        )
+
+        private val QUOTED_ENGLISH_SPAN_REGEX = Regex(
+            """["“]([^"”\r\n]{3,})["”]|(?<=^|[\s(:])'([^'\r\n]{3,})'(?=$|[\s).,!?:;])"""
+        )
+        private val SENTENCE_BOUNDARY_SPLIT_REGEX = Regex("""(?<=[.!?])\s+|\n+""")
+        private val WORD_TOKEN_REGEX = Regex("""[A-Za-z]+(?:'[A-Za-z]+)?""")
+        private val ENGLISH_DIGRAPH_REGEX = Regex("""th|sh|ch|wh|qu|oo|ee|ea|ck|ght|tion|ment|ness|able|ing\b|ed\b|ly\b""")
+
+        private val INDONESIAN_MARKERS = setOf(
+            "aku", "kamu", "saya", "kita", "kami", "mereka", "dia", "kalian", "tuan", "nona",
+            "yang", "dan", "atau", "di", "ke", "dari", "untuk", "buat", "dengan", "tanpa",
+            "pada", "dalam", "tentang", "oleh", "sebagai", "karena", "sebab", "kalau", "jika",
+            "bila", "tapi", "tetapi", "namun", "padahal", "sedangkan", "jadi", "maka", "lalu",
+            "kemudian", "adalah", "ialah", "merupakan", "ada", "tidak", "tak", "bukan",
+            "jangan", "belum", "sudah", "udah", "telah", "akan", "mau", "ingin", "sedang",
+            "lagi", "masih", "pernah", "bisa", "dapat", "boleh", "harus", "wajib", "perlu",
+            "butuh", "suka", "cinta", "sayang", "tahu", "tau", "paham", "mengerti", "pikir",
+            "rasa", "lihat", "dengar", "bilang", "kata", "tanya", "jawab", "coba", "ambil",
+            "kasih", "beri", "simpan", "catat", "hapus", "ubah", "ganti", "cari", "cek",
+            "atur", "buka", "tutup", "mulai", "selesai", "lanjut", "berhenti", "makan",
+            "minum", "tidur", "kerja", "jalan", "pulang", "datang", "pergi", "masuk", "keluar",
+            "hari", "ini", "itu", "sini", "situ", "sana", "besok", "kemarin", "sekarang",
+            "nanti", "tadi", "dulu", "baru", "lama", "cepat", "lambat", "banyak", "sedikit",
+            "semua", "setiap", "beberapa", "lebih", "paling", "sangat", "banget", "sekali",
+            "aja", "saja", "juga", "pun", "kok", "sih", "nih", "dong", "deh", "ya", "yah",
+            "iya", "enggak", "nggak", "gak", "ga", "apa", "siapa", "mana", "kapan", "kenapa",
+            "mengapa", "bagaimana", "gimana", "berapa", "halo", "hai", "selamat", "pagi",
+            "siang", "sore", "malam", "terima", "maaf", "tolong", "silakan", "baik", "bagus",
+            "jelek", "enak", "susah", "mudah", "gampang", "sulit", "uang", "rupiah", "saldo",
+            "jurnal", "catatan", "jadwal", "pengingat", "tentu", "memang", "mungkin", "pasti",
+            "hanya", "cuma", "bahkan", "sampai", "hingga", "antara", "sekitar", "setelah",
+            "sebelum", "saat", "waktu", "ketika", "selama", "seperti", "kayak", "biar",
+            "supaya", "agar", "rapat", "harga"
+        )
+
+        private val ENGLISH_STRONG_MARKERS = setOf(
+            "the", "an", "is", "are", "am", "was", "were", "be", "been", "being",
+            "have", "has", "had", "do", "does", "did", "will", "would", "can", "could",
+            "should", "shall", "may", "might", "must", "this", "that", "these", "those",
+            "you", "your", "yours", "we", "our", "ours", "they", "their", "theirs",
+            "he", "his", "him", "she", "her", "hers", "it", "its", "me", "us", "them",
+            "my", "mine", "what", "when", "where", "why", "how", "who", "whom", "whose",
+            "which", "with", "for", "from", "into", "about", "through", "between", "under",
+            "over", "after", "before", "while", "until", "unless", "because", "although",
+            "though", "however", "actually", "basically", "honestly", "really", "very",
+            "just", "only", "also", "still", "already", "never", "always", "often",
+            "sometimes", "here", "there", "please", "thank", "thanks", "sorry", "excuse",
+            "hello", "hey", "good", "morning", "afternoon", "evening", "night", "welcome",
+            "sure", "alright", "let", "lets", "let's", "don't", "doesn't", "didn't",
+            "won't", "can't", "couldn't", "shouldn't", "wouldn't", "isn't", "aren't",
+            "wasn't", "weren't", "haven't", "hasn't", "hadn't", "i'm", "you're", "we're",
+            "they're", "he's", "she's", "it's", "that's", "there's", "here's", "what's",
+            "i've", "you've", "we've", "they've", "i'll", "you'll", "we'll", "they'll",
+            "i'd", "you'd", "we'd", "and", "but", "not", "or", "to", "of", "in", "on",
+            "at", "pass", "salt", "feeling", "today", "tomorrow", "yesterday",
+            "appreciate", "offer", "course", "problem", "understand", "mean", "means",
+            "say", "said", "tell", "told", "ask", "asked", "need", "want", "like", "love",
+            "know", "think", "believe", "remember", "forget", "try", "make", "made",
+            "take", "took", "give", "gave", "get", "got", "go", "went", "gone", "come",
+            "came", "see", "saw", "seen", "look", "listen", "hear", "heard", "speak",
+            "spoke", "talk", "read", "write", "wrote", "help", "check", "find", "found",
+            "keep", "kept", "leave", "left", "start", "stop", "ready", "time", "day",
+            "week", "year", "people", "person", "friend", "friends", "work", "home",
+            "life", "world", "something", "anything", "everything", "nothing", "someone",
+            "anyone", "everyone", "anytime", "practice"
+        )
+
+        internal fun isLikelyEnglishQuote(inner: String): Boolean {
+            val words = WORD_TOKEN_REGEX.findAll(inner)
+                .map { it.value.lowercase(Locale.ROOT) }
+                .toList()
+            if (words.size < 2) return false
+            if (words.any { it in INDONESIAN_MARKERS }) return false
+            val strongCount = words.count { it in ENGLISH_STRONG_MARKERS || it == "i" }
+            if (words.size == 2) return strongCount == 2
+            val hasApostropheOrDigraph = words.any { '\'' in it || ENGLISH_DIGRAPH_REGEX.containsMatchIn(it) }
+            return strongCount >= 2 || (strongCount >= 1 && hasApostropheOrDigraph)
+        }
+
+        internal fun isLikelyEnglishSentence(sentence: String): Boolean {
+            val words = WORD_TOKEN_REGEX.findAll(sentence)
+                .map { it.value.lowercase(Locale.ROOT) }
+                .toList()
+            if (words.size < 2) return false
+            if (words.any { it in INDONESIAN_MARKERS }) return false
+            val strongCount = words.count { it in ENGLISH_STRONG_MARKERS || it == "i" }
+            if (words.size == 2) return strongCount == 2
+            val hasApostropheOrDigraph = words.any { '\'' in it || ENGLISH_DIGRAPH_REGEX.containsMatchIn(it) }
+            return strongCount >= 2 || (strongCount >= 1 && words.count { it.length >= 3 } >= 2 && hasApostropheOrDigraph)
+        }
+
+        internal fun splitUntaggedEnglishSpans(segments: List<SpeechSegment>): List<SpeechSegment> {
+            if (segments.isEmpty()) return emptyList()
+            val rawOut = mutableListOf<SpeechSegment>()
+
+            fun appendSentenceSplit(text: String) {
+                val trimmed = text.trim()
+                if (!hasSpeakableContent(trimmed)) return
+                val sentences = SENTENCE_BOUNDARY_SPLIT_REGEX.split(trimmed)
+                for (sent in sentences) {
+                    val piece = sent.trim()
+                    if (!hasSpeakableContent(piece)) continue
+                    val lang = if (isLikelyEnglishSentence(piece)) {
+                        TtsLanguagePreset.ENGLISH
+                    } else {
+                        TtsLanguagePreset.INDONESIAN
+                    }
+                    rawOut += SpeechSegment(text = piece, languageCode = lang)
+                }
+            }
+
+            for (seg in segments) {
+                if (seg.languageCode != TtsLanguagePreset.INDONESIAN) {
+                    rawOut += seg
+                    continue
+                }
+                val text = seg.text
+                var cursor = 0
+                for (match in QUOTED_ENGLISH_SPAN_REGEX.findAll(text)) {
+                    val inner = match.groupValues[1].ifEmpty { match.groupValues[2] }.trim()
+                    if (!isLikelyEnglishQuote(inner)) continue
+                    if (match.range.first > cursor) {
+                        appendSentenceSplit(text.substring(cursor, match.range.first))
+                    }
+                    rawOut += SpeechSegment(text = inner, languageCode = TtsLanguagePreset.ENGLISH)
+                    cursor = match.range.last + 1
+                }
+                if (cursor < text.length) {
+                    appendSentenceSplit(text.substring(cursor))
+                }
+            }
+
+            val merged = mutableListOf<SpeechSegment>()
+            for (seg in rawOut) {
+                if (!hasSpeakableContent(seg.text)) continue
+                val prev = merged.lastOrNull()
+                if (prev != null && prev.languageCode == seg.languageCode) {
+                    merged[merged.lastIndex] = prev.copy(text = "${prev.text} ${seg.text}".trim())
+                } else {
+                    merged += seg
+                }
+            }
+            return merged
+        }
+
+        internal fun prepareLocalPiperSegments(
+            rawText: String,
+            hasEnglishModel: Boolean
+        ): List<SpeechSegment> {
+            val extracted = SseTagParser.extractSpeechSegments(
+                raw = rawText,
+                defaultLanguage = TtsLanguagePreset.INDONESIAN
+            ).ifEmpty {
+                val plain = SseTagParser.extractPlainSpeechText(rawText).ifBlank { rawText }.trim()
+                if (hasSpeakableContent(plain)) {
+                    listOf(SpeechSegment(text = plain, languageCode = TtsLanguagePreset.INDONESIAN))
+                } else {
+                    emptyList()
+                }
+            }
+            if (extracted.isEmpty()) return emptyList()
+            return if (hasEnglishModel) splitUntaggedEnglishSpans(extracted) else extracted
+        }
+
+        internal fun prepareLocalPiperChunks(
+            rawText: String,
+            hasEnglishModel: Boolean
+        ): List<PiperChunkRequest> {
+            val segments = prepareLocalPiperSegments(rawText, hasEnglishModel)
+            if (segments.isEmpty()) return emptyList()
+            val out = mutableListOf<PiperChunkRequest>()
+            for (seg in segments) {
+                val normalized = IndonesianTtsNormalizer.normalizeForLanguage(
+                    raw = seg.text,
+                    languageCode = seg.languageCode,
+                    applyForeignPronunciation = true
+                )
+                if (!hasSpeakableContent(normalized)) continue
+                val rawChunks = SseTagParser.splitForTts(
+                    text = normalized,
+                    minLen = 28,
+                    maxChunks = LOCAL_PIPER_MAX_CHUNKS,
+                    maxTotalChars = LOCAL_PIPER_MAX_TOTAL_CHARS
+                )
+                val subChunks = mergeAndFilterPiperChunks(rawChunks)
+                val targetModelLang = if (hasEnglishModel && seg.languageCode == TtsLanguagePreset.ENGLISH) {
+                    TtsLanguagePreset.ENGLISH
+                } else {
+                    TtsLanguagePreset.INDONESIAN
+                }
+                for (sub in subChunks) {
+                    out += PiperChunkRequest(text = sub, languageCode = targetModelLang)
+                }
+            }
+            return out
+        }
 
         internal fun mergeAndFilterPiperChunks(
             rawChunks: List<String>,

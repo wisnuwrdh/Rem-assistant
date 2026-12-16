@@ -957,6 +957,7 @@ private fun SetelanTabHost(
         onImportLocalPiperZip = asistenViewModel::importLocalPiperModel,
         onDeleteLocalPiperModel = asistenViewModel::deleteLocalPiperModel,
         onTestLocalPiperVoice = asistenViewModel::testLocalPiperVoice,
+        onTestLocalPiperBilingualVoice = asistenViewModel::testLocalPiperBilingualVoice,
         onSetNotifHabitEnabled = asistenViewModel::setNotifHabitEnabled,
         onSetNotifTodoEnabled = asistenViewModel::setNotifTodoEnabled,
         onSetNotifTimes = asistenViewModel::setNotifTimes,
