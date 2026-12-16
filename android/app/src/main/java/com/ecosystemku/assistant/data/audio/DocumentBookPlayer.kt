@@ -915,7 +915,7 @@ class DocumentBookPlayer(
         rawSentence: String,
         modelLanguageCode: String,
         hasEnglishModel: Boolean
-    ): List<TtsAudioManager.PiperChunkRequest> {
+    ): List<PiperChunkRequest> {
         return if (modelLanguageCode == TtsLanguagePreset.INDONESIAN) {
             TtsAudioManager.prepareLocalPiperChunks(
                 rawText = rawSentence,
@@ -926,13 +926,13 @@ class DocumentBookPlayer(
             if (normalized.isBlank() || !normalized.any { it.isLetterOrDigit() }) {
                 emptyList()
             } else {
-                listOf(TtsAudioManager.PiperChunkRequest(text = normalized, languageCode = modelLanguageCode))
+                listOf(PiperChunkRequest(text = normalized, languageCode = modelLanguageCode))
             }
         }
     }
 
     private suspend fun synthesizeBookChunks(
-        chunks: List<TtsAudioManager.PiperChunkRequest>,
+        chunks: List<PiperChunkRequest>,
         modelDir: File,
         speed: Float
     ): Result<List<LocalPiperAudio>> {

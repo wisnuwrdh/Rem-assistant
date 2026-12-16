@@ -55,6 +55,11 @@ import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.sqrt
 
+internal data class PiperChunkRequest(
+    val text: String,
+    val languageCode: String
+)
+
 @OptIn(UnstableApi::class)
 class TtsAudioManager(
     context: Context,
@@ -1798,11 +1803,6 @@ class TtsAudioManager(
         private const val LOCAL_PIPER_IDLE_UNLOAD_MS = 10L * 60L * 1000L
         private const val TRIM_UNLOAD_MIN_IDLE_MS = 15_000L
         private const val LOCAL_PIPER_MIN_ALNUM_CHARS = 3
-
-        internal data class PiperChunkRequest(
-            val text: String,
-            val languageCode: String
-        )
 
         private val QUOTED_ENGLISH_SPAN_REGEX = Regex(
             """["“]([^"”\r\n]{3,})["”]|(?<=^|[\s(:])'([^'\r\n]{3,})'(?=$|[\s).,!?:;])"""
