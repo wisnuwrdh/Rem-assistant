@@ -85,8 +85,8 @@ object RemVoiceClipSelector {
         """\b(selamat siang|selamat sore|konnichiwa|good afternoon)\b|^(siang|sore)[!?. ]*$"""
     )
     private val NIGHT_REGEX = Regex("""\b(selamat malam|konbanwa|good evening)\b|^malam[!?. ]*$""")
-    private val SIMPLE_GREETING_REGEX = Regex("""^(hai|halo|hello|hi|rem|p|permisi)[!?. ]*$""")
-    private val SHORT_ACK_REGEX = Regex("""^(oke|ok|siap|baik|lanjut|ya|iya|gas|sip)[!?. ]*$""")
+    private val SIMPLE_GREETING_REGEX = Regex("""^(?:(?:hai|halo|hello|hi|p|permisi)(?:\s+rem)?|rem)[!?. ]*$""")
+    private val SHORT_ACK_REGEX = Regex("""^(?:oke|ok|siap|baik|lanjut|ya|iya|gas|sip)(?:\s+rem)?[!?. ]*$""")
     private val ENCOURAGE_REPLY_REGEX = Regex(
         """\b(semangat|pasti bisa|jangan menyerah|pelan-pelan|rem percaya|rem dukung|rem temani|bisa melewati|jangan berkecil hati)\b"""
     )

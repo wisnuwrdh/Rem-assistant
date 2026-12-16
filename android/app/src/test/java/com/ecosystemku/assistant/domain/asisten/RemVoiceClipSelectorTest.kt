@@ -99,6 +99,23 @@ class RemVoiceClipSelectorTest {
                 )
             )
         )
+        assertEquals(
+            RemVoiceClipSelector.GREET_MORNING_CLIPS,
+            RemVoiceClipSelector.resolveCandidatePool(
+                ChatVoiceClipContext(
+                    userMessage = "halo",
+                    isFirstTurn = true,
+                    isReturnAfterGap = false,
+                    hourOfDay = 8
+                )
+            )
+        )
+        assertEquals(
+            RemVoiceClipSelector.ACK_CLIPS,
+            RemVoiceClipSelector.resolveCandidatePool(
+                ChatVoiceClipContext(userMessage = "oke rem")
+            )
+        )
     }
 
     @Test
