@@ -64,6 +64,8 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.GraphicEq
+import com.ecosystemku.assistant.data.audio.AmbientMixPreset
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -238,6 +240,15 @@ fun AsistenScreen(
     onUnlinkMusicFolder: () -> Unit = {},
     onPlayMusicTrack: (List<LocalMusicTrack>, Int, Boolean) -> Unit = { _, _, _ -> },
     onPlayMusicUris: (List<Uri>) -> Unit = {},
+    onToggleAmbientPlaying: () -> Unit = {},
+    onSetAmbientChannelVolume: (String, Float) -> Unit = { _, _ -> },
+    onApplyAmbientPreset: (AmbientMixPreset) -> Unit = {},
+    onSaveCustomAmbientMix: (String) -> Unit = {},
+    onDeleteCustomAmbientMix: (String) -> Unit = {},
+    onSetAmbientTimerMinutes: (Int) -> Unit = {},
+    onResetAmbientVolumes: () -> Unit = {},
+    onImportCustomAmbientMusic: (Uri) -> Unit = {},
+    onClearCustomAmbientMusic: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lightTheme = isEcosystemLightTheme
@@ -486,6 +497,7 @@ fun AsistenScreen(
                     var menuExpanded by remember { mutableStateOf(false) }
                     var showSessionsDialog by remember { mutableStateOf(false) }
                     var confirmClearChat by remember { mutableStateOf(false) }
+                    var showAmbientSheet by remember { mutableStateOf(false) }
 
                     Row(
                         modifier = Modifier
@@ -578,6 +590,28 @@ fun AsistenScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (uiState.ambientState.isPlaying) AccentBlue.copy(alpha = 0.14f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Suara Alam",
+                                        onClick = { showAmbientSheet = true }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.GraphicEq,
+                                    contentDescription = "Suara Alam",
+                                    tint = if (uiState.ambientState.isPlaying) AccentBlue else TextMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
@@ -867,6 +901,22 @@ fun AsistenScreen(
                                 onClearChat()
                             },
                             onDismiss = { confirmClearChat = false }
+                        )
+                    }
+
+                    if (showAmbientSheet) {
+                        AmbientMixerSheet(
+                            state = uiState.ambientState,
+                            onDismiss = { showAmbientSheet = false },
+                            onTogglePlaying = onToggleAmbientPlaying,
+                            onChangeChannelVolume = onSetAmbientChannelVolume,
+                            onApplyPreset = onApplyAmbientPreset,
+                            onSaveCustomMix = onSaveCustomAmbientMix,
+                            onDeleteCustomMix = onDeleteCustomAmbientMix,
+                            onSetTimerMinutes = onSetAmbientTimerMinutes,
+                            onResetVolumes = onResetAmbientVolumes,
+                            onImportCustomMusic = onImportCustomAmbientMusic,
+                            onClearCustomMusic = onClearCustomAmbientMusic
                         )
                     }
 

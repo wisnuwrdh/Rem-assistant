@@ -64,8 +64,8 @@ android {
     }
 
     androidResources {
-        // Pastikan file Live2D .moc3 & audio .mp3 tidak dikompresi ulang
-        noCompress += listOf("moc3", "mp3", "json", "png")
+        // Pastikan file Live2D .moc3 & audio .mp3/.ogg tidak dikompresi ulang
+        noCompress += listOf("moc3", "mp3", "ogg", "json", "png")
     }
 
     packaging {

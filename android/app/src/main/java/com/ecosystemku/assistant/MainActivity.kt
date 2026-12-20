@@ -868,6 +868,15 @@ private fun AsistenTabHost(
         onUnlinkMusicFolder = asistenViewModel::unlinkMusicFolder,
         onPlayMusicTrack = asistenViewModel::playTrackFromLibrary,
         onPlayMusicUris = asistenViewModel::playPickedAudioUris,
+        onToggleAmbientPlaying = asistenViewModel::toggleAmbientPlaying,
+        onSetAmbientChannelVolume = asistenViewModel::setAmbientChannelVolume,
+        onApplyAmbientPreset = asistenViewModel::applyAmbientPreset,
+        onSaveCustomAmbientMix = asistenViewModel::saveCustomAmbientMix,
+        onDeleteCustomAmbientMix = asistenViewModel::deleteCustomAmbientMix,
+        onSetAmbientTimerMinutes = asistenViewModel::setAmbientTimerMinutes,
+        onResetAmbientVolumes = asistenViewModel::resetAmbientVolumes,
+        onImportCustomAmbientMusic = asistenViewModel::importCustomAmbientMusic,
+        onClearCustomAmbientMusic = asistenViewModel::clearCustomAmbientMusic,
         modifier = modifier
     )
 }

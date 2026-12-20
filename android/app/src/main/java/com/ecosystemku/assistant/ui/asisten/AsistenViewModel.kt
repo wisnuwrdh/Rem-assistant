@@ -11,6 +11,15 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ecosystemku.assistant.assist.AssistCallLaunchPolicy
+import com.ecosystemku.assistant.data.audio.AmbientAudioEngine
+import com.ecosystemku.assistant.data.audio.AmbientChannel
+import com.ecosystemku.assistant.data.audio.AmbientFadeHelper
+import com.ecosystemku.assistant.data.audio.AmbientMixPreset
+import com.ecosystemku.assistant.data.audio.AmbientPersistedState
+import com.ecosystemku.assistant.data.audio.AmbientPrefsKeys
+import com.ecosystemku.assistant.data.audio.AmbientPresets
+import com.ecosystemku.assistant.data.audio.AmbientStateCodec
+import com.ecosystemku.assistant.data.audio.AmbientUiState
 import com.ecosystemku.assistant.data.audio.BookBookmarkStore
 import com.ecosystemku.assistant.data.audio.BookPlayResolution
 import com.ecosystemku.assistant.data.audio.CallAudioRoute
@@ -246,6 +255,7 @@ data class AsistenUiState(
     val activeScheduleSlotId: String? = null,
     val stageParticleEffect: String = StageParticleEffect.NONE.id,
     val stageParticleDensity: String = StageParticleDensity.MEDIUM.id,
+    val ambientState: AmbientUiState = AmbientUiState(),
     val currentExpression: String = "none",
     val stageFraction: Float = 0.56f,
     val isStageHidden: Boolean = false,
@@ -506,6 +516,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var displayedStageParticleEffect: String = StageParticleEffect.NONE.id
     private var displayedStageParticleDensity: String = StageParticleDensity.MEDIUM.id
     private val wallpaperStorageMutex = Mutex()
+    private val ambientAudioEngine = AmbientAudioEngine(application)
+    private var ambientTimerJob: Job? = null
     private val cloudBackupDelegate = AsistenCloudBackupDelegate(
         appContext = application,
         asistenPrefs = asistenPrefs,
@@ -876,11 +888,32 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 stageSchedule = stageSchedule,
                 activeScheduleSlotId = scheduleOccurrence.slotEnum.id,
                 stageParticleEffect = manualParticleEffect,
-                stageParticleDensity = particleDensity
+                stageParticleDensity = particleDensity,
+                ambientState = run {
+                    val ambientPersisted = AmbientStateCodec.decode(
+                        asistenPrefs.getString(AmbientPrefsKeys.PREF_AMBIENT_STATE_JSON, null)
+                    )
+                    val customFile = asistenPrefs.getString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_FILE, null)
+                        ?.trim()?.takeIf { it.isNotEmpty() }
+                        ?.takeIf { File(File(app.filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR), it).exists() }
+                    val customLabel = if (customFile != null) {
+                        asistenPrefs.getString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_LABEL, null)
+                            ?.trim()?.takeIf { it.isNotEmpty() }
+                    } else null
+                    val prevAmbient = it.ambientState
+                    prevAmbient.copy(
+                        volumes = ambientPersisted.volumes,
+                        customMixes = ambientPersisted.customMixes,
+                        timerMinutes = if (prevAmbient.isPlaying) prevAmbient.timerMinutes else ambientPersisted.lastTimerMinutes,
+                        customMusicFile = customFile,
+                        customMusicLabel = customLabel
+                    )
+                }
             )
         }
         syncStageActive()
         syncStageScheduleTicker()
+        syncAmbientPlayback()
         val habitTime = dailyOsPrefs.getString("do_notif_habit", "07:00") ?: "07:00"
         val todoTime = dailyOsPrefs.getString("do_notif_todo", "15:00") ?: "15:00"
         DailyOsNotificationHelper.syncSchedules(
@@ -970,6 +1003,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 if (!speaking && pendingScheduledCostumeSlotKey != null) {
                     evaluateStageSchedule()
                 }
+                syncAmbientPlayback()
             }
         }
 
@@ -4171,12 +4205,305 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         return kontenKuAiClient.suggestPillars(nicheHint, _uiState.value.kontenKuState.profile)
     }
 
+    // ── Ambient Sound Mixer (Foreground-only, ala A Soft Murmur) ───────────
+    fun toggleAmbientPlaying() {
+        val current = _uiState.value.ambientState
+        if (!current.isPlaying && !current.hasActiveVolume) {
+            showBannerMessage("Geser salah satu slider atau pilih preset suara dulu")
+            return
+        }
+        val nextPlaying = !current.isPlaying
+        val nextRemaining = if (nextPlaying && current.timerMinutes > 0 && current.remainingSeconds <= 0) {
+            current.timerMinutes * 60
+        } else {
+            current.remainingSeconds
+        }
+        _uiState.update {
+            it.copy(
+                ambientState = it.ambientState.copy(
+                    isPlaying = nextPlaying,
+                    remainingSeconds = nextRemaining
+                )
+            )
+        }
+        syncAmbientPlayback()
+        syncAmbientTimer()
+    }
+
+    fun setAmbientChannelVolume(channelId: String, volume: Float) {
+        if (channelId !in AmbientChannel.validIds) return
+        val current = _uiState.value.ambientState
+        val clamped = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0f
+        val nextVolumes = current.volumes.toMutableMap().apply {
+            if (clamped <= 0.005f) remove(channelId) else put(channelId, clamped)
+        }
+        val hasAny = nextVolumes.values.any { it > 0.005f }
+        val nextPlaying = when {
+            !hasAny -> false
+            clamped > 0.005f && !current.isPlaying && isForeground -> true
+            else -> current.isPlaying
+        }
+        val nextRemaining = if (nextPlaying && !current.isPlaying && current.timerMinutes > 0) {
+            current.timerMinutes * 60
+        } else if (!nextPlaying) {
+            if (current.timerMinutes > 0) current.timerMinutes * 60 else 0
+        } else {
+            current.remainingSeconds
+        }
+        val updated = current.copy(
+            isPlaying = nextPlaying,
+            volumes = nextVolumes,
+            remainingSeconds = nextRemaining
+        )
+        _uiState.update { it.copy(ambientState = updated) }
+        persistAmbientState(updated)
+        syncAmbientPlayback()
+        syncAmbientTimer()
+    }
+
+    fun applyAmbientPreset(preset: AmbientMixPreset) {
+        val current = _uiState.value.ambientState
+        val cleanVolumes = AmbientStateCodec.sanitizeVolumes(preset.volumes)
+        if (cleanVolumes.isEmpty()) return
+        val nextRemaining = if (current.timerMinutes > 0) current.timerMinutes * 60 else 0
+        val updated = current.copy(
+            isPlaying = isForeground,
+            volumes = cleanVolumes,
+            remainingSeconds = nextRemaining
+        )
+        _uiState.update { it.copy(ambientState = updated) }
+        persistAmbientState(updated)
+        syncAmbientPlayback()
+        syncAmbientTimer()
+        showBannerMessage("Mix \"${preset.name}\" aktif")
+    }
+
+    fun saveCustomAmbientMix(name: String) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isEmpty()) return
+        val current = _uiState.value.ambientState
+        val cleanVolumes = AmbientStateCodec.sanitizeVolumes(current.volumes)
+        if (cleanVolumes.isEmpty()) return
+        val newMix = AmbientMixPreset(
+            id = "mix_${System.currentTimeMillis()}",
+            name = cleanName,
+            volumes = cleanVolumes,
+            isBuiltIn = false
+        )
+        val updated = current.copy(customMixes = current.customMixes + newMix)
+        _uiState.update { it.copy(ambientState = updated) }
+        persistAmbientState(updated)
+        showBannerMessage("Mix \"$cleanName\" disimpan")
+    }
+
+    fun deleteCustomAmbientMix(mixId: String) {
+        val current = _uiState.value.ambientState
+        val nextMixes = current.customMixes.filterNot { it.id == mixId }
+        if (nextMixes.size == current.customMixes.size) return
+        val updated = current.copy(customMixes = nextMixes)
+        _uiState.update { it.copy(ambientState = updated) }
+        persistAmbientState(updated)
+    }
+
+    fun setAmbientTimerMinutes(minutes: Int) {
+        val cleanMinutes = minutes.takeIf { it in AmbientPresets.TIMER_OPTIONS_MINUTES } ?: 0
+        val current = _uiState.value.ambientState
+        val updated = current.copy(
+            timerMinutes = cleanMinutes,
+            remainingSeconds = if (cleanMinutes > 0) cleanMinutes * 60 else 0
+        )
+        _uiState.update { it.copy(ambientState = updated) }
+        persistAmbientState(updated)
+        syncAmbientPlayback()
+        syncAmbientTimer()
+    }
+
+    fun resetAmbientVolumes() {
+        val current = _uiState.value.ambientState
+        val updated = current.copy(
+            isPlaying = false,
+            volumes = emptyMap(),
+            remainingSeconds = if (current.timerMinutes > 0) current.timerMinutes * 60 else 0
+        )
+        _uiState.update { it.copy(ambientState = updated) }
+        persistAmbientState(updated)
+        syncAmbientPlayback()
+        syncAmbientTimer()
+    }
+
+    fun importCustomAmbientMusic(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val displayName = withContext(Dispatchers.IO) {
+                resolveDisplayNameFromUri(app, uri)?.trim()?.takeIf { it.isNotEmpty() } ?: "Musik Ambient"
+            }
+            val savedName = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(app.filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR).apply { mkdirs() }
+                    val rawExt = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    val ext = rawExt.takeIf { it in setOf("mp3", "ogg", "m4a", "wav", "aac", "flac", "opus") } ?: "mp3"
+                    val outName = "custom_${System.currentTimeMillis()}.$ext"
+                    val outFile = File(dir, outName)
+                    val input = app.contentResolver.openInputStream(uri) ?: return@runCatching null
+                    input.use { ins ->
+                        FileOutputStream(outFile).use { outs ->
+                            ins.copyTo(outs)
+                        }
+                    }
+                    if (!outFile.exists() || outFile.length() == 0L) {
+                        outFile.delete()
+                        return@runCatching null
+                    }
+                    dir.listFiles()?.forEach { old ->
+                        if (old.isFile && old.name != outName) old.delete()
+                    }
+                    outName
+                }.getOrNull()
+            }
+            if (savedName == null) {
+                showBannerMessage("Gagal memuat file audio ambient")
+                return@launch
+            }
+            asistenPrefs.edit()
+                .putString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_FILE, savedName)
+                .putString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_LABEL, displayName)
+                .apply()
+            val current = _uiState.value.ambientState
+            val nextVolumes = current.volumes.toMutableMap()
+            if ((nextVolumes[AmbientChannel.CUSTOM_MUSIC.id] ?: 0f) <= 0.005f) {
+                nextVolumes[AmbientChannel.CUSTOM_MUSIC.id] = 0.5f
+            }
+            val updated = current.copy(
+                volumes = nextVolumes,
+                customMusicFile = savedName,
+                customMusicLabel = displayName,
+                isPlaying = isForeground
+            )
+            _uiState.update { it.copy(ambientState = updated) }
+            persistAmbientState(updated)
+            syncAmbientPlayback()
+            syncAmbientTimer()
+            showBannerMessage("Audio ambient \"$displayName\" siap diputar")
+        }
+    }
+
+    fun clearCustomAmbientMusic() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            withContext(Dispatchers.IO) {
+                File(app.filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR).listFiles()?.forEach { it.delete() }
+            }
+            asistenPrefs.edit()
+                .remove(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_FILE)
+                .remove(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_LABEL)
+                .apply()
+            val current = _uiState.value.ambientState
+            val nextVolumes = current.volumes.toMutableMap().apply {
+                remove(AmbientChannel.CUSTOM_MUSIC.id)
+            }
+            val hasAny = nextVolumes.values.any { it > 0.005f }
+            val updated = current.copy(
+                volumes = nextVolumes,
+                customMusicFile = null,
+                customMusicLabel = null,
+                isPlaying = current.isPlaying && hasAny
+            )
+            _uiState.update { it.copy(ambientState = updated) }
+            persistAmbientState(updated)
+            syncAmbientPlayback()
+            syncAmbientTimer()
+            showBannerMessage("Audio ambient kustom dihapus")
+        }
+    }
+
+    private fun persistAmbientState(state: AmbientUiState) {
+        val persisted = AmbientPersistedState(
+            volumes = state.volumes,
+            customMixes = state.customMixes,
+            lastTimerMinutes = state.timerMinutes
+        )
+        asistenPrefs.edit()
+            .putString(AmbientPrefsKeys.PREF_AMBIENT_STATE_JSON, AmbientStateCodec.encode(persisted))
+            .apply()
+    }
+
+    private fun syncAmbientPlayback() {
+        val st = _uiState.value
+        val ambient = st.ambientState
+        val shouldPlay = isForeground && ambient.isPlaying && ambient.hasActiveVolume && !st.isCallModeActive
+        if (!shouldPlay) {
+            ambientAudioEngine.releaseAll()
+            return
+        }
+        val gain = AmbientFadeHelper.effectiveGain(
+            timerEnabled = ambient.timerMinutes > 0,
+            remainingSeconds = ambient.remainingSeconds,
+            isCallModeActive = st.isCallModeActive,
+            isSpeaking = st.isSpeaking
+        )
+        val customFile = ambient.customMusicFile
+            ?.takeIf { it.isNotBlank() }
+            ?.let { File(File(getApplication<Application>().filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR), it) }
+        ambientAudioEngine.updateState(
+            active = true,
+            volumes = ambient.volumes,
+            customMusicFile = customFile,
+            gainMultiplier = gain
+        )
+    }
+
+    private fun syncAmbientTimer() {
+        val ambient = _uiState.value.ambientState
+        val shouldTick = isForeground && ambient.isPlaying && ambient.timerMinutes > 0 && ambient.remainingSeconds > 0
+        if (!shouldTick) {
+            ambientTimerJob?.cancel()
+            ambientTimerJob = null
+            return
+        }
+        if (ambientTimerJob?.isActive == true) return
+        ambientTimerJob = viewModelScope.launch {
+            while (isForeground) {
+                delay(1_000L)
+                val curr = _uiState.value.ambientState
+                if (!curr.isPlaying || curr.timerMinutes <= 0) {
+                    break
+                }
+                val nextSec = (curr.remainingSeconds - 1).coerceAtLeast(0)
+                if (nextSec <= 0) {
+                    _uiState.update {
+                        it.copy(
+                            ambientState = it.ambientState.copy(
+                                isPlaying = false,
+                                remainingSeconds = 0
+                            )
+                        )
+                    }
+                    syncAmbientPlayback()
+                    showBannerMessage("Timer suara alam selesai")
+                    break
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            ambientState = it.ambientState.copy(remainingSeconds = nextSec)
+                        )
+                    }
+                    if (nextSec <= AmbientFadeHelper.FADE_OUT_SECONDS) {
+                        syncAmbientPlayback()
+                    }
+                }
+            }
+            ambientTimerJob = null
+        }
+    }
+
     fun setForegroundActive(active: Boolean) {
         isForeground = active
         _isForegroundFlow.value = active
         val inCall = _uiState.value.isCallModeActive
         syncStageActive()
         syncStageScheduleTicker()
+        syncAmbientPlayback()
+        syncAmbientTimer()
         if (!active) {
             idleTimerJob?.cancel()
             idleTimerJob = null
@@ -4239,6 +4566,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         hideIdleBubble()
 
         stageController.setActive(false)
+        ambientAudioEngine.releaseAll()
+        ambientTimerJob?.cancel()
+        ambientTimerJob = null
         audioManager.setCallTwsMicMode(_uiState.value.callTwsMicMode)
         audioManager.enterCallMode(preferSpeakerWhenNoExternal = true)
         if (_uiState.value.callBackgroundEnabled) {
@@ -4281,6 +4611,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         if (pendingScheduledCostumeSlotKey != null) {
             evaluateStageSchedule()
         }
+        syncAmbientPlayback()
+        syncAmbientTimer()
     }
 
     fun toggleCallMicMute() {
@@ -5119,6 +5451,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         RemCallServiceHost.onEndCallRequested = null
         RemCallServiceHost.stop(getApplication())
+        ambientTimerJob?.cancel()
+        ambientTimerJob = null
+        ambientAudioEngine.releaseAll()
         audioManager.release()
     }
 
