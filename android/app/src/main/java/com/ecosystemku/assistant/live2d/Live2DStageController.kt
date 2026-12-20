@@ -28,6 +28,7 @@ interface Live2DStageController {
     fun setBackground(imageUrl: String?, dimAlpha: Float)
     fun setTheme(isLight: Boolean) {}
     fun setCostume(costume: String, modelUrl: String? = null) {}
+    fun setParticle(effect: String, density: String) {}
 }
 
 interface Live2DStageCallbacks {
@@ -48,6 +49,8 @@ class WebViewLive2DStageController(
     private var pendingIsLight: Boolean = false
     private var pendingCostumeId: String = "maid"
     private var pendingModelUrl: String? = null
+    private var pendingParticleEffect: String = "none"
+    private var pendingParticleDensity: String = "medium"
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -150,6 +153,7 @@ class WebViewLive2DStageController(
                     view.evaluateJavascript(buildSetCostumeScript(pendingCostumeId, pendingModelUrl), null)
                     val bgExpr = buildSetBackgroundScript(pendingBgUrl, pendingBgDim)
                     view.evaluateJavascript(bgExpr, null)
+                    view.evaluateJavascript(buildSetParticleScript(pendingParticleEffect, pendingParticleDensity), null)
                     if (!isActive) view.evaluateJavascript("window.StageAPI?.pause?.();", null)
                 }
 
@@ -241,6 +245,14 @@ class WebViewLive2DStageController(
         evalJs(buildSetCostumeScript(normalizedId, normalizedUrl))
     }
 
+    override fun setParticle(effect: String, density: String) {
+        val cleanEffect = StageParticleEffect.fromIdOrDefault(effect).id
+        val cleanDensity = StageParticleDensity.fromIdOrDefault(density).id
+        pendingParticleEffect = cleanEffect
+        pendingParticleDensity = cleanDensity
+        evalJs(buildSetParticleScript(cleanEffect, cleanDensity))
+    }
+
     private fun buildSetCostumeScript(costumeId: String, modelUrl: String?): String {
         val urlArg = if (modelUrl.isNullOrBlank()) "null" else JSONObject.quote(modelUrl)
         return "window.StageAPI?.setCostume?.(${JSONObject.quote(costumeId)}, $urlArg);"
@@ -249,6 +261,10 @@ class WebViewLive2DStageController(
     private fun buildSetBackgroundScript(imageUrl: String?, dimAlpha: Float): String {
         val urlArg = if (imageUrl.isNullOrBlank()) "null" else JSONObject.quote(imageUrl)
         return "window.StageAPI?.setBackground?.($urlArg, $dimAlpha);"
+    }
+
+    private fun buildSetParticleScript(effect: String, density: String): String {
+        return "window.StageAPI?.setParticle?.(${JSONObject.quote(effect)}, ${JSONObject.quote(density)});"
     }
 
     private fun evalJs(script: String) {

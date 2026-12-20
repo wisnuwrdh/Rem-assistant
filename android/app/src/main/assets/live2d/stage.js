@@ -810,6 +810,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       try { app.ticker.stop(); } catch (_) {}
+      window.ParticleEngine?.pause?.();
     } else if (!pausedByHost && model && tickerStarted) {
       try {
         const gl = app.renderer.gl;
@@ -819,17 +820,22 @@
         }
         resizeStage();
         app.ticker.start();
+        window.ParticleEngine?.resume?.();
       } catch (_) {}
+    } else if (!pausedByHost) {
+      window.ParticleEngine?.resume?.();
     }
   });
 
   window.StageAPI.pause = function () {
     pausedByHost = true;
     try { app.ticker.stop(); } catch (_) {}
+    window.ParticleEngine?.pause?.();
   };
   window.StageAPI.resume = function () {
     pausedByHost = false;
     if (document.hidden) return;
+    window.ParticleEngine?.resume?.();
     try {
       const gl = app.renderer.gl;
       if (gl && gl.isContextLost && gl.isContextLost()) {
@@ -841,6 +847,10 @@
     } catch (_) {
       window.location.reload();
     }
+  };
+
+  window.StageAPI.setParticle = function (effect, density) {
+    window.ParticleEngine?.setConfig?.(effect, density);
   };
 
   window.StageAPI.setTheme = function (isLight) {
