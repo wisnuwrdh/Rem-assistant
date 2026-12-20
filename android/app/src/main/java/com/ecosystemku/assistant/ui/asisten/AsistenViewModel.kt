@@ -104,6 +104,10 @@ import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.domain.asisten.RemVoiceClipSelector
+import com.ecosystemku.assistant.live2d.AndroidCostumeBaseAssetsProvider
+import com.ecosystemku.assistant.live2d.CostumeOption
+import com.ecosystemku.assistant.live2d.CostumePrefsKeys
+import com.ecosystemku.assistant.live2d.CostumeStore
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
@@ -195,7 +199,11 @@ data class AsistenUiState(
     val lastBackupLabel: String = "Belum pernah",
     val cloudState: CloudBackupUiState = CloudBackupUiState(),
     val themeMode: String = "dark", // "system" | "light" | "dark"
-    val remCostume: String = "maid", // "maid" | "swimsuit"
+    val remCostume: String = "maid",
+    val availableCostumes: List<CostumeOption> = CostumeStore.builtInOptions(),
+    val isImportingCostume: Boolean = false,
+    val includeCostumesInManualBackup: Boolean = true,
+    val includeCostumesInCloudBackup: Boolean = false,
     val aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
     val apiConnectionOk: Boolean = false,
     val apiConnectionLabel: String = "LLM belum diatur",
@@ -472,6 +480,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             onResetKronik = ::resetKronikData
         )
     )
+    private val costumeStore = CostumeStore(
+        rootDir = File(application.filesDir, "costumes"),
+        baseAssets = AndroidCostumeBaseAssetsProvider(application)
+    )
     private val cloudBackupDelegate = AsistenCloudBackupDelegate(
         appContext = application,
         asistenPrefs = asistenPrefs,
@@ -492,6 +504,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         onRefreshAsistenPrefs = ::refreshAsistenPrefsIntoState,
         updateCloudState = { transform ->
             _uiState.update { it.copy(cloudState = transform(it.cloudState)) }
+        },
+        onSyncCostumesAfterImport = {
+            refreshCostumes(reloadStageIfChanged = true)
         }
     )
 
@@ -582,6 +597,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         com.ecosystemku.assistant.data.local.ApiKeyStore.init(application)
+        viewModelScope.launch(Dispatchers.IO) {
+            costumeStore.cleanupOrphanTempDirs()
+        }
         audioManager.onTtsError = { msg -> showBannerMessage(TtsAudioManager.formatErrorBanner(msg)) }
         RemCallServiceHost.onEndCallRequested = {
             viewModelScope.launch { endCallMode() }
@@ -600,8 +618,25 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val clipMuted = asistenPrefs.getBoolean("asisten_voice_clip_muted", false)
         val lastBackup = asistenPrefs.getString("asisten_last_backup", "Belum pernah") ?: "Belum pernah"
         val themeMode = asistenPrefs.getString("asisten_theme_mode", "dark") ?: "dark"
-        val rawCostume = asistenPrefs.getString("asisten_rem_costume", "maid")
-        val remCostume = if (rawCostume == "swimsuit") "swimsuit" else "maid"
+        val availableCostumes = costumeStore.listCostumeOptions()
+        val rawCostume = asistenPrefs.getString(
+            CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+            CostumePrefsKeys.COSTUME_MAID_ID
+        ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+        val selectedCostume = availableCostumes.firstOrNull { it.id == rawCostume }
+            ?: availableCostumes.first()
+        val remCostume = selectedCostume.id
+        if (remCostume != rawCostume) {
+            asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, remCostume).apply()
+        }
+        val includeCostumesManual = asistenPrefs.getBoolean(
+            CostumePrefsKeys.PREF_INCLUDE_COSTUMES_MANUAL,
+            true
+        )
+        val includeCostumesCloud = asistenPrefs.getBoolean(
+            CostumePrefsKeys.PREF_INCLUDE_COSTUMES_CLOUD,
+            false
+        )
         val habitNotifOn = asistenPrefs.getBoolean("asisten_notif_habit_on", true)
         val todoNotifOn = asistenPrefs.getBoolean("asisten_notif_todo_on", true)
         val proactiveSnap = ProactivePrefsKeys.readPreferences(app)
@@ -664,7 +699,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setChatAudioSuppressed(false)
         val localPiperSnap = audioManager.getLocalPiperStatus()
         val callLabel = audioManager.getCallEngineLabel()
-        stageController.setCostume(remCostume)
+        stageController.setCostume(
+            costume = remCostume,
+            modelUrl = if (selectedCostume.isBuiltIn) null else selectedCostume.versionedModelUrl()
+        )
         applyStageWallpaperToController(validWallpaper, wallpaperDim)
         _uiState.update {
             val nextInspected = when (ttsMode) {
@@ -687,6 +725,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 ),
                 themeMode = themeMode,
                 remCostume = remCostume,
+                availableCostumes = availableCostumes,
+                includeCostumesInManualBackup = includeCostumesManual,
+                includeCostumesInCloudBackup = includeCostumesCloud,
                 aiConfig = aiSnap,
                 apiConnectionOk = aiSnap.isLlmConfigured,
                 apiConnectionLabel = if (aiSnap.isLlmConfigured) {
@@ -1594,15 +1635,159 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         refreshDailyOsPrefsIntoState()
     }
 
-    fun setRemCostume(costume: String) {
-        val valid = if (costume == "swimsuit") "swimsuit" else "maid"
-        if (_uiState.value.remCostume == valid) return
-        asistenPrefs.edit().putString("asisten_rem_costume", valid).apply()
-        _uiState.update { it.copy(remCostume = valid, isModelReady = false, modelError = null) }
-        stageController.setCostume(valid)
-        val label = if (valid == "swimsuit") "Swimsuit" else "Maid"
-        showBannerMessage("Kostum Rem diubah ke $label")
+    fun refreshCostumes(reloadStageIfChanged: Boolean = false) {
+        viewModelScope.launch {
+            val prevActive = _uiState.value.remCostume
+            val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
+            val prefId = asistenPrefs.getString(
+                CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+                CostumePrefsKeys.COSTUME_MAID_ID
+            ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+            val resolved = options.firstOrNull { it.id == prefId } ?: options.first()
+            if (resolved.id != prefId) {
+                asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, resolved.id).apply()
+            }
+            val changed = resolved.id != prevActive
+            _uiState.update {
+                it.copy(
+                    availableCostumes = options,
+                    remCostume = resolved.id,
+                    isModelReady = if (reloadStageIfChanged && changed) false else it.isModelReady,
+                    modelError = if (reloadStageIfChanged && changed) null else it.modelError
+                )
+            }
+            if (reloadStageIfChanged && changed) {
+                stageController.setCostume(
+                    costume = resolved.id,
+                    modelUrl = if (resolved.isBuiltIn) null else resolved.versionedModelUrl()
+                )
+            }
+        }
     }
+
+    fun importCostumeZip(uri: Uri) {
+        if (_uiState.value.isImportingCostume) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImportingCostume = true) }
+            try {
+                val suggestedName = withContext(Dispatchers.IO) {
+                    resolveDisplayNameFromUri(app, uri)
+                }
+                val result = withContext(Dispatchers.IO) {
+                    val stream = app.contentResolver.openInputStream(uri)
+                        ?: throw IllegalArgumentException("Tidak dapat membuka file ZIP terpilih.")
+                    stream.use { ins ->
+                        costumeStore.importCostumeZip(ins, suggestedFileName = suggestedName)
+                    }
+                }
+                result.onSuccess { record ->
+                    val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
+                    val newOption = options.firstOrNull { it.id == record.id }
+                    asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, record.id).apply()
+                    _uiState.update {
+                        it.copy(
+                            availableCostumes = options,
+                            remCostume = record.id,
+                            isModelReady = false,
+                            modelError = null
+                        )
+                    }
+                    stageController.setCostume(
+                        costume = record.id,
+                        modelUrl = newOption?.versionedModelUrl() ?: "/costumes/${record.id}/${CostumeStore.MODEL_JSON_FILENAME}?v=${record.importedAtMs}"
+                    )
+                    showBannerMessage("Kostum \"${record.displayName}\" berhasil diimpor")
+                }.onFailure { err ->
+                    showBannerMessage("Gagal impor kostum: ${err.message ?: "format ZIP tidak valid"}")
+                }
+            } catch (t: Throwable) {
+                showBannerMessage("Gagal impor kostum: ${t.message ?: "terjadi kesalahan"}")
+            } finally {
+                _uiState.update { it.copy(isImportingCostume = false) }
+            }
+        }
+    }
+
+    fun renameCostume(id: String, newName: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { costumeStore.renameCostume(id, newName) }
+            result.onSuccess { updated ->
+                val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
+                _uiState.update { it.copy(availableCostumes = options) }
+                showBannerMessage("Nama kostum diubah ke \"${updated.displayName}\"")
+            }.onFailure { err ->
+                showBannerMessage(err.message ?: "Gagal mengubah nama kostum")
+            }
+        }
+    }
+
+    fun deleteCostume(id: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { costumeStore.deleteCostume(id) }
+            result.onSuccess {
+                val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
+                val deletedActive = _uiState.value.remCostume == id
+                if (deletedActive) {
+                    asistenPrefs.edit()
+                        .putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, CostumePrefsKeys.COSTUME_MAID_ID)
+                        .apply()
+                    _uiState.update {
+                        it.copy(
+                            availableCostumes = options,
+                            remCostume = CostumePrefsKeys.COSTUME_MAID_ID,
+                            isModelReady = false,
+                            modelError = null
+                        )
+                    }
+                    stageController.setCostume(CostumePrefsKeys.COSTUME_MAID_ID, null)
+                } else {
+                    _uiState.update { it.copy(availableCostumes = options) }
+                }
+                showBannerMessage("Kostum berhasil dihapus")
+            }.onFailure { err ->
+                showBannerMessage(err.message ?: "Gagal menghapus kostum")
+            }
+        }
+    }
+
+    fun setRemCostume(costumeId: String) {
+        val options = _uiState.value.availableCostumes.ifEmpty { CostumeStore.builtInOptions() }
+        val target = options.firstOrNull { it.id == costumeId } ?: options.first()
+        if (_uiState.value.remCostume == target.id) return
+        asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, target.id).apply()
+        _uiState.update { it.copy(remCostume = target.id, isModelReady = false, modelError = null) }
+        stageController.setCostume(
+            costume = target.id,
+            modelUrl = if (target.isBuiltIn) null else target.versionedModelUrl()
+        )
+        showBannerMessage("Kostum Rem diubah ke ${target.displayName}")
+    }
+
+    fun setIncludeCostumesInManualBackup(enabled: Boolean) {
+        asistenPrefs.edit().putBoolean(CostumePrefsKeys.PREF_INCLUDE_COSTUMES_MANUAL, enabled).apply()
+        _uiState.update { it.copy(includeCostumesInManualBackup = enabled) }
+    }
+
+    fun setIncludeCostumesInCloudBackup(enabled: Boolean) {
+        asistenPrefs.edit().putBoolean(CostumePrefsKeys.PREF_INCLUDE_COSTUMES_CLOUD, enabled).apply()
+        _uiState.update { it.copy(includeCostumesInCloudBackup = enabled) }
+    }
+
+    private fun resolveDisplayNameFromUri(app: Application, uri: Uri): String? = runCatching {
+        app.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else null
+        } ?: uri.lastPathSegment
+    }.getOrNull()
 
     private fun applyStageWallpaperToController(fileName: String?, dimAlpha: Float) {
         val url = fileName
@@ -4261,6 +4446,26 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onModelError(message: String) {
+        if (message.startsWith("costume_load_failed:")) {
+            val failedId = message.removePrefix("costume_load_failed:").substringBefore(':')
+            val failedName = _uiState.value.availableCostumes
+                .firstOrNull { it.id == failedId }
+                ?.displayName
+                ?: failedId
+            asistenPrefs.edit()
+                .putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, CostumePrefsKeys.COSTUME_MAID_ID)
+                .apply()
+            _uiState.update {
+                it.copy(
+                    remCostume = CostumePrefsKeys.COSTUME_MAID_ID,
+                    isModelReady = false,
+                    modelError = null
+                )
+            }
+            stageController.setCostume(CostumePrefsKeys.COSTUME_MAID_ID, null)
+            showBannerMessage("Kostum \"$failedName\" gagal dimuat, kembali ke Maid")
+            return
+        }
         _uiState.update { it.copy(isModelReady = false, modelError = message) }
     }
 
