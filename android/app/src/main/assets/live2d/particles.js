@@ -1,7 +1,8 @@
 (function () {
   'use strict';
 
-  const CELL = 256;
+  let cellW = 256;
+  let cellH = 256;
   const FRAME_MS = 1000 / 30;
   const SPRITE_URL = './particles/particles_4x4.png';
 
@@ -16,7 +17,13 @@
   const spriteImg = new Image();
   let sheetReady = false;
   spriteImg.onload = function () {
-    sheetReady = true;
+    const nw = spriteImg.naturalWidth / 4;
+    const nh = spriteImg.naturalHeight / 4;
+    if (nw >= 1 && nh >= 1) {
+      cellW = nw;
+      cellH = nh;
+      sheetReady = true;
+    }
   };
   spriteImg.src = SPRITE_URL;
 
@@ -290,13 +297,16 @@
       if (p.x > width + pad) p.x = -pad * 0.5;
       if (p.y < -pad) p.y = height + pad * 0.5;
       if (p.y > height + pad) p.y = -pad * 0.5;
+    } else if (p.effect === 'rain') {
+      if (p.y > height + pad || p.x < -pad) {
+        const fresh = createParticle('rain', false);
+        fresh.x = rand(-20, width + 120);
+        fresh.y = rand(-80, -16);
+        Object.assign(p, fresh);
+      }
     } else if (p.effect !== 'sparkles') {
-      if (p.y > height + pad || p.x < -pad || p.x > width + pad) {
+      if (p.y > height + pad || p.x < -pad || (p.vx > 0 && p.x > width + pad)) {
         const fresh = createParticle(p.effect, false);
-        if (p.effect === 'rain') {
-          fresh.x = rand(-20, width + 120);
-          fresh.y = rand(-80, -16);
-        }
         Object.assign(p, fresh);
       }
     }
@@ -327,7 +337,7 @@
       ? p.size * (0.45 + 0.65 * Math.sin(Math.min(1, p.life) * Math.PI))
       : p.size;
     const half = drawSize * 0.5;
-    ctx.drawImage(spriteImg, p.col * CELL, p.row * CELL, CELL, CELL, -half, -half, drawSize, drawSize);
+    ctx.drawImage(spriteImg, p.col * cellW, p.row * cellH, cellW, cellH, -half, -half, drawSize, drawSize);
     ctx.restore();
   }
 
