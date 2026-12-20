@@ -9,6 +9,9 @@ object StageSchedulePrefsKeys {
     const val PREF_SCHEDULE_JSON = "asisten_stage_schedule_json"
     const val PREF_WP_LAST_KEY = "asisten_stage_schedule_wp_last_key"
     const val PREF_COSTUME_LAST_KEY = "asisten_stage_schedule_costume_last_key"
+    const val PREF_PARTICLE_MANUAL = "asisten_stage_particle_effect"
+    const val PREF_PARTICLE_DENSITY = "asisten_stage_particle_density"
+    const val PREF_PARTICLE_LAST_KEY = "asisten_stage_schedule_particle_last_key"
 }
 
 enum class StageTimeSlot(
@@ -34,15 +37,17 @@ enum class StageTimeSlot(
 @Serializable
 data class StageScheduleSlotConfig(
     val slotId: String,
-    val startMinuteOfDay: Int,
+    val startMinuteOfDay: Int = 0,
     val wallpaperFile: String? = null,
-    val costumeId: String? = null
+    val costumeId: String? = null,
+    val particleEffect: String? = null
 )
 
 @Serializable
 data class StageScheduleConfig(
     val wallpaperScheduleEnabled: Boolean = false,
     val costumeScheduleEnabled: Boolean = false,
+    val particleScheduleEnabled: Boolean = false,
     val slots: List<StageScheduleSlotConfig> = defaultSlots()
 ) {
     companion object {
@@ -93,8 +98,11 @@ object StageScheduleCodec {
             StageScheduleSlotConfig(
                 slotId = enumSlot.id,
                 startMinuteOfDay = (raw?.startMinuteOfDay ?: enumSlot.defaultMinuteOfDay).coerceIn(0, 1439),
-                wallpaperFile = raw?.wallpaperFile?.trim()?.takeIf { it.isNotEmpty() },
-                costumeId = raw?.costumeId?.trim()?.takeIf { it.isNotEmpty() }
+                wallpaperFile = raw?.wallpaperFile?.trim()?.takeIf {
+                    it.isNotEmpty() && !it.contains('/') && !it.contains('\\') && !it.contains("..")
+                },
+                costumeId = raw?.costumeId?.trim()?.takeIf { it.isNotEmpty() },
+                particleEffect = StageParticleEffect.fromIdOrNull(raw?.particleEffect)?.id
             )
         }
 

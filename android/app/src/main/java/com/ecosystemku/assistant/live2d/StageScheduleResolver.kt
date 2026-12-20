@@ -54,6 +54,14 @@ object StageScheduleResolver {
         return CostumePrefsKeys.COSTUME_MAID_ID
     }
 
+    fun resolveEffectiveParticleEffect(
+        slotEffect: String?,
+        manualEffect: String
+    ): String {
+        StageParticleEffect.fromIdOrNull(slotEffect)?.let { return it.id }
+        return StageParticleEffect.fromIdOrDefault(manualEffect).id
+    }
+
     fun shouldApplyScheduledChange(
         enabled: Boolean,
         cycleKey: String,
