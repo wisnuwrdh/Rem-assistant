@@ -136,7 +136,13 @@ class WebViewLive2DStageController(
                     view: WebView,
                     request: WebResourceRequest
                 ): WebResourceResponse? {
-                    return assetLoader.shouldInterceptRequest(request.url)
+                    val response = assetLoader.shouldInterceptRequest(request.url)
+                    if (response != null && request.url.encodedPath?.startsWith("/costumes/") == true) {
+                        val headers = HashMap<String, String>(response.responseHeaders.orEmpty())
+                        headers["Cache-Control"] = "no-store"
+                        response.responseHeaders = headers
+                    }
+                    return response
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {

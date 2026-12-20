@@ -4448,6 +4448,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     override fun onModelError(message: String) {
         if (message.startsWith("costume_load_failed:")) {
             val failedId = message.removePrefix("costume_load_failed:").substringBefore(':')
+            if (failedId.isNotEmpty() && failedId != _uiState.value.remCostume) {
+                return
+            }
             val failedName = _uiState.value.availableCostumes
                 .firstOrNull { it.id == failedId }
                 ?.displayName

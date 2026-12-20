@@ -302,7 +302,17 @@ class CostumeStoreTest {
         File(orphan, "junk").writeText("x")
         val indexTmp = File(root, ".index_123.tmp").apply { writeText("{}") }
 
-        store.cleanupOrphanTempDirs()
+        // Entry yang baru dibuat tidak boleh dihapus oleh cleanup startup
+        val now = System.currentTimeMillis()
+        store.cleanupOrphanTempDirs(minAgeMs = CostumeStore.ORPHAN_TEMP_MAX_AGE_MS, nowMs = now)
+        assertTrue(orphan.exists())
+        assertTrue(indexTmp.exists())
+
+        // Entry yang sudah melewati batas umur wajib dibersihkan
+        store.cleanupOrphanTempDirs(
+            minAgeMs = CostumeStore.ORPHAN_TEMP_MAX_AGE_MS,
+            nowMs = now + CostumeStore.ORPHAN_TEMP_MAX_AGE_MS + 1000L
+        )
 
         assertFalse(orphan.exists())
         assertFalse(indexTmp.exists())

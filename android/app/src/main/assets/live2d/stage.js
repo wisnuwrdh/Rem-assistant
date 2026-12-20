@@ -909,7 +909,10 @@
 
   function reportCostumeLoadError(entry, reason) {
     const msg = String(reason || 'unknown_error');
-    if (entry && entry.isCustom && msg !== 'webgl_context_lost_on_init' && msg !== 'renderer_gone') {
+    const isTransient = msg === 'webgl_context_lost_on_init' ||
+      msg === 'webgl_context_lost' ||
+      msg === 'renderer_gone';
+    if (entry && entry.isCustom && !isTransient) {
       reportError('costume_load_failed:' + entry.id + ':' + msg);
     } else {
       reportError(msg);
@@ -1012,6 +1015,14 @@
       modelReadySent = true;
       bridge?.onModelReady?.();
     } catch (err) {
+      if (targetEntry.id !== resolved.id || targetEntry.url !== resolved.url) {
+        return;
+      }
+      const gl = app.renderer?.gl;
+      if (!gl || (gl.isContextLost && gl.isContextLost())) {
+        reportError('webgl_context_lost_on_init');
+        return;
+      }
       reportCostumeLoadError(resolved, err?.message || String(err));
     } finally {
       isLoadingModel = false;
@@ -1019,6 +1030,9 @@
       const pendingNewTarget = targetEntry.id !== resolved.id || targetEntry.url !== resolved.url;
       if (targetChanged && (!model || pendingNewTarget)) {
         loadCostumeModel(targetEntry);
+      } else if (!targetChanged && model && !modelReadySent) {
+        modelReadySent = true;
+        bridge?.onModelReady?.();
       }
     }
   }

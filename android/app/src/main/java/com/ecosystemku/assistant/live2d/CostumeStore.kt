@@ -105,39 +105,45 @@ class CostumeStore(
             .distinctBy { it.id }
             .sortedBy { it.importedAtMs }
         val payload = json.encodeToString(CostumeIndexDto(version = 1, costumes = cleaned))
-        val tmpFile = File(rootDir, ".index_${UUID.randomUUID()}.tmp")
-        try {
-            tmpFile.writeText(payload, Charsets.UTF_8)
-            if (indexFile.exists() && !indexFile.delete()) {
-                // Tetap coba rename; sebagian filesystem mendukung overwrite.
+        synchronized(storeLock) {
+            val tmpFile = File(rootDir, ".index_${UUID.randomUUID()}.tmp")
+            try {
+                tmpFile.writeText(payload, Charsets.UTF_8)
+                if (!tmpFile.renameTo(indexFile)) {
+                    tmpFile.copyTo(indexFile, overwrite = true)
+                }
+            } finally {
+                if (tmpFile.exists()) tmpFile.delete()
             }
-            if (!tmpFile.renameTo(indexFile)) {
-                tmpFile.copyTo(indexFile, overwrite = true)
-            }
-        } finally {
-            if (tmpFile.exists()) tmpFile.delete()
         }
     }
 
-    fun cleanupOrphanTempDirs() {
-        if (!rootDir.exists()) return
-        rootDir.listFiles()?.forEach { child ->
-            if (child.name.startsWith(".tmp_") || child.name.startsWith(".index_")) {
-                child.deleteRecursively()
+    fun cleanupOrphanTempDirs(minAgeMs: Long = ORPHAN_TEMP_MAX_AGE_MS, nowMs: Long = System.currentTimeMillis()) {
+        synchronized(storeLock) {
+            if (!rootDir.exists()) return
+            rootDir.listFiles()?.forEach { child ->
+                if (child.name.startsWith(".tmp_") || child.name.startsWith(".index_")) {
+                    val ageMs = nowMs - child.lastModified()
+                    if (minAgeMs <= 0L || ageMs >= minAgeMs) {
+                        child.deleteRecursively()
+                    }
+                }
             }
         }
     }
 
     fun deleteAllCustom() {
-        listCostumeRecords().forEach { rec ->
-            runCatching { costumeDir(rec.id).deleteRecursively() }
-        }
-        rootDir.listFiles()?.forEach { child ->
-            if (child.isDirectory && !child.name.startsWith(".")) {
-                child.deleteRecursively()
+        synchronized(storeLock) {
+            listCostumeRecords().forEach { rec ->
+                runCatching { costumeDir(rec.id).deleteRecursively() }
             }
+            rootDir.listFiles()?.forEach { child ->
+                if (child.isDirectory && !child.name.startsWith(".")) {
+                    child.deleteRecursively()
+                }
+            }
+            if (indexFile.exists()) indexFile.delete()
         }
-        if (indexFile.exists()) indexFile.delete()
     }
 
     fun safeCostumeId(raw: String): String {
@@ -264,29 +270,31 @@ class CostumeStore(
             )
             File(stageTemp, MODEL_JSON_FILENAME).writeText(rewrittenJson, Charsets.UTF_8)
 
-            val existing = listCostumeRecords()
-            val displayName = deriveDisplayName(suggestedFileName)
-            val id = allocateUniqueId(safeCostumeId(displayName), existing.map { it.id }.toSet())
-            val finalDir = costumeDir(id)
+            synchronized(storeLock) {
+                val existing = listCostumeRecords()
+                val displayName = deriveDisplayName(suggestedFileName)
+                val id = allocateUniqueId(safeCostumeId(displayName), existing.map { it.id }.toSet())
+                val finalDir = costumeDir(id)
 
-            if (!stageTemp.renameTo(finalDir)) {
-                finalDir.mkdirs()
-                stageTemp.copyRecursively(finalDir, overwrite = true)
-                stageTemp.deleteRecursively()
+                if (!stageTemp.renameTo(finalDir)) {
+                    finalDir.mkdirs()
+                    stageTemp.copyRecursively(finalDir, overwrite = true)
+                    stageTemp.deleteRecursively()
+                }
+
+                val totalBytes = directorySizeBytes(finalDir)
+                val record = CustomCostumeRecord(
+                    id = id,
+                    displayName = displayName,
+                    importedAtMs = nowMs,
+                    sizeBytes = totalBytes,
+                    textureCount = finalTexturePaths.size,
+                    baseTextureSource = baseTextureSource,
+                    physicsSource = physicsSource
+                )
+                saveIndex(existing + record)
+                record
             }
-
-            val totalBytes = directorySizeBytes(finalDir)
-            val record = CustomCostumeRecord(
-                id = id,
-                displayName = displayName,
-                importedAtMs = nowMs,
-                sizeBytes = totalBytes,
-                textureCount = finalTexturePaths.size,
-                baseTextureSource = baseTextureSource,
-                physicsSource = physicsSource
-            )
-            saveIndex(existing + record)
-            record
         } finally {
             extractTemp.deleteRecursively()
             if (stageTemp.exists()) stageTemp.deleteRecursively()
@@ -301,28 +309,32 @@ class CostumeStore(
         if (trimmed.isEmpty()) {
             throw IllegalArgumentException("Nama kostum tidak boleh kosong.")
         }
-        val existing = listCostumeRecords()
-        val idx = existing.indexOfFirst { it.id == id }
-        if (idx < 0) {
-            throw IllegalArgumentException("Kostum tidak ditemukan.")
+        synchronized(storeLock) {
+            val existing = listCostumeRecords()
+            val idx = existing.indexOfFirst { it.id == id }
+            if (idx < 0) {
+                throw IllegalArgumentException("Kostum tidak ditemukan.")
+            }
+            val updated = existing[idx].copy(displayName = trimmed)
+            val nextList = existing.toMutableList().apply { set(idx, updated) }
+            saveIndex(nextList)
+            updated
         }
-        val updated = existing[idx].copy(displayName = trimmed)
-        val nextList = existing.toMutableList().apply { set(idx, updated) }
-        saveIndex(nextList)
-        updated
     }
 
     fun deleteCostume(id: String): Result<Unit> = runCatching {
         if (id in CostumePrefsKeys.RESERVED_IDS) {
             throw IllegalArgumentException("Kostum bawaan tidak dapat dihapus.")
         }
-        val existing = listCostumeRecords()
-        val remaining = existing.filterNot { it.id == id }
-        if (remaining.size == existing.size) {
-            throw IllegalArgumentException("Kostum tidak ditemukan.")
+        synchronized(storeLock) {
+            val existing = listCostumeRecords()
+            val remaining = existing.filterNot { it.id == id }
+            if (remaining.size == existing.size) {
+                throw IllegalArgumentException("Kostum tidak ditemukan.")
+            }
+            costumeDir(id).deleteRecursively()
+            saveIndex(remaining)
         }
-        costumeDir(id).deleteRecursively()
-        saveIndex(remaining)
     }
 
     private fun extractZipSecurely(zipInput: InputStream, targetDir: File) {
@@ -488,7 +500,7 @@ class CostumeStore(
                     buildJsonArray {
                         arr.forEach { item ->
                             val itemObj = item as? JsonObject ?: return@forEach
-                            put(
+                            add(
                                 buildJsonObject {
                                     itemObj.forEach { (k, v) ->
                                         if (k == "File") {
@@ -610,10 +622,12 @@ class CostumeStore(
 
         const val MAX_ENTRY_BYTES = 25L * 1024L * 1024L
         const val MAX_TOTAL_BYTES = 100L * 1024L * 1024L
+        const val ORPHAN_TEMP_MAX_AGE_MS = 60_000L
         private const val MAX_SUBFOLDER_DEPTH = 3
         private const val MAX_ID_LEN = 40
         private const val MAX_DISPLAY_NAME_LEN = 40
 
+        private val storeLock = Any()
         private val DEDUP_BASES = listOf("rem_swimsuit", "rem")
         private val NON_ID_CHAR_REGEX = Regex("[^a-z0-9]+")
         private val MULTI_UNDERSCORE_REGEX = Regex("_+")
