@@ -161,6 +161,8 @@ fun SetelanScreen(
     stageWallpaperDim: Float = 0.35f,
     stageSchedule: com.ecosystemku.assistant.live2d.StageScheduleConfig = com.ecosystemku.assistant.live2d.StageScheduleConfig(),
     activeScheduleSlotId: String? = null,
+    stageParticleEffect: String = com.ecosystemku.assistant.live2d.StageParticleEffect.NONE.id,
+    stageParticleDensity: String = com.ecosystemku.assistant.live2d.StageParticleDensity.MEDIUM.id,
     aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
     apiConnectionOk: Boolean = false,
     apiConnectionLabel: String = "LLM belum diatur",
@@ -229,6 +231,10 @@ fun SetelanScreen(
     onSetStageScheduleSlotWallpaper: (String, Uri) -> Unit = { _, _ -> },
     onClearStageScheduleSlotWallpaper: (String) -> Unit = {},
     onSetStageScheduleSlotCostume: (String, String?) -> Unit = { _, _ -> },
+    onSetStageParticleEffect: (String) -> Unit = {},
+    onSetStageParticleDensity: (String) -> Unit = {},
+    onToggleParticleSchedule: (Boolean) -> Unit = {},
+    onSetStageScheduleSlotParticle: (String, String?) -> Unit = { _, _ -> },
     onGetAiConfigValue: (AiConfigField) -> String = { "" },
     onSaveAiConfigValue: (AiConfigField, String) -> Unit = { _, _ -> },
     onTestApiConnection: () -> Unit = {},
@@ -1361,19 +1367,30 @@ fun SetelanScreen(
 
                                     HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
+                                    StageParticleSection(
+                                        activeEffectId = stageParticleEffect,
+                                        activeDensityId = stageParticleDensity,
+                                        onSelectEffect = onSetStageParticleEffect,
+                                        onSelectDensity = onSetStageParticleDensity
+                                    )
+
+                                    HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
                                     StageScheduleSection(
                                         schedule = stageSchedule,
                                         activeSlotId = activeScheduleSlotId,
                                         availableCostumes = availableCostumes,
                                         onToggleWallpaperSchedule = onToggleWallpaperSchedule,
                                         onToggleCostumeSchedule = onToggleCostumeSchedule,
+                                        onToggleParticleSchedule = onToggleParticleSchedule,
                                         onChangeSlotTime = onSetStageScheduleSlotTime,
                                         onPickSlotWallpaper = { slotId ->
                                             pendingWallpaperSlotId = slotId
                                             slotWallpaperPickerLauncher.launch("image/*")
                                         },
                                         onClearSlotWallpaper = onClearStageScheduleSlotWallpaper,
-                                        onSelectSlotCostume = onSetStageScheduleSlotCostume
+                                        onSelectSlotCostume = onSetStageScheduleSlotCostume,
+                                        onSelectSlotParticle = onSetStageScheduleSlotParticle
                                     )
                                 }
                             }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.assistant.live2d.CostumeOption
+import com.ecosystemku.assistant.live2d.StageParticleDensity
+import com.ecosystemku.assistant.live2d.StageParticleEffect
 import com.ecosystemku.assistant.live2d.StageScheduleConfig
 import com.ecosystemku.assistant.live2d.StageScheduleResolver
 import com.ecosystemku.assistant.live2d.StageScheduleSlotConfig
@@ -65,22 +68,153 @@ import com.ecosystemku.assistant.ui.theme.UiSans
 import java.io.File
 
 @Composable
+internal fun StageParticleSection(
+    activeEffectId: String,
+    activeDensityId: String,
+    onSelectEffect: (String) -> Unit,
+    onSelectDensity: (String) -> Unit
+) {
+    var showEffectPicker by remember { mutableStateOf(false) }
+    val activeEffect = StageParticleEffect.fromIdOrDefault(activeEffectId)
+    val activeDensity = StageParticleDensity.fromIdOrDefault(activeDensityId)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(
+                    text = "Efek Partikel Panggung",
+                    fontFamily = UiSans,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Sakura, hujan, salju, kunang-kunang, dll.",
+                    fontFamily = UiSans,
+                    fontSize = 11.sp,
+                    color = TextMuted
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ElevatedSurface)
+                    .border(
+                        width = 1.dp,
+                        color = if (activeEffect != StageParticleEffect.NONE) AccentBlue.copy(alpha = 0.45f) else BorderSubtle,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { showEffectPicker = true }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = if (activeEffect != StageParticleEffect.NONE) AccentBlue else TextMuted,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = activeEffect.label,
+                    fontFamily = UiSans,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (activeEffect != StageParticleEffect.NONE) TextPrimary else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Kepadatan Partikel",
+                fontFamily = UiSans,
+                fontSize = 11.5.sp,
+                color = TextMuted
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StageParticleDensity.entries.forEach { density ->
+                    val selected = density == activeDensity
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) AccentBlue else ElevatedSurface)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) AccentBlue else BorderSubtle,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSelectDensity(density.id) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = density.label,
+                            fontFamily = UiSans,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) DominantBg else TextMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showEffectPicker) {
+        ScheduleParticlePickerDialog(
+            title = "Pilih Efek Partikel",
+            subtitle = "Pilihan manual untuk panggung Rem",
+            allowDefaultManual = false,
+            selectedEffectId = activeEffect.id,
+            onDismiss = { showEffectPicker = false },
+            onSelect = { chosen ->
+                onSelectEffect(chosen ?: StageParticleEffect.NONE.id)
+                showEffectPicker = false
+            }
+        )
+    }
+}
+
+@Composable
 internal fun StageScheduleSection(
     schedule: StageScheduleConfig,
     activeSlotId: String?,
     availableCostumes: List<CostumeOption>,
     onToggleWallpaperSchedule: (Boolean) -> Unit,
     onToggleCostumeSchedule: (Boolean) -> Unit,
+    onToggleParticleSchedule: (Boolean) -> Unit,
     onChangeSlotTime: (slotId: String, hour: Int, minute: Int) -> Unit,
     onPickSlotWallpaper: (slotId: String) -> Unit,
     onClearSlotWallpaper: (slotId: String) -> Unit,
-    onSelectSlotCostume: (slotId: String, costumeId: String?) -> Unit
+    onSelectSlotCostume: (slotId: String, costumeId: String?) -> Unit,
+    onSelectSlotParticle: (slotId: String, effectId: String?) -> Unit
 ) {
     val context = LocalContext.current
     var editingTimeSlot by remember { mutableStateOf<StageScheduleSlotConfig?>(null) }
     var editingCostumeSlot by remember { mutableStateOf<StageScheduleSlotConfig?>(null) }
+    var editingParticleSlot by remember { mutableStateOf<StageScheduleSlotConfig?>(null) }
 
-    val anyScheduleEnabled = schedule.wallpaperScheduleEnabled || schedule.costumeScheduleEnabled
+    val anyScheduleEnabled = schedule.wallpaperScheduleEnabled ||
+        schedule.costumeScheduleEnabled ||
+        schedule.particleScheduleEnabled
     val costumeNameById = remember(availableCostumes) {
         availableCostumes.associate { it.id to it.displayName }
     }
@@ -95,7 +229,7 @@ internal fun StageScheduleSection(
                 color = TextPrimary
             )
             Text(
-                text = "Ganti wallpaper atau kostum Rem sesuai waktu (4 slot)",
+                text = "Ganti wallpaper, kostum, atau partikel sesuai waktu (4 slot)",
                 fontFamily = UiSans,
                 fontSize = 11.sp,
                 color = TextMuted
@@ -116,6 +250,13 @@ internal fun StageScheduleSection(
             onToggle = onToggleCostumeSchedule
         )
 
+        ScheduleToggleRow(
+            title = "Ganti Partikel Otomatis",
+            subtitle = "Atur suasana tiap waktu (sakura, salju, dll.)",
+            enabled = schedule.particleScheduleEnabled,
+            onToggle = onToggleParticleSchedule
+        )
+
         if (anyScheduleEnabled) {
             Column(
                 modifier = Modifier
@@ -134,26 +275,26 @@ internal fun StageScheduleSection(
 
                     val slotBmp = remember(slot.wallpaperFile) {
                         slot.wallpaperFile?.let { fileName ->
-                            val file = File(File(context.filesDir, "stage_wallpaper"), fileName)
-                            if (file.exists()) {
-                                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                                BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
-                            } else null
+                            runCatching {
+                                val file = File(File(context.filesDir, "stage_wallpaper"), fileName)
+                                if (file.exists()) {
+                                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                                    BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+                                } else null
+                            }.getOrNull()
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Text(
                                     text = label,
@@ -178,40 +319,37 @@ internal fun StageScheduleSection(
                                         )
                                     }
                                 }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { editingTimeSlot = slot }
-                            ) {
-                                NestedPill {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Schedule,
-                                        contentDescription = null,
-                                        tint = TextMuted,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = formattedTime,
-                                        fontFamily = UiSans,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { editingTimeSlot = slot }
+                                ) {
+                                    NestedPill {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Schedule,
+                                            contentDescription = null,
+                                            tint = TextMuted,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = formattedTime,
+                                            fontFamily = UiSans,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = TextPrimary
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             if (schedule.wallpaperScheduleEnabled) {
-                                Box(modifier = Modifier.size(40.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
+                                            .size(38.dp)
                                             .clip(RoundedCornerShape(9.dp))
                                             .background(SecondarySurface)
                                             .border(
@@ -242,11 +380,10 @@ internal fun StageScheduleSection(
                                     if (slot.wallpaperFile != null) {
                                         Box(
                                             modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(16.dp)
+                                                .size(24.dp)
                                                 .clip(CircleShape)
-                                                .background(DominantBg.copy(alpha = 0.88f))
-                                                .border(0.8.dp, BorderLight, CircleShape)
+                                                .background(SecondarySurface)
+                                                .border(0.8.dp, BorderSubtle, CircleShape)
                                                 .clickable { onClearSlotWallpaper(slot.slotId) },
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -254,47 +391,40 @@ internal fun StageScheduleSection(
                                                 imageVector = Icons.Outlined.Close,
                                                 contentDescription = "Hapus wallpaper $label",
                                                 tint = SemanticDanger,
-                                                modifier = Modifier.size(10.dp)
+                                                modifier = Modifier.size(12.dp)
                                             )
                                         }
                                     }
                                 }
                             }
+                        }
 
-                            if (schedule.costumeScheduleEnabled) {
-                                val costumeLabel = slot.costumeId
-                                    ?.let { costumeNameById[it] }
-                                    ?: "Default"
-                                Row(
-                                    modifier = Modifier
-                                        .width(106.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(SecondarySurface)
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                                        .clickable { editingCostumeSlot = slot }
-                                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = costumeLabel,
-                                        fontFamily = UiSans,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (slot.costumeId != null && costumeNameById.containsKey(slot.costumeId)) {
-                                            TextPrimary
-                                        } else {
-                                            TextMuted
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                        if (schedule.costumeScheduleEnabled || schedule.particleScheduleEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (schedule.costumeScheduleEnabled) {
+                                    val costumeLabel = slot.costumeId
+                                        ?.let { costumeNameById[it] }
+                                        ?: "Default"
+                                    val hasValidCostume = slot.costumeId != null && costumeNameById.containsKey(slot.costumeId)
+                                    SlotDropdownPill(
+                                        prefix = "Kostum",
+                                        value = costumeLabel,
+                                        isActive = hasValidCostume,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { editingCostumeSlot = slot }
                                     )
-                                    Icon(
-                                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = TextMuted,
-                                        modifier = Modifier.size(14.dp)
+                                }
+                                if (schedule.particleScheduleEnabled) {
+                                    val particleEnum = StageParticleEffect.fromIdOrNull(slot.particleEffect)
+                                    SlotDropdownPill(
+                                        prefix = "Partikel",
+                                        value = particleEnum?.label ?: "Default",
+                                        isActive = particleEnum != null,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { editingParticleSlot = slot }
                                     )
                                 }
                             }
@@ -343,6 +473,65 @@ internal fun StageScheduleSection(
                 onSelectSlotCostume(target.slotId, chosenId)
                 editingCostumeSlot = null
             }
+        )
+    }
+
+    editingParticleSlot?.let { target ->
+        val slotEnum = StageTimeSlot.fromId(target.slotId)
+        ScheduleParticlePickerDialog(
+            title = "Pilih Partikel — ${slotEnum?.label ?: target.slotId}",
+            subtitle = "Kosongkan untuk mengikuti pilihan manual",
+            allowDefaultManual = true,
+            selectedEffectId = target.particleEffect,
+            onDismiss = { editingParticleSlot = null },
+            onSelect = { chosenId ->
+                onSelectSlotParticle(target.slotId, chosenId)
+                editingParticleSlot = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun SlotDropdownPill(
+    prefix: String,
+    value: String,
+    isActive: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(SecondarySurface)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = prefix,
+                fontFamily = UiSans,
+                fontSize = 9.5.sp,
+                color = TextMuted
+            )
+            Text(
+                text = value,
+                fontFamily = UiSans,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isActive) TextPrimary else TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Outlined.KeyboardArrowDown,
+            contentDescription = null,
+            tint = TextMuted,
+            modifier = Modifier.size(14.dp)
         )
     }
 }
@@ -465,15 +654,15 @@ private fun ScheduleCostumePickerDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 item(key = "__default_manual__") {
-                    CostumeChoiceRow(
+                    PickerChoiceRow(
                         title = "Default (Manual)",
                         badge = null,
-                        selected = selectedCostumeId == null,
+                        selected = selectedCostumeId == null || costumes.none { it.id == selectedCostumeId },
                         onClick = { onSelect(null) }
                     )
                 }
                 items(costumes, key = { it.id }) { option ->
-                    CostumeChoiceRow(
+                    PickerChoiceRow(
                         title = option.displayName,
                         badge = if (option.isBuiltIn) "Bawaan" else "Impor",
                         selected = selectedCostumeId == option.id,
@@ -486,7 +675,96 @@ private fun ScheduleCostumePickerDialog(
 }
 
 @Composable
-private fun CostumeChoiceRow(
+private fun ScheduleParticlePickerDialog(
+    title: String,
+    subtitle: String,
+    allowDefaultManual: Boolean,
+    selectedEffectId: String?,
+    onDismiss: () -> Unit,
+    onSelect: (String?) -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(SecondarySurface)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontFamily = UiSans,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(ElevatedSurface)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Tutup",
+                        tint = TextMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 340.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (allowDefaultManual) {
+                    item(key = "__particle_default__") {
+                        PickerChoiceRow(
+                            title = "Default (Manual)",
+                            badge = null,
+                            selected = StageParticleEffect.fromIdOrNull(selectedEffectId) == null,
+                            onClick = { onSelect(null) }
+                        )
+                    }
+                }
+                items(StageParticleEffect.entries, key = { it.id }) { effect ->
+                    PickerChoiceRow(
+                        title = effect.label,
+                        badge = null,
+                        selected = StageParticleEffect.fromIdOrNull(selectedEffectId) == effect,
+                        onClick = { onSelect(effect.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerChoiceRow(
     title: String,
     badge: String?,
     selected: Boolean,
