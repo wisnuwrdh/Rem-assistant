@@ -518,6 +518,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val wallpaperStorageMutex = Mutex()
     private val ambientAudioEngine = AmbientAudioEngine(application)
     private var ambientTimerJob: Job? = null
+    private var ambientPersistJob: Job? = null
+    private val customAmbientMutex = Mutex()
     private val cloudBackupDelegate = AsistenCloudBackupDelegate(
         appContext = application,
         asistenPrefs = asistenPrefs,
@@ -901,10 +903,19 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                             ?.trim()?.takeIf { it.isNotEmpty() }
                     } else null
                     val prevAmbient = it.ambientState
+                    val nextPlaying = prevAmbient.isPlaying && ambientPersisted.volumes.isNotEmpty()
+                    val nextTimer = if (nextPlaying) prevAmbient.timerMinutes else ambientPersisted.lastTimerMinutes
+                    val nextRemaining = when {
+                        nextPlaying -> prevAmbient.remainingSeconds
+                        nextTimer > 0 -> nextTimer * 60
+                        else -> 0
+                    }
                     prevAmbient.copy(
+                        isPlaying = nextPlaying,
                         volumes = ambientPersisted.volumes,
                         customMixes = ambientPersisted.customMixes,
-                        timerMinutes = if (prevAmbient.isPlaying) prevAmbient.timerMinutes else ambientPersisted.lastTimerMinutes,
+                        timerMinutes = nextTimer,
+                        remainingSeconds = nextRemaining,
                         customMusicFile = customFile,
                         customMusicLabel = customLabel
                     )
@@ -914,6 +925,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         syncStageActive()
         syncStageScheduleTicker()
         syncAmbientPlayback()
+        syncAmbientTimer()
         val habitTime = dailyOsPrefs.getString("do_notif_habit", "07:00") ?: "07:00"
         val todoTime = dailyOsPrefs.getString("do_notif_todo", "15:00") ?: "15:00"
         DailyOsNotificationHelper.syncSchedules(
@@ -4256,7 +4268,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             remainingSeconds = nextRemaining
         )
         _uiState.update { it.copy(ambientState = updated) }
-        persistAmbientState(updated)
+        persistAmbientStateDebounced(updated)
         syncAmbientPlayback()
         syncAmbientTimer()
     }
@@ -4337,50 +4349,64 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             val displayName = withContext(Dispatchers.IO) {
                 resolveDisplayNameFromUri(app, uri)?.trim()?.takeIf { it.isNotEmpty() } ?: "Musik Ambient"
             }
-            val savedName = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dir = File(app.filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR).apply { mkdirs() }
-                    val rawExt = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                    val ext = rawExt.takeIf { it in setOf("mp3", "ogg", "m4a", "wav", "aac", "flac", "opus") } ?: "mp3"
-                    val outName = "custom_${System.currentTimeMillis()}.$ext"
-                    val outFile = File(dir, outName)
-                    val input = app.contentResolver.openInputStream(uri) ?: return@runCatching null
-                    input.use { ins ->
-                        FileOutputStream(outFile).use { outs ->
-                            ins.copyTo(outs)
+            var errorMessage: String? = null
+            var updatedState: AmbientUiState? = null
+            customAmbientMutex.withLock {
+                val savedName = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val dir = File(app.filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR).apply { mkdirs() }
+                        val rawExt = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        val ext = rawExt.takeIf { it in setOf("mp3", "ogg", "m4a", "wav", "aac", "flac", "opus") } ?: "mp3"
+                        val outName = "custom_${System.currentTimeMillis()}.$ext"
+                        val outFile = File(dir, outName)
+                        val input = app.contentResolver.openInputStream(uri) ?: return@runCatching null
+                        input.use { ins ->
+                            FileOutputStream(outFile).use { outs ->
+                                ins.copyTo(outs)
+                            }
                         }
-                    }
-                    if (!outFile.exists() || outFile.length() == 0L) {
-                        outFile.delete()
-                        return@runCatching null
-                    }
-                    dir.listFiles()?.forEach { old ->
-                        if (old.isFile && old.name != outName) old.delete()
-                    }
-                    outName
-                }.getOrNull()
+                        if (!AmbientAudioEngine.probeDecodableAudioFile(outFile)) {
+                            outFile.delete()
+                            errorMessage = "Format audio tidak bisa diputar"
+                            return@runCatching null
+                        }
+                        dir.listFiles()?.forEach { old ->
+                            if (old.isFile && old.name != outName) old.delete()
+                        }
+                        outName
+                    }.getOrNull()
+                }
+                if (savedName == null) return@withLock
+                asistenPrefs.edit()
+                    .putString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_FILE, savedName)
+                    .putString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_LABEL, displayName)
+                    .apply()
+                val current = _uiState.value.ambientState
+                val nextVolumes = current.volumes.toMutableMap()
+                if ((nextVolumes[AmbientChannel.CUSTOM_MUSIC.id] ?: 0f) <= 0.005f) {
+                    nextVolumes[AmbientChannel.CUSTOM_MUSIC.id] = 0.5f
+                }
+                val nextPlaying = isForeground
+                val nextRemaining = if (nextPlaying && current.timerMinutes > 0 && current.remainingSeconds <= 0) {
+                    current.timerMinutes * 60
+                } else {
+                    current.remainingSeconds
+                }
+                val updated = current.copy(
+                    volumes = nextVolumes,
+                    customMusicFile = savedName,
+                    customMusicLabel = displayName,
+                    isPlaying = nextPlaying,
+                    remainingSeconds = nextRemaining
+                )
+                updatedState = updated
+                _uiState.update { it.copy(ambientState = updated) }
+                persistAmbientState(updated)
             }
-            if (savedName == null) {
-                showBannerMessage("Gagal memuat file audio ambient")
+            if (updatedState == null) {
+                showBannerMessage(errorMessage ?: "Gagal memuat file audio ambient")
                 return@launch
             }
-            asistenPrefs.edit()
-                .putString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_FILE, savedName)
-                .putString(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_LABEL, displayName)
-                .apply()
-            val current = _uiState.value.ambientState
-            val nextVolumes = current.volumes.toMutableMap()
-            if ((nextVolumes[AmbientChannel.CUSTOM_MUSIC.id] ?: 0f) <= 0.005f) {
-                nextVolumes[AmbientChannel.CUSTOM_MUSIC.id] = 0.5f
-            }
-            val updated = current.copy(
-                volumes = nextVolumes,
-                customMusicFile = savedName,
-                customMusicLabel = displayName,
-                isPlaying = isForeground
-            )
-            _uiState.update { it.copy(ambientState = updated) }
-            persistAmbientState(updated)
             syncAmbientPlayback()
             syncAmbientTimer()
             showBannerMessage("Audio ambient \"$displayName\" siap diputar")
@@ -4390,33 +4416,51 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun clearCustomAmbientMusic() {
         viewModelScope.launch {
             val app = getApplication<Application>()
-            withContext(Dispatchers.IO) {
-                File(app.filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR).listFiles()?.forEach { it.delete() }
+            customAmbientMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    File(app.filesDir, AmbientPrefsKeys.CUSTOM_MUSIC_DIR).listFiles()?.forEach { it.delete() }
+                }
+                asistenPrefs.edit()
+                    .remove(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_FILE)
+                    .remove(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_LABEL)
+                    .apply()
+                val current = _uiState.value.ambientState
+                val nextVolumes = current.volumes.toMutableMap().apply {
+                    remove(AmbientChannel.CUSTOM_MUSIC.id)
+                }
+                val hasAny = nextVolumes.values.any { it > 0.005f }
+                val nextPlaying = current.isPlaying && hasAny
+                val updated = current.copy(
+                    volumes = nextVolumes,
+                    customMusicFile = null,
+                    customMusicLabel = null,
+                    isPlaying = nextPlaying,
+                    remainingSeconds = if (!nextPlaying && current.timerMinutes > 0) current.timerMinutes * 60 else current.remainingSeconds
+                )
+                _uiState.update { it.copy(ambientState = updated) }
+                persistAmbientState(updated)
             }
-            asistenPrefs.edit()
-                .remove(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_FILE)
-                .remove(AmbientPrefsKeys.PREF_AMBIENT_CUSTOM_LABEL)
-                .apply()
-            val current = _uiState.value.ambientState
-            val nextVolumes = current.volumes.toMutableMap().apply {
-                remove(AmbientChannel.CUSTOM_MUSIC.id)
-            }
-            val hasAny = nextVolumes.values.any { it > 0.005f }
-            val updated = current.copy(
-                volumes = nextVolumes,
-                customMusicFile = null,
-                customMusicLabel = null,
-                isPlaying = current.isPlaying && hasAny
-            )
-            _uiState.update { it.copy(ambientState = updated) }
-            persistAmbientState(updated)
             syncAmbientPlayback()
             syncAmbientTimer()
             showBannerMessage("Audio ambient kustom dihapus")
         }
     }
 
+    private fun persistAmbientStateDebounced(state: AmbientUiState) {
+        ambientPersistJob?.cancel()
+        ambientPersistJob = viewModelScope.launch {
+            delay(250L)
+            persistAmbientStateNow(state)
+        }
+    }
+
     private fun persistAmbientState(state: AmbientUiState) {
+        ambientPersistJob?.cancel()
+        ambientPersistJob = null
+        persistAmbientStateNow(state)
+    }
+
+    private fun persistAmbientStateNow(state: AmbientUiState) {
         val persisted = AmbientPersistedState(
             volumes = state.volumes,
             customMixes = state.customMixes,
@@ -5451,9 +5495,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         RemCallServiceHost.onEndCallRequested = null
         RemCallServiceHost.stop(getApplication())
+        if (ambientPersistJob?.isActive == true) {
+            ambientPersistJob?.cancel()
+            persistAmbientStateNow(_uiState.value.ambientState)
+        }
+        ambientPersistJob = null
         ambientTimerJob?.cancel()
         ambientTimerJob = null
-        ambientAudioEngine.releaseAll()
+        ambientAudioEngine.shutdown()
         audioManager.release()
     }
 

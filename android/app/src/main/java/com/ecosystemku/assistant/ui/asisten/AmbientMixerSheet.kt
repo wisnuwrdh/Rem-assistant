@@ -572,9 +572,7 @@ private fun AmbientChannelCard(
                 activeTrackColor = AccentBlue,
                 inactiveTrackColor = SecondarySurface
             ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
