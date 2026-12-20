@@ -109,6 +109,13 @@ import com.ecosystemku.assistant.live2d.CostumeOption
 import com.ecosystemku.assistant.live2d.CostumePrefsKeys
 import com.ecosystemku.assistant.live2d.CostumeStore
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
+import com.ecosystemku.assistant.live2d.ResolvedSlotOccurrence
+import com.ecosystemku.assistant.live2d.StageScheduleCodec
+import com.ecosystemku.assistant.live2d.StageScheduleConfig
+import com.ecosystemku.assistant.live2d.StageSchedulePrefsKeys
+import com.ecosystemku.assistant.live2d.StageScheduleResolver
+import com.ecosystemku.assistant.live2d.StageTimeSlot
+import com.ecosystemku.assistant.live2d.StageWallpaperStorage
 import com.ecosystemku.assistant.live2d.WebViewLive2DStageController
 import com.ecosystemku.assistant.notifications.DailyOsNotificationHelper
 import com.ecosystemku.assistant.notifications.ProactiveCategory
@@ -139,6 +146,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import java.util.Calendar
 import java.util.Date
@@ -230,6 +238,8 @@ data class AsistenUiState(
     val stageGeneration: Int = 0,
     val stageWallpaperFile: String? = null,
     val stageWallpaperDim: Float = 0.35f,
+    val stageSchedule: StageScheduleConfig = StageScheduleConfig(),
+    val activeScheduleSlotId: String? = null,
     val currentExpression: String = "none",
     val stageFraction: Float = 0.56f,
     val isStageHidden: Boolean = false,
@@ -484,6 +494,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         rootDir = File(application.filesDir, "costumes"),
         baseAssets = AndroidCostumeBaseAssetsProvider(application)
     )
+    private var stageScheduleTickerJob: Job? = null
+    private var pendingScheduledCostumeSlotKey: String? = null
+    private var displayedStageWallpaperFile: String? = null
     private val cloudBackupDelegate = AsistenCloudBackupDelegate(
         appContext = application,
         asistenPrefs = asistenPrefs,
@@ -699,11 +712,51 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         audioManager.setChatAudioSuppressed(false)
         val localPiperSnap = audioManager.getLocalPiperStatus()
         val callLabel = audioManager.getCallEngineLabel()
+        val stageSchedule = loadStageSchedule()
+        val scheduleOccurrence = currentCycleOccurrence(stageSchedule)
+        val wallpaperDir = File(app.filesDir, "stage_wallpaper")
+        val existingWallpapers = StageWallpaperStorage.listExistingFileNames(wallpaperDir)
+        val wpOverrideKey = asistenPrefs.getString(StageSchedulePrefsKeys.PREF_WP_LAST_KEY, null)
+        val effectiveWallpaper = if (
+            StageScheduleResolver.shouldApplyScheduledChange(
+                enabled = stageSchedule.wallpaperScheduleEnabled,
+                cycleKey = scheduleOccurrence.cycleKey,
+                lastAppliedKey = wpOverrideKey
+            )
+        ) {
+            StageScheduleResolver.resolveEffectiveWallpaperFile(
+                slotWallpaper = scheduleOccurrence.slot.wallpaperFile,
+                manualWallpaper = validWallpaper,
+                existingFiles = existingWallpapers
+            )
+        } else {
+            validWallpaper
+        }
+        val costumeOverrideKey = asistenPrefs.getString(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY, null)
+        val availableCostumeIds = availableCostumes.mapTo(mutableSetOf()) { it.id }
+        val effectiveCostumeId = if (
+            StageScheduleResolver.shouldApplyScheduledChange(
+                enabled = stageSchedule.costumeScheduleEnabled,
+                cycleKey = scheduleOccurrence.cycleKey,
+                lastAppliedKey = costumeOverrideKey
+            )
+        ) {
+            StageScheduleResolver.resolveEffectiveCostumeId(
+                slotCostumeId = scheduleOccurrence.slot.costumeId,
+                manualCostumeId = remCostume,
+                availableIds = availableCostumeIds
+            )
+        } else {
+            remCostume
+        }
+        val effectiveCostume = availableCostumes.firstOrNull { it.id == effectiveCostumeId }
+            ?: selectedCostume
         stageController.setCostume(
-            costume = remCostume,
-            modelUrl = if (selectedCostume.isBuiltIn) null else selectedCostume.versionedModelUrl()
+            costume = effectiveCostume.id,
+            modelUrl = if (effectiveCostume.isBuiltIn) null else effectiveCostume.versionedModelUrl()
         )
-        applyStageWallpaperToController(validWallpaper, wallpaperDim)
+        displayedStageWallpaperFile = effectiveWallpaper
+        applyStageWallpaperToController(effectiveWallpaper, wallpaperDim)
         _uiState.update {
             val nextInspected = when (ttsMode) {
                 TtsEngineMode.ELEVENLABS -> TtsProviderId.ELEVENLABS
@@ -724,7 +777,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     encryptionEnabled = cloudEnc
                 ),
                 themeMode = themeMode,
-                remCostume = remCostume,
+                remCostume = effectiveCostume.id,
                 availableCostumes = availableCostumes,
                 includeCostumesInManualBackup = includeCostumesManual,
                 includeCostumesInCloudBackup = includeCostumesCloud,
@@ -774,10 +827,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 stageFraction = frac,
                 isStageHidden = stageHidden,
                 stageWallpaperFile = validWallpaper,
-                stageWallpaperDim = wallpaperDim
+                stageWallpaperDim = wallpaperDim,
+                stageSchedule = stageSchedule,
+                activeScheduleSlotId = scheduleOccurrence.slotEnum.id
             )
         }
         syncStageActive()
+        syncStageScheduleTicker()
         val habitTime = dailyOsPrefs.getString("do_notif_habit", "07:00") ?: "07:00"
         val todoTime = dailyOsPrefs.getString("do_notif_todo", "15:00") ?: "15:00"
         DailyOsNotificationHelper.syncSchedules(
@@ -864,6 +920,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             audioManager.isSpeaking.collect { speaking ->
                 _uiState.update { it.copy(isSpeaking = speaking) }
+                if (!speaking && pendingScheduledCostumeSlotKey != null) {
+                    evaluateStageSchedule()
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            _uiState.map { it.isThinking }.distinctUntilChanged().collect { thinking ->
+                if (!thinking && pendingScheduledCostumeSlotKey != null) {
+                    evaluateStageSchedule()
+                }
             }
         }
 
@@ -1643,15 +1710,35 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 CostumePrefsKeys.PREF_ACTIVE_COSTUME,
                 CostumePrefsKeys.COSTUME_MAID_ID
             ) ?: CostumePrefsKeys.COSTUME_MAID_ID
-            val resolved = options.firstOrNull { it.id == prefId } ?: options.first()
-            if (resolved.id != prefId) {
-                asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, resolved.id).apply()
+            val resolvedManual = options.firstOrNull { it.id == prefId } ?: options.first()
+            if (resolvedManual.id != prefId) {
+                asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, resolvedManual.id).apply()
             }
+            val schedule = loadStageSchedule()
+            val occurrence = currentCycleOccurrence(schedule)
+            val overrideKey = asistenPrefs.getString(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY, null)
+            val effectiveId = if (
+                StageScheduleResolver.shouldApplyScheduledChange(
+                    enabled = schedule.costumeScheduleEnabled,
+                    cycleKey = occurrence.cycleKey,
+                    lastAppliedKey = overrideKey
+                )
+            ) {
+                StageScheduleResolver.resolveEffectiveCostumeId(
+                    slotCostumeId = occurrence.slot.costumeId,
+                    manualCostumeId = resolvedManual.id,
+                    availableIds = options.mapTo(mutableSetOf()) { it.id }
+                )
+            } else {
+                resolvedManual.id
+            }
+            val resolved = options.firstOrNull { it.id == effectiveId } ?: resolvedManual
             val changed = resolved.id != prevActive
             _uiState.update {
                 it.copy(
                     availableCostumes = options,
                     remCostume = resolved.id,
+                    activeScheduleSlotId = occurrence.slotEnum.id,
                     isModelReady = if (reloadStageIfChanged && changed) false else it.isModelReady,
                     modelError = if (reloadStageIfChanged && changed) null else it.modelError
                 )
@@ -1684,11 +1771,19 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 result.onSuccess { record ->
                     val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
                     val newOption = options.firstOrNull { it.id == record.id }
-                    asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, record.id).apply()
+                    val schedule = loadStageSchedule()
+                    val occurrence = currentCycleOccurrence(schedule)
+                    val editor = asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, record.id)
+                    if (schedule.costumeScheduleEnabled) {
+                        editor.putString(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY, occurrence.cycleKey)
+                    }
+                    editor.apply()
+                    pendingScheduledCostumeSlotKey = null
                     _uiState.update {
                         it.copy(
                             availableCostumes = options,
                             remCostume = record.id,
+                            activeScheduleSlotId = occurrence.slotEnum.id,
                             isModelReady = false,
                             modelError = null
                         )
@@ -1727,22 +1822,54 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             val result = withContext(Dispatchers.IO) { costumeStore.deleteCostume(id) }
             result.onSuccess {
                 val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
-                val deletedActive = _uiState.value.remCostume == id
-                if (deletedActive) {
+                val currentSchedule = loadStageSchedule()
+                val sanitizedSchedule = StageScheduleResolver.sanitizeDeletedCostume(currentSchedule, id)
+                if (sanitizedSchedule != currentSchedule) {
+                    saveStageSchedule(sanitizedSchedule)
+                }
+                val manualPref = asistenPrefs.getString(
+                    CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+                    CostumePrefsKeys.COSTUME_MAID_ID
+                ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+                if (manualPref == id) {
                     asistenPrefs.edit()
                         .putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, CostumePrefsKeys.COSTUME_MAID_ID)
                         .apply()
+                }
+                val deletedActive = _uiState.value.remCostume == id
+                if (deletedActive) {
+                    val occurrence = currentCycleOccurrence(sanitizedSchedule)
+                    val fallbackManual = asistenPrefs.getString(
+                        CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+                        CostumePrefsKeys.COSTUME_MAID_ID
+                    ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+                    val fallbackId = StageScheduleResolver.resolveEffectiveCostumeId(
+                        slotCostumeId = if (sanitizedSchedule.costumeScheduleEnabled) occurrence.slot.costumeId else null,
+                        manualCostumeId = fallbackManual,
+                        availableIds = options.mapTo(mutableSetOf()) { it.id }
+                    )
+                    val fallbackOption = options.firstOrNull { it.id == fallbackId } ?: options.first()
                     _uiState.update {
                         it.copy(
                             availableCostumes = options,
-                            remCostume = CostumePrefsKeys.COSTUME_MAID_ID,
+                            remCostume = fallbackOption.id,
+                            stageSchedule = sanitizedSchedule,
+                            activeScheduleSlotId = occurrence.slotEnum.id,
                             isModelReady = false,
                             modelError = null
                         )
                     }
-                    stageController.setCostume(CostumePrefsKeys.COSTUME_MAID_ID, null)
+                    stageController.setCostume(
+                        costume = fallbackOption.id,
+                        modelUrl = if (fallbackOption.isBuiltIn) null else fallbackOption.versionedModelUrl()
+                    )
                 } else {
-                    _uiState.update { it.copy(availableCostumes = options) }
+                    _uiState.update {
+                        it.copy(
+                            availableCostumes = options,
+                            stageSchedule = sanitizedSchedule
+                        )
+                    }
                 }
                 showBannerMessage("Kostum berhasil dihapus")
             }.onFailure { err ->
@@ -1754,9 +1881,26 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setRemCostume(costumeId: String) {
         val options = _uiState.value.availableCostumes.ifEmpty { CostumeStore.builtInOptions() }
         val target = options.firstOrNull { it.id == costumeId } ?: options.first()
-        if (_uiState.value.remCostume == target.id) return
-        asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, target.id).apply()
-        _uiState.update { it.copy(remCostume = target.id, isModelReady = false, modelError = null) }
+        val schedule = loadStageSchedule()
+        val occurrence = currentCycleOccurrence(schedule)
+        val editor = asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, target.id)
+        if (schedule.costumeScheduleEnabled) {
+            editor.putString(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY, occurrence.cycleKey)
+        }
+        editor.apply()
+        pendingScheduledCostumeSlotKey = null
+        if (_uiState.value.remCostume == target.id) {
+            _uiState.update { it.copy(activeScheduleSlotId = occurrence.slotEnum.id) }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                remCostume = target.id,
+                activeScheduleSlotId = occurrence.slotEnum.id,
+                isModelReady = false,
+                modelError = null
+            )
+        }
         stageController.setCostume(
             costume = target.id,
             modelUrl = if (target.isBuiltIn) null else target.versionedModelUrl()
@@ -1800,14 +1944,31 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val app = getApplication<Application>()
             val savedName = withContext(Dispatchers.IO) {
-                decodeAndSaveWallpaperFile(app, uri)
+                decodeAndSaveWallpaperFile(app, uri, filePrefix = "manual")
             }
             if (savedName == null) {
                 showBannerMessage("Gagal memuat gambar wallpaper")
                 return@launch
             }
-            asistenPrefs.edit().putString("asisten_wallpaper_file", savedName).apply()
-            refreshAsistenPrefsIntoState()
+            val schedule = loadStageSchedule()
+            val occurrence = currentCycleOccurrence(schedule)
+            val editor = asistenPrefs.edit().putString("asisten_wallpaper_file", savedName)
+            if (schedule.wallpaperScheduleEnabled) {
+                editor.putString(StageSchedulePrefsKeys.PREF_WP_LAST_KEY, occurrence.cycleKey)
+            }
+            editor.apply()
+            withContext(Dispatchers.IO) {
+                val keepFiles = StageScheduleResolver.referencedWallpaperFiles(schedule, savedName)
+                StageWallpaperStorage.cleanupUnusedFiles(File(app.filesDir, "stage_wallpaper"), keepFiles)
+            }
+            displayedStageWallpaperFile = savedName
+            _uiState.update {
+                it.copy(
+                    stageWallpaperFile = savedName,
+                    activeScheduleSlotId = occurrence.slotEnum.id
+                )
+            }
+            applyStageWallpaperToController(savedName, _uiState.value.stageWallpaperDim)
             showBannerMessage("Wallpaper Rem diperbarui")
         }
     }
@@ -1815,24 +1976,282 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setStageWallpaperDim(dim: Float) {
         val clamped = dim.coerceIn(0f, 0.8f)
         asistenPrefs.edit().putFloat("asisten_wallpaper_dim", clamped).apply()
-        val currentFile = _uiState.value.stageWallpaperFile
+        val activeFile = displayedStageWallpaperFile ?: _uiState.value.stageWallpaperFile
         _uiState.update { it.copy(stageWallpaperDim = clamped) }
-        applyStageWallpaperToController(currentFile, clamped)
+        applyStageWallpaperToController(activeFile, clamped)
     }
 
     fun clearStageWallpaper() {
         viewModelScope.launch {
             val app = getApplication<Application>()
-            withContext(Dispatchers.IO) {
-                File(app.filesDir, "stage_wallpaper").listFiles()?.forEach { it.delete() }
+            val schedule = loadStageSchedule()
+            val occurrence = currentCycleOccurrence(schedule)
+            val editor = asistenPrefs.edit().remove("asisten_wallpaper_file")
+            if (schedule.wallpaperScheduleEnabled) {
+                editor.putString(StageSchedulePrefsKeys.PREF_WP_LAST_KEY, occurrence.cycleKey)
             }
-            asistenPrefs.edit().remove("asisten_wallpaper_file").apply()
-            refreshAsistenPrefsIntoState()
+            editor.apply()
+            withContext(Dispatchers.IO) {
+                val keepFiles = StageScheduleResolver.referencedWallpaperFiles(schedule, null)
+                StageWallpaperStorage.cleanupUnusedFiles(File(app.filesDir, "stage_wallpaper"), keepFiles)
+            }
+            displayedStageWallpaperFile = null
+            _uiState.update {
+                it.copy(
+                    stageWallpaperFile = null,
+                    activeScheduleSlotId = occurrence.slotEnum.id
+                )
+            }
+            applyStageWallpaperToController(null, _uiState.value.stageWallpaperDim)
             showBannerMessage("Wallpaper Rem dikembalikan ke default")
         }
     }
 
-    private fun decodeAndSaveWallpaperFile(app: Application, uri: Uri): String? {
+    fun setWallpaperScheduleEnabled(enabled: Boolean) {
+        val updated = loadStageSchedule().copy(wallpaperScheduleEnabled = enabled)
+        saveStageSchedule(updated)
+        if (enabled) {
+            asistenPrefs.edit().remove(StageSchedulePrefsKeys.PREF_WP_LAST_KEY).apply()
+            evaluateStageSchedule(forceWallpaper = true)
+        } else {
+            val app = getApplication<Application>()
+            val rawManual = asistenPrefs.getString("asisten_wallpaper_file", null)?.trim()?.takeIf { it.isNotEmpty() }
+            val validManual = rawManual?.takeIf { File(File(app.filesDir, "stage_wallpaper"), it).exists() }
+            displayedStageWallpaperFile = validManual
+            applyStageWallpaperToController(validManual, _uiState.value.stageWallpaperDim)
+        }
+    }
+
+    fun setCostumeScheduleEnabled(enabled: Boolean) {
+        val updated = loadStageSchedule().copy(costumeScheduleEnabled = enabled)
+        saveStageSchedule(updated)
+        pendingScheduledCostumeSlotKey = null
+        if (enabled) {
+            asistenPrefs.edit().remove(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY).apply()
+            evaluateStageSchedule(forceCostume = true)
+        } else {
+            val options = _uiState.value.availableCostumes.ifEmpty { costumeStore.listCostumeOptions() }
+            val manualPref = asistenPrefs.getString(
+                CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+                CostumePrefsKeys.COSTUME_MAID_ID
+            ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+            val target = options.firstOrNull { it.id == manualPref } ?: options.first()
+            applyScheduledCostume(target.id, options)
+        }
+    }
+
+    fun setStageScheduleSlotTime(slotId: String, hour: Int, minute: Int) {
+        val targetSlot = StageTimeSlot.fromId(slotId) ?: return
+        val minuteOfDay = (hour.coerceIn(0, 23) * 60 + minute.coerceIn(0, 59)).coerceIn(0, 1439)
+        val current = loadStageSchedule()
+        val updated = current.copy(
+            slots = current.slots.map { slot ->
+                if (slot.slotId == targetSlot.id) slot.copy(startMinuteOfDay = minuteOfDay) else slot
+            }
+        )
+        asistenPrefs.edit()
+            .remove(StageSchedulePrefsKeys.PREF_WP_LAST_KEY)
+            .remove(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY)
+            .apply()
+        saveStageSchedule(updated)
+        evaluateStageSchedule(
+            forceWallpaper = updated.wallpaperScheduleEnabled,
+            forceCostume = updated.costumeScheduleEnabled
+        )
+    }
+
+    fun setStageScheduleSlotWallpaper(slotId: String, uri: Uri) {
+        val targetSlot = StageTimeSlot.fromId(slotId) ?: return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val savedName = withContext(Dispatchers.IO) {
+                decodeAndSaveWallpaperFile(app, uri, filePrefix = "slot_${targetSlot.id}")
+            }
+            if (savedName == null) {
+                showBannerMessage("Gagal memuat gambar wallpaper slot ${targetSlot.label}")
+                return@launch
+            }
+            val current = loadStageSchedule()
+            val updated = current.copy(
+                slots = current.slots.map { slot ->
+                    if (slot.slotId == targetSlot.id) slot.copy(wallpaperFile = savedName) else slot
+                }
+            )
+            asistenPrefs.edit().remove(StageSchedulePrefsKeys.PREF_WP_LAST_KEY).apply()
+            saveStageSchedule(updated)
+            val manualFile = asistenPrefs.getString("asisten_wallpaper_file", null)?.trim()?.takeIf { it.isNotEmpty() }
+            withContext(Dispatchers.IO) {
+                val keepFiles = StageScheduleResolver.referencedWallpaperFiles(updated, manualFile)
+                StageWallpaperStorage.cleanupUnusedFiles(File(app.filesDir, "stage_wallpaper"), keepFiles)
+            }
+            evaluateStageSchedule(forceWallpaper = updated.wallpaperScheduleEnabled)
+            showBannerMessage("Wallpaper slot ${targetSlot.label} diperbarui")
+        }
+    }
+
+    fun clearStageScheduleSlotWallpaper(slotId: String) {
+        val targetSlot = StageTimeSlot.fromId(slotId) ?: return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val current = loadStageSchedule()
+            val updated = current.copy(
+                slots = current.slots.map { slot ->
+                    if (slot.slotId == targetSlot.id) slot.copy(wallpaperFile = null) else slot
+                }
+            )
+            asistenPrefs.edit().remove(StageSchedulePrefsKeys.PREF_WP_LAST_KEY).apply()
+            saveStageSchedule(updated)
+            val manualFile = asistenPrefs.getString("asisten_wallpaper_file", null)?.trim()?.takeIf { it.isNotEmpty() }
+            withContext(Dispatchers.IO) {
+                val keepFiles = StageScheduleResolver.referencedWallpaperFiles(updated, manualFile)
+                StageWallpaperStorage.cleanupUnusedFiles(File(app.filesDir, "stage_wallpaper"), keepFiles)
+            }
+            evaluateStageSchedule(forceWallpaper = updated.wallpaperScheduleEnabled)
+            showBannerMessage("Wallpaper slot ${targetSlot.label} dikembalikan ke default")
+        }
+    }
+
+    fun setStageScheduleSlotCostume(slotId: String, costumeId: String?) {
+        val targetSlot = StageTimeSlot.fromId(slotId) ?: return
+        val cleanId = costumeId?.trim()?.takeIf { it.isNotEmpty() }
+        val current = loadStageSchedule()
+        val updated = current.copy(
+            slots = current.slots.map { slot ->
+                if (slot.slotId == targetSlot.id) slot.copy(costumeId = cleanId) else slot
+            }
+        )
+        asistenPrefs.edit().remove(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY).apply()
+        pendingScheduledCostumeSlotKey = null
+        saveStageSchedule(updated)
+        evaluateStageSchedule(forceCostume = updated.costumeScheduleEnabled)
+    }
+
+    private fun loadStageSchedule(): StageScheduleConfig =
+        StageScheduleCodec.decode(asistenPrefs.getString(StageSchedulePrefsKeys.PREF_SCHEDULE_JSON, null))
+
+    private fun saveStageSchedule(config: StageScheduleConfig) {
+        val normalized = StageScheduleCodec.normalize(config)
+        asistenPrefs.edit()
+            .putString(StageSchedulePrefsKeys.PREF_SCHEDULE_JSON, StageScheduleCodec.encode(normalized))
+            .apply()
+        val occurrence = currentCycleOccurrence(normalized)
+        _uiState.update {
+            it.copy(
+                stageSchedule = normalized,
+                activeScheduleSlotId = occurrence.slotEnum.id
+            )
+        }
+        syncStageScheduleTicker()
+    }
+
+    private fun currentCycleOccurrence(schedule: StageScheduleConfig): ResolvedSlotOccurrence {
+        val nowTime = LocalTime.now()
+        val nowMinuteOfDay = nowTime.hour * 60 + nowTime.minute
+        return StageScheduleResolver.resolveActiveSlotOccurrence(
+            nowDate = LocalDate.now(),
+            nowMinuteOfDay = nowMinuteOfDay,
+            config = schedule
+        )
+    }
+
+    private fun applyScheduledCostume(costumeId: String, available: List<CostumeOption>) {
+        if (available.isEmpty()) return
+        val target = available.firstOrNull { it.id == costumeId } ?: available.first()
+        if (_uiState.value.remCostume == target.id) return
+        _uiState.update {
+            it.copy(
+                remCostume = target.id,
+                isModelReady = false,
+                modelError = null
+            )
+        }
+        stageController.setCostume(
+            costume = target.id,
+            modelUrl = if (target.isBuiltIn) null else target.versionedModelUrl()
+        )
+    }
+
+    private fun evaluateStageSchedule(forceWallpaper: Boolean = false, forceCostume: Boolean = false) {
+        val app = getApplication<Application>()
+        val schedule = loadStageSchedule()
+        val occurrence = currentCycleOccurrence(schedule)
+        if (_uiState.value.activeScheduleSlotId != occurrence.slotEnum.id || _uiState.value.stageSchedule != schedule) {
+            _uiState.update {
+                it.copy(
+                    stageSchedule = schedule,
+                    activeScheduleSlotId = occurrence.slotEnum.id
+                )
+            }
+        }
+
+        if (schedule.wallpaperScheduleEnabled) {
+            val wpOverrideKey = asistenPrefs.getString(StageSchedulePrefsKeys.PREF_WP_LAST_KEY, null)
+            if (forceWallpaper || StageScheduleResolver.shouldApplyScheduledChange(true, occurrence.cycleKey, wpOverrideKey)) {
+                val wallpaperDir = File(app.filesDir, "stage_wallpaper")
+                val existingFiles = StageWallpaperStorage.listExistingFileNames(wallpaperDir)
+                val rawManual = asistenPrefs.getString("asisten_wallpaper_file", null)?.trim()?.takeIf { it.isNotEmpty() }
+                val effectiveWp = StageScheduleResolver.resolveEffectiveWallpaperFile(
+                    slotWallpaper = occurrence.slot.wallpaperFile,
+                    manualWallpaper = rawManual,
+                    existingFiles = existingFiles
+                )
+                if (effectiveWp != displayedStageWallpaperFile) {
+                    displayedStageWallpaperFile = effectiveWp
+                    applyStageWallpaperToController(effectiveWp, _uiState.value.stageWallpaperDim)
+                }
+            }
+        }
+
+        if (schedule.costumeScheduleEnabled) {
+            val costumeOverrideKey = asistenPrefs.getString(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY, null)
+            if (forceCostume || StageScheduleResolver.shouldApplyScheduledChange(true, occurrence.cycleKey, costumeOverrideKey)) {
+                val st = _uiState.value
+                if (st.isCallModeActive || st.isSpeaking || st.isThinking) {
+                    pendingScheduledCostumeSlotKey = occurrence.cycleKey
+                } else {
+                    pendingScheduledCostumeSlotKey = null
+                    val options = st.availableCostumes.ifEmpty { costumeStore.listCostumeOptions() }
+                    val manualPref = asistenPrefs.getString(
+                        CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+                        CostumePrefsKeys.COSTUME_MAID_ID
+                    ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+                    val effectiveId = StageScheduleResolver.resolveEffectiveCostumeId(
+                        slotCostumeId = occurrence.slot.costumeId,
+                        manualCostumeId = manualPref,
+                        availableIds = options.mapTo(mutableSetOf()) { it.id }
+                    )
+                    applyScheduledCostume(effectiveId, options)
+                }
+            } else {
+                pendingScheduledCostumeSlotKey = null
+            }
+        } else {
+            pendingScheduledCostumeSlotKey = null
+        }
+    }
+
+    private fun syncStageScheduleTicker() {
+        val schedule = _uiState.value.stageSchedule
+        val shouldRun = isForeground && (schedule.wallpaperScheduleEnabled || schedule.costumeScheduleEnabled)
+        if (!shouldRun) {
+            stageScheduleTickerJob?.cancel()
+            stageScheduleTickerJob = null
+            return
+        }
+        if (stageScheduleTickerJob?.isActive == true) return
+        stageScheduleTickerJob = viewModelScope.launch {
+            while (isForeground) {
+                delay(60_000L)
+                evaluateStageSchedule()
+            }
+        }
+    }
+
+    private fun decodeAndSaveWallpaperFile(
+        app: Application,
+        uri: Uri,
+        filePrefix: String = "manual"
+    ): String? {
         return runCatching {
             val maxDim = 1600
             val finalBitmap: Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1884,16 +2303,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
 
             val dir = File(app.filesDir, "stage_wallpaper").apply { mkdirs() }
-            val newName = "wallpaper_${System.currentTimeMillis()}.jpg"
+            val safePrefix = filePrefix.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "manual" }
+            val newName = "${safePrefix}_${System.currentTimeMillis()}.jpg"
             val outFile = File(dir, newName)
             FileOutputStream(outFile).use { out ->
                 finalBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
             }
             finalBitmap.recycle()
-
-            dir.listFiles()?.forEach { existing ->
-                if (existing.name != newName) existing.delete()
-            }
             newName
         }.getOrNull()
     }
@@ -3551,6 +3967,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _isForegroundFlow.value = active
         val inCall = _uiState.value.isCallModeActive
         syncStageActive()
+        syncStageScheduleTicker()
         if (!active) {
             idleTimerJob?.cancel()
             idleTimerJob = null
@@ -3559,6 +3976,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 audioManager.stop()
             }
         } else {
+            evaluateStageSchedule()
             if (isAsistenTabActive && !inCall && !_uiState.value.isStageHidden) {
                 resetIdleTimer()
             }
@@ -3593,6 +4011,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 audioManager.stop()
             }
         } else if (isForeground && !inCall && !_uiState.value.isStageHidden) {
+            evaluateStageSchedule()
             resetIdleTimer()
         }
     }
@@ -3650,6 +4069,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         syncStageActive()
         resetIdleTimer()
+        if (pendingScheduledCostumeSlotKey != null) {
+            evaluateStageSchedule()
+        }
     }
 
     fun toggleCallMicMute() {
