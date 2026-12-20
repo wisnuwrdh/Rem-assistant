@@ -158,6 +158,8 @@ fun SetelanScreen(
     includeCostumesInCloudBackup: Boolean = false,
     stageWallpaperFile: String? = null,
     stageWallpaperDim: Float = 0.35f,
+    stageSchedule: com.ecosystemku.assistant.live2d.StageScheduleConfig = com.ecosystemku.assistant.live2d.StageScheduleConfig(),
+    activeScheduleSlotId: String? = null,
     aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
     apiConnectionOk: Boolean = false,
     apiConnectionLabel: String = "LLM belum diatur",
@@ -220,6 +222,12 @@ fun SetelanScreen(
     onPickStageWallpaper: (Uri) -> Unit = {},
     onChangeStageWallpaperDim: (Float) -> Unit = {},
     onResetStageWallpaper: () -> Unit = {},
+    onToggleWallpaperSchedule: (Boolean) -> Unit = {},
+    onToggleCostumeSchedule: (Boolean) -> Unit = {},
+    onSetStageScheduleSlotTime: (String, Int, Int) -> Unit = { _, _, _ -> },
+    onSetStageScheduleSlotWallpaper: (String, Uri) -> Unit = { _, _ -> },
+    onClearStageScheduleSlotWallpaper: (String) -> Unit = {},
+    onSetStageScheduleSlotCostume: (String, String?) -> Unit = { _, _ -> },
     onGetAiConfigValue: (AiConfigField) -> String = { "" },
     onSaveAiConfigValue: (AiConfigField, String) -> Unit = { _, _ -> },
     onTestApiConnection: () -> Unit = {},
@@ -307,6 +315,17 @@ fun SetelanScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) onPickStageWallpaper(uri)
+    }
+
+    var pendingWallpaperSlotId by remember { mutableStateOf<String?>(null) }
+    val slotWallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val slotId = pendingWallpaperSlotId
+        pendingWallpaperSlotId = null
+        if (uri != null && slotId != null) {
+            onSetStageScheduleSlotWallpaper(slotId, uri)
+        }
     }
 
     var pendingImportTargetSkillId by remember { mutableStateOf<String?>(null) }
@@ -1306,7 +1325,7 @@ fun SetelanScreen(
                                         }
                                     }
 
-                                    if (stageWallpaperFile != null) {
+                                    if (stageWallpaperFile != null || stageSchedule.wallpaperScheduleEnabled) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -1338,6 +1357,23 @@ fun SetelanScreen(
                                             )
                                         }
                                     }
+
+                                    HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                                    StageScheduleSection(
+                                        schedule = stageSchedule,
+                                        activeSlotId = activeScheduleSlotId,
+                                        availableCostumes = availableCostumes,
+                                        onToggleWallpaperSchedule = onToggleWallpaperSchedule,
+                                        onToggleCostumeSchedule = onToggleCostumeSchedule,
+                                        onChangeSlotTime = onSetStageScheduleSlotTime,
+                                        onPickSlotWallpaper = { slotId ->
+                                            pendingWallpaperSlotId = slotId
+                                            slotWallpaperPickerLauncher.launch("image/*")
+                                        },
+                                        onClearSlotWallpaper = onClearStageScheduleSlotWallpaper,
+                                        onSelectSlotCostume = onSetStageScheduleSlotCostume
+                                    )
                                 }
                             }
                         }
