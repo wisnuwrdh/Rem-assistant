@@ -27,7 +27,7 @@ interface Live2DStageController {
     fun triggerNudge()
     fun setBackground(imageUrl: String?, dimAlpha: Float)
     fun setTheme(isLight: Boolean) {}
-    fun setCostume(costume: String) {}
+    fun setCostume(costume: String, modelUrl: String? = null) {}
 }
 
 interface Live2DStageCallbacks {
@@ -46,7 +46,8 @@ class WebViewLive2DStageController(
     private var pendingBgUrl: String? = null
     private var pendingBgDim: Float = 0.35f
     private var pendingIsLight: Boolean = false
-    private var pendingCostume: String = "maid"
+    private var pendingCostumeId: String = "maid"
+    private var pendingModelUrl: String? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -87,9 +88,11 @@ class WebViewLive2DStageController(
         isActive = true
 
         val wallpaperDir = File(context.filesDir, "stage_wallpaper").apply { mkdirs() }
+        val costumesDir = File(context.filesDir, "costumes").apply { mkdirs() }
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
             .addPathHandler("/wallpaper/", WebViewAssetLoader.InternalStoragePathHandler(context, wallpaperDir))
+            .addPathHandler("/costumes/", WebViewAssetLoader.InternalStoragePathHandler(context, costumesDir))
             .build()
 
         return WebView(context).apply {
@@ -138,7 +141,7 @@ class WebViewLive2DStageController(
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     view.evaluateJavascript("window.StageAPI?.setTheme?.($pendingIsLight);", null)
-                    view.evaluateJavascript("window.StageAPI?.setCostume?.(${JSONObject.quote(pendingCostume)});", null)
+                    view.evaluateJavascript(buildSetCostumeScript(pendingCostumeId, pendingModelUrl), null)
                     val bgExpr = buildSetBackgroundScript(pendingBgUrl, pendingBgDim)
                     view.evaluateJavascript(bgExpr, null)
                     if (!isActive) view.evaluateJavascript("window.StageAPI?.pause?.();", null)
@@ -167,7 +170,12 @@ class WebViewLive2DStageController(
                 }
             }
 
-            loadUrl("https://appassets.androidplatform.net/assets/live2d/stage.html?costume=$pendingCostume")
+            val encodedId = android.net.Uri.encode(pendingCostumeId)
+            val modelUrlQuery = pendingModelUrl
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "&modelUrl=${android.net.Uri.encode(it)}" }
+                .orEmpty()
+            loadUrl("https://appassets.androidplatform.net/assets/live2d/stage.html?costume=$encodedId$modelUrlQuery")
             webView = this
         }
     }
@@ -219,10 +227,17 @@ class WebViewLive2DStageController(
         }
     }
 
-    override fun setCostume(costume: String) {
-        val normalized = if (costume == "swimsuit") "swimsuit" else "maid"
-        pendingCostume = normalized
-        evalJs("window.StageAPI?.setCostume?.(${JSONObject.quote(normalized)});")
+    override fun setCostume(costume: String, modelUrl: String?) {
+        val normalizedId = costume.trim().ifBlank { "maid" }
+        val normalizedUrl = modelUrl?.trim()?.takeIf { it.isNotEmpty() }
+        pendingCostumeId = normalizedId
+        pendingModelUrl = normalizedUrl
+        evalJs(buildSetCostumeScript(normalizedId, normalizedUrl))
+    }
+
+    private fun buildSetCostumeScript(costumeId: String, modelUrl: String?): String {
+        val urlArg = if (modelUrl.isNullOrBlank()) "null" else JSONObject.quote(modelUrl)
+        return "window.StageAPI?.setCostume?.(${JSONObject.quote(costumeId)}, $urlArg);"
     }
 
     private fun buildSetBackgroundScript(imageUrl: String?, dimAlpha: Float): String {

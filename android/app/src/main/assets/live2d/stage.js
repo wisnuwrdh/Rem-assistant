@@ -882,21 +882,50 @@
     maid: './characters/rem/Character.model3.json',
     swimsuit: './characters/rem_swimsuit/Character.model3.json',
   };
+  const CUSTOM_COSTUME_ORIGIN = 'https://appassets.androidplatform.net';
 
-  function normalizeCostume(name) {
-    return name === 'swimsuit' ? 'swimsuit' : 'maid';
+  function resolveCostumeEntry(name, modelUrl) {
+    const id = typeof name === 'string' && name.trim() ? name.trim() : 'maid';
+    if (Object.prototype.hasOwnProperty.call(COSTUME_MODELS, id)) {
+      return { id: id, url: COSTUME_MODELS[id], isCustom: false };
+    }
+    if (typeof modelUrl === 'string' && modelUrl.trim()) {
+      const raw = modelUrl.trim();
+      const qIdx = raw.indexOf('?');
+      const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+      const queryPart = qIdx >= 0 ? raw.slice(qIdx) : '';
+      const hasUnsafe = pathPart.includes('..') || pathPart.includes('\\');
+      if (!hasUnsafe) {
+        if (pathPart.startsWith(CUSTOM_COSTUME_ORIGIN + '/costumes/')) {
+          return { id: id, url: pathPart + queryPart, isCustom: true };
+        }
+        if (pathPart.startsWith('/costumes/')) {
+          return { id: id, url: CUSTOM_COSTUME_ORIGIN + pathPart + queryPart, isCustom: true };
+        }
+      }
+    }
+    return { id: 'maid', url: COSTUME_MODELS.maid, isCustom: false };
   }
 
-  let currentCostume = normalizeCostume(
-    new URLSearchParams(window.location.search).get('costume')
-  );
-  let targetCostume = currentCostume;
+  function reportCostumeLoadError(entry, reason) {
+    const msg = String(reason || 'unknown_error');
+    if (entry && entry.isCustom && msg !== 'webgl_context_lost_on_init' && msg !== 'renderer_gone') {
+      reportError('costume_load_failed:' + entry.id + ':' + msg);
+    } else {
+      reportError(msg);
+    }
+  }
+
+  const initParams = new URLSearchParams(window.location.search);
+  const initialEntry = resolveCostumeEntry(initParams.get('costume'), initParams.get('modelUrl'));
+  let currentCostume = initialEntry.id;
+  let currentModelUrl = initialEntry.url;
+  let targetEntry = initialEntry;
   let isLoadingModel = false;
   let tickerStarted = false;
 
-  async function loadCostumeModel(costume) {
-    const normalized = normalizeCostume(costume);
-    const modelPath = COSTUME_MODELS[normalized];
+  async function loadCostumeModel(entry) {
+    const resolved = entry || resolveCostumeEntry('maid', null);
     isLoadingModel = true;
     modelReadySent = false;
 
@@ -910,12 +939,12 @@
         Live2DModel.registerTicker(PIXI.Ticker);
       }
 
-      const nextModel = await Live2DModel.from(modelPath, {
+      const nextModel = await Live2DModel.from(resolved.url, {
         autoInteract: false,
         autoUpdate: false,
       });
 
-      if (targetCostume !== normalized) {
+      if (targetEntry.id !== resolved.id || targetEntry.url !== resolved.url) {
         try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
         return;
       }
@@ -928,12 +957,12 @@
       }
       if (!nextModel.textures || nextModel.textures.length === 0 || !nextModel.textures.every((t) => t && t.valid)) {
         try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
-        reportError('texture_invalid_after_load');
+        reportCostumeLoadError(resolved, 'texture_invalid_after_load');
         return;
       }
       if (!nextModel.internalModel || !nextModel.internalModel.width || !nextModel.internalModel.height) {
         try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
-        reportError('internal_model_invalid');
+        reportCostumeLoadError(resolved, 'internal_model_invalid');
         return;
       }
 
@@ -954,7 +983,8 @@
       currentIdleIndex = 0;
       currentMotion = currentExpr === 'none' ? 'idle' : currentExpr;
       model = nextModel;
-      currentCostume = normalized;
+      currentCostume = resolved.id;
+      currentModelUrl = resolved.url;
       model.autoUpdate = false;
       buildParamCache();
       app.stage.addChild(model);
@@ -982,23 +1012,25 @@
       modelReadySent = true;
       bridge?.onModelReady?.();
     } catch (err) {
-      reportError(err?.message || String(err));
+      reportCostumeLoadError(resolved, err?.message || String(err));
     } finally {
       isLoadingModel = false;
-      if (targetCostume !== currentCostume && (!model || targetCostume !== normalized)) {
-        loadCostumeModel(targetCostume);
+      const targetChanged = targetEntry.id !== currentCostume || targetEntry.url !== currentModelUrl;
+      const pendingNewTarget = targetEntry.id !== resolved.id || targetEntry.url !== resolved.url;
+      if (targetChanged && (!model || pendingNewTarget)) {
+        loadCostumeModel(targetEntry);
       }
     }
   }
 
-  window.StageAPI.setCostume = function (name) {
-    const next = normalizeCostume(name);
-    if (next === targetCostume && (model || isLoadingModel)) return;
-    targetCostume = next;
+  window.StageAPI.setCostume = function (name, modelUrl) {
+    const next = resolveCostumeEntry(name, modelUrl);
+    if (next.id === targetEntry.id && next.url === targetEntry.url && (model || isLoadingModel)) return;
+    targetEntry = next;
     if (!isLoadingModel) {
       loadCostumeModel(next);
     }
   };
 
-  loadCostumeModel(currentCostume);
+  loadCostumeModel(initialEntry);
 })();
