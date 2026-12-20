@@ -61,6 +61,10 @@ import com.ecosystemku.assistant.ui.theme.UiSans
 internal fun LazyListScope.setelanBackupDataItems(
     lastBackupLabel: String,
     cloudState: CloudBackupUiState,
+    includeCostumesInManualBackup: Boolean = true,
+    customCostumeCount: Int = 0,
+    customCostumeBytes: Long = 0L,
+    onSetIncludeCostumesInManualBackup: (Boolean) -> Unit = {},
     onExportZipClick: () -> Unit,
     onOpenImportDialog: () -> Unit,
     onOpenCloudBackup: () -> Unit,
@@ -90,6 +94,58 @@ internal fun LazyListScope.setelanBackupDataItems(
                         fontFamily = UiSans,
                         fontSize = 12.sp
                     )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ElevatedSurface)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                        .clickable { onSetIncludeCostumesInManualBackup(!includeCostumesInManualBackup) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Sertakan Kostum di Backup ZIP",
+                            fontFamily = UiSans,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = if (customCostumeCount > 0) {
+                                "$customCostumeCount kostum impor • ${formatCostumeSizeMb(customCostumeBytes)}"
+                            } else {
+                                "Belum ada kostum impor"
+                            },
+                            fontFamily = UiSans,
+                            fontSize = 11.sp,
+                            color = TextMuted
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(width = 42.dp, height = 24.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (includeCostumesInManualBackup) AccentBlue else DominantBg)
+                            .border(
+                                1.dp,
+                                if (includeCostumesInManualBackup) AccentBlue else BorderSubtle,
+                                RoundedCornerShape(50)
+                            )
+                            .padding(3.dp),
+                        contentAlignment = if (includeCostumesInManualBackup) Alignment.CenterEnd else Alignment.CenterStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(if (includeCostumesInManualBackup) DominantBg else TextMuted)
+                        )
+                    }
                 }
 
                 Box(

@@ -152,6 +152,10 @@ fun SetelanScreen(
     lastBackupLabel: String = "Belum pernah",
     themeMode: String = "dark",
     remCostume: String = "maid",
+    availableCostumes: List<com.ecosystemku.assistant.live2d.CostumeOption> = com.ecosystemku.assistant.live2d.CostumeStore.builtInOptions(),
+    isImportingCostume: Boolean = false,
+    includeCostumesInManualBackup: Boolean = true,
+    includeCostumesInCloudBackup: Boolean = false,
     stageWallpaperFile: String? = null,
     stageWallpaperDim: Float = 0.35f,
     aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
@@ -208,6 +212,11 @@ fun SetelanScreen(
     onUpdateProfileName: (String) -> Unit = {},
     onSetThemeMode: (String) -> Unit = {},
     onSetRemCostume: (String) -> Unit = {},
+    onImportCostumeZip: (Uri) -> Unit = {},
+    onRenameCostume: (String, String) -> Unit = { _, _ -> },
+    onDeleteCostume: (String) -> Unit = {},
+    onSetIncludeCostumesInManualBackup: (Boolean) -> Unit = {},
+    onSetIncludeCostumesInCloudBackup: (Boolean) -> Unit = {},
     onPickStageWallpaper: (Uri) -> Unit = {},
     onChangeStageWallpaperDim: (Float) -> Unit = {},
     onResetStageWallpaper: () -> Unit = {},
@@ -555,6 +564,19 @@ fun SetelanScreen(
     }
 
     var showDeleteLocalPiperConfirm by remember { mutableStateOf(false) }
+    var showManageCostumesDialog by remember { mutableStateOf(false) }
+    val customCostumeCount = remember(availableCostumes) { availableCostumes.count { !it.isBuiltIn } }
+    val customCostumeBytes = remember(availableCostumes) {
+        availableCostumes.filter { !it.isBuiltIn }.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    }
+
+    val costumeZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportCostumeZip(uri)
+        }
+    }
 
     val localPiperZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -821,7 +843,21 @@ fun SetelanScreen(
             onSetAutoSchedule = onSetCloudAutoSchedule,
             onSetPassphrase = onSetCloudPassphrase,
             onShowBanner = onShowBanner,
-            onDismiss = { showCloudBackupDialog = false }
+            onDismiss = { showCloudBackupDialog = false },
+            includeCostumesInCloudBackup = includeCostumesInCloudBackup,
+            customCostumeCount = customCostumeCount,
+            customCostumeBytes = customCostumeBytes,
+            onSetIncludeCostumesInCloudBackup = onSetIncludeCostumesInCloudBackup
+        )
+    }
+
+    if (showManageCostumesDialog) {
+        ManageCostumesDialog(
+            costumes = availableCostumes,
+            activeCostumeId = remCostume,
+            onRenameCostume = onRenameCostume,
+            onDeleteCostume = onDeleteCostume,
+            onDismiss = { showManageCostumesDialog = false }
         )
     }
 
@@ -1137,36 +1173,22 @@ fun SetelanScreen(
 
                                     HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Kostum Rem", fontFamily = UiSans, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
-                                        Text("Model Live2D", fontFamily = UiSans, fontSize = 11.sp, color = TextMuted)
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(ElevatedSurface)
-                                            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                                            .padding(4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        val isSwimsuit = remCostume == "swimsuit"
-                                        SegmentedPillButton(
-                                            label = "Maid",
-                                            active = !isSwimsuit,
-                                            onClick = { onSetRemCostume("maid") }
-                                        )
-                                        SegmentedPillButton(
-                                            label = "Swimsuit",
-                                            active = isSwimsuit,
-                                            onClick = { onSetRemCostume("swimsuit") }
-                                        )
-                                    }
+                                    CostumeSelectorSection(
+                                        activeCostumeId = remCostume,
+                                        costumes = availableCostumes,
+                                        isImporting = isImportingCostume,
+                                        onSelectCostume = onSetRemCostume,
+                                        onImportClick = {
+                                            costumeZipLauncher.launch(
+                                                arrayOf(
+                                                    "application/zip",
+                                                    "application/x-zip-compressed",
+                                                    "application/octet-stream"
+                                                )
+                                            )
+                                        },
+                                        onOpenManage = { showManageCostumesDialog = true }
+                                    )
 
                                     HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
 
@@ -1503,6 +1525,10 @@ fun SetelanScreen(
                         setelanBackupDataItems(
                             lastBackupLabel = lastBackupLabel,
                             cloudState = cloudState,
+                            includeCostumesInManualBackup = includeCostumesInManualBackup,
+                            customCostumeCount = customCostumeCount,
+                            customCostumeBytes = customCostumeBytes,
+                            onSetIncludeCostumesInManualBackup = onSetIncludeCostumesInManualBackup,
                             onExportZipClick = {
                                 exportZipLauncher.launch("asisten_rem_backup_${LocalDate.now()}.zip")
                             },

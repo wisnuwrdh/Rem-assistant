@@ -89,7 +89,11 @@ internal fun CloudBackupDialog(
     onSetAutoSchedule: (String, Boolean) -> Unit,
     onSetPassphrase: (String) -> Unit,
     onShowBanner: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    includeCostumesInCloudBackup: Boolean = false,
+    customCostumeCount: Int = 0,
+    customCostumeBytes: Long = 0L,
+    onSetIncludeCostumesInCloudBackup: (Boolean) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("in", "ID")) }
@@ -576,6 +580,71 @@ internal fun CloudBackupDialog(
                                         .size(18.dp)
                                         .clip(CircleShape)
                                         .background(if (cloudState.wifiOnly) DominantBg else TextMuted)
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetIncludeCostumesInCloudBackup(!includeCostumesInCloudBackup) },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(
+                                        text = "Sertakan Kostum di Cloud Backup",
+                                        fontFamily = UiSans,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = if (customCostumeCount > 0) {
+                                            "$customCostumeCount kostum impor • ${formatCostumeSizeMb(customCostumeBytes)}"
+                                        } else {
+                                            "Belum ada kostum impor"
+                                        },
+                                        fontFamily = UiSans,
+                                        fontSize = 11.sp,
+                                        color = TextMuted
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(42.dp)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (includeCostumesInCloudBackup) AccentBlue else ElevatedSurface)
+                                        .border(1.dp, if (includeCostumesInCloudBackup) AccentBlue else BorderLight, RoundedCornerShape(50))
+                                        .padding(3.dp),
+                                    contentAlignment = if (includeCostumesInCloudBackup) Alignment.CenterEnd else Alignment.CenterStart
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(if (includeCostumesInCloudBackup) DominantBg else TextMuted)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Berlaku untuk backup Drive manual maupun terjadwal karena menimpa 1 file yang sama.",
+                                fontFamily = UiSans,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                color = TextMuted
+                            )
+                            if (includeCostumesInCloudBackup && customCostumeBytes > 25L * 1024L * 1024L) {
+                                Text(
+                                    text = "Total kostum melebihi 25 MB — upload & enkripsi cloud bisa lebih lambat atau berat di RAM.",
+                                    fontFamily = UiSans,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp,
+                                    color = SemanticWarning
                                 )
                             }
                         }
