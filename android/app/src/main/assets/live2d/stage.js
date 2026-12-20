@@ -927,6 +927,30 @@
   let isLoadingModel = false;
   let tickerStarted = false;
 
+  function destroyModelSafely(target, keepModel) {
+    if (!target) return;
+    const keepTextures = new Set();
+    const keepBaseTextures = new Set();
+    if (keepModel && Array.isArray(keepModel.textures)) {
+      keepModel.textures.forEach((t) => {
+        if (!t) return;
+        keepTextures.add(t);
+        if (t.baseTexture) keepBaseTextures.add(t.baseTexture);
+      });
+    }
+    const ownedTextures = Array.isArray(target.textures) ? target.textures.slice() : [];
+    try {
+      // Jangan destroy texture lewat Live2DModel.destroy karena kostum hasil deduplikasi
+      // dapat berbagi objek Texture/BaseTexture texture_00.png yang sama dari cache PixiJS.
+      target.destroy({ children: true, texture: false, baseTexture: false });
+    } catch (_) {}
+    ownedTextures.forEach((t) => {
+      if (!t || keepTextures.has(t)) return;
+      const keepBase = Boolean(t.baseTexture && keepBaseTextures.has(t.baseTexture));
+      try { t.destroy(!keepBase); } catch (_) {}
+    });
+  }
+
   async function loadCostumeModel(entry) {
     const resolved = entry || resolveCostumeEntry('maid', null);
     isLoadingModel = true;
@@ -948,23 +972,23 @@
       });
 
       if (targetEntry.id !== resolved.id || targetEntry.url !== resolved.url) {
-        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
+        destroyModelSafely(nextModel, model);
         return;
       }
 
       const gl = app.renderer.gl;
       if (!gl || (gl.isContextLost && gl.isContextLost())) {
-        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
+        destroyModelSafely(nextModel, model);
         reportError('webgl_context_lost_on_init');
         return;
       }
       if (!nextModel.textures || nextModel.textures.length === 0 || !nextModel.textures.every((t) => t && t.valid)) {
-        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
+        destroyModelSafely(nextModel, model);
         reportCostumeLoadError(resolved, 'texture_invalid_after_load');
         return;
       }
       if (!nextModel.internalModel || !nextModel.internalModel.width || !nextModel.internalModel.height) {
-        try { nextModel.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
+        destroyModelSafely(nextModel, model);
         reportCostumeLoadError(resolved, 'internal_model_invalid');
         return;
       }
@@ -973,7 +997,7 @@
         try { app.stage.removeChild(model); } catch (_) {}
         try { model.internalModel?.off?.('beforeModelUpdate', applyModelParams); } catch (_) {}
         try { model.internalModel?.motionManager?.off?.('motionStart', onMotionStart); } catch (_) {}
-        try { model.destroy({ children: true, texture: true, baseTexture: true }); } catch (_) {}
+        destroyModelSafely(model, nextModel);
         model = null;
         cachedCore = null;
         poseNeedsBlend = false;
