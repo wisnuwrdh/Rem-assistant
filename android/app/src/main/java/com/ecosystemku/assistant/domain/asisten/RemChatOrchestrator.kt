@@ -1110,8 +1110,14 @@ class RemChatOrchestrator(
                 isFirstTurn = isFirstTurnInSession,
                 isReturnAfterGap = isReturnAfterGap
             )
-            if (isVoiceSuppressed) {
+            val isChatSuppressed = snap0.suppressChatAudio && !isCallMode
+            if (isChatSuppressed) {
                 resetCallStreamForRetry()
+            } else if (snap0.isMuted) {
+                resetCallStreamForRetry()
+                if (fallbackClip.isNotBlank()) {
+                    audioManager.playBundledAssetClip(fallbackClip)
+                }
             } else if (speechStreamStarted && finalReplyText.isNotBlank()) {
                 val tail = speechSplitter?.flushTail(finalSpeechStreamable)
                 audioManager.finishSpeechStream(tail, fallbackClip = fallbackClip)
