@@ -30,11 +30,19 @@ internal class AsistenCloudBackupDelegate(
     private val onSyncSkillsAfterImport: suspend () -> Unit,
     private val onRefreshAfterZipImport: suspend (latestSessionId: Long?) -> Unit,
     private val onRefreshAsistenPrefs: () -> Unit,
-    private val updateCloudState: ((CloudBackupUiState) -> CloudBackupUiState) -> Unit
+    private val updateCloudState: ((CloudBackupUiState) -> CloudBackupUiState) -> Unit,
+    private val onSyncCostumesAfterImport: suspend () -> Unit = {}
 ) {
 
     suspend fun buildEcosystemZipBytes(): ByteArray {
-        val bytes = backupRepository.buildEcosystemZipBytes(updateLocalStamp = true)
+        val includeCostumes = asistenPrefs.getBoolean(
+            com.ecosystemku.assistant.live2d.CostumePrefsKeys.PREF_INCLUDE_COSTUMES_MANUAL,
+            true
+        )
+        val bytes = backupRepository.buildEcosystemZipBytes(
+            updateLocalStamp = true,
+            includeCostumes = includeCostumes
+        )
         onRefreshAsistenPrefs()
         return bytes
     }
@@ -47,6 +55,7 @@ internal class AsistenCloudBackupDelegate(
         val res = backupRepository.importEcosystemZipBytes(zipBytes, replaceAll, linkkuPin)
         if (res is EcosystemZipImportResult.Success) {
             onSyncSkillsAfterImport()
+            onSyncCostumesAfterImport()
             onRefreshAfterZipImport(res.latestSessionId)
         }
         return res
@@ -121,7 +130,14 @@ internal class AsistenCloudBackupDelegate(
     suspend fun backupToCloudNow(): String {
         updateCloudState { it.copy(isSyncing = true) }
         return try {
-            val zipBytes = backupRepository.buildEcosystemZipBytes(updateLocalStamp = false)
+            val includeCostumes = asistenPrefs.getBoolean(
+                com.ecosystemku.assistant.live2d.CostumePrefsKeys.PREF_INCLUDE_COSTUMES_CLOUD,
+                false
+            )
+            val zipBytes = backupRepository.buildEcosystemZipBytes(
+                updateLocalStamp = false,
+                includeCostumes = includeCostumes
+            )
             val passphrase = ApiKeyStore.getCloudPassphrase(appContext)
             val (payload, encrypted) = if (passphrase.isNotEmpty()) {
                 CloudBackupCrypto.encrypt(zipBytes, passphrase) to true

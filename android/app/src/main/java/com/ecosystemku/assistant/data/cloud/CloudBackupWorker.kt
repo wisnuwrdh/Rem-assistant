@@ -68,8 +68,15 @@ class CloudBackupWorker(
         val backupRepo = EcosystemBackupRepository(applicationContext)
         val driveClient = GoogleDriveBackupClient(applicationContext)
 
+        val includeCostumes = prefs.getBoolean(
+            com.ecosystemku.assistant.live2d.CostumePrefsKeys.PREF_INCLUDE_COSTUMES_CLOUD,
+            false
+        )
         val zipBytes = runCatching {
-            backupRepo.buildEcosystemZipBytes(updateLocalStamp = false)
+            backupRepo.buildEcosystemZipBytes(
+                updateLocalStamp = false,
+                includeCostumes = includeCostumes
+            )
         }.getOrElse { err ->
             prefs.edit()
                 .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Auto-backup gagal membaca data: ${err.message}")

@@ -33,7 +33,11 @@ import com.ecosystemku.assistant.data.local.SkillSourceType
 import com.ecosystemku.assistant.data.network.DailyOsCoachMemoryDto
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
 import com.ecosystemku.assistant.data.skills.SkillFileStore
+import com.ecosystemku.assistant.live2d.AndroidCostumeBaseAssetsProvider
+import com.ecosystemku.assistant.live2d.CostumePrefsKeys
+import com.ecosystemku.assistant.live2d.CostumeStore
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
+import java.util.UUID
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuHelpers
@@ -389,8 +393,14 @@ class EcosystemBackupRepository(private val appContext: Context) {
     private val linkkuPrefs = appContext.getSharedPreferences("linkku_prefs", Context.MODE_PRIVATE)
     private val cuciPrefs = appContext.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
     private val dailyOsPrefs = appContext.getSharedPreferences("dailyos_prefs", Context.MODE_PRIVATE)
+    private val costumeStore by lazy {
+        CostumeStore(File(appContext.filesDir, "costumes"), AndroidCostumeBaseAssetsProvider(appContext))
+    }
 
-    suspend fun buildEcosystemZipBytes(updateLocalStamp: Boolean = true): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun buildEcosystemZipBytes(
+        updateLocalStamp: Boolean = true,
+        includeCostumes: Boolean = false
+    ): ByteArray = withContext(Dispatchers.IO) {
         val nowIso = Instant.now().toString()
         val profileName = asistenPrefs.getString("asisten_profile_name", "Mahfud")
             ?.trim()
@@ -550,6 +560,21 @@ class EcosystemBackupRepository(private val appContext: Context) {
                 zos.write(bytes)
                 zos.closeEntry()
             }
+            if (includeCostumes) {
+                val activeCostume = asistenPrefs.getString(
+                    CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+                    CostumePrefsKeys.COSTUME_MAID_ID
+                ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+                val costumeMeta = CostumesBackupMetaDto(
+                    version = 1,
+                    activeCostumeId = activeCostume,
+                    costumes = costumeStore.listCostumeRecords()
+                )
+                zos.putNextEntry(ZipEntry(CostumeBackupCodec.COSTUME_META_FILENAME))
+                zos.write(CostumeBackupCodec.encodeMeta(costumeMeta).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+                CostumeBackupCodec.packCostumeFiles(costumeStore, zos)
+            }
         }
 
         if (updateLocalStamp) {
@@ -564,10 +589,13 @@ class EcosystemBackupRepository(private val appContext: Context) {
         replaceAll: Boolean,
         linkkuPin: String? = null
     ): EcosystemZipImportResult = withContext(Dispatchers.IO) {
-        runCatching {
+        val stagedCostumesDir = File(appContext.cacheDir, "costumes_restore_${UUID.randomUUID()}")
+        try {
+            runCatching {
             val files = mutableMapOf<String, String>()
             val attachmentBytes = mutableMapOf<String, ByteArray>()
             val skillEntryBytes = mutableMapOf<String, ByteArray>()
+            var costumeBudgetLeft = CostumeStore.MAX_TOTAL_BYTES
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
@@ -582,6 +610,14 @@ class EcosystemBackupRepository(private val appContext: Context) {
                             // Abaikan berkas style Supertonic dari backup versi lama.
                         } else if (normalized.startsWith(SkillBackupCodec.SKILL_ZIP_PREFIX)) {
                             skillEntryBytes[normalized] = zis.readBytes()
+                        } else if (normalized.startsWith(CostumeBackupCodec.COSTUME_ZIP_PREFIX)) {
+                            val written = CostumeBackupCodec.extractStagedCostumeEntry(
+                                rawEntryName = normalized,
+                                zis = zis,
+                                stagingRoot = stagedCostumesDir,
+                                remainingBudgetBytes = costumeBudgetLeft
+                            )
+                            costumeBudgetLeft = (costumeBudgetLeft - written).coerceAtLeast(0L)
                         } else {
                             val name = normalized.substringAfterLast('/')
                             files[name] = zis.readBytes().toString(Charsets.UTF_8)
@@ -1018,6 +1054,27 @@ class EcosystemBackupRepository(private val appContext: Context) {
                 }
             }
 
+            val costumeMeta = files[CostumeBackupCodec.COSTUME_META_FILENAME]?.let {
+                CostumeBackupCodec.decodeMeta(it)
+            }
+            val currentActiveCostume = asistenPrefs.getString(
+                CostumePrefsKeys.PREF_ACTIVE_COSTUME,
+                CostumePrefsKeys.COSTUME_MAID_ID
+            ) ?: CostumePrefsKeys.COSTUME_MAID_ID
+            val costumeRes = CostumeBackupCodec.unpackCostumeFiles(
+                stagedCostumesDir = stagedCostumesDir.takeIf { it.isDirectory },
+                meta = costumeMeta,
+                store = costumeStore,
+                currentActiveCostumeId = currentActiveCostume,
+                replaceAll = replaceAll
+            )
+            if (costumeRes.restoredCount > 0) {
+                restoredModules++
+            }
+            costumeRes.nextActiveCostumeId?.let { nextId ->
+                asistenPrefs.edit().putString(CostumePrefsKeys.PREF_ACTIVE_COSTUME, nextId).apply()
+            }
+
             if (restoredModules == 0) {
                 EcosystemZipImportResult.Error("Tidak ada modul Asisten Rem yang dikenali di dalam ZIP")
             } else {
@@ -1029,6 +1086,11 @@ class EcosystemBackupRepository(private val appContext: Context) {
             }
         }.getOrElse { err ->
             EcosystemZipImportResult.Error("Gagal membaca ZIP: ${err.message}")
+        }
+        } finally {
+            if (stagedCostumesDir.exists()) {
+                stagedCostumesDir.deleteRecursively()
+            }
         }
     }
 
