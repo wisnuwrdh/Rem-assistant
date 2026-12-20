@@ -110,6 +110,8 @@ import com.ecosystemku.assistant.live2d.CostumePrefsKeys
 import com.ecosystemku.assistant.live2d.CostumeStore
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.ResolvedSlotOccurrence
+import com.ecosystemku.assistant.live2d.StageParticleDensity
+import com.ecosystemku.assistant.live2d.StageParticleEffect
 import com.ecosystemku.assistant.live2d.StageScheduleCodec
 import com.ecosystemku.assistant.live2d.StageScheduleConfig
 import com.ecosystemku.assistant.live2d.StageSchedulePrefsKeys
@@ -242,6 +244,8 @@ data class AsistenUiState(
     val stageWallpaperDim: Float = 0.35f,
     val stageSchedule: StageScheduleConfig = StageScheduleConfig(),
     val activeScheduleSlotId: String? = null,
+    val stageParticleEffect: String = StageParticleEffect.NONE.id,
+    val stageParticleDensity: String = StageParticleDensity.MEDIUM.id,
     val currentExpression: String = "none",
     val stageFraction: Float = 0.56f,
     val isStageHidden: Boolean = false,
@@ -499,6 +503,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var stageScheduleTickerJob: Job? = null
     private var pendingScheduledCostumeSlotKey: String? = null
     private var displayedStageWallpaperFile: String? = null
+    private var displayedStageParticleEffect: String = StageParticleEffect.NONE.id
+    private var displayedStageParticleDensity: String = StageParticleDensity.MEDIUM.id
     private val wallpaperStorageMutex = Mutex()
     private val cloudBackupDelegate = AsistenCloudBackupDelegate(
         appContext = application,
@@ -772,6 +778,30 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         displayedStageWallpaperFile = effectiveWallpaper
         applyStageWallpaperToController(effectiveWallpaper, wallpaperDim)
+        val manualParticleEffect = StageParticleEffect.fromIdOrDefault(
+            asistenPrefs.getString(StageSchedulePrefsKeys.PREF_PARTICLE_MANUAL, StageParticleEffect.NONE.id)
+        ).id
+        val particleDensity = StageParticleDensity.fromIdOrDefault(
+            asistenPrefs.getString(StageSchedulePrefsKeys.PREF_PARTICLE_DENSITY, StageParticleDensity.MEDIUM.id)
+        ).id
+        val particleOverrideKey = asistenPrefs.getString(StageSchedulePrefsKeys.PREF_PARTICLE_LAST_KEY, null)
+        val effectiveParticleEffect = if (
+            StageScheduleResolver.shouldApplyScheduledChange(
+                enabled = stageSchedule.particleScheduleEnabled,
+                cycleKey = scheduleOccurrence.cycleKey,
+                lastAppliedKey = particleOverrideKey
+            )
+        ) {
+            StageScheduleResolver.resolveEffectiveParticleEffect(
+                slotEffect = scheduleOccurrence.slot.particleEffect,
+                manualEffect = manualParticleEffect
+            )
+        } else {
+            manualParticleEffect
+        }
+        displayedStageParticleEffect = effectiveParticleEffect
+        displayedStageParticleDensity = particleDensity
+        stageController.setParticle(effectiveParticleEffect, particleDensity)
         _uiState.update {
             val nextInspected = when (ttsMode) {
                 TtsEngineMode.ELEVENLABS -> TtsProviderId.ELEVENLABS
@@ -844,7 +874,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 stageWallpaperFile = validWallpaper,
                 stageWallpaperDim = wallpaperDim,
                 stageSchedule = stageSchedule,
-                activeScheduleSlotId = scheduleOccurrence.slotEnum.id
+                activeScheduleSlotId = scheduleOccurrence.slotEnum.id,
+                stageParticleEffect = manualParticleEffect,
+                stageParticleDensity = particleDensity
             )
         }
         syncStageActive()
@@ -2097,12 +2129,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             asistenPrefs.edit()
                 .remove(StageSchedulePrefsKeys.PREF_WP_LAST_KEY)
                 .remove(StageSchedulePrefsKeys.PREF_COSTUME_LAST_KEY)
+                .remove(StageSchedulePrefsKeys.PREF_PARTICLE_LAST_KEY)
                 .apply()
         }
         saveStageSchedule(updated)
         evaluateStageSchedule(
             forceWallpaper = activeSlotChanged && updated.wallpaperScheduleEnabled,
-            forceCostume = activeSlotChanged && updated.costumeScheduleEnabled
+            forceCostume = activeSlotChanged && updated.costumeScheduleEnabled,
+            forceParticle = activeSlotChanged && updated.particleScheduleEnabled
         )
     }
 
@@ -2199,6 +2233,68 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setStageParticleEffect(effectId: String) {
+        val cleanEffect = StageParticleEffect.fromIdOrDefault(effectId).id
+        val schedule = loadStageSchedule()
+        val occurrence = currentCycleOccurrence(schedule)
+        val editor = asistenPrefs.edit().putString(StageSchedulePrefsKeys.PREF_PARTICLE_MANUAL, cleanEffect)
+        if (schedule.particleScheduleEnabled) {
+            editor.putString(StageSchedulePrefsKeys.PREF_PARTICLE_LAST_KEY, occurrence.cycleKey)
+        }
+        editor.apply()
+        val density = displayedStageParticleDensity
+        displayedStageParticleEffect = cleanEffect
+        _uiState.update {
+            it.copy(
+                stageParticleEffect = cleanEffect,
+                activeScheduleSlotId = occurrence.slotEnum.id
+            )
+        }
+        stageController.setParticle(cleanEffect, density)
+    }
+
+    fun setStageParticleDensity(densityId: String) {
+        val cleanDensity = StageParticleDensity.fromIdOrDefault(densityId).id
+        asistenPrefs.edit().putString(StageSchedulePrefsKeys.PREF_PARTICLE_DENSITY, cleanDensity).apply()
+        displayedStageParticleDensity = cleanDensity
+        _uiState.update { it.copy(stageParticleDensity = cleanDensity) }
+        stageController.setParticle(displayedStageParticleEffect, cleanDensity)
+    }
+
+    fun setParticleScheduleEnabled(enabled: Boolean) {
+        val updated = loadStageSchedule().copy(particleScheduleEnabled = enabled)
+        saveStageSchedule(updated)
+        if (enabled) {
+            asistenPrefs.edit().remove(StageSchedulePrefsKeys.PREF_PARTICLE_LAST_KEY).apply()
+            evaluateStageSchedule(forceParticle = true)
+        } else {
+            val manualEffect = StageParticleEffect.fromIdOrDefault(
+                asistenPrefs.getString(StageSchedulePrefsKeys.PREF_PARTICLE_MANUAL, StageParticleEffect.NONE.id)
+            ).id
+            displayedStageParticleEffect = manualEffect
+            stageController.setParticle(manualEffect, displayedStageParticleDensity)
+        }
+    }
+
+    fun setStageScheduleSlotParticle(slotId: String, effectId: String?) {
+        val targetSlot = StageTimeSlot.fromId(slotId) ?: return
+        val cleanEffect = StageParticleEffect.fromIdOrNull(effectId)?.id
+        val current = loadStageSchedule()
+        val updated = current.copy(
+            slots = current.slots.map { slot ->
+                if (slot.slotId == targetSlot.id) slot.copy(particleEffect = cleanEffect) else slot
+            }
+        )
+        val isTargetActive = targetSlot.id == currentCycleOccurrence(updated).slotEnum.id
+        if (isTargetActive) {
+            asistenPrefs.edit().remove(StageSchedulePrefsKeys.PREF_PARTICLE_LAST_KEY).apply()
+        }
+        saveStageSchedule(updated)
+        if (isTargetActive && updated.particleScheduleEnabled) {
+            evaluateStageSchedule(forceParticle = true)
+        }
+    }
+
     private fun isCostumeSwitchBlocked(): Boolean {
         val st = _uiState.value
         return st.isCallModeActive || st.isSpeaking || st.isThinking
@@ -2249,7 +2345,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun evaluateStageSchedule(forceWallpaper: Boolean = false, forceCostume: Boolean = false) {
+    private fun evaluateStageSchedule(
+        forceWallpaper: Boolean = false,
+        forceCostume: Boolean = false,
+        forceParticle: Boolean = false
+    ) {
         val app = getApplication<Application>()
         val schedule = loadStageSchedule()
         val occurrence = currentCycleOccurrence(schedule)
@@ -2316,11 +2416,32 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         } else {
             pendingScheduledCostumeSlotKey = null
         }
+
+        if (schedule.particleScheduleEnabled) {
+            val particleOverrideKey = asistenPrefs.getString(StageSchedulePrefsKeys.PREF_PARTICLE_LAST_KEY, null)
+            if (forceParticle || StageScheduleResolver.shouldApplyScheduledChange(true, occurrence.cycleKey, particleOverrideKey)) {
+                val manualEffect = StageParticleEffect.fromIdOrDefault(
+                    asistenPrefs.getString(StageSchedulePrefsKeys.PREF_PARTICLE_MANUAL, StageParticleEffect.NONE.id)
+                ).id
+                val effectiveEffect = StageScheduleResolver.resolveEffectiveParticleEffect(
+                    slotEffect = occurrence.slot.particleEffect,
+                    manualEffect = manualEffect
+                )
+                if (effectiveEffect != displayedStageParticleEffect) {
+                    displayedStageParticleEffect = effectiveEffect
+                    stageController.setParticle(effectiveEffect, displayedStageParticleDensity)
+                }
+            }
+        }
     }
 
     private fun syncStageScheduleTicker() {
         val schedule = _uiState.value.stageSchedule
-        val shouldRun = isForeground && (schedule.wallpaperScheduleEnabled || schedule.costumeScheduleEnabled)
+        val shouldRun = isForeground && (
+            schedule.wallpaperScheduleEnabled ||
+                schedule.costumeScheduleEnabled ||
+                schedule.particleScheduleEnabled
+            )
         if (!shouldRun) {
             stageScheduleTickerJob?.cancel()
             stageScheduleTickerJob = null
