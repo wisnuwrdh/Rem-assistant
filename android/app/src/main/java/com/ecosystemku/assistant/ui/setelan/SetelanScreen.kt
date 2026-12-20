@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Notifications
@@ -46,6 +47,9 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Settings
+import com.ecosystemku.assistant.data.audio.AmbientMixPreset
+import com.ecosystemku.assistant.data.audio.AmbientUiState
+import com.ecosystemku.assistant.ui.asisten.AmbientMixerSheet
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -134,6 +138,7 @@ private enum class SetelanSubPage(
     val subtitle: String
 ) {
     AI_SUARA("AI & Suara", "Model LLM, mode tool, max_tokens, & TTS"),
+    PANGGUNG_SUASANA("Panggung & Suasana", "Jadwal 4 slot, partikel, & suara alam"),
     KEAHLIAN_REFERENSI("Keahlian & Referensi", "Skill dinamis, folder HP, & referensi Markdown"),
     MEMORI_KG("Memori & Otak Digital", "Auto-learn, fakta personal, ringkasan, & KG"),
     NOTIFIKASI_IZIN("Notifikasi & Izin", "Pengingat Daily OS, proaktif, & akses perangkat"),
@@ -144,8 +149,8 @@ private enum class SetelanSubPage(
  * Tab 3 — Setelan (Hub Ringkas + Sub-Halaman Kategori).
  *
  * Bagian sub-halaman (`SetelanSkillsPage`, `SetelanMemoriKgPage`, `SetelanAiSuaraPage`,
- * `SetelanNotifIzinPage`, `SetelanBackupDataPage`) dan dialog detail (`SetelanMemoryDialogs`,
- * `SetelanCloudBackupDialog`) dipisah ke file masing-masing di package ini.
+ * `SetelanPanggungSuasanaPage`, `SetelanNotifIzinPage`, `SetelanBackupDataPage`) dan dialog
+ * detail (`SetelanMemoryDialogs`, `SetelanCloudBackupDialog`) dipisah ke file masing-masing di package ini.
  */
 @Composable
 fun SetelanScreen(
@@ -163,6 +168,7 @@ fun SetelanScreen(
     activeScheduleSlotId: String? = null,
     stageParticleEffect: String = com.ecosystemku.assistant.live2d.StageParticleEffect.NONE.id,
     stageParticleDensity: String = com.ecosystemku.assistant.live2d.StageParticleDensity.MEDIUM.id,
+    ambientState: AmbientUiState = AmbientUiState(),
     aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
     apiConnectionOk: Boolean = false,
     apiConnectionLabel: String = "LLM belum diatur",
@@ -235,6 +241,15 @@ fun SetelanScreen(
     onSetStageParticleDensity: (String) -> Unit = {},
     onToggleParticleSchedule: (Boolean) -> Unit = {},
     onSetStageScheduleSlotParticle: (String, String?) -> Unit = { _, _ -> },
+    onToggleAmbientPlaying: () -> Unit = {},
+    onSetAmbientChannelVolume: (String, Float) -> Unit = { _, _ -> },
+    onApplyAmbientPreset: (AmbientMixPreset) -> Unit = {},
+    onSaveCustomAmbientMix: (String) -> Unit = {},
+    onDeleteCustomAmbientMix: (String) -> Unit = {},
+    onSetAmbientTimerMinutes: (Int) -> Unit = {},
+    onResetAmbientVolumes: () -> Unit = {},
+    onImportCustomAmbientMusic: (Uri) -> Unit = {},
+    onClearCustomAmbientMusic: () -> Unit = {},
     onGetAiConfigValue: (AiConfigField) -> String = { "" },
     onSaveAiConfigValue: (AiConfigField, String) -> Unit = { _, _ -> },
     onTestApiConnection: () -> Unit = {},
@@ -386,6 +401,7 @@ fun SetelanScreen(
     }
 
     var activeSubPage by remember { mutableStateOf<SetelanSubPage?>(null) }
+    var showAmbientMixerSheet by remember { mutableStateOf(false) }
     BackHandler(enabled = activeSubPage != null) {
         activeSubPage = null
     }
@@ -1096,6 +1112,29 @@ fun SetelanScreen(
                                         badgeColor = aiBadgeColor,
                                         onClick = { activeSubPage = SetelanSubPage.AI_SUARA }
                                     )
+                                    val scheduleActiveCount = listOf(
+                                        stageSchedule.wallpaperScheduleEnabled,
+                                        stageSchedule.costumeScheduleEnabled,
+                                        stageSchedule.particleScheduleEnabled
+                                    ).count { it }
+                                    val particleLabel = com.ecosystemku.assistant.live2d.StageParticleEffect
+                                        .fromIdOrDefault(stageParticleEffect).label
+                                    val panggungSummary = buildList {
+                                        add(if (scheduleActiveCount > 0) "Jadwal $scheduleActiveCount aktif" else "Jadwal mati")
+                                        add(if (stageSchedule.particleScheduleEnabled) "Partikel otomatis" else "Partikel: $particleLabel")
+                                        add(if (ambientState.isPlaying) "${ambientState.activeChannelCount} suara aktif" else "Suara mati")
+                                    }.joinToString(" • ")
+                                    val panggungActive = scheduleActiveCount > 0 ||
+                                        stageParticleEffect != com.ecosystemku.assistant.live2d.StageParticleEffect.NONE.id ||
+                                        ambientState.isPlaying
+                                    SetelanNavRow(
+                                        icon = Icons.Outlined.GraphicEq,
+                                        iconTint = AccentBlue,
+                                        title = "Panggung & Suasana",
+                                        summary = panggungSummary,
+                                        badgeText = if (panggungActive) "Aktif" else null,
+                                        onClick = { activeSubPage = SetelanSubPage.PANGGUNG_SUASANA }
+                                    )
                                     val totalRefFiles = skills.sumOf { it.refFileCount }
                                     val activeSkillsCount = skills.count { it.enabled }
                                     SetelanNavRow(
@@ -1364,34 +1403,6 @@ fun SetelanScreen(
                                             )
                                         }
                                     }
-
-                                    HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
-
-                                    StageParticleSection(
-                                        activeEffectId = stageParticleEffect,
-                                        activeDensityId = stageParticleDensity,
-                                        onSelectEffect = onSetStageParticleEffect,
-                                        onSelectDensity = onSetStageParticleDensity
-                                    )
-
-                                    HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
-
-                                    StageScheduleSection(
-                                        schedule = stageSchedule,
-                                        activeSlotId = activeScheduleSlotId,
-                                        availableCostumes = availableCostumes,
-                                        onToggleWallpaperSchedule = onToggleWallpaperSchedule,
-                                        onToggleCostumeSchedule = onToggleCostumeSchedule,
-                                        onToggleParticleSchedule = onToggleParticleSchedule,
-                                        onChangeSlotTime = onSetStageScheduleSlotTime,
-                                        onPickSlotWallpaper = { slotId ->
-                                            pendingWallpaperSlotId = slotId
-                                            slotWallpaperPickerLauncher.launch("image/*")
-                                        },
-                                        onClearSlotWallpaper = onClearStageScheduleSlotWallpaper,
-                                        onSelectSlotCostume = onSetStageScheduleSlotCostume,
-                                        onSelectSlotParticle = onSetStageScheduleSlotParticle
-                                    )
                                 }
                             }
                         }
@@ -1575,6 +1586,34 @@ fun SetelanScreen(
                         )
                     }
 
+                    SetelanSubPage.PANGGUNG_SUASANA -> {
+                        setelanPanggungSuasanaItems(
+                            remCostumeId = remCostume,
+                            availableCostumes = availableCostumes,
+                            stageWallpaperFile = stageWallpaperFile,
+                            stageSchedule = stageSchedule,
+                            activeScheduleSlotId = activeScheduleSlotId,
+                            stageParticleEffect = stageParticleEffect,
+                            stageParticleDensity = stageParticleDensity,
+                            ambientState = ambientState,
+                            onToggleWallpaperSchedule = onToggleWallpaperSchedule,
+                            onToggleCostumeSchedule = onToggleCostumeSchedule,
+                            onToggleParticleSchedule = onToggleParticleSchedule,
+                            onSetStageScheduleSlotTime = onSetStageScheduleSlotTime,
+                            onPickSlotWallpaper = { slotId ->
+                                pendingWallpaperSlotId = slotId
+                                slotWallpaperPickerLauncher.launch("image/*")
+                            },
+                            onClearSlotWallpaper = onClearStageScheduleSlotWallpaper,
+                            onSetStageScheduleSlotCostume = onSetStageScheduleSlotCostume,
+                            onSetStageScheduleSlotParticle = onSetStageScheduleSlotParticle,
+                            onSetStageParticleEffect = onSetStageParticleEffect,
+                            onSetStageParticleDensity = onSetStageParticleDensity,
+                            onToggleAmbientPlaying = onToggleAmbientPlaying,
+                            onOpenAmbientMixer = { showAmbientMixerSheet = true }
+                        )
+                    }
+
                     SetelanSubPage.BACKUP_DATA -> {
                         setelanBackupDataItems(
                             lastBackupLabel = lastBackupLabel,
@@ -1698,6 +1737,22 @@ fun SetelanScreen(
                 }
             }
         }
+    }
+
+    if (showAmbientMixerSheet) {
+        AmbientMixerSheet(
+            state = ambientState,
+            onDismiss = { showAmbientMixerSheet = false },
+            onTogglePlaying = onToggleAmbientPlaying,
+            onChangeChannelVolume = onSetAmbientChannelVolume,
+            onApplyPreset = onApplyAmbientPreset,
+            onSaveCustomMix = onSaveCustomAmbientMix,
+            onDeleteCustomMix = onDeleteCustomAmbientMix,
+            onSetTimerMinutes = onSetAmbientTimerMinutes,
+            onResetVolumes = onResetAmbientVolumes,
+            onImportCustomMusic = onImportCustomAmbientMusic,
+            onClearCustomMusic = onClearCustomAmbientMusic
+        )
     }
 }
 
