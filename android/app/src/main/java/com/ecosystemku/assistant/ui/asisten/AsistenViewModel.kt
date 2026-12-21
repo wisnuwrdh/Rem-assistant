@@ -107,10 +107,12 @@ import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
 import com.ecosystemku.assistant.data.network.RepurposeDraftResult
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.DeviceActionEvent
+import com.ecosystemku.assistant.domain.asisten.AmbientMood
 import com.ecosystemku.assistant.domain.asisten.AsistenPipelineFactory
 import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
+import com.ecosystemku.assistant.domain.asisten.RemEmotionalState
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.domain.asisten.RemVoiceClipSelector
 import com.ecosystemku.assistant.live2d.AndroidCostumeBaseAssetsProvider
@@ -405,6 +407,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var activeCallAssistantMsgId: Long? = null
     private var activeCallFullReply: String = ""
     private var lastBubbleAt = 0L
+    private var lastChatExpression: String? = null
+    private var lastChatExpressionAtMs: Long = 0L
+    private var currentAmbientMood: AmbientMood = AmbientMood.NEUTRAL
     private var isForeground = true
     private val _isForegroundFlow = MutableStateFlow(true)
     private var isAsistenTabActive = true
@@ -1447,6 +1452,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     isChatOpen = true
                 )
             }
+            syncAmbientMood(resetToNeutral = true)
             showBannerMessage("Mode obrolan temporary aktif (Read-Only)")
         }
     }
@@ -1464,6 +1470,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             asistenPrefs.edit().putLong("asisten_current_session_id", restoreId).apply()
             _activeSessionId.value = restoreId
             _uiState.update { it.copy(currentSessionId = restoreId, isTemporaryChat = false) }
+            restoreSessionAmbientMood(restoreId)
             showBannerMessage("Kembali ke obrolan reguler")
         }
     }
@@ -1492,6 +1499,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             val curId = _activeSessionId.value
             if (curId > 0L && chatDao.countBySessionAndRole(curId, "user") == 0) {
                 _uiState.update { it.copy(currentSessionId = curId, isTemporaryChat = false) }
+                syncAmbientMood(resetToNeutral = true)
                 showBannerMessage("Sesi baru sudah siap")
                 return@launch
             }
@@ -1500,6 +1508,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             asistenPrefs.edit().putLong("asisten_current_session_id", newId).apply()
             _activeSessionId.value = newId
             _uiState.update { it.copy(currentSessionId = newId, isTemporaryChat = false) }
+            syncAmbientMood(resetToNeutral = true)
             showBannerMessage("Obrolan baru dimulai")
         }
     }
@@ -1516,6 +1525,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             asistenPrefs.edit().putLong("asisten_current_session_id", sessionId).apply()
             _activeSessionId.value = sessionId
             _uiState.update { it.copy(currentSessionId = sessionId, isTemporaryChat = false) }
+            restoreSessionAmbientMood(sessionId)
         }
     }
 
@@ -5346,8 +5356,54 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun applyExpression(name: String, autoRevert: Boolean) {
+    private fun syncAmbientMood(fromExpr: String? = null, resetToNeutral: Boolean = false) {
+        val nowMs = System.currentTimeMillis()
+        if (resetToNeutral) {
+            lastChatExpression = null
+            lastChatExpressionAtMs = 0L
+        } else if (fromExpr != null && fromExpr != "none") {
+            val mapped = RemEmotionalState.mapExpressionToAmbientMood(fromExpr)
+            if (mapped != AmbientMood.NEUTRAL) {
+                lastChatExpression = fromExpr
+                lastChatExpressionAtMs = nowMs
+            }
+        }
+        val ageMs = if (lastChatExpressionAtMs > 0L) nowMs - lastChatExpressionAtMs else Long.MAX_VALUE
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val nextMood = RemEmotionalState.resolveAmbientMood(
+            expression = lastChatExpression,
+            ageMs = ageMs,
+            hourOfDay = hour
+        )
+        if (nextMood != currentAmbientMood || resetToNeutral) {
+            currentAmbientMood = nextMood
+            stageController.setAmbientMood(nextMood.key)
+        }
+    }
+
+    private suspend fun restoreSessionAmbientMood(sessionId: Long) {
+        if (sessionId <= 0L) {
+            syncAmbientMood(resetToNeutral = true)
+            return
+        }
+        val lastAssistant = chatDao.getLatestBySessionAndRole(sessionId, "assistant")
+        if (lastAssistant != null) {
+            lastChatExpression = lastAssistant.expressionTag
+            lastChatExpressionAtMs = lastAssistant.createdAt
+        } else {
+            lastChatExpression = null
+            lastChatExpressionAtMs = 0L
+        }
+        syncAmbientMood()
+    }
+
+    private fun applyExpression(name: String, autoRevert: Boolean, updateAmbientMood: Boolean = true) {
         exprRevertJob?.cancel()
+        if (updateAmbientMood && name != "none") {
+            syncAmbientMood(fromExpr = name)
+        } else if (name == "none") {
+            syncAmbientMood()
+        }
         _uiState.update { it.copy(currentExpression = name) }
         if (!_uiState.value.isCallModeActive) {
             stageController.setExpression(name)
@@ -5356,7 +5412,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             exprRevertJob = viewModelScope.launch {
                 delay(6_000)
                 if (_uiState.value.currentExpression == name) {
-                    applyExpression("none", autoRevert = false)
+                    applyExpression("none", autoRevert = false, updateAmbientMood = false)
                 }
             }
         }
@@ -5387,20 +5443,22 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         idleTimerJob = viewModelScope.launch {
             delay(30_000)
             if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return@launch
+            syncAmbientMood()
             showIdleBubble(pickStageBubbleLine(idleLines), 5_000L)
             val startHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             if (startHour >= 22 || startHour < 5) {
-                applyExpression("sleepy", autoRevert = true)
+                applyExpression("sleepy", autoRevert = true, updateAmbientMood = false)
             } else {
                 stageController.playMotion("idle")
             }
             while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive && !_uiState.value.isStageHidden) {
                 delay((25_000L..40_000L).random())
                 if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) break
+                syncAmbientMood()
                 showIdleBubble(pickStageBubbleLine(idleLines), 5_000L)
                 val loopHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 if ((loopHour >= 22 || loopHour < 5) && (0..1).random() == 0) {
-                    applyExpression("sleepy", autoRevert = true)
+                    applyExpression("sleepy", autoRevert = true, updateAmbientMood = false)
                 } else {
                     stageController.playMotion("idle")
                 }
@@ -5412,6 +5470,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     override fun onModelReady() {
         _uiState.update { it.copy(isModelReady = true, modelError = null) }
         viewModelScope.launch {
+            restoreSessionAmbientMood(_activeSessionId.value)
             delay(450)
             val greetMotion = if ((0..1).random() == 0) "wave" else "bow"
             stageController.playMotion(greetMotion)
@@ -5432,16 +5491,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             "head" -> {
                 showIdleBubble(pickStageBubbleLine(headLines), 3_500L)
                 val expr = if ((0..1).random() == 0) "shame" else "nervous"
-                applyExpression(expr, autoRevert = true)
+                applyExpression(expr, autoRevert = true, updateAmbientMood = false)
             }
             "body" -> {
                 showIdleBubble(pickStageBubbleLine(bodyLines), 3_000L)
                 stageController.triggerNudge()
-                applyExpression("surprise", autoRevert = true)
+                applyExpression("surprise", autoRevert = true, updateAmbientMood = false)
             }
             "leg" -> {
                 showIdleBubble(pickStageBubbleLine(legLines), 3_000L)
-                applyExpression("appeal", autoRevert = true)
+                applyExpression("appeal", autoRevert = true, updateAmbientMood = false)
             }
         }
     }
@@ -5449,7 +5508,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     override fun onPetTriggered() {
         resetIdleTimer()
         showIdleBubble(pickStageBubbleLine(petLines), 3_000L)
-        applyExpression("happy", autoRevert = true)
+        applyExpression("happy", autoRevert = true, updateAmbientMood = false)
     }
 
     override fun onModelError(message: String) {

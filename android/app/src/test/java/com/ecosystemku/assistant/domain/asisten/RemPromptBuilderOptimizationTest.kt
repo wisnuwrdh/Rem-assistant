@@ -66,6 +66,8 @@ class RemPromptBuilderOptimizationTest {
                 "getLatestCreatedAtBySessionAndRoleExcludingId" -> 1_699_999_000_000L
                 "getLatestCreatedAtByRoleExcludingId" -> null
                 "countBySessionAndRole" -> 2
+                "countByRole" -> 2
+                "getEarliestCreatedAtByRole" -> 1_699_999_000_000L
                 else -> null
             }
         }

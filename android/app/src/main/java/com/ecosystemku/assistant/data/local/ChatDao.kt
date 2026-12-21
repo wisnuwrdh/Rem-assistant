@@ -64,6 +64,12 @@ interface ChatDao {
     @Query("SELECT COUNT(*) FROM chat_messages WHERE sessionId = :sessionId AND role = :role")
     suspend fun countBySessionAndRole(sessionId: Long, role: String): Int
 
+    @Query("SELECT COUNT(*) FROM chat_messages WHERE role = :role")
+    suspend fun countByRole(role: String): Int
+
+    @Query("SELECT MIN(createdAt) FROM chat_messages WHERE role = :role")
+    suspend fun getEarliestCreatedAtByRole(role: String): Long?
+
     @Query("SELECT attachmentsJson FROM chat_messages WHERE sessionId = :sessionId AND attachmentsJson IS NOT NULL AND attachmentsJson != '' ORDER BY createdAt DESC, id DESC")
     suspend fun getSessionAttachmentsJsonDesc(sessionId: Long): List<String>
 

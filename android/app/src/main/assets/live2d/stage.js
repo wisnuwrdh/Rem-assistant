@@ -45,6 +45,7 @@
 
   let model = null;
   let currentExpr = 'none';
+  let currentAmbientMood = 'none';
   let blinkTimer = 0;
   let blinkState = 'open';
   let blinkT = 0;
@@ -123,6 +124,15 @@
     idle: { PARAM_MOUTH_FORM_01: 0, PARAM_BROW_R_FORM: 0, PARAM_BROW_L_FORM: 0, PARAM_EYE_R_SMILE: 0, PARAM_EYE_L_SMILE: 0, PARAM_EYE_FORM: 0, PARAM_CHEEK_01: 0, PARAM_TEAR_01: 0 },
   };
 
+  const AMBIENT_FACE_MAP = {
+    none: REM_FACE_MAP.none,
+    warm: { PARAM_MOUTH_FORM_01: 0.35, PARAM_BROW_R_FORM: 0.25, PARAM_BROW_L_FORM: 0.25, PARAM_EYE_R_SMILE: 0.20, PARAM_EYE_L_SMILE: 0.20 },
+    concerned: { PARAM_MOUTH_FORM_01: -0.28, PARAM_BROW_R_FORM: -0.25, PARAM_BROW_L_FORM: -0.25, PARAM_EYE_FORM: 0.30 },
+    shy: { PARAM_MOUTH_FORM_01: -0.20, PARAM_BROW_R_FORM: -0.25, PARAM_BROW_L_FORM: -0.25, PARAM_CHEEK_01: 0.42, PARAM_CHEEK_03: 0.22 },
+    focused: { PARAM_MOUTH_FORM_01: -0.18, PARAM_BROW_R_FORM: -0.20, PARAM_BROW_L_FORM: -0.20, PARAM_EYE_FORM: -0.30 },
+    sleepy: { PARAM_MOUTH_FORM_01: -0.08, PARAM_BROW_R_FORM: -0.15, PARAM_BROW_L_FORM: -0.15, PARAM_EYE_R_SMILE: -0.15, PARAM_EYE_L_SMILE: -0.15, PARAM_EYE_FORM: 0.25 },
+  };
+
   const REM_HAND_MAP = {
     happy: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_01: 1 }, { PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }],
     sad: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_08: 1 }],
@@ -147,7 +157,7 @@
     explain: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_07: 1 }],
     idle: [
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
-      { PARAM_HAND_R_05: 1, PARAM_HAND_L_05: 1 },
+      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
       { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
     ],
   };
@@ -202,8 +212,22 @@
   let pendingArmOrder = REM_ARM_ORDER_MAP.idle[0];
   let handSwitchTimer = 0;
   let hasPlayedMotion = false;
-  const HAND_SWITCH_DELAY_SEC = 0.22;
-  const IDLE_HAND_SWITCH_DELAY_SEC = 0.36;
+  const HAND_SWITCH_DELAY_SEC = 0.36;
+  const IDLE_HAND_SWITCH_DELAY_SEC = 0.45;
+  const ARM_SMOOTH_PARAMS = [
+    'PARAM_SHOULDER_R_ROTATE',
+    'PARAM_ARM_R_ROTATE',
+    'PARAM_HAND_R_ROTATE',
+    'PARAM_SHOULDER_L_ROTATE',
+    'PARAM_ARM_L_ROTATE',
+    'PARAM_HAND_L_ROTATE',
+  ];
+  const ARM_SMOOTH_RATE = 7.5;
+  let effectiveArmOrderR = 1;
+  let effectiveArmOrderL = 1;
+  let armSmoothEntries = [];
+  let armSmoothInitialized = false;
+  let armSmoothSettling = false;
   let armOrderRIdx = -1;
   let armOrderLIdx = -1;
   let faceParamEntries = [];
@@ -281,6 +305,8 @@
       activeHandPairs = nextPairs;
       pendingHandPairs = nextPairs;
       remCurrentArmOrder = pendingArmOrder;
+      effectiveArmOrderR = pendingArmOrder.r;
+      effectiveArmOrderL = pendingArmOrder.l;
       handSwitchTimer = 0;
       return;
     }
@@ -308,6 +334,11 @@
     allHandIndices = ALL_HAND_PARAMS.map((name) => getParamIdx(name)).filter((idx) => idx >= 0);
     armOrderRIdx = getParamIdx('PARAM_ARM_R_ORDER');
     armOrderLIdx = getParamIdx('PARAM_ARM_L_ORDER');
+    armSmoothEntries = ARM_SMOOTH_PARAMS
+      .map((name) => ({ idx: getParamIdx(name), value: 0 }))
+      .filter((entry) => entry.idx >= 0);
+    armSmoothInitialized = false;
+    armSmoothSettling = false;
     faceParamEntries = Object.entries(remFaceParams)
       .map(([name, state]) => [getParamIdx(name), state])
       .filter(([idx]) => idx >= 0);
@@ -432,8 +463,36 @@
     }
   }
 
+  function tickArmSmoothing() {
+    if (!cachedCore || armSmoothEntries.length === 0) return;
+    if (!armSmoothInitialized) {
+      for (let i = 0; i < armSmoothEntries.length; i++) {
+        armSmoothEntries[i].value = cachedCore.getParameterValueByIndex(armSmoothEntries[i].idx);
+      }
+      armSmoothInitialized = true;
+      armSmoothSettling = false;
+      return;
+    }
+    const alpha = 1 - Math.exp(-ARM_SMOOTH_RATE * lastTickDt);
+    let settling = false;
+    for (let i = 0; i < armSmoothEntries.length; i++) {
+      const entry = armSmoothEntries[i];
+      const target = cachedCore.getParameterValueByIndex(entry.idx);
+      const diff = target - entry.value;
+      if (Math.abs(diff) < 0.02) {
+        entry.value = target;
+      } else {
+        entry.value += diff * alpha;
+        settling = true;
+      }
+      cachedCore.setParameterValueByIndex(entry.idx, entry.value, 1.0);
+    }
+    armSmoothSettling = settling;
+  }
+
   function tickRemHand() {
     if (!cachedCore) return;
+    tickArmSmoothing();
     if (handSwitchTimer > 0) {
       handSwitchTimer -= lastTickDt;
       if (handSwitchTimer <= 0) {
@@ -450,8 +509,10 @@
     }
     const armRVal = readCoreParam('PARAM_ARM_R_ROTATE', 10);
     const armLVal = readCoreParam('PARAM_ARM_L_ROTATE', 10);
-    setCoreParamByIdx(armOrderRIdx, armRVal > 18 ? 1 : remCurrentArmOrder.r);
-    setCoreParamByIdx(armOrderLIdx, armLVal > 18 ? 1 : remCurrentArmOrder.l);
+    effectiveArmOrderR = armRVal > 20 ? 1 : (armRVal < 16 ? remCurrentArmOrder.r : effectiveArmOrderR);
+    effectiveArmOrderL = armLVal > 20 ? 1 : (armLVal < 16 ? remCurrentArmOrder.l : effectiveArmOrderL);
+    setCoreParamByIdx(armOrderRIdx, effectiveArmOrderR);
+    setCoreParamByIdx(armOrderLIdx, effectiveArmOrderL);
   }
 
   let currentMotion = 'idle';
@@ -493,21 +554,23 @@
     const fadeAlpha = 1 - Math.exp(-7 * lastTickDt);
     const fastFadeAlpha = 1 - Math.exp(-9 * lastTickDt);
 
+    const idleEyeScale = (currentExpr === 'none' && currentMotion === 'idle' && currentAmbientMood === 'sleepy') ? 0.80 : 1.0;
+    const targetEyeOpen = blinkEyeVal * idleEyeScale;
     if (currentMotion === 'sleepy' || currentMotion === 'bow') {
       curPose.eyeOpen = readCoreParam(P.eyeL, curPose.eyeOpen);
       eyeOpenNeedsBlend = true;
     } else if (eyeOpenNeedsBlend) {
-      curPose.eyeOpen += (blinkEyeVal - curPose.eyeOpen) * fastFadeAlpha;
-      if (Math.abs(blinkEyeVal - curPose.eyeOpen) < 0.005) {
-        curPose.eyeOpen = blinkEyeVal;
+      curPose.eyeOpen += (targetEyeOpen - curPose.eyeOpen) * fastFadeAlpha;
+      if (Math.abs(targetEyeOpen - curPose.eyeOpen) < 0.005) {
+        curPose.eyeOpen = targetEyeOpen;
         eyeOpenNeedsBlend = false;
       }
       setCoreParam(P.eyeR, curPose.eyeOpen);
       setCoreParam(P.eyeL, curPose.eyeOpen);
     } else {
-      curPose.eyeOpen = blinkEyeVal;
-      setCoreParam(P.eyeR, blinkEyeVal);
-      setCoreParam(P.eyeL, blinkEyeVal);
+      curPose.eyeOpen = targetEyeOpen;
+      setCoreParam(P.eyeR, targetEyeOpen);
+      setCoreParam(P.eyeL, targetEyeOpen);
     }
 
     const targetEyeX = (smoothCX - 0.5) * 2;
@@ -643,6 +706,7 @@
       currentExpr !== 'none' ||
       currentMotion !== 'idle' ||
       handSwitchTimer > 0 ||
+      armSmoothSettling ||
       poseNeedsBlend ||
       eyeFollowNeedsBlend ||
       eyeOpenNeedsBlend ||
@@ -708,7 +772,9 @@
   }
 
   function setRemFace(name) {
-    const map = REM_FACE_MAP[name] || REM_FACE_MAP.none;
+    const map = (name === 'none' || !name)
+      ? (AMBIENT_FACE_MAP[currentAmbientMood] || AMBIENT_FACE_MAP.none)
+      : (REM_FACE_MAP[name] || REM_FACE_MAP.none);
     for (const [param, s] of Object.entries(remFaceParams)) {
       s.target = map[param] !== undefined ? map[param] : 0;
     }
@@ -731,6 +797,17 @@
       }
       playRemMotion(currentExpr === 'none' ? 'idle' : currentExpr);
       setRemFace(currentExpr);
+    },
+    setAmbientMood: function (mood) {
+      const normalized = (typeof mood === 'string' && Object.prototype.hasOwnProperty.call(AMBIENT_FACE_MAP, mood))
+        ? mood
+        : 'none';
+      if (currentAmbientMood === normalized) return;
+      currentAmbientMood = normalized;
+      if (currentExpr === 'none') {
+        updateDynamicFps(true);
+        setRemFace('none');
+      }
     },
     playMotion: function (name) {
       updateDynamicFps(true);
@@ -969,8 +1046,9 @@
     try {
       const { Live2DModel } = PIXI.live2d;
       if (PIXI.live2d.config) {
-        // Gunakan fade idle 900ms agar kembalinya pose ekspresi ekstrem (mis. ±28° di akhir motion bawaan) terasa rileks dan tidak menyentak
+        // Gunakan fade 900ms (idle) dan 800ms (antar-ekspresi) agar transisi lengan ~24-26° terasa lembut dan tidak menyentak
         PIXI.live2d.config.idleMotionFadingDuration = 900;
+        PIXI.live2d.config.motionFadingDuration = 800;
       }
       if (typeof Live2DModel.registerTicker === 'function') {
         Live2DModel.registerTicker(PIXI.Ticker);

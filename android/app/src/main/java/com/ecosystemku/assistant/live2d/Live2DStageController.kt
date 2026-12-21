@@ -29,6 +29,7 @@ interface Live2DStageController {
     fun setTheme(isLight: Boolean) {}
     fun setCostume(costume: String, modelUrl: String? = null) {}
     fun setParticle(effect: String, density: String) {}
+    fun setAmbientMood(mood: String) {}
 }
 
 interface Live2DStageCallbacks {
@@ -51,6 +52,7 @@ class WebViewLive2DStageController(
     private var pendingModelUrl: String? = null
     private var pendingParticleEffect: String = "none"
     private var pendingParticleDensity: String = "medium"
+    private var pendingAmbientMood: String = "none"
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -154,6 +156,7 @@ class WebViewLive2DStageController(
                     val bgExpr = buildSetBackgroundScript(pendingBgUrl, pendingBgDim)
                     view.evaluateJavascript(bgExpr, null)
                     view.evaluateJavascript(buildSetParticleScript(pendingParticleEffect, pendingParticleDensity), null)
+                    view.evaluateJavascript(buildSetAmbientMoodScript(pendingAmbientMood), null)
                     if (!isActive) view.evaluateJavascript("window.StageAPI?.pause?.();", null)
                 }
 
@@ -253,6 +256,12 @@ class WebViewLive2DStageController(
         evalJs(buildSetParticleScript(cleanEffect, cleanDensity))
     }
 
+    override fun setAmbientMood(mood: String) {
+        val cleanMood = mood.trim().lowercase().ifBlank { "none" }
+        pendingAmbientMood = cleanMood
+        evalJs(buildSetAmbientMoodScript(cleanMood))
+    }
+
     private fun buildSetCostumeScript(costumeId: String, modelUrl: String?): String {
         val urlArg = if (modelUrl.isNullOrBlank()) "null" else JSONObject.quote(modelUrl)
         return "window.StageAPI?.setCostume?.(${JSONObject.quote(costumeId)}, $urlArg);"
@@ -265,6 +274,10 @@ class WebViewLive2DStageController(
 
     private fun buildSetParticleScript(effect: String, density: String): String {
         return "window.StageAPI?.setParticle?.(${JSONObject.quote(effect)}, ${JSONObject.quote(density)});"
+    }
+
+    private fun buildSetAmbientMoodScript(mood: String): String {
+        return "window.StageAPI?.setAmbientMood?.(${JSONObject.quote(mood)});"
     }
 
     private fun evalJs(script: String) {
