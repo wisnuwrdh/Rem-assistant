@@ -106,7 +106,7 @@ class RemVoiceClipSelectorTest {
         assertEquals(
             RemVoiceClipSelector.CRY_CLIPS,
             RemVoiceClipSelector.resolveCandidatePool(
-                ChatVoiceClipContext(userMessage = "makasih ya rem", expression = "cry")
+                ChatVoiceClipContext(userMessage = "hari ini berat banget rem", expression = "cry")
             )
         )
         assertEquals(
