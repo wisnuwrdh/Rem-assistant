@@ -5209,7 +5209,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 isLearningMemory = false
             )
         }
-        if (_uiState.value.currentExpression == "puzzle") {
+        val curExpr = _uiState.value.currentExpression
+        if (curExpr == "thinking" || curExpr == "puzzle") {
             applyExpression("none", autoRevert = false)
         }
     }
@@ -5410,7 +5411,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         if (autoRevert && name != "none") {
             exprRevertJob = viewModelScope.launch {
-                delay(6_000)
+                delay(9_000)
                 if (_uiState.value.currentExpression == name) {
                     applyExpression("none", autoRevert = false, updateAmbientMood = false)
                 }

@@ -7,6 +7,7 @@ enum class AmbientMood(val key: String) {
     NEUTRAL("none"),
     WARM("warm"),
     CONCERNED("concerned"),
+    POUT("pout"),
     SHY("shy"),
     FOCUSED("focused"),
     SLEEPY("sleepy")
@@ -31,7 +32,8 @@ object RemEmotionalState {
     fun mapExpressionToAmbientMood(expression: String?): AmbientMood {
         return when (expression?.trim()?.lowercase()) {
             "happy", "smile", "proud", "appeal", "wave" -> AmbientMood.WARM
-            "sad", "cry", "upset" -> AmbientMood.CONCERNED
+            "sad", "cry" -> AmbientMood.CONCERNED
+            "angry", "upset" -> AmbientMood.POUT
             "shame", "nervous" -> AmbientMood.SHY
             "serious", "thinking", "doubt", "puzzle" -> AmbientMood.FOCUSED
             "sleepy" -> AmbientMood.SLEEPY
@@ -59,8 +61,10 @@ object RemEmotionalState {
         if (ageMs < 0L || ageMs > MOOD_CARRY_OVER_MAX_AGE_MS) return null
         val expr = recentExpression?.trim()?.lowercase().orEmpty()
         return when (expr) {
-            "sad", "cry", "upset" ->
+            "sad", "cry" ->
                 "Suasana balasan Rem sebelumnya masih bernada khawatir dan empatik ($expr); jika pesan Tuan masih singkat atau berkaitan, jaga kehangatan dan perhatian lembut sebelum beralih ceria."
+            "upset" ->
+                "Balasan Rem sebelumnya sempat ngambek atau cemberut ringan (upset); biarkan sisa nada sedikit ketus tapi tetap peduli bila masih menyambung, lalu melunak perlahan."
             "shame", "nervous" ->
                 "Balasan Rem sebelumnya masih bernada salah tingkah atau gugup tipis ($expr); biarkan sisa rasa canggung yang halus terasa alami bila masih menyambung."
             "happy", "proud", "appeal" ->

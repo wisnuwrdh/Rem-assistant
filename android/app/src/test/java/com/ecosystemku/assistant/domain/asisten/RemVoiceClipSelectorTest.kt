@@ -31,8 +31,11 @@ class RemVoiceClipSelectorTest {
             addAll(RemVoiceClipSelector.SMILE_CLIPS)
             addAll(RemVoiceClipSelector.NEUTRAL_CLIPS)
             addAll(RemVoiceClipSelector.SAD_CLIPS)
+            addAll(RemVoiceClipSelector.CRY_CLIPS)
+            addAll(RemVoiceClipSelector.UPSET_CLIPS)
             addAll(RemVoiceClipSelector.ENCOURAGE_CLIPS)
             addAll(RemVoiceClipSelector.HAPPY_CLIPS)
+            addAll(RemVoiceClipSelector.APPEAL_CLIPS)
             addAll(RemVoiceClipSelector.PROUD_CLIPS)
             addAll(RemVoiceClipSelector.SERIOUS_CLIPS)
             addAll(RemVoiceClipSelector.ANGRY_CLIPS)
@@ -41,8 +44,9 @@ class RemVoiceClipSelectorTest {
             addAll(RemVoiceClipSelector.SURPRISE_CLIPS)
             addAll(RemVoiceClipSelector.SHAME_CLIPS)
             addAll(RemVoiceClipSelector.NERVOUS_CLIPS)
+            addAll(RemVoiceClipSelector.SLEEPY_CLIPS)
         }
-        assertEquals(69, referencedChatClips.size)
+        assertEquals(97, referencedChatClips.size)
         referencedChatClips.forEach { fname ->
             assertTrue("Missing asset clip: $fname", File(audioDir, fname).isFile)
         }
@@ -90,6 +94,28 @@ class RemVoiceClipSelectorTest {
             )
         )
         assertEquals(
+            RemVoiceClipSelector.APPEAL_CLIPS,
+            RemVoiceClipSelector.resolveCandidatePool(
+                ChatVoiceClipContext(
+                    userMessage = "ayo gas kerjain",
+                    replyText = "Serahkan saja pada Rem, Tuan.",
+                    expression = "appeal"
+                )
+            )
+        )
+        assertEquals(
+            RemVoiceClipSelector.CRY_CLIPS,
+            RemVoiceClipSelector.resolveCandidatePool(
+                ChatVoiceClipContext(userMessage = "makasih ya rem", expression = "cry")
+            )
+        )
+        assertEquals(
+            RemVoiceClipSelector.SLEEPY_CLIPS,
+            RemVoiceClipSelector.resolveCandidatePool(
+                ChatVoiceClipContext(userMessage = "masih lembur nih", expression = "sleepy")
+            )
+        )
+        assertEquals(
             RemVoiceClipSelector.GREET_RETURN_CLIPS,
             RemVoiceClipSelector.resolveCandidatePool(
                 ChatVoiceClipContext(
@@ -126,6 +152,16 @@ class RemVoiceClipSelectorTest {
                 ChatVoiceClipContext(
                     userMessage = "lagi sedih",
                     expression = "sad",
+                    hasChoices = true
+                )
+            )
+        )
+        assertEquals(
+            RemVoiceClipSelector.UPSET_CLIPS,
+            RemVoiceClipSelector.resolveCandidatePool(
+                ChatVoiceClipContext(
+                    userMessage = "tadi ngobrol sama AI lain",
+                    expression = "upset",
                     hasChoices = true
                 )
             )

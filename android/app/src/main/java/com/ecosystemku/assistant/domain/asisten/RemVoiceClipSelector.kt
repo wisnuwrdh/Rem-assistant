@@ -22,7 +22,7 @@ data class ChatVoiceClipContext(
 )
 
 object RemVoiceClipSelector {
-    const val TOTAL_BUNDLED_CLIPS = 96
+    const val TOTAL_BUNDLED_CLIPS = 124
     const val CHAT_HISTORY_LIMIT = 5
     const val STAGE_HISTORY_LIMIT = 3
 
@@ -41,7 +41,7 @@ object RemVoiceClipSelector {
     val GREET_MORNING_CLIPS = listOf("greet_morning.mp3", "greet_morning_2.mp3")
     val GREET_AFTERNOON_CLIPS = listOf("greet_afternoon.mp3", "greet_afternoon_2.mp3")
     val GREET_NIGHT_CLIPS = listOf("greet_night.mp3", "greet_night_2.mp3")
-    val GREET_RETURN_CLIPS = listOf("greet_return_1.mp3")
+    val GREET_RETURN_CLIPS = listOf("greet_return_1.mp3", "greet_return_2.mp3", "greet_return_3.mp3")
     val THANKS_CLIPS = listOf("thanks_1.mp3", "thanks_2.mp3")
     val GOODNIGHT_CLIPS = listOf("goodnight_1.mp3", "goodnight_2.mp3")
 
@@ -62,17 +62,21 @@ object RemVoiceClipSelector {
         "chat_smile_6.mp3"
     )
     val NEUTRAL_CLIPS = listOf("chat_neutral_1.mp3", "chat_neutral_2.mp3")
-    val SAD_CLIPS = listOf("chat_sad_1.mp3", "chat_sad_2.mp3", "chat_sad_3.mp3")
-    val ENCOURAGE_CLIPS = listOf("chat_encourage_1.mp3", "chat_encourage_2.mp3", "chat_encourage_3.mp3")
+    val SAD_CLIPS = listOf("chat_sad_1.mp3", "chat_sad_2.mp3", "chat_sad_3.mp3", "chat_sad_4.mp3")
+    val CRY_CLIPS = listOf("chat_cry_1.mp3", "chat_cry_2.mp3", "chat_cry_3.mp3")
+    val UPSET_CLIPS = listOf("chat_upset_1.mp3", "chat_upset_2.mp3", "chat_upset_3.mp3", "chat_upset_4.mp3")
+    val ENCOURAGE_CLIPS = listOf("chat_encourage_1.mp3", "chat_encourage_2.mp3", "chat_encourage_3.mp3", "chat_encourage_4.mp3")
     val HAPPY_CLIPS = listOf("chat_happy_1.mp3", "chat_happy_2.mp3", "chat_happy_3.mp3", "chat_happy_4.mp3")
-    val PROUD_CLIPS = listOf("chat_proud_1.mp3", "chat_proud_2.mp3", "chat_proud_3.mp3")
+    val APPEAL_CLIPS = listOf("chat_appeal_1.mp3", "chat_appeal_2.mp3", "chat_appeal_3.mp3")
+    val PROUD_CLIPS = listOf("chat_proud_1.mp3", "chat_proud_2.mp3", "chat_proud_3.mp3", "chat_proud_4.mp3")
     val SERIOUS_CLIPS = listOf("chat_serious_1.mp3", "chat_serious_2.mp3", "chat_serious_3.mp3")
-    val ANGRY_CLIPS = listOf("chat_angry_1.mp3")
-    val DOUBT_CLIPS = listOf("chat_doubt_1.mp3", "chat_doubt_2.mp3")
-    val PUZZLE_CLIPS = listOf("chat_puzzle_1.mp3", "chat_puzzle_2.mp3")
-    val SURPRISE_CLIPS = listOf("chat_surprise_1.mp3", "chat_surprise_2.mp3")
-    val SHAME_CLIPS = listOf("chat_shame_1.mp3", "chat_shame_2.mp3")
-    val NERVOUS_CLIPS = listOf("chat_nervous_1.mp3", "chat_nervous_2.mp3")
+    val ANGRY_CLIPS = listOf("chat_angry_1.mp3", "chat_angry_2.mp3", "chat_angry_3.mp3", "chat_angry_4.mp3")
+    val DOUBT_CLIPS = listOf("chat_doubt_1.mp3", "chat_doubt_2.mp3", "chat_doubt_3.mp3", "chat_doubt_4.mp3")
+    val PUZZLE_CLIPS = listOf("chat_puzzle_1.mp3", "chat_puzzle_2.mp3", "chat_puzzle_3.mp3")
+    val SURPRISE_CLIPS = listOf("chat_surprise_1.mp3", "chat_surprise_2.mp3", "chat_surprise_3.mp3")
+    val SHAME_CLIPS = listOf("chat_shame_1.mp3", "chat_shame_2.mp3", "chat_shame_3.mp3", "chat_shame_4.mp3")
+    val NERVOUS_CLIPS = listOf("chat_nervous_1.mp3", "chat_nervous_2.mp3", "chat_nervous_3.mp3", "chat_nervous_4.mp3")
+    val SLEEPY_CLIPS = listOf("chat_sleepy_1.mp3", "chat_sleepy_2.mp3")
 
     private val GOODNIGHT_REGEX = Regex(
         """\b(selamat tidur|tidur dulu|mau tidur|good\s?night|oyasumi|oyasuminasai)\b"""
@@ -122,10 +126,13 @@ object RemVoiceClipSelector {
 
         return when (exprNorm) {
             "happy" -> HAPPY_CLIPS
+            "appeal" -> APPEAL_CLIPS
             "proud" -> PROUD_CLIPS
             "angry" -> ANGRY_CLIPS
             "serious" -> SERIOUS_CLIPS
-            "sad", "cry", "upset" -> SAD_CLIPS
+            "sad" -> SAD_CLIPS
+            "cry" -> CRY_CLIPS
+            "upset" -> UPSET_CLIPS
             "surprise" -> SURPRISE_CLIPS
             "doubt" -> DOUBT_CLIPS
             "puzzle" -> PUZZLE_CLIPS
@@ -133,10 +140,10 @@ object RemVoiceClipSelector {
             "nervous" -> NERVOUS_CLIPS
             "nod" -> ACK_CLIPS
             "bow" -> THANKS_CLIPS
-            "sleepy" -> GOODNIGHT_CLIPS
+            "sleepy" -> SLEEPY_CLIPS
             "wave" -> if (ctx.isReturnAfterGap) GREET_RETURN_CLIPS else greetingPoolForHour(ctx.hourOfDay)
             "explain" -> EXPLAIN_CLIPS
-            "smile", "appeal", "navi" -> SMILE_CLIPS
+            "smile", "navi" -> SMILE_CLIPS
             else -> if (ctx.replyText.length >= 240) EXPLAIN_CLIPS else NEUTRAL_CLIPS + SMILE_CLIPS
         }
     }

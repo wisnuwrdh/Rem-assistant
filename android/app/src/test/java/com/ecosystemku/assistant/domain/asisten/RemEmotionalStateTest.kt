@@ -15,6 +15,14 @@ class RemEmotionalStateTest {
             RemEmotionalState.resolveAmbientMood("sad", ageMs = 60_000L, hourOfDay = 14)
         )
         assertEquals(
+            AmbientMood.POUT,
+            RemEmotionalState.resolveAmbientMood("angry", ageMs = 60_000L, hourOfDay = 14)
+        )
+        assertEquals(
+            AmbientMood.POUT,
+            RemEmotionalState.resolveAmbientMood("upset", ageMs = 60_000L, hourOfDay = 14)
+        )
+        assertEquals(
             AmbientMood.SHY,
             RemEmotionalState.resolveAmbientMood("shame", ageMs = 120_000L, hourOfDay = 10)
         )
@@ -47,6 +55,10 @@ class RemEmotionalStateTest {
         val concerned = RemEmotionalState.formatMoodCarryOverLine("sad", ageMs = 120_000L)
         assertNotNull(concerned)
         assertTrue(concerned!!.contains("empatik"))
+
+        val upset = RemEmotionalState.formatMoodCarryOverLine("upset", ageMs = 120_000L)
+        assertNotNull(upset)
+        assertTrue(upset!!.contains("ngambek") || upset.contains("cemberut"))
 
         val shy = RemEmotionalState.formatMoodCarryOverLine("shame", ageMs = 120_000L)
         assertNotNull(shy)
