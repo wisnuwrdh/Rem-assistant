@@ -157,9 +157,9 @@
     thinking: [{ PARAM_HAND_R_08: 1, PARAM_HAND_L_05: 1 }],
     explain: [{ PARAM_HAND_R_04: 1, PARAM_HAND_L_07: 1 }],
     idle: [
-      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
-      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
-      { PARAM_HAND_R_05: 1, PARAM_HAND_L_07: 1 },
+      { PARAM_HAND_R_05: 1, PARAM_HAND_L_08: 1 },
+      { PARAM_HAND_R_05: 1, PARAM_HAND_L_08: 1 },
+      { PARAM_HAND_R_05: 1, PARAM_HAND_L_08: 1 },
     ],
   };
 
@@ -372,7 +372,13 @@
     lastStageW = w;
     lastStageH = h;
     app.renderer.resize(w, h);
-    if (model) positionModel(model, w, h);
+    if (model) {
+      positionModel(model, w, h);
+      if (tickerStarted && !pausedByHost && !document.hidden) {
+        updateDynamicFps(true);
+        app.render();
+      }
+    }
   }
 
   function scheduleResize() {
