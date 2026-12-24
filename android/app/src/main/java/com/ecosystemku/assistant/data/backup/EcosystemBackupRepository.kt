@@ -631,18 +631,43 @@ class EcosystemBackupRepository(private val appContext: Context) {
                 return@withContext EcosystemZipImportResult.Error("File ZIP kosong atau tidak valid")
             }
 
-            // Cek apakah LinkKu memiliki tautan privat terenkripsi dan PIN belum diberikan
+            // Pre-validasi & dekripsi LinkKu sebelum mengubah tabel database mana pun,
+            // agar PIN salah di mode Replace tidak meninggalkan database setengah ter-restore.
             val linkkuRaw = files["linkku.json"]
-            if (!linkkuRaw.isNullOrBlank() && linkkuPin == null) {
-                val lkWrapper = runCatching {
+            val parsedLinkkuWrapper = if (!linkkuRaw.isNullOrBlank()) {
+                runCatching {
                     LinkkuHelpers.json.decodeFromString<LinkkuBackupWrapperDto>(linkkuRaw)
                 }.getOrNull()
-                if (lkWrapper != null && !lkWrapper.ep.isNullOrBlank()) {
-                    return@withContext EcosystemZipImportResult.NeedsPin(zipBytes, replaceAll)
+            } else null
+            val linkkuEncryptedPayload = parsedLinkkuWrapper?.ep?.takeIf { it.isNotBlank() }
+            val preUnlockedLinkku: Pair<String, LinkkuEncryptedPrivatePayloadDto>? =
+                if (linkkuEncryptedPayload != null) {
+                    if (linkkuPin == null) {
+                        return@withContext EcosystemZipImportResult.NeedsPin(zipBytes, replaceAll)
+                    }
+                    if (linkkuPin.isNotBlank()) {
+                        val pinHash = LinkkuCrypto.hashPin(linkkuPin)
+                        val decJson = runCatching {
+                            LinkkuCrypto.decryptPrivatePayload(linkkuEncryptedPayload, pinHash)
+                        }.getOrElse {
+                            return@withContext EcosystemZipImportResult.Error("PIN LinkKu salah atau gagal membuka tautan privat")
+                        }
+                        val privPayload = runCatching {
+                            LinkkuHelpers.json.decodeFromString<LinkkuEncryptedPrivatePayloadDto>(decJson)
+                        }.getOrElse {
+                            return@withContext EcosystemZipImportResult.Error("Data tautan privat LinkKu rusak atau tidak valid")
+                        }
+                        pinHash to privPayload
+                    } else {
+                        null
+                    }
+                } else {
+                    null
                 }
-            }
 
             var restoredModules = 0
+            val failedModules = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
             var latestSessionId: Long? = null
 
             files["dailyos.json"]?.let { raw ->
@@ -666,21 +691,7 @@ class EcosystemBackupRepository(private val appContext: Context) {
                             .apply()
                     }
                     restoredModules++
-                }
-            }
-
-            files["ideku.json"]?.let { raw ->
-                runCatching {
-                    val imported = IdekuHelpers.parseImportJson(raw)
-                    if (replaceAll) idekuDao.clearAll()
-                    val existingIds = if (replaceAll) emptySet() else idekuDao.getAll().map { it.id }.toSet()
-                    val fresh = imported.filter { it.id !in existingIds }
-                    if (fresh.isNotEmpty()) {
-                        idekuDao.upsertAll(fresh)
-                        fresh.filter { it.type == "Wishlist" }.forEach { syncIdekuWishlistToCuciMoney(it) }
-                    }
-                    restoredModules++
-                }
+                }.onFailure { failedModules.add("Daily OS") }
             }
 
             files["kronik.json"]?.let { raw ->
@@ -691,9 +702,10 @@ class EcosystemBackupRepository(private val appContext: Context) {
                     val fresh = imported.filter { it.id !in existingIds }
                     if (fresh.isNotEmpty()) kronikDao.upsertAll(fresh)
                     restoredModules++
-                }
+                }.onFailure { failedModules.add("Kronik") }
             }
 
+            // Pulihkan CuciMoney+ SEBELUM IdeKu agar syncIdekuWishlistToCuciMoney melihat saldo/riwayat pot yang asli.
             files["cucimoney.json"]?.let { raw ->
                 runCatching {
                     val wrapper = CuciMoneyHelpers.parseBackupJson(raw)
@@ -715,23 +727,36 @@ class EcosystemBackupRepository(private val appContext: Context) {
                     val budgets = wrapper.masterBudgets.map {
                         CuciMasterBudgetEntity(it.id, it.bookId, it.month, it.year, it.limit, it.startDate, it.endDate, it.note)
                     }
+                    val nowMs = System.currentTimeMillis()
                     val wishlists = wrapper.savings.pots.values.map { p ->
                         CuciWishlistEntity(
                             id = p.wishId.ifBlank { "wish_${CuciMoneyHelpers.generateId()}" },
                             title = p.snap?.title ?: "Wishlist",
                             price = p.snap?.price ?: 0L,
-                            priority = "Nanti",
+                            priority = p.priority.ifBlank { "Nanti" },
                             image = p.snap?.image ?: "bag",
-                            status = if (p.realizedAt != null) "Selesai" else "Belum",
+                            status = p.status?.takeIf { it.isNotBlank() }
+                                ?: if (p.realizedAt != null) "Selesai" else "Belum",
                             saved = p.saved,
                             realizedAt = p.realizedAt,
                             realizedAmount = p.realizedAmount,
-                            historyJson = CuciMoneyHelpers.encodeWishlistHistory(p.history)
+                            historyJson = CuciMoneyHelpers.encodeWishlistHistory(p.history),
+                            createdAt = if (p.createdAt > 0L) p.createdAt else nowMs
                         )
                     }
                     if (replaceAll) {
                         cuciMoneyDao.replaceAllData(books, accounts, categories, members, transactions, budgets, wishlists)
-                        cuciPrefs.edit().putLong("cm_book_id", books.first().id).apply()
+                        val validBookIds = books.map { it.id }.toSet()
+                        val targetBookId = wrapper.prefs?.currentBookId?.takeIf { it in validBookIds } ?: books.first().id
+                        cuciPrefs.edit().apply {
+                            putLong("cm_book_id", targetBookId)
+                            wrapper.prefs?.visibility?.let { putBoolean("cm_vis", it) }
+                            wrapper.prefs?.budgetCollapsed?.let { putBoolean("cm_budget_collapsed", it) }
+                            wrapper.prefs?.let { p ->
+                                val encoded = runCatching { CuciMoneyHelpers.json.encodeToString(p.lastAccByBook) }.getOrDefault("{}")
+                                putString("cm_last_acc", encoded)
+                            }
+                        }.apply()
                     } else {
                         val existingBookIds = cuciMoneyDao.getAllBooks().map { it.id }.toSet()
                         books.filter { it.id !in existingBookIds }.forEach { cuciMoneyDao.upsertBook(it) }
@@ -740,53 +765,74 @@ class EcosystemBackupRepository(private val appContext: Context) {
                         val existingCatIds = cuciMoneyDao.getAllCategories().map { it.id }.toSet()
                         val newCats = categories.filter { it.id !in existingCatIds }
                         if (newCats.isNotEmpty()) cuciMoneyDao.upsertCategories(newCats)
+                        val existingMemberIds = cuciMoneyDao.getAllMembers().map { it.id }.toSet()
+                        val newMembers = members.filter { it.id !in existingMemberIds }
+                        if (newMembers.isNotEmpty()) cuciMoneyDao.upsertMembers(newMembers)
                         val existingTrxIds = cuciMoneyDao.getAllTransactions().map { it.id }.toSet()
                         val newTrxs = transactions.filter { it.id !in existingTrxIds }
                         if (newTrxs.isNotEmpty()) cuciMoneyDao.upsertTransactions(newTrxs)
+                        val existingBudgetIds = cuciMoneyDao.getAllMasterBudgets().map { it.id }.toSet()
+                        val newBudgets = budgets.filter { it.id !in existingBudgetIds }
+                        if (newBudgets.isNotEmpty()) cuciMoneyDao.upsertMasterBudgets(newBudgets)
                         val existingWishIds = cuciMoneyDao.getAllWishlists().map { it.id }.toSet()
                         wishlists.filter { it.id !in existingWishIds }.forEach { cuciMoneyDao.upsertWishlist(it) }
+                        val allBookIds = cuciMoneyDao.getAllBooks().map { it.id }.toSet()
+                        val currentBookId = cuciPrefs.getLong("cm_book_id", -1L)
+                        if (currentBookId !in allBookIds && allBookIds.isNotEmpty()) {
+                            val fallbackBookId = wrapper.prefs?.currentBookId?.takeIf { it in allBookIds } ?: allBookIds.first()
+                            cuciPrefs.edit().putLong("cm_book_id", fallbackBookId).apply()
+                        }
                     }
                     restoredModules++
-                }
+                }.onFailure { failedModules.add("CuciMoney+") }
+            }
+
+            files["ideku.json"]?.let { raw ->
+                runCatching {
+                    val imported = IdekuHelpers.parseImportJson(raw)
+                    if (replaceAll) idekuDao.clearAll()
+                    val existingIds = if (replaceAll) emptySet() else idekuDao.getAll().map { it.id }.toSet()
+                    val fresh = imported.filter { it.id !in existingIds }
+                    if (fresh.isNotEmpty()) {
+                        idekuDao.upsertAll(fresh)
+                        fresh.filter { it.type == "Wishlist" }.forEach { syncIdekuWishlistToCuciMoney(it) }
+                    }
+                    restoredModules++
+                }.onFailure { failedModules.add("IdeKu") }
             }
 
             if (!linkkuRaw.isNullOrBlank()) {
-                val wrapper = runCatching {
-                    LinkkuHelpers.json.decodeFromString<LinkkuBackupWrapperDto>(linkkuRaw)
-                }.getOrNull()
-                if (wrapper != null) {
-                    if (replaceAll) {
-                        linkkuDao.clearAllLinks()
-                        linkkuDao.clearAllCategories()
-                    }
-                    val pubDtos = wrapper.L.ifEmpty { wrapper.links }
-                    var incomingLinks = pubDtos.map { it.toEntity() }
-                    var incomingPrivCats = wrapper.PC.map {
-                        LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = true)
-                    }
-                    if (!wrapper.ep.isNullOrBlank() && !linkkuPin.isNullOrBlank()) {
-                        val pinHash = LinkkuCrypto.hashPin(linkkuPin)
-                        val decJson = runCatching {
-                            LinkkuCrypto.decryptPrivatePayload(wrapper.ep, pinHash)
-                        }.getOrElse {
-                            return@withContext EcosystemZipImportResult.Error("PIN LinkKu salah atau gagal membuka tautan privat")
+                val wrapper = parsedLinkkuWrapper
+                if (wrapper == null) {
+                    failedModules.add("LinkKu")
+                } else {
+                    runCatching {
+                        if (replaceAll) {
+                            linkkuDao.clearAllLinks()
+                            linkkuDao.clearAllCategories()
                         }
-                        val privPayload = LinkkuHelpers.json.decodeFromString<LinkkuEncryptedPrivatePayloadDto>(decJson)
-                        incomingLinks = incomingLinks + privPayload.links.map { it.toEntity() }
-                        incomingPrivCats = privPayload.cats.map {
+                        val pubDtos = wrapper.L.ifEmpty { wrapper.links }
+                        var incomingLinks = pubDtos.map { it.toEntity() }
+                        var incomingPrivCats = wrapper.PC.map {
                             LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = true)
                         }
-                        linkkuPrefs.edit().putString("lk_pin", pinHash).apply()
-                    }
-                    val existingLinkIds = linkkuDao.getAllLinks().map { it.id }.toSet()
-                    val newLinks = incomingLinks.filter { it.id !in existingLinkIds }
-                    if (newLinks.isNotEmpty()) linkkuDao.upsertLinks(newLinks)
-                    val existingCatIds = linkkuDao.getAllCategories().map { it.id }.toSet()
-                    val pubCats = wrapper.C.ifEmpty { wrapper.cats }
-                        .map { LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = false) }
-                    val newCats = (pubCats + incomingPrivCats).filter { it.id.isNotBlank() && it.id !in existingCatIds }
-                    if (newCats.isNotEmpty()) linkkuDao.upsertCategories(newCats)
-                    restoredModules++
+                        preUnlockedLinkku?.let { (pinHash, privPayload) ->
+                            incomingLinks = incomingLinks + privPayload.links.map { it.toEntity() }
+                            incomingPrivCats = privPayload.cats.map {
+                                LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = true)
+                            }
+                            linkkuPrefs.edit().putString("lk_pin", pinHash).apply()
+                        }
+                        val existingLinkIds = linkkuDao.getAllLinks().map { it.id }.toSet()
+                        val newLinks = incomingLinks.filter { it.id !in existingLinkIds }
+                        if (newLinks.isNotEmpty()) linkkuDao.upsertLinks(newLinks)
+                        val existingCatIds = linkkuDao.getAllCategories().map { it.id }.toSet()
+                        val pubCats = wrapper.C.ifEmpty { wrapper.cats }
+                            .map { LinkkuCategoryEntity(id = it.id, name = it.n, isPrivate = false) }
+                        val newCats = (pubCats + incomingPrivCats).filter { it.id.isNotBlank() && it.id !in existingCatIds }
+                        if (newCats.isNotEmpty()) linkkuDao.upsertCategories(newCats)
+                        restoredModules++
+                    }.onFailure { failedModules.add("LinkKu") }
                 }
             }
 
@@ -818,10 +864,29 @@ class EcosystemBackupRepository(private val appContext: Context) {
                             }
                         }
                     }
+                    val seenMemoryFactKeys = mutableSetOf<String>()
                     wrapper.memories.forEach { m ->
                         if (m.factKey.isNotBlank() && m.factValue.isNotBlank()) {
                             if (m.status != "active") {
-                                if (userMemoryDao.getByFactKey(m.factKey) == null) {
+                                if (replaceAll) {
+                                    if (seenMemoryFactKeys.add(m.factKey)) {
+                                        val tsNow = System.currentTimeMillis()
+                                        userMemoryDao.insertMemory(
+                                            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                                                category = m.category,
+                                                factKey = m.factKey,
+                                                factValue = m.factValue,
+                                                confidence = m.confidence,
+                                                sourceMessageId = null,
+                                                updatedAt = m.deprecatedAt ?: tsNow,
+                                                status = m.status,
+                                                createdAt = if (m.createdAt > 0L) m.createdAt else tsNow,
+                                                deprecatedAt = m.deprecatedAt ?: tsNow,
+                                                supersededBy = m.supersededBy
+                                            )
+                                        )
+                                    }
+                                } else if (userMemoryDao.getByFactKey(m.factKey) == null) {
                                     val tsNow = System.currentTimeMillis()
                                     userMemoryDao.insertMemory(
                                         com.ecosystemku.assistant.data.local.UserMemoryEntity(
@@ -835,6 +900,24 @@ class EcosystemBackupRepository(private val appContext: Context) {
                                             createdAt = if (m.createdAt > 0L) m.createdAt else tsNow,
                                             deprecatedAt = m.deprecatedAt ?: tsNow,
                                             supersededBy = m.supersededBy
+                                        )
+                                    )
+                                }
+                            } else if (replaceAll) {
+                                if (seenMemoryFactKeys.add(m.factKey)) {
+                                    val tsNow = System.currentTimeMillis()
+                                    userMemoryDao.insertMemory(
+                                        com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                                            category = m.category,
+                                            factKey = m.factKey,
+                                            factValue = m.factValue,
+                                            confidence = m.confidence,
+                                            sourceMessageId = null,
+                                            updatedAt = if (m.createdAt > 0L) m.createdAt else tsNow,
+                                            status = "active",
+                                            createdAt = if (m.createdAt > 0L) m.createdAt else tsNow,
+                                            deprecatedAt = null,
+                                            supersededBy = null
                                         )
                                     )
                                 }
@@ -919,7 +1002,7 @@ class EcosystemBackupRepository(private val appContext: Context) {
                     }
                     latestSessionId = chatDao.getAllSessions().firstOrNull()?.id
                     restoredModules++
-                }
+                }.onFailure { failedModules.add("Asisten") }
             }
 
             val kgRaw = files["knowledge_graph.json"]
@@ -988,46 +1071,56 @@ class EcosystemBackupRepository(private val appContext: Context) {
                         }
                     }
                     restoredModules++
-                }
+                }.onFailure { failedModules.add("Knowledge Graph") }
             } else if (replaceAll && files["asisten.json"] != null) {
                 kgDao.clearAll()
             }
 
             files["hesych.json"]?.let { raw ->
-                HesychBackupCodec.decodeEcosystemZipDto(raw)?.let { dto ->
-                    val items = dto.items.map { it.toEntity() }
-                    val history = dto.history.map {
-                        HesychHistoryEntity(it.hid, it.itemId, it.encPassword, it.changedAt)
-                    }
-                    val meta = dto.meta.entries.map { HesychMetaEntity(it.key, it.value) }
-                    if (replaceAll) {
-                        hesychDao.replaceAllData(items, history, meta)
-                        restoredModules++
-                    } else {
-                        val existingEnv = hesychDao.getMeta("pw_envelope")?.value
-                        val incomingEnv = dto.meta["pw_envelope"]
-                        if (existingEnv == null || existingEnv == incomingEnv) {
-                            if (existingEnv == null && meta.isNotEmpty()) {
-                                hesychDao.upsertMetaAll(meta)
-                            }
-                            val existingIds = hesychDao.getAllItems().map { it.id }.toSet()
-                            val freshItems = items.filter { it.id !in existingIds }
-                            if (freshItems.isNotEmpty()) hesychDao.upsertItems(freshItems)
-                            val existingHistIds = hesychDao.getAllHistory().map { it.hid }.toSet()
-                            val freshHist = history.filter { it.hid !in existingHistIds }
-                            if (freshHist.isNotEmpty()) hesychDao.insertHistoryAll(freshHist)
-                            restoredModules++
+                val dto = HesychBackupCodec.decodeEcosystemZipDto(raw)
+                if (dto == null) {
+                    failedModules.add("Hesych")
+                } else {
+                    runCatching {
+                        val items = dto.items.map { it.toEntity() }
+                        val history = dto.history.map {
+                            HesychHistoryEntity(it.hid, it.itemId, it.encPassword, it.changedAt)
                         }
-                    }
+                        val meta = dto.meta.entries.map { HesychMetaEntity(it.key, it.value) }
+                        if (replaceAll) {
+                            hesychDao.replaceAllData(items, history, meta)
+                            restoredModules++
+                        } else {
+                            val existingEnv = hesychDao.getMeta("pw_envelope")?.value
+                            val incomingEnv = dto.meta["pw_envelope"]
+                            if (existingEnv == null || existingEnv == incomingEnv) {
+                                if (existingEnv == null && meta.isNotEmpty()) {
+                                    hesychDao.upsertMetaAll(meta)
+                                }
+                                val existingIds = hesychDao.getAllItems().map { it.id }.toSet()
+                                val freshItems = items.filter { it.id !in existingIds }
+                                if (freshItems.isNotEmpty()) hesychDao.upsertItems(freshItems)
+                                val existingHistIds = hesychDao.getAllHistory().map { it.hid }.toSet()
+                                val freshHist = history.filter { it.hid !in existingHistIds }
+                                if (freshHist.isNotEmpty()) hesychDao.insertHistoryAll(freshHist)
+                                restoredModules++
+                            } else {
+                                warnings.add("Hesych dilewati (kunci vault berbeda)")
+                            }
+                        }
+                    }.onFailure { failedModules.add("Hesych") }
                 }
             }
 
             files["kontenku.json"]?.let { raw ->
-                KontenKuBackupCodec.decodeKontenKuBackupOrNull(raw)?.let { wrapper ->
+                val wrapper = KontenKuBackupCodec.decodeKontenKuBackupOrNull(raw)
+                if (wrapper == null) {
+                    failedModules.add("KontenKu")
+                } else {
                     runCatching {
                         KontenKuBackupCodec.restoreToDao(kontenKuDao, wrapper, replaceAll = replaceAll)
                         restoredModules++
-                    }
+                    }.onFailure { failedModules.add("KontenKu") }
                 }
             }
 
@@ -1076,11 +1169,24 @@ class EcosystemBackupRepository(private val appContext: Context) {
             }
 
             if (restoredModules == 0) {
-                EcosystemZipImportResult.Error("Tidak ada modul Asisten Rem yang dikenali di dalam ZIP")
+                val errorMsg = when {
+                    failedModules.isNotEmpty() ->
+                        "Restore ZIP gagal untuk modul: ${failedModules.joinToString(", ")}"
+                    warnings.isNotEmpty() ->
+                        warnings.joinToString("; ")
+                    else ->
+                        "Tidak ada modul Asisten Rem yang dikenali di dalam ZIP"
+                }
+                EcosystemZipImportResult.Error(errorMsg)
             } else {
                 val modeLabel = if (replaceAll) "Replace" else "Merge"
+                val notes = buildList {
+                    if (failedModules.isNotEmpty()) add("gagal: ${failedModules.joinToString(", ")}")
+                    addAll(warnings)
+                }
+                val suffix = if (notes.isNotEmpty()) " (${notes.joinToString("; ")})" else ""
                 EcosystemZipImportResult.Success(
-                    summary = "Restore ZIP ($modeLabel) berhasil untuk $restoredModules modul",
+                    summary = "Restore ZIP ($modeLabel) berhasil untuk $restoredModules modul$suffix",
                     latestSessionId = latestSessionId
                 )
             }

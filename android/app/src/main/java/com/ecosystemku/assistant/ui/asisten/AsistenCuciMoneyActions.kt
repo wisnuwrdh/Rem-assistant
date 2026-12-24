@@ -343,22 +343,35 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
                 val budgets = wrapper.masterBudgets.map {
                     CuciMasterBudgetEntity(it.id, it.bookId, it.month, it.year, it.limit, it.startDate, it.endDate, it.note)
                 }
+                val nowMs = System.currentTimeMillis()
                 val wishlists = wrapper.savings.pots.values.map { p ->
                     CuciWishlistEntity(
                         id = p.wishId.ifBlank { "wish_${CuciMoneyHelpers.generateId()}" },
                         title = p.snap?.title ?: "Wishlist",
                         price = p.snap?.price ?: 0L,
-                        priority = "Nanti",
+                        priority = p.priority.ifBlank { "Nanti" },
                         image = p.snap?.image ?: "bag",
-                        status = if (p.realizedAt != null) "Selesai" else "Belum",
+                        status = p.status?.takeIf { it.isNotBlank() }
+                            ?: if (p.realizedAt != null) "Selesai" else "Belum",
                         saved = p.saved,
                         realizedAt = p.realizedAt,
                         realizedAmount = p.realizedAmount,
-                        historyJson = CuciMoneyHelpers.encodeWishlistHistory(p.history)
+                        historyJson = CuciMoneyHelpers.encodeWishlistHistory(p.history),
+                        createdAt = if (p.createdAt > 0L) p.createdAt else nowMs
                     )
                 }
                 cuciMoneyDao.replaceAllData(books, accounts, categories, members, transactions, budgets, wishlists)
-                cuciPrefs.edit().putLong("cm_book_id", books.first().id).apply()
+                val validBookIds = books.map { it.id }.toSet()
+                val targetBookId = wrapper.prefs?.currentBookId?.takeIf { it in validBookIds } ?: books.first().id
+                cuciPrefs.edit().apply {
+                    putLong("cm_book_id", targetBookId)
+                    wrapper.prefs?.visibility?.let { putBoolean("cm_vis", it) }
+                    wrapper.prefs?.budgetCollapsed?.let { putBoolean("cm_budget_collapsed", it) }
+                    wrapper.prefs?.let { p ->
+                        val encoded = runCatching { CuciMoneyHelpers.json.encodeToString(p.lastAccByBook) }.getOrDefault("{}")
+                        putString("cm_last_acc", encoded)
+                    }
+                }.apply()
                 deps.onRefreshCuciPrefs()
                 transactions.size
             }

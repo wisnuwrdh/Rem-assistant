@@ -148,6 +148,13 @@ internal class AsistenCloudBackupDelegate(
             when (val res = googleDriveClient.uploadBackup(payload, encrypted)) {
                 is CloudSyncResult.Success -> {
                     val stamp = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("in", "ID")).format(Date())
+                    asistenPrefs.edit()
+                        .putLong(
+                            CloudBackupPrefsKeys.PREF_REMOTE_SIZE,
+                            res.data.sizeBytes.takeIf { it > 0L } ?: payload.size.toLong()
+                        )
+                        .putBoolean(CloudBackupPrefsKeys.PREF_REMOTE_ENCRYPTED, encrypted)
+                        .apply()
                     persistCloudStatus(
                         status = "Cadangan terakhir berhasil ($stamp)",
                         connected = true,

@@ -164,6 +164,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -529,7 +530,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         appContext = application,
         asistenPrefs = asistenPrefs,
         backupRepository = EcosystemBackupRepository(application),
-        googleDriveClient = GoogleDriveBackupClient(application, sseClient.httpClient),
+        googleDriveClient = GoogleDriveBackupClient(
+            application,
+            sseClient.httpClient.newBuilder()
+                .connectTimeout(GoogleDriveBackupClient.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(GoogleDriveBackupClient.TRANSFER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .writeTimeout(GoogleDriveBackupClient.TRANSFER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
+        ),
         onSyncSkillsAfterImport = {
             withContext(Dispatchers.IO) {
                 skillRegistry.syncInternalFilesToDb()

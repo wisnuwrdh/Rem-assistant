@@ -175,7 +175,18 @@ data class CuciBackupPotDto(
     val history: List<CuciSavingsHistoryDto> = emptyList(),
     val snap: CuciBackupPotSnapDto? = null,
     val realizedAt: Long? = null,
-    val realizedAmount: Long = 0L
+    val realizedAmount: Long = 0L,
+    val priority: String = "Nanti",
+    val status: String? = null,
+    val createdAt: Long = 0L
+)
+
+@Serializable
+data class CuciBackupPrefsDto(
+    val currentBookId: Long? = null,
+    val visibility: Boolean? = null,
+    val budgetCollapsed: Boolean? = null,
+    val lastAccByBook: Map<Long, Long> = emptyMap()
 )
 
 @Serializable
@@ -199,5 +210,6 @@ data class CuciBackupWrapperDto(
     @SerialName("_exportedAt") val exportedAt: String = "",
     val db: CuciBackupDbDto = CuciBackupDbDto(),
     val masterBudgets: List<CuciBackupMasterBudgetDto> = emptyList(),
-    val savings: CuciBackupSavingsDto = CuciBackupSavingsDto()
+    val savings: CuciBackupSavingsDto = CuciBackupSavingsDto(),
+    val prefs: CuciBackupPrefsDto? = null
 )

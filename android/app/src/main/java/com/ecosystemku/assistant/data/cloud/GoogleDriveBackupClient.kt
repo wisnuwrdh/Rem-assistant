@@ -10,6 +10,7 @@ import com.google.android.gms.tasks.Task
 import java.io.IOException
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -53,7 +54,7 @@ private data class DrivePatchMetaDto(
  */
 class GoogleDriveBackupClient(
     private val appContext: Context,
-    private val httpClient: OkHttpClient = OkHttpClient()
+    private val httpClient: OkHttpClient = defaultHttpClient()
 ) : CloudBackupProvider {
 
     companion object {
@@ -62,6 +63,14 @@ class GoogleDriveBackupClient(
         const val ENCRYPTED_FILE_NAME = "asisten-rem-backup.rembak"
         private const val FILES_ENDPOINT = "https://www.googleapis.com/drive/v3/files"
         private const val UPLOAD_ENDPOINT = "https://www.googleapis.com/upload/drive/v3/files"
+        const val CONNECT_TIMEOUT_SECONDS = 20L
+        const val TRANSFER_TIMEOUT_SECONDS = 90L
+
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(TRANSFER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(TRANSFER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
     }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }

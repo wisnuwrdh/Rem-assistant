@@ -14,6 +14,7 @@ import com.ecosystemku.assistant.data.local.CuciBackupMasterBudgetDto
 import com.ecosystemku.assistant.data.local.CuciBackupMemberDto
 import com.ecosystemku.assistant.data.local.CuciBackupPotDto
 import com.ecosystemku.assistant.data.local.CuciBackupPotSnapDto
+import com.ecosystemku.assistant.data.local.CuciBackupPrefsDto
 import com.ecosystemku.assistant.data.local.CuciBackupSavingsDto
 import com.ecosystemku.assistant.data.local.CuciBackupTransactionDto
 import com.ecosystemku.assistant.data.local.CuciBackupWrapperDto
@@ -675,16 +676,17 @@ object CuciMoneyHelpers {
         val pots = mutableMapOf<String, CuciBackupPotDto>()
         state.wishlists.forEach { w ->
             val hist = parseWishlistHistory(w.historyJson)
-            if (w.saved > 0L || hist.isNotEmpty() || w.realizedAt != null) {
-                pots[w.id] = CuciBackupPotDto(
-                    wishId = w.id,
-                    saved = w.saved,
-                    history = hist,
-                    snap = CuciBackupPotSnapDto(w.title, w.price, w.image),
-                    realizedAt = w.realizedAt,
-                    realizedAmount = w.realizedAmount
-                )
-            }
+            pots[w.id] = CuciBackupPotDto(
+                wishId = w.id,
+                saved = w.saved,
+                history = hist,
+                snap = CuciBackupPotSnapDto(w.title, w.price, w.image),
+                realizedAt = w.realizedAt,
+                realizedAmount = w.realizedAmount,
+                priority = w.priority,
+                status = w.status,
+                createdAt = w.createdAt
+            )
         }
         val wrapper = CuciBackupWrapperDto(
             version = 1,
@@ -704,7 +706,13 @@ object CuciMoneyHelpers {
             masterBudgets = state.masterBudgets.map {
                 CuciBackupMasterBudgetDto(it.id, it.bookId, it.month, it.year, it.limitAmount, it.startDate, it.endDate, it.note)
             },
-            savings = CuciBackupSavingsDto(pots = pots)
+            savings = CuciBackupSavingsDto(pots = pots),
+            prefs = CuciBackupPrefsDto(
+                currentBookId = state.currentBookId,
+                visibility = state.visibility,
+                budgetCollapsed = state.budgetCollapsed,
+                lastAccByBook = state.lastAccByBook
+            )
         )
         return json.encodeToString(wrapper)
     }

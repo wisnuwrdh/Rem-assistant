@@ -71,7 +71,9 @@ import com.ecosystemku.assistant.ui.theme.TextMuted
 import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,6 +105,7 @@ internal fun CloudBackupDialog(
     var pendingEncryptedPayload by remember { mutableStateOf<ByteArray?>(null) }
     var restorePassInput by remember { mutableStateOf("") }
     var restorePassError by remember { mutableStateOf<String?>(null) }
+    var isDecrypting by remember { mutableStateOf(false) }
 
     var showPassphraseDialog by remember { mutableStateOf(false) }
     var passphraseInput by remember { mutableStateOf("") }
@@ -125,6 +128,7 @@ internal fun CloudBackupDialog(
                 is CloudRestoreFetchResult.NeedsPassphrase -> {
                     restorePassInput = ""
                     restorePassError = if (res.wrongSavedPassphrase) "Passphrase tersimpan tidak cocok." else null
+                    isDecrypting = false
                     pendingEncryptedPayload = res.encryptedBytes
                 }
                 CloudRestoreFetchResult.NeedsReauth -> onShowBanner("Sesi Google Drive berakhir, silakan hubungkan ulang.")
@@ -157,24 +161,39 @@ internal fun CloudBackupDialog(
                 restorePassError = null
             },
             placeholder = "Passphrase…",
-            helperText = "File backup di Google Drive terenkripsi AES-256-GCM. Masukkan passphrase untuk mendekripsi.",
+            helperText = if (isDecrypting) {
+                "Mendekripsi cadangan terenkripsi…"
+            } else {
+                "File backup di Google Drive terenkripsi AES-256-GCM. Masukkan passphrase untuk mendekripsi."
+            },
             errorText = restorePassError,
             isSecret = true,
-            confirmText = "Buka & Restore",
+            confirmText = if (isDecrypting) "Membuka…" else "Buka & Restore",
             dismissText = "Batal",
-            confirmEnabled = restorePassInput.isNotBlank(),
+            confirmEnabled = restorePassInput.isNotBlank() && !isDecrypting,
             onConfirm = {
-                val decRes = onDecryptBytes(encBytes, restorePassInput)
-                decRes.onSuccess { plainZip ->
-                    pendingEncryptedPayload = null
-                    scope.launch {
-                        onImportPlainZip(plainZip, pendingRestoreReplace)
+                if (isDecrypting) return@RemInputDialog
+                val pass = restorePassInput
+                isDecrypting = true
+                restorePassError = null
+                scope.launch {
+                    val decRes = withContext(Dispatchers.Default) {
+                        onDecryptBytes(encBytes, pass)
                     }
-                }.onFailure {
-                    restorePassError = "Passphrase salah atau file rusak."
+                    isDecrypting = false
+                    decRes.onSuccess { plainZip ->
+                        pendingEncryptedPayload = null
+                        onImportPlainZip(plainZip, pendingRestoreReplace)
+                    }.onFailure {
+                        restorePassError = "Passphrase salah atau file rusak."
+                    }
                 }
             },
-            onDismiss = { pendingEncryptedPayload = null }
+            onDismiss = {
+                if (!isDecrypting) {
+                    pendingEncryptedPayload = null
+                }
+            }
         )
     }
 

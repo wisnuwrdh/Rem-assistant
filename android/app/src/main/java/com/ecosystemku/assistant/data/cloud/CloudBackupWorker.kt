@@ -86,7 +86,13 @@ class CloudBackupWorker(
 
         val passphrase = ApiKeyStore.getCloudPassphrase(applicationContext)
         val (payload, encrypted) = if (passphrase.isNotEmpty()) {
-            CloudBackupCrypto.encrypt(zipBytes, passphrase) to true
+            val enc = runCatching { CloudBackupCrypto.encrypt(zipBytes, passphrase) }.getOrElse { err ->
+                prefs.edit()
+                    .putString(CloudBackupPrefsKeys.PREF_LAST_STATUS, "Auto-backup gagal enkripsi: ${err.message}")
+                    .apply()
+                return Result.failure()
+            }
+            enc to true
         } else {
             zipBytes to false
         }
