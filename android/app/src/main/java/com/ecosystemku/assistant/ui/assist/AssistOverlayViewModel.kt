@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ecosystemku.assistant.data.audio.AmbientPlaybackController
 import com.ecosystemku.assistant.data.audio.BookPlayResolution
 import com.ecosystemku.assistant.data.audio.ListeningPlaybackActions
 import com.ecosystemku.assistant.data.audio.MusicQueryResolution
@@ -334,6 +335,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             audioManager.isSpeaking.collect { speaking ->
                 _uiState.update { it.copy(isSpeaking = speaking) }
+                AmbientPlaybackController.getInstance(getApplication()).setSpeaking(speaking)
             }
         }
 
@@ -938,8 +940,19 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    fun executeAmbientCommand(query: String, durationMinutes: Int?) {
+        val msg = AmbientPlaybackController.getInstance(getApplication()).executeCommand(query, durationMinutes)
+        showBannerMessage(msg)
+    }
+
+    fun stopAmbientPlayback() {
+        val msg = AmbientPlaybackController.getInstance(getApplication()).stopPlayback(showBanner = false)
+        showBannerMessage(msg)
+    }
+
     override fun onCleared() {
         super.onCleared()
+        AmbientPlaybackController.getInstance(getApplication()).setSpeaking(false)
         audioManager.release()
     }
 }

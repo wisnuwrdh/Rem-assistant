@@ -141,6 +141,11 @@
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
 
+        <service
+            android:name=".data.audio.AmbientPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <receiver
             android:name=".notifications.DailyOsAlarmReceiver"
             android:exported="false" />

@@ -1227,6 +1227,18 @@ class RemActionDispatcher(
                         emitExternal(DeviceActionEvent.OpenSystemSettings(act.target))
                         deviceLabels.add("Buka Setelan (${act.target})")
                     }
+                    is SseTagParser.DeviceChatAction.PlayAmbient -> {
+                        emitInlineDevice(DeviceActionEvent.PlayAmbient(act.query, act.durationMinutes))
+                        val durLabel = act.durationMinutes?.let {
+                            if (it > 0) " • ${com.ecosystemku.assistant.data.audio.AmbientPlaybackHelper.formatDurationId(it)}" else " • tanpa batas"
+                        }.orEmpty()
+                        val targetLabel = act.query.ifBlank { "aktif" }
+                        deviceLabels.add("Suara alam ($targetLabel$durLabel)")
+                    }
+                    SseTagParser.DeviceChatAction.StopAmbient -> {
+                        emitInlineDevice(DeviceActionEvent.StopAmbient)
+                        deviceLabels.add("Matikan suara alam")
+                    }
                     is SseTagParser.DeviceChatAction.PlayMusic -> {
                         emitExternal(DeviceActionEvent.PlayLocalMusic(act.query))
                         deviceLabels.add("Putar musik (${act.query.ifBlank { "acak" }})")

@@ -42,7 +42,15 @@ class AmbientModelsTest {
         assertEquals("Tidur Nyenyak", decoded.customMixes[0].name)
         assertEquals(mapOf("rain" to 0.6f), decoded.customMixes[0].volumes)
         assertFalse(decoded.customMixes[0].isBuiltIn)
-        assertEquals(0, decoded.lastTimerMinutes)
+        assertEquals(99, decoded.lastTimerMinutes)
+    }
+
+    @Test
+    fun codecDecode_clampsExcessiveTimerToMax() {
+        val raw = AmbientPersistedState(lastTimerMinutes = 999)
+        assertEquals(AmbientPresets.MAX_TIMER_MINUTES, AmbientStateCodec.decode(AmbientStateCodec.encode(raw)).lastTimerMinutes)
+        val neg = AmbientPersistedState(lastTimerMinutes = -10)
+        assertEquals(0, AmbientStateCodec.decode(AmbientStateCodec.encode(neg)).lastTimerMinutes)
     }
 
     @Test
@@ -72,21 +80,40 @@ class AmbientModelsTest {
     }
 
     @Test
-    fun formatRemaining_formatsMmSs() {
+    fun formatRemaining_formatsMmSsAndHours() {
         assertEquals("00:00", AmbientFadeHelper.formatRemaining(-3))
         assertEquals("00:15", AmbientFadeHelper.formatRemaining(15))
         assertEquals("29:59", AmbientFadeHelper.formatRemaining(29 * 60 + 59))
+        assertEquals("1:00:00", AmbientFadeHelper.formatRemaining(3600))
+        assertEquals("2:15:05", AmbientFadeHelper.formatRemaining(2 * 3600 + 15 * 60 + 5))
     }
 
     @Test
     fun builtInPresets_onlyReferenceValidChannels() {
-        assertTrue(AmbientPresets.BUILT_IN.isNotEmpty())
+        assertTrue(AmbientPresets.BUILT_IN.size >= 9)
+        val ids = AmbientPresets.BUILT_IN.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
         AmbientPresets.BUILT_IN.forEach { preset ->
             assertTrue(preset.volumes.isNotEmpty())
+            assertTrue(preset.isBuiltIn)
             preset.volumes.forEach { (id, vol) ->
                 assertTrue("Unknown channel: $id", id in AmbientChannel.validIds)
                 assertTrue("Invalid volume for $id: $vol", vol in 0.01f..1f)
             }
         }
+    }
+
+    @Test
+    fun proceduralChannels_haveNoAssetPathAndBundledHavePaths() {
+        AmbientChannel.entries.forEach { channel ->
+            when {
+                channel.isProcedural -> assertTrue("Procedural should have no assetPath: ${channel.id}", channel.assetPath == null)
+                channel.kind == AmbientChannelKind.BUNDLED_ASSET -> assertTrue("Bundled should have assetPath: ${channel.id}", !channel.assetPath.isNullOrBlank())
+                channel.kind == AmbientChannelKind.CUSTOM_FILE -> assertTrue("Custom should have no assetPath", channel.assetPath == null)
+            }
+        }
+        assertEquals(5, AmbientChannel.entries.count { it.isProcedural })
+        assertEquals(17, AmbientChannel.entries.count { it.kind == AmbientChannelKind.BUNDLED_ASSET })
+        assertEquals(23, AmbientChannel.entries.size)
     }
 }

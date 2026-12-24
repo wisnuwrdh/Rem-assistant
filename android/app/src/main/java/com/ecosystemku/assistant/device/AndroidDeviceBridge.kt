@@ -49,6 +49,8 @@ sealed interface DeviceActionEvent {
     data class OpenAppPackage(val packageName: String, val appLabel: String) : DeviceActionEvent
     data class OpenSystemSettings(val target: String) : DeviceActionEvent
     data class PlayLocalMusic(val query: String) : DeviceActionEvent
+    data class PlayAmbient(val query: String, val durationMinutes: Int? = null) : DeviceActionEvent
+    data object StopAmbient : DeviceActionEvent
     data class ControlMedia(val command: String) : DeviceActionEvent
     data object EndCall : DeviceActionEvent
     data class RequestPermission(val permission: String, val reasonLabel: String) : DeviceActionEvent
@@ -81,6 +83,8 @@ object AndroidDeviceBridge {
         is DeviceActionEvent.OpenAppPackage,
         is DeviceActionEvent.OpenSystemSettings -> true
         is DeviceActionEvent.PlayLocalMusic,
+        is DeviceActionEvent.PlayAmbient,
+        DeviceActionEvent.StopAmbient,
         is DeviceActionEvent.ControlMedia,
         DeviceActionEvent.EndCall,
         is DeviceActionEvent.RequestPermission -> false
@@ -103,6 +107,8 @@ object AndroidDeviceBridge {
             is DeviceActionEvent.OpenAppPackage -> openInstalledPackage(context, event.packageName, event.appLabel)
             is DeviceActionEvent.OpenSystemSettings -> openSystemSettings(context, event.target)
             is DeviceActionEvent.PlayLocalMusic,
+            is DeviceActionEvent.PlayAmbient,
+            DeviceActionEvent.StopAmbient,
             is DeviceActionEvent.ControlMedia,
             DeviceActionEvent.EndCall,
             is DeviceActionEvent.RequestPermission -> null

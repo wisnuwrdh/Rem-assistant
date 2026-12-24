@@ -380,6 +380,12 @@ fun EcosystemKuShell(
                     is DeviceActionEvent.PlayLocalMusic -> {
                         asistenViewModel.playLocalMusicByQuery(event.query)
                     }
+                    is DeviceActionEvent.PlayAmbient -> {
+                        asistenViewModel.executeAmbientCommand(event.query, event.durationMinutes)
+                    }
+                    DeviceActionEvent.StopAmbient -> {
+                        asistenViewModel.stopAmbientPlayback()
+                    }
                     is DeviceActionEvent.ControlMedia -> {
                         asistenViewModel.handleMediaControlCommand(event.command)
                     }

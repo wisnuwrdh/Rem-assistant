@@ -31,8 +31,13 @@ object AmbientFadeHelper {
 
     fun formatRemaining(remainingSeconds: Int): String {
         val safe = remainingSeconds.coerceAtLeast(0)
-        val mins = safe / 60
+        val hours = safe / 3600
+        val mins = (safe % 3600) / 60
         val secs = safe % 60
-        return String.format(Locale.US, "%02d:%02d", mins, secs)
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
     }
 }

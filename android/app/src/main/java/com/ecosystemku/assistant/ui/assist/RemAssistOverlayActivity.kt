@@ -170,6 +170,12 @@ class RemAssistOverlayActivity : FragmentActivity() {
                         is DeviceActionEvent.PlayLocalMusic -> {
                             viewModel.playLocalMusicByQuery(event.query)
                         }
+                        is DeviceActionEvent.PlayAmbient -> {
+                            viewModel.executeAmbientCommand(event.query, event.durationMinutes)
+                        }
+                        DeviceActionEvent.StopAmbient -> {
+                            viewModel.stopAmbientPlayback()
+                        }
                         is DeviceActionEvent.ControlMedia -> {
                             viewModel.handleMediaControlCommand(event.command)
                         }

@@ -368,6 +368,8 @@ object SseTagParser {
         data class OpenApp(val appQuery: String) : DeviceChatAction()
         data class OpenSettings(val target: String) : DeviceChatAction()
         data class PlayMusic(val query: String) : DeviceChatAction()
+        data class PlayAmbient(val query: String, val durationMinutes: Int? = null) : DeviceChatAction()
+        data object StopAmbient : DeviceChatAction()
         data class ControlMedia(val command: String) : DeviceChatAction()
         data object EndCall : DeviceChatAction()
     }
@@ -2055,6 +2057,19 @@ object SseTagParser {
             "OPEN_SETTINGS", "SETTINGS", "SETELAN", "BUKA_SETELAN" -> {
                 val target = parts.drop(1).joinToString(" ").trim().ifBlank { "umum" }
                 DeviceChatAction.OpenSettings(target = target.take(80))
+            }
+            "AMBIENT", "PLAY_AMBIENT", "SUARA_ALAM", "SET_AMBIENT", "PUTAR_SUARA_ALAM" -> {
+                val rawQuery = parts.getOrNull(1).orEmpty().trim()
+                val rawDur = parts.getOrNull(2).orEmpty().trim().takeIf { it.isNotEmpty() }
+                val (query, mins) = com.ecosystemku.assistant.data.audio.AmbientPlaybackHelper
+                    .splitQueryAndDuration(rawQuery, rawDur)
+                DeviceChatAction.PlayAmbient(
+                    query = query.take(120),
+                    durationMinutes = mins
+                )
+            }
+            "STOP_AMBIENT", "MATIKAN_SUARA_ALAM", "HENTIKAN_SUARA_ALAM", "PAUSE_AMBIENT" -> {
+                DeviceChatAction.StopAmbient
             }
             "PLAY_MUSIC", "MUSIC", "PUTAR_MUSIK", "PLAY_SONG" -> {
                 val query = parts.drop(1).joinToString(" ").trim().ifBlank { "acak" }

@@ -255,21 +255,21 @@ object RemToolDefinitions {
         },
         tool(
             name = "device_action",
-            description = "Jalankan aksi perangkat Android (alarm/timer, pengingat lokal Rem, batalkan pengingat, acara kalender, buka app, setelan sistem, putar atau hentikan/jeda/ganti musik & audiobook, akhiri panggilan telepon Rem, buka URL, bagikan teks). HANYA panggil jika user secara eksplisit memerintahkan aksi perangkat; JANGAN dijalankan saat user sekadar bercerita jam/jadwal rencana.",
+            description = "Jalankan aksi perangkat Android (alarm/timer, pengingat lokal Rem, batalkan pengingat, acara kalender, buka app, setelan sistem, putar suara alam dengan durasi menit/jam atau matikan suara alam, putar atau hentikan/jeda/ganti musik & audiobook, akhiri panggilan telepon Rem, buka URL, bagikan teks). HANYA panggil jika user secara eksplisit memerintahkan aksi perangkat; JANGAN dijalankan saat user sekadar bercerita jam/jadwal rencana.",
             required = listOf("action")
         ) {
-            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "play_music", "stop_media", "pause_media", "resume_media", "next_media", "prev_media", "end_call", "open_url", "share")))
+            put("action", stringProp("Jenis aksi perangkat", listOf("alarm", "timer", "reminder", "del_reminder", "cal_add", "open_app", "open_settings", "play_ambient", "stop_ambient", "play_music", "stop_media", "pause_media", "resume_media", "next_media", "prev_media", "end_call", "open_url", "share")))
             put("time", stringProp("Jam HH:mm (untuk alarm/reminder/cal_add mulai)"))
             put("end_time", stringProp("Jam selesai HH:mm (untuk cal_add)"))
             put("date", stringProp("Tanggal YYYY-MM-DD atau hari_ini/besok/lusa"))
-            put("duration", stringProp("Durasi timer seperti 25m, 90s, 1h"))
-            put("title", stringProp("Label/pesan/judul acara/judul lagu atau nama folder musik untuk play_music"))
+            put("duration", stringProp("Durasi timer atau suara alam seperti 25m, 90s, 1h, 2 jam, 1 jam 30 menit, atau 0 untuk tanpa batas"))
+            put("title", stringProp("Label/pesan/judul acara/judul lagu/nama folder musik atau preset suara alam"))
             put("app_name", stringProp("Nama aplikasi terpasang untuk open_app (mis. WhatsApp, WA Business, YouTube)"))
             put("location", stringProp("Lokasi acara kalender"))
             put("description", stringProp("Catatan acara kalender"))
             put("url", stringProp("URL http/https untuk open_url"))
             put("text", stringProp("Teks untuk share"))
-            put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), judul/artis lagu, nama folder musik (mis. 'Music Phonk', 'Music Relaxing'), atau 'acak' (play_music), atau bagian setelan sistem (open_settings: wifi, bluetooth, lokasi, baterai, suara, tampilan, notifikasi, penyimpanan, asisten, aplikasi, keamanan)"))
+            put("target", stringProp("ID/kata kunci pengingat (del_reminder), nama aplikasi (open_app), nama preset/kombinasi suara alam untuk play_ambient (mis. 'Hujan Malam', 'Kereta Malam', 'sungai + burung', 'kipas angin', 'pink noise', 'acak'), judul/artis lagu, nama folder musik (play_music), atau bagian setelan sistem (open_settings)"))
         },
         tool(
             name = "load_skill",

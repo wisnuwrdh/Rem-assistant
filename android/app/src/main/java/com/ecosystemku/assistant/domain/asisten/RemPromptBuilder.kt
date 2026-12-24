@@ -1340,12 +1340,13 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
   [KONTEN:LOG_REVIEW|kept|stopped|iterate|summary]
 - Skill & Referensi:
   `[SKILL_SAVE]{"action":"create_skill|update_skill|append_reference|replace_reference","slug":"...","title":"...","description":"...","triggers":["..."],"negative_triggers":["..."],"modules":["..."],"instructions":"...","ref_filename":"...","ref_title":"...","ref_content":"..."}[/SKILL_SAVE]`
-- Perangkat Android (taruh OPEN_APP/OPEN_SETTINGS/PLAY_MUSIC di awal balasan dengan konfirmasi singkat 1 kalimat):
+- Perangkat Android (taruh OPEN_APP/OPEN_SETTINGS/PLAY_MUSIC/AMBIENT di awal balasan dengan konfirmasi singkat 1 kalimat):
   [DEVICE:ALARM|HH:mm|label_opsional]
   [DEVICE:REMINDER|YYYY-MM-DD_atau_hari_ini_atau_besok|HH:mm|pesan] / [DEVICE:DEL_REMINDER|id_atau_kata_kunci]
   [DEVICE:TIMER|durasi_seperti_25m_atau_90s|label_opsional]
   [DEVICE:CAL_ADD|judul|YYYY-MM-DD|HH:mm_mulai|HH:mm_selesai_opsional|lokasi_opsional|catatan_opsional]
   [DEVICE:OPEN_APP|nama_aplikasi] / [DEVICE:OPEN_SETTINGS|bagian_setelan]
+  [DEVICE:AMBIENT|nama_preset_atau_kanal|durasi_opsional_seperti_30m_2h_1h30m_atau_0] / [DEVICE:STOP_AMBIENT] (preset: Hujan Malam, Pagi Hutan, Pantai Tenang, Fokus Kafe, Kereta Malam, Tepi Sungai, Perpustakaan Tenang, Musim Panas Jepang, Malam Salju; kanal: hujan, hujan jendela, petir, ombak, sungai, perahu, angin, angin salju, burung, jangkrik, katak, lonceng angin/furin, api unggun, kafe, kota, kereta, ketikan, brown/pink/white noise, kipas angin, detak jam, musik)
   [DEVICE:PLAY_MUSIC|judul_artis_folder_atau_acak] / [DEVICE:STOP_MEDIA] / [DEVICE:PAUSE_MEDIA] / [DEVICE:RESUME_MEDIA] / [DEVICE:NEXT_MEDIA] / [DEVICE:PREV_MEDIA]
   [DEVICE:END_CALL] / [DEVICE:OPEN_URL|https://...] / [DEVICE:SHARE|teks]
 - Pencarian Arsip, Simulasi, & URL (HANYA satu baris tanpa kalimat pengisi):

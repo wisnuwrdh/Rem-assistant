@@ -25,23 +25,35 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DirectionsBoat
 import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.LocationCity
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Train
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Water
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.Waves
+import androidx.compose.material.icons.outlined.Window
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -241,9 +253,20 @@ fun AmbientMixerSheet(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    AmbientPresets.TIMER_OPTIONS_MINUTES.forEach { mins ->
+                    val timerOptions = buildList {
+                        addAll(AmbientPresets.TIMER_OPTIONS_MINUTES)
+                        if (state.timerMinutes > 0 && state.timerMinutes !in this) {
+                            add(state.timerMinutes)
+                        }
+                    }.sorted()
+                    timerOptions.forEach { mins ->
                         val selected = state.timerMinutes == mins
-                        val label = if (mins == 0) "Mati" else "$mins mnt"
+                        val label = when {
+                            mins == 0 -> "Mati"
+                            mins >= 60 && mins % 60 == 0 -> "${mins / 60} jam"
+                            mins >= 60 -> "${mins / 60}j ${mins % 60}m"
+                            else -> "$mins mnt"
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -579,13 +602,26 @@ private fun AmbientChannelCard(
 
 private fun ambientChannelIcon(channel: AmbientChannel): ImageVector = when (channel) {
     AmbientChannel.RAIN -> Icons.Outlined.WaterDrop
+    AmbientChannel.RAIN_WINDOW -> Icons.Outlined.Window
     AmbientChannel.STORM -> Icons.Outlined.Bolt
     AmbientChannel.WAVES -> Icons.Outlined.Waves
+    AmbientChannel.STREAM -> Icons.Outlined.Water
+    AmbientChannel.BOAT -> Icons.Outlined.DirectionsBoat
     AmbientChannel.WIND -> Icons.Outlined.Air
+    AmbientChannel.SNOW_WIND -> Icons.Outlined.AcUnit
     AmbientChannel.BIRDS -> Icons.Outlined.Eco
     AmbientChannel.CRICKETS -> Icons.Outlined.NightsStay
+    AmbientChannel.FROGS -> Icons.Outlined.Spa
+    AmbientChannel.FURIN -> Icons.Outlined.Notifications
     AmbientChannel.FIREPLACE -> Icons.Outlined.LocalFireDepartment
     AmbientChannel.COFFEE_SHOP -> Icons.Outlined.LocalCafe
+    AmbientChannel.CITY -> Icons.Outlined.LocationCity
+    AmbientChannel.TRAIN -> Icons.Outlined.Train
+    AmbientChannel.KEYBOARD -> Icons.Outlined.Keyboard
     AmbientChannel.BROWN_NOISE -> Icons.Outlined.GraphicEq
+    AmbientChannel.PINK_NOISE -> Icons.Outlined.Equalizer
+    AmbientChannel.WHITE_NOISE -> Icons.Outlined.Tune
+    AmbientChannel.SOFT_FAN -> Icons.Outlined.Air
+    AmbientChannel.CLOCK_TICK -> Icons.Outlined.Schedule
     AmbientChannel.CUSTOM_MUSIC -> Icons.Outlined.MusicNote
 }

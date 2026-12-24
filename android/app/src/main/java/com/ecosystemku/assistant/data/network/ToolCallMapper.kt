@@ -650,6 +650,21 @@ object ToolCallMapper {
                     .ifBlank { "umum" }
                 SseTagParser.DeviceChatAction.OpenSettings(target)
             }
+            "play_ambient", "ambient", "suara_alam", "putar_suara_alam", "set_ambient" -> {
+                val rawTarget = args.str("target")
+                    .ifBlank { args.str("title") }
+                    .ifBlank { args.str("text") }
+                val rawDuration = args.str("duration").takeIf { it.isNotBlank() }
+                val (query, mins) = com.ecosystemku.assistant.data.audio.AmbientPlaybackHelper
+                    .splitQueryAndDuration(rawTarget, rawDuration)
+                SseTagParser.DeviceChatAction.PlayAmbient(
+                    query = query.take(120),
+                    durationMinutes = mins
+                )
+            }
+            "stop_ambient", "matikan_suara_alam", "hentikan_suara_alam", "pause_ambient" -> {
+                SseTagParser.DeviceChatAction.StopAmbient
+            }
             "play_music", "putar_musik", "play_song", "music" -> {
                 val query = args.str("target")
                     .ifBlank { args.str("title") }
