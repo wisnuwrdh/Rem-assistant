@@ -905,8 +905,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     )
     private var stageScheduleTickerJob: Job? = null
     private var pendingScheduledCostumeSlotKey: String? = null
+    @Volatile
     private var displayedStageWallpaperFile: String? = null
+    @Volatile
     private var displayedStageParticleEffect: String = StageParticleEffect.NONE.id
+    @Volatile
     private var displayedStageParticleDensity: String = StageParticleDensity.MEDIUM.id
     private val wallpaperStorageMutex = Mutex()
     private val ambientController = AmbientPlaybackController.getInstance(application)
@@ -1020,8 +1023,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             temporaryActiveSkillIds = st.temporaryActiveSkillIds,
             pinnedSkillIds = if (st.isTemporaryChat) st.temporaryPinnedSkillIds else st.pinnedSkillIds,
             activeCostumeName = StagePromptContextFormatter.resolveCostumeName(st.remCostume, st.availableCostumes),
-            activeParticleLabel = StagePromptContextFormatter.resolveParticleLabel(st.stageParticleEffect, st.stageParticleDensity),
-            stageWallpaperLabel = StagePromptContextFormatter.resolveWallpaperLabel(st.stageWallpaperFile, st.stageWallpaperDim)
+            activeParticleLabel = StagePromptContextFormatter.resolveParticleLabel(
+                displayedStageParticleEffect,
+                displayedStageParticleDensity
+            ),
+            stageWallpaperLabel = StagePromptContextFormatter.resolveWallpaperLabel(
+                displayedStageWallpaperFile,
+                st.stageWallpaperDim
+            )
         )
     }
 
