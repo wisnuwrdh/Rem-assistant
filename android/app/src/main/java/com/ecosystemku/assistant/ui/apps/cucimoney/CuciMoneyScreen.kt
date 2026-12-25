@@ -73,6 +73,7 @@ import com.ecosystemku.assistant.data.local.CuciCategoryEntity
 import com.ecosystemku.assistant.data.local.CuciMemberEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.CuciWishlistEntity
+import com.ecosystemku.assistant.ui.apps.SafFileIo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -169,12 +170,13 @@ fun CuciMoneyScreen(
         val content = pendingCsvContent
         pendingCsvContent = null
         if (uri != null && content != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
-            }.onSuccess {
-                showToast("CSV berhasil diekspor", "ok")
-            }.onFailure {
-                showToast("Gagal menulis CSV: ${it.message}", "err")
+            scope.launch {
+                SafFileIo.writeUtf8(context, uri, content)
+                    .onSuccess {
+                        showToast("CSV berhasil diekspor", "ok")
+                    }.onFailure {
+                        showToast("Gagal menulis CSV: ${it.message}", "err")
+                    }
             }
         }
     }
@@ -183,12 +185,13 @@ fun CuciMoneyScreen(
         val content = pendingJsonContent
         pendingJsonContent = null
         if (uri != null && content != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
-            }.onSuccess {
-                showToast("Backup JSON tersimpan", "ok")
-            }.onFailure {
-                showToast("Gagal menyimpan backup: ${it.message}", "err")
+            scope.launch {
+                SafFileIo.writeUtf8(context, uri, content)
+                    .onSuccess {
+                        showToast("Backup JSON tersimpan", "ok")
+                    }.onFailure {
+                        showToast("Gagal menyimpan backup: ${it.message}", "err")
+                    }
             }
         }
     }
@@ -196,9 +199,7 @@ fun CuciMoneyScreen(
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                }.getOrNull()
+                val raw = SafFileIo.readUtf8(context, uri).getOrNull()
                 if (raw.isNullOrBlank()) {
                     showToast("File backup kosong atau tidak valid", "err")
                 } else {

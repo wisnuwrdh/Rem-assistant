@@ -111,6 +111,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.assistant.data.local.LinkkuCategoryEntity
 import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
+import com.ecosystemku.assistant.ui.apps.SafFileIo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -211,16 +213,20 @@ fun LinkkuScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
-                    val payload = actions.onExportJson()
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(payload.toByteArray(Charsets.UTF_8))
-                    } ?: error("Tidak bisa menulis file")
-                }.onSuccess {
-                    showToast("Export berhasil")
-                }.onFailure {
-                    showToast("Gagal export: ${it.message}", true)
+                val payload = try {
+                    actions.onExportJson()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    showToast("Gagal export: ${t.message}", true)
+                    return@launch
                 }
+                SafFileIo.writeUtf8(context, uri, payload)
+                    .onSuccess {
+                        showToast("Export berhasil")
+                    }.onFailure {
+                        showToast("Gagal export: ${it.message}", true)
+                    }
             }
         }
     }
@@ -230,10 +236,7 @@ fun LinkkuScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Tidak bisa membaca file")
-                }.getOrElse {
+                val raw = SafFileIo.readUtf8(context, uri).getOrElse {
                     showToast("Gagal membaca file", true)
                     return@launch
                 }

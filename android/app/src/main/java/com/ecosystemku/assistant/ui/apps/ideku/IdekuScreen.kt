@@ -76,6 +76,7 @@ import androidx.core.content.FileProvider
 import com.ecosystemku.assistant.data.local.CuciWishlistEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
 import com.ecosystemku.assistant.data.network.IdekuAiResult
+import com.ecosystemku.assistant.ui.apps.SafFileIo
 import com.ecosystemku.assistant.ui.theme.AppIdeKu
 import com.ecosystemku.assistant.ui.theme.BorderLight
 import com.ecosystemku.assistant.ui.theme.BorderSubtle
@@ -132,9 +133,7 @@ fun IdekuScreen(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                }.getOrNull()
+                val raw = SafFileIo.readUtf8(context, uri).getOrNull()
                 if (raw.isNullOrBlank()) {
                     remToast?.warning("Gagal membaca file JSON")
                     return@launch
@@ -298,16 +297,21 @@ fun IdekuScreen(
                                     }
                                     scope.launch {
                                         val jsonStr = actions.onExportJson()
-                                        runCatching {
+                                        SafFileIo.runIo {
                                             val file = File(context.cacheDir, "ideku-backup.json")
-                                            file.writeText(jsonStr)
-                                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "application/json"
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            file.writeText(jsonStr, Charsets.UTF_8)
+                                            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                        }.onSuccess { uri ->
+                                            runCatching {
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "application/json"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(Intent.createChooser(shareIntent, "Export IdeKu JSON"))
+                                            }.onFailure {
+                                                remToast?.warning("Gagal mengekspor JSON")
                                             }
-                                            context.startActivity(Intent.createChooser(shareIntent, "Export IdeKu JSON"))
                                         }.onFailure {
                                             remToast?.warning("Gagal mengekspor JSON")
                                         }

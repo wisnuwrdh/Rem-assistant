@@ -86,6 +86,7 @@ import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
 import com.ecosystemku.assistant.data.network.DailyOsAiResult
 import com.ecosystemku.assistant.data.network.DailyOsParsedTodoDto
 import com.ecosystemku.assistant.data.network.DailyOsRekomTodoDto
+import com.ecosystemku.assistant.ui.apps.SafFileIo
 import com.ecosystemku.assistant.ui.theme.UiSans
 import kotlinx.coroutines.launch
 import java.io.File
@@ -178,30 +179,37 @@ fun DailyOsScreen(
     }
 
     fun shareExportFile(fileName: String, content: String, mimeType: String, title: String) {
-        runCatching {
-            val file = File(context.cacheDir, fileName)
-            file.writeText(content)
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        scope.launch {
+            SafFileIo.runIo {
+                val file = File(context.cacheDir, fileName)
+                file.writeText(content, Charsets.UTF_8)
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.onSuccess { uri ->
+                runCatching {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = mimeType
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, title))
+                }.onFailure {
+                    remToast?.warning("Gagal mengekspor file")
+                }
+            }.onFailure {
+                remToast?.warning("Gagal mengekspor file")
             }
-            context.startActivity(Intent.createChooser(intent, title))
-        }.onFailure {
-            remToast?.warning("Gagal mengekspor file")
         }
     }
 
     val importJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val raw = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            if (raw.isNullOrBlank()) {
-                remToast?.warning("Gagal membaca file JSON")
-            } else {
-                confirmReq = ConfirmRequest.RestoreJson(raw)
+            scope.launch {
+                val raw = SafFileIo.readUtf8(context, uri).getOrNull()
+                if (raw.isNullOrBlank()) {
+                    remToast?.warning("Gagal membaca file JSON")
+                } else {
+                    confirmReq = ConfirmRequest.RestoreJson(raw)
+                }
             }
         }
     }

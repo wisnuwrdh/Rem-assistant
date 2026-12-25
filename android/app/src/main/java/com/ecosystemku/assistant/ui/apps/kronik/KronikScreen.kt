@@ -103,9 +103,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.network.KronikMoodDetectResult
+import com.ecosystemku.assistant.ui.apps.SafFileIo
 import com.ecosystemku.assistant.ui.components.LocalRemToast
 import com.ecosystemku.assistant.ui.components.RemDatePickerDialog
 import com.ecosystemku.assistant.ui.theme.isEcosystemLightTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -199,15 +201,20 @@ fun KronikScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
-                    val jsonStr = actions.onExportJson()
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(jsonStr.toByteArray(Charsets.UTF_8))
-                    }
-                    remToast?.success("Backup Kronik berhasil disimpan")
-                }.onFailure {
+                val jsonStr = try {
+                    actions.onExportJson()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                     remToast?.warning("Gagal mengekspor data Kronik")
+                    return@launch
                 }
+                SafFileIo.writeUtf8(context, uri, jsonStr)
+                    .onSuccess {
+                        remToast?.success("Backup Kronik berhasil disimpan")
+                    }.onFailure {
+                        remToast?.warning("Gagal mengekspor data Kronik")
+                    }
             }
         }
     }
@@ -218,12 +225,16 @@ fun KronikScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: throw IllegalStateException("File kosong")
+                val raw = SafFileIo.readUtf8(context, uri).getOrElse {
+                    remToast?.warning("Gagal impor: format file tidak valid")
+                    return@launch
+                }
+                try {
                     val importedCount = actions.onImportJson(raw)
                     remToast?.success("$importedCount lembaran Kronik berhasil diimpor")
-                }.onFailure {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                     remToast?.warning("Gagal impor: format file tidak valid")
                 }
             }
