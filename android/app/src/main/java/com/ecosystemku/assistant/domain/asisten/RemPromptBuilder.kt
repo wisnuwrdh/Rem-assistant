@@ -123,7 +123,11 @@ data class PromptBuildRequest(
     val pinnedSkillIds: Set<String> = emptySet(),
     val skillIdleTurns: Int = 0,
     val activeSkillIdsOverride: List<String>? = null,
-    val turnCache: PromptTurnCache? = null
+    val turnCache: PromptTurnCache? = null,
+    val activeCostumeName: String? = null,
+    val activeParticleLabel: String? = null,
+    val stageWallpaperLabel: String? = null,
+    val isStageHidden: Boolean = false
 )
 
 data class BuiltPromptResult(
@@ -388,6 +392,14 @@ class RemPromptBuilder(
             if (profileName.isNotBlank()) {
                 append("\n\nNama pengguna (Tuan): $profileName")
             }
+            append(
+                formatStageContextSection(
+                    activeCostumeName = req.activeCostumeName,
+                    activeParticleLabel = req.activeParticleLabel,
+                    stageWallpaperLabel = req.stageWallpaperLabel,
+                    isStageHidden = req.isStageHidden
+                )
+            )
             if (imageAttachments.isNotEmpty()) {
                 append(
                     "\n\n## Konteks Lampiran Gambar\n" +
@@ -1100,6 +1112,28 @@ class RemPromptBuilder(
     }
 
     companion object {
+        fun formatStageContextSection(
+            activeCostumeName: String?,
+            activeParticleLabel: String?,
+            stageWallpaperLabel: String?,
+            isStageHidden: Boolean
+        ): String {
+            val costume = activeCostumeName?.trim()?.takeIf { it.isNotEmpty() }
+            val particle = activeParticleLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val wallpaper = stageWallpaperLabel?.trim()?.takeIf { it.isNotEmpty() }
+            if (costume == null && particle == null && wallpaper == null) return ""
+
+            val parts = buildList {
+                if (costume != null) add("kostum $costume")
+                if (particle != null) add("partikel $particle")
+                if (wallpaper != null) add("latar $wallpaper")
+                add(if (isStageHidden) "panggung sedang disembunyikan" else "panggung tampil")
+            }
+            return "\n\n## Kondisi Panggung Saat Ini\n" +
+                "- ${parts.joinToString(", ")}.\n" +
+                "- Sebutkan detail panggung hanya jika relevan atau ditanya Tuan (jangan diulang tiap balasan)."
+        }
+
         fun detectFocusedDomains(userMessage: String): Set<FocusDomain> {
             val text = userMessage.trim().lowercase(Locale.ROOT)
             if (text.isEmpty() ||
