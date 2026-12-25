@@ -57,7 +57,10 @@ data class OrchestratorSnapshot(
     val suppressChatAudio: Boolean = false,
     val isTemporaryChat: Boolean = false,
     val temporaryActiveSkillIds: List<String> = emptyList(),
-    val pinnedSkillIds: Set<String> = emptySet()
+    val pinnedSkillIds: Set<String> = emptySet(),
+    val activeCostumeName: String? = null,
+    val activeParticleLabel: String? = null,
+    val stageWallpaperLabel: String? = null
 )
 
 interface OrchestratorUiCallbacks {
@@ -391,7 +394,11 @@ class RemChatOrchestrator(
                     pinnedSkillIds = snap.pinnedSkillIds,
                     skillIdleTurns = initialSkillIdleTurns,
                     activeSkillIdsOverride = if (loadedSkillViaTool) sessionSkillIds.toList() else null,
-                    turnCache = promptTurnCache
+                    turnCache = promptTurnCache,
+                    activeCostumeName = snap.activeCostumeName,
+                    activeParticleLabel = snap.activeParticleLabel,
+                    stageWallpaperLabel = snap.stageWallpaperLabel,
+                    isStageHidden = snap.isStageHidden
                 )
             )
             if (step == 0) {
