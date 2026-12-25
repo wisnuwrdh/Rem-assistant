@@ -1172,5 +1172,63 @@
     }
   };
 
+  window.StageAPI.captureCostumeSnapshot = function (requestId, expectedCostumeId) {
+    const reqId = String(requestId || '');
+    const expectedId = expectedCostumeId ? String(expectedCostumeId) : '';
+    const reply = (dataUrl) => {
+      try {
+        bridge?.onCostumeSnapshot?.(reqId, String(currentCostume || ''), dataUrl || '');
+      } catch (_) {}
+    };
+
+    try {
+      const gl = app.renderer?.gl;
+      if (!model || isLoadingModel || !gl || (gl.isContextLost && gl.isContextLost())) {
+        reply('');
+        return;
+      }
+      if (expectedId && currentCostume !== expectedId) {
+        reply('');
+        return;
+      }
+      const extract = app.renderer?.extract;
+      if (!extract || typeof extract.canvas !== 'function') {
+        reply('');
+        return;
+      }
+      app.render();
+      const src = extract.canvas(model);
+      if (!src || !src.width || !src.height) {
+        reply('');
+        return;
+      }
+      const maxEdge = 512;
+      const scale = Math.min(1, maxEdge / Math.max(src.width, src.height));
+      const outW = Math.max(1, Math.round(src.width * scale));
+      const outH = Math.max(1, Math.round(src.height * scale));
+      const out = document.createElement('canvas');
+      out.width = outW;
+      out.height = outH;
+      const ctx = out.getContext('2d');
+      if (!ctx) {
+        src.width = 0;
+        src.height = 0;
+        reply('');
+        return;
+      }
+      ctx.fillStyle = '#E6E8EC';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(src, 0, 0, outW, outH);
+      const dataUrl = out.toDataURL('image/jpeg', 0.85);
+      src.width = 0;
+      src.height = 0;
+      out.width = 0;
+      out.height = 0;
+      reply(dataUrl);
+    } catch (_) {
+      reply('');
+    }
+  };
+
   loadCostumeModel(initialEntry);
 })();

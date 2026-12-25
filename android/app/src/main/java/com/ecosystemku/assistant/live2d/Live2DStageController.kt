@@ -30,6 +30,7 @@ interface Live2DStageController {
     fun setCostume(costume: String, modelUrl: String? = null) {}
     fun setParticle(effect: String, density: String) {}
     fun setAmbientMood(mood: String) {}
+    fun captureCostumeSnapshot(requestId: String, expectedCostumeId: String) {}
 }
 
 interface Live2DStageCallbacks {
@@ -37,6 +38,7 @@ interface Live2DStageCallbacks {
     fun onZoneTapped(zone: String)
     fun onPetTriggered()
     fun onModelError(message: String)
+    fun onCostumeSnapshot(requestId: String, costumeId: String, dataUrl: String) {}
 }
 
 class WebViewLive2DStageController(
@@ -262,6 +264,22 @@ class WebViewLive2DStageController(
         evalJs(buildSetAmbientMoodScript(cleanMood))
     }
 
+    override fun captureCostumeSnapshot(requestId: String, expectedCostumeId: String) {
+        val wv = webView
+        if (wv == null) {
+            mainHandler.post { callbacks.onCostumeSnapshot(requestId, expectedCostumeId, "") }
+            return
+        }
+        val reqQuoted = JSONObject.quote(requestId)
+        val expQuoted = JSONObject.quote(expectedCostumeId)
+        val script = "if (window.StageAPI && typeof window.StageAPI.captureCostumeSnapshot === 'function') { " +
+            "window.StageAPI.captureCostumeSnapshot($reqQuoted, $expQuoted); " +
+            "} else { " +
+            "window.AndroidStageBridge?.onCostumeSnapshot?.($reqQuoted, $expQuoted, ''); " +
+            "}"
+        wv.post { wv.evaluateJavascript(script, null) }
+    }
+
     private fun buildSetCostumeScript(costumeId: String, modelUrl: String?): String {
         val urlArg = if (modelUrl.isNullOrBlank()) "null" else JSONObject.quote(modelUrl)
         return "window.StageAPI?.setCostume?.(${JSONObject.quote(costumeId)}, $urlArg);"
@@ -308,6 +326,11 @@ class WebViewLive2DStageController(
         @JavascriptInterface
         fun onModelError(message: String) {
             mainHandler.post { callbacks.onModelError(message) }
+        }
+
+        @JavascriptInterface
+        fun onCostumeSnapshot(requestId: String, costumeId: String, dataUrl: String) {
+            mainHandler.post { callbacks.onCostumeSnapshot(requestId, costumeId, dataUrl) }
         }
     }
 }
