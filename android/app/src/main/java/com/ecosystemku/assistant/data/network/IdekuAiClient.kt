@@ -87,14 +87,55 @@ Tulis rapi, padat, langsung ke poin dalam bahasa Indonesia.
         )
 
         return result.fold(
-            onSuccess = { text -> IdekuAiResult.Success(text) },
-            onFailure = { err ->
-                val errText = when (err.message) {
-                    "quota" -> "Kuota AI habis, coba beberapa saat lagi."
-                    else -> err.message ?: "Gagal menghubungi AI. Periksa koneksi internet."
+            onSuccess = { text ->
+                val cleaned = cleanResponseText(text)
+                if (cleaned.isNotBlank()) {
+                    IdekuAiResult.Success(cleaned)
+                } else {
+                    IdekuAiResult.Failure("Respons AI kosong.")
                 }
-                IdekuAiResult.Failure(errText)
-            }
+            },
+            onFailure = { err -> IdekuAiResult.Failure(mapFailureMessage(err)) }
         )
+    }
+
+    companion object {
+        private val THINK_BLOCK_REGEX = Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
+        private val ORPHAN_THINK_END_REGEX = Regex("""^[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
+        private val FENCED_BLOCK_REGEX = Regex("""```([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)```""")
+        private val UNCLOSED_FENCE_LANG_REGEX = Regex("""^```([a-zA-Z0-9_+-]+)[ \t]*\r?\n""")
+
+        internal fun mapFailureMessage(err: Throwable): String =
+            when (err.message) {
+                "quota" -> "Kuota AI habis, coba beberapa saat lagi."
+                else -> err.message ?: "Gagal menghubungi AI. Periksa koneksi internet."
+            }
+
+        internal fun cleanResponseText(raw: String): String {
+            val unwrapped = DirectLlmClient.unwrapThinkAndCodeFence(raw).trim()
+            if (unwrapped.isEmpty()) return ""
+            val noThink = raw
+                .replace(THINK_BLOCK_REGEX, "")
+                .replace(ORPHAN_THINK_END_REGEX, "")
+                .trim()
+            val firstFence = FENCED_BLOCK_REGEX.find(noThink)
+            if (firstFence != null) {
+                val lang = firstFence.groupValues[1]
+                if (lang.isNotEmpty() && !lang.equals("json", ignoreCase = true)) {
+                    return firstFence.groupValues[2].trim()
+                }
+            } else {
+                val unclosed = UNCLOSED_FENCE_LANG_REGEX.find(noThink)
+                if (unclosed != null) {
+                    val lang = unclosed.groupValues[1]
+                    if (!lang.equals("json", ignoreCase = true) &&
+                        (unwrapped == lang || unwrapped.startsWith("$lang\n") || unwrapped.startsWith("$lang\r\n"))
+                    ) {
+                        return unwrapped.removePrefix(lang).trim()
+                    }
+                }
+            }
+            return unwrapped
+        }
     }
 }

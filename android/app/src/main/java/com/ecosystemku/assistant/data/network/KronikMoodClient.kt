@@ -29,23 +29,8 @@ class KronikMoodClient(
         )
 
         return result.fold(
-            onSuccess = { raw ->
-                val lower = raw.trim().lowercase()
-                val found = VALID_MOODS.firstOrNull { lower == it.lowercase() }
-                    ?: VALID_MOODS.firstOrNull { lower.contains(it.lowercase()) }
-                if (found != null) {
-                    KronikMoodDetectResult.Success(found)
-                } else {
-                    KronikMoodDetectResult.Failure("Mood tidak terdeteksi, pilih manual ya")
-                }
-            },
-            onFailure = { err ->
-                val msg = when (err.message) {
-                    "quota" -> "Kuota AI habis, coba beberapa saat lagi."
-                    else -> err.message ?: "Gagal terhubung ke AI. Coba lagi."
-                }
-                KronikMoodDetectResult.Failure(msg)
-            }
+            onSuccess = { raw -> parseMoodResponse(raw) },
+            onFailure = { err -> KronikMoodDetectResult.Failure(mapFailureMessage(err)) }
         )
     }
 
@@ -59,5 +44,25 @@ class KronikMoodClient(
             "Semangat",
             "Kabur"
         )
+
+        internal fun mapFailureMessage(err: Throwable): String =
+            when (err.message) {
+                "quota" -> "Kuota AI habis, coba beberapa saat lagi."
+                else -> err.message ?: "Gagal terhubung ke AI. Coba lagi."
+            }
+
+        internal fun parseMoodResponse(raw: String): KronikMoodDetectResult {
+            val cleaned = DirectLlmClient.unwrapThinkAndCodeFence(raw)
+                .trim()
+                .trim { !it.isLetterOrDigit() }
+            val lower = cleaned.lowercase()
+            val found = VALID_MOODS.firstOrNull { lower == it.lowercase() }
+                ?: VALID_MOODS.firstOrNull { lower.contains(it.lowercase()) }
+            return if (found != null) {
+                KronikMoodDetectResult.Success(found)
+            } else {
+                KronikMoodDetectResult.Failure("Mood tidak terdeteksi, pilih manual ya")
+            }
+        }
     }
 }

@@ -48,28 +48,6 @@ sealed interface DailyOsAiResult<out T> {
 class DailyOsAiClient(
     private val httpClient: OkHttpClient
 ) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-
-    private fun mapFailureMessage(err: Throwable, fallback: String): String =
-        when (err.message) {
-            "quota" -> "Kuota AI habis, coba beberapa saat lagi."
-            else -> err.message ?: fallback
-        }
-
-    private fun normalizePriority(p: String): String {
-        val v = p.trim().lowercase()
-        return when (v) {
-            "urgent", "hari ini" -> "urgent"
-            "soon", "minggu ini" -> "soon"
-            else -> "normal"
-        }
-    }
-
-    private fun normalizeDeadline(dl: String?): String {
-        val s = dl?.trim().orEmpty()
-        if (s.isEmpty() || s.equals("null", ignoreCase = true)) return ""
-        return if (DATE_REGEX.matches(s)) s else ""
-    }
 
     suspend fun getCoachBriefing(
         todayLabel: String,
@@ -175,21 +153,7 @@ Return HANYA JSON valid tanpa penjelasan, tanpa backtick, tanpa markdown. Format
         )
 
         return res.fold(
-            onSuccess = { raw ->
-                val cleaned = DirectLlmClient.stripJsonFences(raw)
-                val mem = runCatching { json.decodeFromString<DailyOsCoachMemoryDto>(cleaned) }.getOrNull()
-                if (mem != null && mem.patterns.isNotBlank() && mem.coachInsight.isNotBlank()) {
-                    DailyOsAiResult.Success(
-                        mem.copy(
-                            weakSpots = mem.weakSpots.ifBlank { "-" },
-                            strengths = mem.strengths.ifBlank { "-" },
-                            confidence = mem.confidence.ifBlank { "medium" }
-                        )
-                    )
-                } else {
-                    DailyOsAiResult.Failure("Data memory AI tidak lengkap.")
-                }
-            },
+            onSuccess = { raw -> parseCoachMemoryResponse(raw) },
             onFailure = { DailyOsAiResult.Failure(mapFailureMessage(it, "Gagal menganalisis pola.")) }
         )
     }
@@ -247,34 +211,7 @@ Pisahkan setiap task/keinginan yang berbeda menjadi objek terpisah.
         )
 
         return res.fold(
-            onSuccess = { raw ->
-                val cleaned = DirectLlmClient.stripJsonFences(raw)
-                val list = runCatching {
-                    when (val elem = json.parseToJsonElement(cleaned)) {
-                        is JsonArray -> elem.mapNotNull {
-                            runCatching { json.decodeFromJsonElement(DailyOsParsedTodoDto.serializer(), it) }.getOrNull()
-                        }
-                        is JsonObject -> listOf(
-                            json.decodeFromJsonElement(DailyOsParsedTodoDto.serializer(), elem)
-                        )
-                        else -> emptyList()
-                    }
-                }.getOrElse {
-                    return DailyOsAiResult.Failure("Format respons AI tidak valid.")
-                }
-
-                val normalized = list
-                    .filter { it.judul.isNotBlank() }
-                    .map { t ->
-                        t.copy(
-                            judul = t.judul.trim().take(80),
-                            deadline = normalizeDeadline(t.deadline),
-                            priority = normalizePriority(t.priority),
-                            subtasks = t.subtasks.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
-                        )
-                    }
-                DailyOsAiResult.Success(normalized)
-            },
+            onSuccess = { raw -> parseSmartTodoResponse(raw) },
             onFailure = { DailyOsAiResult.Failure(mapFailureMessage(it, "Gagal memproses teks.")) }
         )
     }
@@ -366,40 +303,116 @@ Return HANYA JSON array tanpa penjelasan, tanpa backtick, tanpa markdown:
         )
 
         return res.fold(
-            onSuccess = { raw ->
-                val cleaned = DirectLlmClient.stripJsonFences(raw)
-                val list = runCatching {
-                    when (val elem = json.parseToJsonElement(cleaned)) {
-                        is JsonArray -> elem.mapNotNull {
-                            runCatching { json.decodeFromJsonElement(DailyOsRekomTodoDto.serializer(), it) }.getOrNull()
-                        }
-                        is JsonObject -> listOf(
-                            json.decodeFromJsonElement(DailyOsRekomTodoDto.serializer(), elem)
-                        )
-                        else -> emptyList()
-                    }
-                }.getOrElse {
-                    return DailyOsAiResult.Failure("Format respons AI tidak valid.")
-                }
-
-                val normalized = list
-                    .filter { it.judul.isNotBlank() }
-                    .take(5)
-                    .map { t ->
-                        t.copy(
-                            judul = t.judul.trim().take(80),
-                            deadline = normalizeDeadline(t.deadline),
-                            priority = normalizePriority(t.priority),
-                            alasan = t.alasan.trim()
-                        )
-                    }
-                DailyOsAiResult.Success(normalized)
-            },
+            onSuccess = { raw -> parseRecommendationsResponse(raw) },
             onFailure = { DailyOsAiResult.Failure(mapFailureMessage(it, "Gagal mendapatkan rekomendasi.")) }
         )
     }
 
     companion object {
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            coerceInputValues = true
+        }
         private val DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+        internal fun mapFailureMessage(err: Throwable, fallback: String): String =
+            when (err.message) {
+                "quota" -> "Kuota AI habis, coba beberapa saat lagi."
+                else -> err.message ?: fallback
+            }
+
+        private fun normalizePriority(p: String): String {
+            val v = p.trim().lowercase()
+            return when (v) {
+                "urgent", "hari ini" -> "urgent"
+                "soon", "minggu ini" -> "soon"
+                else -> "normal"
+            }
+        }
+
+        private fun normalizeDeadline(dl: String?): String {
+            val s = dl?.trim().orEmpty()
+            if (s.isEmpty() || s.equals("null", ignoreCase = true)) return ""
+            return if (DATE_REGEX.matches(s)) s else ""
+        }
+
+        internal fun parseCoachMemoryResponse(raw: String): DailyOsAiResult<DailyOsCoachMemoryDto> {
+            val elem = DirectLlmClient.extractFirstValidJsonElement(raw, json) as? JsonObject
+                ?: return DailyOsAiResult.Failure("Data memory AI tidak lengkap.")
+            val mem = runCatching {
+                json.decodeFromJsonElement(DailyOsCoachMemoryDto.serializer(), elem)
+            }.getOrNull()
+            return if (mem != null && mem.patterns.isNotBlank() && mem.coachInsight.isNotBlank()) {
+                DailyOsAiResult.Success(
+                    mem.copy(
+                        weakSpots = mem.weakSpots.ifBlank { "-" },
+                        strengths = mem.strengths.ifBlank { "-" },
+                        confidence = mem.confidence.ifBlank { "medium" }
+                    )
+                )
+            } else {
+                DailyOsAiResult.Failure("Data memory AI tidak lengkap.")
+            }
+        }
+
+        internal fun parseSmartTodoResponse(raw: String): DailyOsAiResult<List<DailyOsParsedTodoDto>> {
+            val elem = DirectLlmClient.extractFirstValidJsonElement(raw, json)
+                ?: return DailyOsAiResult.Failure("Format respons AI tidak valid.")
+            val list = when (elem) {
+                is JsonArray -> elem.mapNotNull {
+                    runCatching { json.decodeFromJsonElement(DailyOsParsedTodoDto.serializer(), it) }.getOrNull()
+                }
+                is JsonObject -> {
+                    val decoded = runCatching {
+                        json.decodeFromJsonElement(DailyOsParsedTodoDto.serializer(), elem)
+                    }.getOrNull() ?: return DailyOsAiResult.Failure("Format respons AI tidak valid.")
+                    listOf(decoded)
+                }
+                else -> return DailyOsAiResult.Failure("Format respons AI tidak valid.")
+            }
+
+            val normalized = list
+                .filter { it.judul.isNotBlank() }
+                .map { t ->
+                    t.copy(
+                        judul = t.judul.trim().take(80),
+                        deadline = normalizeDeadline(t.deadline),
+                        priority = normalizePriority(t.priority),
+                        subtasks = t.subtasks.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+                    )
+                }
+            return DailyOsAiResult.Success(normalized)
+        }
+
+        internal fun parseRecommendationsResponse(raw: String): DailyOsAiResult<List<DailyOsRekomTodoDto>> {
+            val elem = DirectLlmClient.extractFirstValidJsonElement(raw, json)
+                ?: return DailyOsAiResult.Failure("Format respons AI tidak valid.")
+            val list = when (elem) {
+                is JsonArray -> elem.mapNotNull {
+                    runCatching { json.decodeFromJsonElement(DailyOsRekomTodoDto.serializer(), it) }.getOrNull()
+                }
+                is JsonObject -> {
+                    val decoded = runCatching {
+                        json.decodeFromJsonElement(DailyOsRekomTodoDto.serializer(), elem)
+                    }.getOrNull() ?: return DailyOsAiResult.Failure("Format respons AI tidak valid.")
+                    listOf(decoded)
+                }
+                else -> return DailyOsAiResult.Failure("Format respons AI tidak valid.")
+            }
+
+            val normalized = list
+                .filter { it.judul.isNotBlank() }
+                .take(5)
+                .map { t ->
+                    t.copy(
+                        judul = t.judul.trim().take(80),
+                        deadline = normalizeDeadline(t.deadline),
+                        priority = normalizePriority(t.priority),
+                        alasan = t.alasan.trim()
+                    )
+                }
+            return DailyOsAiResult.Success(normalized)
+        }
     }
 }
