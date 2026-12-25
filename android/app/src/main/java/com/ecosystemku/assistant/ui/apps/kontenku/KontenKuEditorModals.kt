@@ -150,6 +150,7 @@ internal fun KontenKuItemEditorModal(
                     placeholder = "Mis. 3 Kesalahan Pemula Saat Mulai..."
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
 
                 ItemEditorClassificationFields(
                     platforms = platforms,
@@ -1462,7 +1463,7 @@ internal fun KontenKuEditorOverlays(
             presetScheduledDate = editorPresetDate,
             profilePillars = pillars,
             ctaTemplates = ctas,
-            hooks = uiState.hooks,
+            hooks = hooks,
             onDismiss = onDismissItemEditor,
             onSave = { item ->
                 onDismissItemEditor()

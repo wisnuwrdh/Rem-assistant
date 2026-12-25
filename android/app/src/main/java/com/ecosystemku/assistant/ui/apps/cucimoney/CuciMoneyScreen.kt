@@ -346,6 +346,7 @@ fun CuciMoneyScreen(
             resolvedDetailWishlist = resolvedDetailWishlist,
             resolvedDepositWishlist = resolvedDepositWishlist,
             resolvedWithdrawWishlist = resolvedWithdrawWishlist,
+            onOpenStressTest = onOpenStressTest,
             showToast = ::showToast
         )
 
@@ -964,6 +965,7 @@ private fun CuciMoneyWishlistAndTrxOverlays(
     resolvedDetailWishlist: CuciWishlistEntity?,
     resolvedDepositWishlist: CuciWishlistEntity?,
     resolvedWithdrawWishlist: Pair<CuciWishlistEntity, Boolean>?,
+    onOpenStressTest: (com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario) -> Unit,
     showToast: (String, String) -> Unit
 ) {
     val scope = rememberCoroutineScope()

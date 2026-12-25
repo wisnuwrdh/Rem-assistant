@@ -378,6 +378,7 @@ fun KontenKuScreen(
         onDismissDatePicker = { datePickerTargetItem = null }, pickForDayTarget = pickForDayTarget,
         onDismissPickForDay = { pickForDayTarget = null },
         onCreateNewForDate = { dayPick ->
+            pickForDayTarget = null
             editingItem = null
             editorPresetDate = dayPick
             showItemEditor = true
@@ -552,9 +553,9 @@ private fun KontenKuTabHost(
             stageFilter = stageFilter,
             funnelFilter = funnelFilter,
             searchQuery = searchQuery,
-            onStageFilterChange = { stageFilter = it },
-            onFunnelFilterChange = { funnelFilter = it },
-            onSearchChange = { searchQuery = it },
+            onStageFilterChange = onStageFilterChange,
+            onFunnelFilterChange = onFunnelFilterChange,
+            onSearchChange = onSearchChange,
             onRecordVoiceIdea = { onStartVoice(VoiceCaptureTarget.DRAFT) },
             onAddNew = onAddNew,
             onOpenItem = onOpenItem,
@@ -600,7 +601,7 @@ private fun KontenKuTabHost(
             ctas = ctas,
             reviews = reviews,
             hookPatternFilter = hookPatternFilter,
-            onHookPatternFilterChange = { hookPatternFilter = it },
+            onHookPatternFilterChange = onHookPatternFilterChange,
             onEditBrandIq = onEditBrandIq,
             onAddPersona = onAddPersona,
             onEditPersona = onEditPersona,

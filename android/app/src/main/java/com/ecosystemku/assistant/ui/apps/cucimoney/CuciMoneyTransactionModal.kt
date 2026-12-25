@@ -260,6 +260,11 @@ internal fun AddEditTransactionModal(
                 selectedCatId = selectedCatId,
                 onPickFromWallet = { showWalletFor = "from" },
                 onPickToWallet = { showWalletFor = "to" },
+                onSwapAccounts = {
+                    val tmp = fromAccId
+                    fromAccId = toAccId
+                    toAccId = tmp
+                },
                 onSelectCategory = { selectedCatId = it },
                 onAddCategory = { showNewCatModal = true }
             )
@@ -273,6 +278,7 @@ internal fun AddEditTransactionModal(
                 computedAmount = computedAmount,
                 selectedCat = selectedCat,
                 fromAcc = fromAcc,
+                toAcc = toAcc,
                 member = member,
                 selectedDate = selectedDate,
                 onNoteChange = { note = it },
@@ -1077,6 +1083,7 @@ private fun ColumnScope.TxCategoryOrTransferBody(
     selectedCatId: Long,
     onPickFromWallet: () -> Unit,
     onPickToWallet: () -> Unit,
+    onSwapAccounts: () -> Unit,
     onSelectCategory: (Long) -> Unit,
     onAddCategory: () -> Unit
 ) {
@@ -1108,11 +1115,7 @@ private fun ColumnScope.TxCategoryOrTransferBody(
                     onClick = onPickFromWallet
                 )
                 CuciHeaderIconButton(
-                    onClick = {
-                        val tmp = fromAccId
-                        fromAccId = toAccId
-                        toAccId = tmp
-                    },
+                    onClick = onSwapAccounts,
                     size = 44.dp
                 ) {
                     Icon(Icons.Outlined.SwapHoriz, "Tukar akun asal dan tujuan", tint = CuciMoneyColors.AccentSky, modifier = Modifier.size(18.dp))
@@ -1237,6 +1240,7 @@ private fun TxCalculatorPanel(
     computedAmount: Long,
     selectedCat: CuciCategoryEntity?,
     fromAcc: CuciAccountEntity?,
+    toAcc: CuciAccountEntity?,
     member: CuciMemberEntity?,
     selectedDate: String,
     onNoteChange: (String) -> Unit,

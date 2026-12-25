@@ -349,7 +349,7 @@ internal fun AnalisisTabContent(
                         periodLabel = periodLabel,
                         totalIn = totalIn,
                         totalOut = totalOut,
-                        netFlow = netFlow,
+                        netFlow = net,
                         trendPoints = trendPoints,
                         selectedPointIdx = selectedPointIdx,
                         onSelectPoint = { selectedPointIdx = it },
@@ -562,8 +562,8 @@ private fun LazyListScope.analisisOverviewItems(
             )
             else -> Triple(
                 "Selisih Bersih · $periodLabel",
-                abs(net),
-                net < 0
+                abs(netFlow),
+                netFlow < 0
             )
         }
         Column(

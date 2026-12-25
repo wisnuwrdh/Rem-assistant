@@ -1161,7 +1161,7 @@ internal fun WishlistWithdrawSheet(
 private fun TabunganImpactDialog(
     uiState: CuciMoneyUiState,
     impactWishlist: CuciWishlistEntity,
-    onOpenStressTest: (CuciWishlistEntity, Long) -> Unit,
+    onOpenStressTest: (CuciWishlistEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     impactWishlist.let { w ->

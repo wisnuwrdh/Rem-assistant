@@ -909,6 +909,7 @@ private fun AddEditAccountFormFields(
         }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AccountIconPickerOverlay(
     customIcon: String?,
