@@ -32,11 +32,6 @@ import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.network.ToolCallMapper
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.DeviceActionEvent
-import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
-import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
-import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
-import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -54,12 +49,6 @@ data class OrchestratorSnapshot(
     val kgMicroQuestionsEnabled: Boolean,
     val skillsEnabled: Boolean,
     val currentExpression: String,
-    val totalKronikCount: Int,
-    val cuciMoneyState: CuciMoneyUiState,
-    val linkkuState: LinkkuUiState,
-    val idekuState: IdekuUiState,
-    val dailyOsState: DailyOsUiState,
-    val kontenKuState: KontenKuUiState = KontenKuUiState(),
     val deviceLocationOptIn: Boolean,
     val toolCallMode: ToolCallMode,
     val maxTokens: Int,
@@ -104,7 +93,8 @@ class RemChatOrchestrator(
     private val promptBuilder: RemPromptBuilder,
     private val searchEngine: LocalArchiveSearchEngine,
     private val actionDispatcher: RemActionDispatcher,
-    private val callbacks: OrchestratorUiCallbacks
+    private val callbacks: OrchestratorUiCallbacks,
+    private val subAppContextProvider: SubAppContextProvider
 ) {
     @Volatile
     var lastBehavioralKgSyncAt: Long = 0L
@@ -368,6 +358,7 @@ class RemChatOrchestrator(
         try {
         for (step in 0..8) {
             val snap = callbacks.getSnapshot()
+            val subCtx = resolveTurnSubAppContext(promptTurnCache, subAppContextProvider)
             val effectiveCorrection = listOfNotNull(
                 writeToolSummaryForPrompt,
                 actionRetryCorrection
@@ -381,11 +372,11 @@ class RemChatOrchestrator(
                     memoryProfile = snap.memoryProfile,
                     kgMicroQuestionsEnabled = snap.kgMicroQuestionsEnabled,
                     skillsEnabled = snap.skillsEnabled,
-                    totalKronikCount = snap.totalKronikCount,
-                    cuciMoneyState = snap.cuciMoneyState,
-                    idekuState = snap.idekuState,
-                    dailyOsState = snap.dailyOsState,
-                    kontenKuState = snap.kontenKuState,
+                    totalKronikCount = subCtx.totalKronikCount,
+                    cuciMoneyState = subCtx.cuciMoneyState,
+                    idekuState = subCtx.idekuState,
+                    dailyOsState = subCtx.dailyOsState,
+                    kontenKuState = subCtx.kontenKuState,
                     useNativeTools = useNativeTools && executedWriteRoundResult == null,
                     searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
                     forbidMoreSearch = searchRound >= (if (hasSessionDocuments) 5 else 3),
@@ -713,13 +704,13 @@ class RemChatOrchestrator(
                             searchEngine.searchWithMeta(
                                 scope = searchAct.scope,
                                 rawQuery = searchAct.query,
-                                cuciMoneyState = snap.cuciMoneyState,
-                                linkkuState = snap.linkkuState,
-                                idekuState = snap.idekuState,
-                                dailyOsState = snap.dailyOsState,
+                                cuciMoneyState = subCtx.cuciMoneyState,
+                                linkkuState = subCtx.linkkuState,
+                                idekuState = subCtx.idekuState,
+                                dailyOsState = subCtx.dailyOsState,
                                 deviceLocationOptIn = snap.deviceLocationOptIn,
                                 onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded,
-                                kontenKuState = snap.kontenKuState
+                                kontenKuState = subCtx.kontenKuState
                             )
                         }
                         val outputLimit = if (searchAct.scope == "doc") {
@@ -825,11 +816,14 @@ class RemChatOrchestrator(
                 val dispatchRes = actionDispatcher.dispatch(
                     parsed = candidateParsed,
                     sourceUserMsgId = sourceUserMsgId,
-                    cuciState = snap.cuciMoneyState,
+                    cuciState = subCtx.cuciMoneyState,
                     sessionId = sessionId,
                     deferExternalLaunches = true
                 )
                 executedWriteRoundResult = dispatchRes
+                if (dispatchRes.didMutateModuleAction || dispatchRes.didRealizeWishlist) {
+                    promptTurnCache.invalidateSubAppContext()
+                }
                 if (dispatchRes.didMutateMemory) {
                     callbacks.onMemoryMutated(true)
                 }
@@ -960,13 +954,17 @@ class RemChatOrchestrator(
         val roundDispatch = if (isTemporaryChat) {
             ActionDispatchResult()
         } else if (executedWriteRoundResult == null) {
+            val subCtxEnd = resolveTurnSubAppContext(promptTurnCache, subAppContextProvider)
             val res = actionDispatcher.dispatch(
                 parsed = parsed,
                 sourceUserMsgId = sourceUserMsgId,
-                cuciState = snapEnd.cuciMoneyState,
+                cuciState = subCtxEnd.cuciMoneyState,
                 sessionId = sessionId,
                 deferExternalLaunches = true
             )
+            if (res.didMutateModuleAction || res.didRealizeWishlist) {
+                promptTurnCache.invalidateSubAppContext()
+            }
             if (res.didMutateMemory) {
                 callbacks.onMemoryMutated(true)
             }

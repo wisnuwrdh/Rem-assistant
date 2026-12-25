@@ -20,16 +20,6 @@ import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
-import com.ecosystemku.assistant.data.local.ContentProfileEntity
-import com.ecosystemku.assistant.data.local.CuciAccountEntity
-import com.ecosystemku.assistant.data.local.CuciBookEntity
-import com.ecosystemku.assistant.data.local.CuciCategoryEntity
-import com.ecosystemku.assistant.data.local.CuciMemberEntity
-import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
-import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
-import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
-import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import com.ecosystemku.assistant.data.network.ChatSseClient
 import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
@@ -50,7 +40,6 @@ import com.ecosystemku.assistant.domain.asisten.RemActionDispatcher
 import com.ecosystemku.assistant.domain.asisten.RemChatOrchestrator
 import com.ecosystemku.assistant.domain.asisten.RemPromptBuilder
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
-import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -61,7 +50,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
@@ -94,13 +82,7 @@ data class AssistOverlayUiState(
     val isLearningMemory: Boolean = false,
     val pendingOpenApp: String? = null,
     val errorMessage: String? = null,
-    val bannerMessage: String? = null,
-    val totalKronikCount: Int = 0,
-    val cuciMoneyState: CuciMoneyUiState = CuciMoneyUiState(),
-    val linkkuState: LinkkuUiState = LinkkuUiState(),
-    val idekuState: IdekuUiState = IdekuUiState(),
-    val dailyOsState: DailyOsUiState = DailyOsUiState(),
-    val kontenKuState: KontenKuUiState = KontenKuUiState()
+    val bannerMessage: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -109,15 +91,6 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
     private val db = AssistantDatabase.getInstance(application)
     private val chatDao = db.chatDao()
     private val userMemoryDao = db.userMemoryDao()
-    private val kronikDao = db.kronikDao()
-    private val linkkuDao = db.linkkuDao()
-    private val cuciMoneyDao = db.cuciMoneyDao()
-    private val idekuDao = db.idekuDao()
-    private val dailyOsDao = db.dailyOsDao()
-    private val kontenKuDao = db.kontenKuDao()
-    private val remReminderDao = db.remReminderDao()
-    private val kgDao = db.knowledgeGraphDao()
-    private val skillDao = db.skillDao()
     private val asistenPrefs = application.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
 
     private val sseClient = ChatSseClient()
@@ -159,12 +132,6 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                     kgMicroQuestionsEnabled = st.kgMicroQuestionsEnabled,
                     skillsEnabled = st.skillsEnabled,
                     currentExpression = "none",
-                    totalKronikCount = st.totalKronikCount,
-                    cuciMoneyState = st.cuciMoneyState,
-                    linkkuState = st.linkkuState,
-                    idekuState = st.idekuState,
-                    dailyOsState = st.dailyOsState,
-                    kontenKuState = st.kontenKuState,
                     deviceLocationOptIn = st.deviceLocationOptIn,
                     toolCallMode = st.toolCallMode,
                     maxTokens = st.maxTokensPreset.tokens,
@@ -222,8 +189,6 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         },
         onDeviceEvent = { event -> _deviceEvents.tryEmit(event) }
     )
-    private val cuciPrefs = pipeline.cuciPrefs
-    private val kgRepository = pipeline.kgRepository
     private val skillRegistry = pipeline.skillRegistry
     private val memoryClient = pipeline.memoryClient
     private val chatOrchestrator = pipeline.orchestrator
@@ -262,11 +227,6 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         } else {
             MemoryProfileData()
         }
-        val bookId = cuciPrefs.getLong("cm_book_id", 1L)
-        val lastAccRaw = cuciPrefs.getString("cm_last_acc", "{}").orEmpty()
-        val lastAccMap = runCatching {
-            CuciMoneyHelpers.json.decodeFromString<Map<Long, Long>>(lastAccRaw)
-        }.getOrDefault(emptyMap())
 
         audioManager.setTtsMuted(muted)
         audioManager.setClipMuted(clipMuted)
@@ -290,11 +250,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                 maxTokensPreset = maxTok,
                 reasoningEffortPreset = reasoningEffort,
                 ttsEngineMode = ttsMode,
-                memoryProfile = memProfile,
-                cuciMoneyState = state.cuciMoneyState.copy(
-                    currentBookId = bookId,
-                    lastAccByBook = lastAccMap
-                )
+                memoryProfile = memProfile
             )
         }
         if (!_uiState.value.isThinking && _activeSessionId.value > 0L) {
@@ -342,111 +298,6 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch(Dispatchers.IO) {
             skillRegistry.ensureBuiltinsSeeded()
             skillRegistry.syncInternalFilesToDb()
-        }
-
-        viewModelScope.launch {
-            kronikDao.observeVisibleEntries().collect { list ->
-                _uiState.update { it.copy(totalKronikCount = list.size) }
-            }
-        }
-
-        viewModelScope.launch {
-            combine(
-                linkkuDao.observeAllLinks(),
-                linkkuDao.observeCategories()
-            ) { links, cats -> links to cats }
-                .collect { (links, cats) ->
-                    _uiState.update { st ->
-                        st.copy(linkkuState = st.linkkuState.copy(links = links, categories = cats))
-                    }
-                }
-        }
-
-        viewModelScope.launch {
-            val primaryFlow = combine(
-                cuciMoneyDao.observeBooks(),
-                cuciMoneyDao.observeAccounts(),
-                cuciMoneyDao.observeCategories(),
-                cuciMoneyDao.observeMembers()
-            ) { books, accounts, categories, members ->
-                listOf(books, accounts, categories, members)
-            }
-            val secondaryFlow = combine(
-                cuciMoneyDao.observeTransactions(),
-                cuciMoneyDao.observeMasterBudgets(),
-                cuciMoneyDao.observeWishlists()
-            ) { trxs, budgets, wishlists ->
-                Triple(trxs, budgets, wishlists)
-            }
-            combine(primaryFlow, secondaryFlow) { p, s -> p to s }
-                .collect { (p, s) ->
-                    @Suppress("UNCHECKED_CAST")
-                    val books = p[0] as List<CuciBookEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val accounts = p[1] as List<CuciAccountEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val categories = p[2] as List<CuciCategoryEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val members = p[3] as List<CuciMemberEntity>
-                    _uiState.update { st ->
-                        val activeBookId = if (books.any { it.id == st.cuciMoneyState.currentBookId }) {
-                            st.cuciMoneyState.currentBookId
-                        } else {
-                            books.firstOrNull()?.id ?: 1L
-                        }
-                        st.copy(
-                            cuciMoneyState = st.cuciMoneyState.copy(
-                                books = books,
-                                accounts = accounts,
-                                categories = categories,
-                                members = members,
-                                transactions = s.first,
-                                masterBudgets = s.second,
-                                wishlists = s.third,
-                                currentBookId = activeBookId
-                            ),
-                            idekuState = st.idekuState.copy(wishlists = s.third)
-                        )
-                    }
-                }
-        }
-
-        viewModelScope.launch {
-            idekuDao.observeAll().collect { items ->
-                _uiState.update { st -> st.copy(idekuState = st.idekuState.copy(ideas = items)) }
-            }
-        }
-
-        viewModelScope.launch {
-            combine(
-                dailyOsDao.observeHabits(),
-                dailyOsDao.observeTodos()
-            ) { habits, todos -> habits to todos }
-                .collect { (habits, todos) ->
-                    _uiState.update { st ->
-                        st.copy(dailyOsState = st.dailyOsState.copy(habits = habits, todos = todos))
-                    }
-                }
-        }
-
-        viewModelScope.launch {
-            combine(
-                kontenKuDao.observeProfile(),
-                kontenKuDao.observeItems(),
-                kontenKuDao.observeHooks()
-            ) { profile, items, hooks ->
-                Triple(profile ?: ContentProfileEntity(), items, hooks)
-            }.collect { (profile, items, hooks) ->
-                _uiState.update { st ->
-                    st.copy(
-                        kontenKuState = KontenKuUiState(
-                            profile = profile,
-                            items = items,
-                            hooks = hooks
-                        )
-                    )
-                }
-            }
         }
     }
 

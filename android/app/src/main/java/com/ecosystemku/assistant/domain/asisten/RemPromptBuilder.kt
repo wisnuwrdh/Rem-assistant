@@ -50,6 +50,14 @@ class PromptTurnCache {
     internal var skillSlice: CachedSkillSlice? = null
     internal var modulesKey: Pair<Boolean, Set<RemPromptBuilder.FocusDomain>>? = null
     internal var modulesSlice: CachedModulesSlice? = null
+    internal var subAppContext: SubAppContextSnapshot? = null
+
+    fun invalidateSubAppContext() {
+        subAppContext = null
+        modulesSlice = null
+        modulesKey = null
+        candidateJournals = null
+    }
 }
 
 internal data class CachedBaseContext(

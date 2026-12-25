@@ -19,6 +19,7 @@ data class AsistenPipelineBundle(
     val db: AssistantDatabase,
     val asistenPrefs: SharedPreferences,
     val cuciPrefs: SharedPreferences,
+    val subAppSnapshotLoader: SubAppSnapshotLoader,
     val kgRepository: KnowledgeGraphRepository,
     val behavioralSignalSync: BehavioralSignalSync,
     val skillFileStore: SkillFileStore,
@@ -51,6 +52,16 @@ object AsistenPipelineFactory {
         val db = AssistantDatabase.getInstance(context)
         val asistenPrefs = context.getSharedPreferences("asisten_prefs", Context.MODE_PRIVATE)
         val cuciPrefs = context.getSharedPreferences("cucimoney_prefs", Context.MODE_PRIVATE)
+        val dailyOsPrefs = context.getSharedPreferences("dailyos_prefs", Context.MODE_PRIVATE)
+        val idekuPrefs = context.getSharedPreferences("ideku_prefs", Context.MODE_PRIVATE)
+        val linkkuPrefs = context.getSharedPreferences("linkku_prefs", Context.MODE_PRIVATE)
+        val subAppSnapshotLoader = SubAppSnapshotLoader(
+            db = db,
+            cuciPrefs = cuciPrefs,
+            dailyOsPrefs = dailyOsPrefs,
+            idekuPrefs = idekuPrefs,
+            linkkuPrefs = linkkuPrefs
+        )
 
         val chatDao = db.chatDao()
         val userMemoryDao = db.userMemoryDao()
@@ -133,13 +144,15 @@ object AsistenPipelineFactory {
             promptBuilder = promptBuilder,
             searchEngine = searchEngine,
             actionDispatcher = actionDispatcher,
-            callbacks = callbacks
+            callbacks = callbacks,
+            subAppContextProvider = subAppSnapshotLoader
         )
 
         return AsistenPipelineBundle(
             db = db,
             asistenPrefs = asistenPrefs,
             cuciPrefs = cuciPrefs,
+            subAppSnapshotLoader = subAppSnapshotLoader,
             kgRepository = kgRepository,
             behavioralSignalSync = behavioralSignalSync,
             skillFileStore = skillFileStore,
