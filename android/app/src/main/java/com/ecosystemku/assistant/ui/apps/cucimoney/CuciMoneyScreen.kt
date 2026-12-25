@@ -1127,7 +1127,7 @@ private fun CuciMoneyWishlistAndTrxOverlays(
             editTrx = st.editingTrx,
             initialTrxType = st.defaultTrxType,
             onClose = { st.showAddEditTrx = false; st.editingTrx = null },
-            onToast = ::showToast,
+            onToast = showToast,
             onSave = actions.onSaveTransaction,
             onSaveCategory = actions.onSaveCategory,
             onSaveMember = actions.onSaveMember,
