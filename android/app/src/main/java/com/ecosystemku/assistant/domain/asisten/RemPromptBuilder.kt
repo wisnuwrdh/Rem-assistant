@@ -54,9 +54,12 @@ class PromptTurnCache {
 
     fun invalidateSubAppContext() {
         subAppContext = null
-        modulesSlice = null
-        modulesKey = null
+        base = null
+        skillKey = null
+        skillSlice = null
         candidateJournals = null
+        modulesKey = null
+        modulesSlice = null
     }
 }
 

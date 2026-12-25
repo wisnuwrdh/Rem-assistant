@@ -44,18 +44,59 @@ class SubAppSnapshotLoaderTest {
     }
 
     @Test
-    fun invalidateSubAppContext_clearsModulesSliceAndKey() {
+    fun invalidateSubAppContext_clearsAllPromptTurnCacheSlots() {
         val cache = PromptTurnCache()
+        cache.subAppContext = SubAppContextSnapshot(
+            totalKronikCount = 1,
+            cuciMoneyState = CuciMoneyUiState(),
+            linkkuState = LinkkuUiState(),
+            idekuState = IdekuUiState(),
+            dailyOsState = DailyOsUiState(),
+            kontenKuState = KontenKuUiState()
+        )
+        cache.base = CachedBaseContext(
+            topMemories = emptyList(),
+            latestSummaries = emptyList(),
+            activeSession = null,
+            previousAssistantTraceKeys = emptySet(),
+            currentUserText = "halo",
+            isKenaliAku = false,
+            initialSessionActiveSkillIds = emptyList(),
+            skillCatalog = emptyList(),
+            activeSkillRefFiles = emptyMap(),
+            kgContext = emptyList(),
+            recentPublicLinks = emptyList(),
+            activeReminders = emptyList(),
+            hasVisibleKronik = false,
+            userTurnsInSession = 1,
+            allSessionDocs = emptyList(),
+            prefixPostTools = "",
+            timeAndImageSection = ""
+        )
+        cache.skillKey = true to listOf("s1")
+        cache.skillSlice = CachedSkillSlice(
+            activeSkills = emptyList(),
+            newlyActivatedSkillIds = emptyList(),
+            retrievedReferences = emptyList(),
+            staticSkillSection = "",
+            ephemeralRefSection = ""
+        )
+        cache.candidateJournals = emptyList()
         cache.modulesKey = true to setOf(RemPromptBuilder.FocusDomain.CUCI)
         cache.modulesSlice = CachedModulesSlice(
             modulesSection = "stale",
             preMatchedKronikTraces = emptyList()
         )
+
         cache.invalidateSubAppContext()
+
         assertNull(cache.subAppContext)
+        assertNull(cache.base)
+        assertNull(cache.skillKey)
+        assertNull(cache.skillSlice)
+        assertNull(cache.candidateJournals)
         assertNull(cache.modulesKey)
         assertNull(cache.modulesSlice)
-        assertNull(cache.candidateJournals)
     }
 
     @Test
