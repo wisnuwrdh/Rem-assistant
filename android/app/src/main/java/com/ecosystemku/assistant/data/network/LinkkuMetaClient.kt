@@ -17,6 +17,7 @@ import java.net.InetAddress
 import java.net.URL
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class LinkkuMetaResult(
@@ -28,7 +29,11 @@ class LinkkuMetaClient(
     private val httpClient: OkHttpClient
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val bitmapCache = object : LruCache<String, Bitmap>(48) {}
+    private val bitmapCache = object : LruCache<String, Bitmap>(BITMAP_CACHE_MAX_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
 
     private val safeUrlClient: OkHttpClient by lazy {
         httpClient.newBuilder()
@@ -192,20 +197,69 @@ class LinkkuMetaClient(
     suspend fun loadBitmap(url: String): Bitmap? = withContext(Dispatchers.IO) {
         if (url.isBlank()) return@withContext null
         bitmapCache.get(url)?.let { return@withContext it }
-        runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android) EcosystemKuLinkku/1.0")
-                .get()
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val bytes = resp.body?.bytes() ?: return@use null
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
-                bitmapCache.put(url, bmp)
-                bmp
+
+        val initialCheck = UrlSafetyFilter.validatePublicHttpUrl(url) as? UrlValidationResult.Safe
+            ?: return@withContext null
+        var currentUrl = initialCheck.normalizedUrl
+
+        for (hop in 0..MAX_REDIRECT_HOPS) {
+            val outcome = runCatching {
+                val req = Request.Builder()
+                    .url(currentUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android) EcosystemKuLinkku/1.0")
+                    .header("Accept", "image/*,*/*;q=0.5")
+                    .get()
+                    .build()
+                safeUrlClient.newCall(req).execute().use { resp ->
+                    if (isRedirectStatus(resp.code)) {
+                        val nextUrl = resolveSafeRedirectUrl(currentUrl, resp.header("Location"))
+                            ?: return@use RedirectOrBitmap.Done(null)
+                        return@use RedirectOrBitmap.Redirect(nextUrl)
+                    }
+                    if (!resp.isSuccessful) return@use RedirectOrBitmap.Done(null)
+                    if (!isAllowedImageContentType(resp.header("Content-Type"))) {
+                        return@use RedirectOrBitmap.Done(null)
+                    }
+                    val body = resp.body ?: return@use RedirectOrBitmap.Done(null)
+                    if (body.contentLength() > MAX_IMAGE_BYTES.toLong()) {
+                        return@use RedirectOrBitmap.Done(null)
+                    }
+                    val bytes = readBoundedBytesOrNull(body.source(), MAX_IMAGE_BYTES)
+                        ?: return@use RedirectOrBitmap.Done(null)
+                    if (bytes.isEmpty()) return@use RedirectOrBitmap.Done(null)
+
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                        return@use RedirectOrBitmap.Done(null)
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        inSampleSize = computeInSampleSize(
+                            bounds.outWidth,
+                            bounds.outHeight,
+                            TARGET_THUMB_MAX_PX
+                        )
+                    }
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                    RedirectOrBitmap.Done(bmp)
+                }
+            }.getOrElse {
+                return@withContext null
             }
-        }.getOrNull()
+
+            when (outcome) {
+                is RedirectOrBitmap.Done -> {
+                    val bmp = outcome.bitmap ?: return@withContext null
+                    bitmapCache.put(url, bmp)
+                    return@withContext bmp
+                }
+                is RedirectOrBitmap.Redirect -> {
+                    if (hop >= MAX_REDIRECT_HOPS) return@withContext null
+                    currentUrl = outcome.targetUrl
+                }
+            }
+        }
+        null
     }
 
     private fun readBoundedUtf8(source: BufferedSource?, maxBytes: Int): String {
@@ -223,17 +277,87 @@ class LinkkuMetaClient(
         return out.toByteArray().toString(Charsets.UTF_8)
     }
 
-    private fun extractYoutubeId(url: String): String? {
-        val m = Regex("""(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/)([a-zA-Z0-9_-]{11})""").find(url)
-        return m?.groupValues?.getOrNull(1)
-    }
-
     private sealed interface RedirectOrSummary {
         data class Redirect(val targetUrl: String) : RedirectOrSummary
         data class Summary(val summary: LinkkuPageSummary) : RedirectOrSummary
     }
 
+    private sealed interface RedirectOrBitmap {
+        data class Redirect(val targetUrl: String) : RedirectOrBitmap
+        data class Done(val bitmap: Bitmap?) : RedirectOrBitmap
+    }
+
     companion object {
         private const val MAX_REDIRECT_HOPS = 3
+        const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+        const val TARGET_THUMB_MAX_PX = 512
+        const val BITMAP_CACHE_MAX_KB = 8 * 1024
+        private val YOUTUBE_ID_REGEX =
+            Regex("""(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/)([a-zA-Z0-9_-]{11})""")
+
+        internal fun isRedirectStatus(code: Int): Boolean {
+            return code == 301 || code == 302 || code == 303 || code == 307 || code == 308
+        }
+
+        internal fun isAllowedImageContentType(contentType: String?): Boolean {
+            val mime = contentType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                .orEmpty()
+            return mime.isEmpty() || mime.startsWith("image/")
+        }
+
+        internal fun computeInSampleSize(
+            srcWidth: Int,
+            srcHeight: Int,
+            maxDimPx: Int = TARGET_THUMB_MAX_PX
+        ): Int {
+            if (srcWidth <= 0 || srcHeight <= 0 || maxDimPx <= 0) return 1
+            val largest = maxOf(srcWidth, srcHeight)
+            var inSampleSize = 1
+            while ((largest / inSampleSize) > maxDimPx && inSampleSize < (1 shl 30)) {
+                inSampleSize *= 2
+            }
+            return inSampleSize
+        }
+
+        internal fun readBoundedBytesOrNull(
+            source: BufferedSource?,
+            maxBytes: Int = MAX_IMAGE_BYTES
+        ): ByteArray? {
+            if (source == null || maxBytes <= 0) return null
+            val buffer = ByteArray(8192)
+            val out = ByteArrayOutputStream()
+            var total = 0L
+            while (true) {
+                val remaining = maxBytes.toLong() - total
+                // Read up to remaining + 1 bytes so overflow is detected without draining the stream.
+                val toRead = minOf(buffer.size.toLong(), remaining + 1L).toInt()
+                val read = source.read(buffer, 0, toRead)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes.toLong()) return null
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
+        }
+
+        internal fun resolveSafeRedirectUrl(
+            currentUrl: String,
+            locationHeader: String?,
+            hostResolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) }
+        ): String? {
+            val location = locationHeader?.trim().orEmpty()
+            if (location.isEmpty()) return null
+            val resolved = runCatching { URL(URL(currentUrl), location).toString() }.getOrNull()
+                ?: return null
+            val validated = UrlSafetyFilter.validatePublicHttpUrl(resolved, hostResolver)
+            return (validated as? UrlValidationResult.Safe)?.normalizedUrl
+        }
+
+        internal fun extractYoutubeId(url: String): String? {
+            return YOUTUBE_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+        }
     }
 }
