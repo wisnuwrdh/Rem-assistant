@@ -214,4 +214,30 @@ class RemPromptBuilderStageContextTest {
         assertEquals("kustom (redup 0%)", StagePromptContextFormatter.resolveWallpaperLabel("wp_1.jpg", -0.2f))
         assertEquals("kustom (redup 80%)", StagePromptContextFormatter.resolveWallpaperLabel("wp_1.jpg", 1.5f))
     }
+
+    @Test
+    fun resolveCostumeNameAppendsDescriptionWithoutTrailingPeriod() {
+        val costumes = listOf(
+            CostumeOption(
+                id = "wedding_dress",
+                displayName = "Wedding Dress",
+                isBuiltIn = false,
+                modelUrl = "/costumes/wedding_dress/Character.model3.json",
+                description = "Gaun pengantin putih berenda panjang."
+            ),
+            CostumeOption(
+                id = "no_desc",
+                displayName = "Casual",
+                isBuiltIn = false,
+                modelUrl = "/costumes/no_desc/Character.model3.json",
+                description = "   "
+            )
+        )
+
+        assertEquals(
+            "Wedding Dress (Gaun pengantin putih berenda panjang)",
+            StagePromptContextFormatter.resolveCostumeName("wedding_dress", costumes)
+        )
+        assertEquals("Casual", StagePromptContextFormatter.resolveCostumeName("no_desc", costumes))
+    }
 }

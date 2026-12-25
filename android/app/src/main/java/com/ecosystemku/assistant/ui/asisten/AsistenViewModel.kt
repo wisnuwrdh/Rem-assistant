@@ -91,6 +91,7 @@ import com.ecosystemku.assistant.data.network.ChatTurnDto
 import com.ecosystemku.assistant.data.network.DailyOsAiClient
 import com.ecosystemku.assistant.data.network.DailyOsAiResult
 import com.ecosystemku.assistant.data.network.DailyOsCoachMemoryDto
+import com.ecosystemku.assistant.data.network.DirectLlmClient
 import com.ecosystemku.assistant.data.network.HookVariationOption
 import com.ecosystemku.assistant.data.network.IdekuAiClient
 import com.ecosystemku.assistant.data.network.KontenKuAiClient
@@ -117,6 +118,7 @@ import com.ecosystemku.assistant.live2d.AndroidCostumeBaseAssetsProvider
 import com.ecosystemku.assistant.live2d.CostumeOption
 import com.ecosystemku.assistant.live2d.CostumePrefsKeys
 import com.ecosystemku.assistant.live2d.CostumeStore
+import com.ecosystemku.assistant.live2d.CostumeVisionDescriber
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.ResolvedSlotOccurrence
 import com.ecosystemku.assistant.live2d.StageParticleDensity
@@ -165,10 +167,13 @@ import java.time.temporal.ChronoUnit
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import androidx.room.InvalidationTracker
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -197,6 +202,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 
 sealed interface StageDragOutcome {
@@ -304,12 +310,18 @@ internal object StagePromptContextFormatter {
     fun resolveCostumeName(costumeId: String, availableCostumes: List<CostumeOption>): String? {
         val trimmedId = costumeId.trim()
         if (trimmedId.isEmpty()) return null
-        return availableCostumes
-            .firstOrNull { it.id == trimmedId }
+        val match = availableCostumes.firstOrNull { it.id == trimmedId }
+        val name = match
             ?.displayName
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: trimmedId
+        val desc = match
+            ?.description
+            ?.trim()
+            ?.trimEnd('.')
+            ?.takeIf { it.isNotEmpty() }
+        return if (desc != null) "$name ($desc)" else name
     }
 
     fun resolveParticleLabel(effectId: String?, densityId: String?): String {
@@ -336,6 +348,7 @@ data class AsistenUiState(
     val remCostume: String = "maid",
     val availableCostumes: List<CostumeOption> = CostumeStore.builtInOptions(),
     val isImportingCostume: Boolean = false,
+    val describingCostumeId: String? = null,
     val includeCostumesInManualBackup: Boolean = true,
     val includeCostumesInCloudBackup: Boolean = false,
     val aiConfig: AiConfigSnapshot = AiConfigSnapshot(),
@@ -905,6 +918,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     )
     private var stageScheduleTickerJob: Job? = null
     private var pendingScheduledCostumeSlotKey: String? = null
+    @Volatile
+    private var pendingDescribeCostumeId: String? = null
+    @Volatile
+    private var pendingDescribeIsAuto: Boolean = false
+    private val costumeSnapshotWaiters = ConcurrentHashMap<String, CompletableDeferred<Pair<String, String>>>()
     @Volatile
     private var displayedStageWallpaperFile: String? = null
     @Volatile
@@ -2141,6 +2159,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     }
                     editor.apply()
                     pendingScheduledCostumeSlotKey = null
+                    val willAutoDescribe = DirectLlmClient.resolveVisionConfig() != null
+                    if (willAutoDescribe) {
+                        pendingDescribeCostumeId = record.id
+                        pendingDescribeIsAuto = true
+                    }
                     _uiState.update {
                         it.copy(
                             availableCostumes = options,
@@ -2154,7 +2177,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                         costume = record.id,
                         modelUrl = newOption?.versionedModelUrl() ?: "/costumes/${record.id}/${CostumeStore.MODEL_JSON_FILENAME}?v=${record.importedAtMs}"
                     )
-                    showBannerMessage("Kostum \"${record.displayName}\" berhasil diimpor")
+                    val suffix = if (willAutoDescribe) " — menganalisis tampilan..." else ""
+                    showBannerMessage("Kostum \"${record.displayName}\" berhasil diimpor$suffix")
                 }.onFailure { err ->
                     showBannerMessage("Gagal impor kostum: ${err.message ?: "format ZIP tidak valid"}")
                 }
@@ -2179,8 +2203,127 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateCostumeDescription(id: String, description: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { costumeStore.updateCostumeDescription(id, description) }
+            result.onSuccess { updated ->
+                val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
+                _uiState.update { it.copy(availableCostumes = options) }
+                val msg = if (updated.description.isEmpty()) {
+                    "Deskripsi kostum \"${updated.displayName}\" dihapus"
+                } else {
+                    "Deskripsi kostum \"${updated.displayName}\" disimpan"
+                }
+                showBannerMessage(msg)
+            }.onFailure { err ->
+                showBannerMessage(err.message ?: "Gagal menyimpan deskripsi kostum")
+            }
+        }
+    }
+
+    fun analyzeCostumeDescription(id: String) {
+        if (id in CostumePrefsKeys.RESERVED_IDS) {
+            showBannerMessage("Kostum bawaan sudah memiliki deskripsi default.")
+            return
+        }
+        if (_uiState.value.describingCostumeId != null) {
+            showBannerMessage("Masih menganalisis kostum lain, tunggu sebentar.")
+            return
+        }
+        if (DirectLlmClient.resolveVisionConfig() == null) {
+            showBannerMessage(DirectLlmClient.LLM_MISSING_MESSAGE)
+            return
+        }
+        val target = _uiState.value.availableCostumes.firstOrNull { it.id == id }
+        if (target == null) {
+            showBannerMessage("Kostum tidak ditemukan.")
+            return
+        }
+        if (_uiState.value.remCostume != target.id) {
+            pendingDescribeCostumeId = target.id
+            pendingDescribeIsAuto = false
+            setRemCostume(target.id)
+            showBannerMessage("Memuat kostum \"${target.displayName}\" untuk dianalisis...")
+            return
+        }
+        if (!_uiState.value.isModelReady) {
+            pendingDescribeCostumeId = target.id
+            pendingDescribeIsAuto = false
+            showBannerMessage("Menunggu model kostum siap untuk dianalisis...")
+            return
+        }
+        runCostumeVisionDescription(target.id, isAuto = false, waitRenderMs = 0L)
+    }
+
+    private fun runCostumeVisionDescription(
+        costumeId: String,
+        isAuto: Boolean,
+        waitRenderMs: Long
+    ) {
+        if (costumeId in CostumePrefsKeys.RESERVED_IDS) return
+        if (_uiState.value.describingCostumeId != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(describingCostumeId = costumeId) }
+            try {
+                if (waitRenderMs > 0L) delay(waitRenderMs)
+                if (_uiState.value.remCostume != costumeId) return@launch
+
+                val requestId = UUID.randomUUID().toString()
+                val deferred = CompletableDeferred<Pair<String, String>>()
+                costumeSnapshotWaiters[requestId] = deferred
+                val snapshot = try {
+                    stageController.captureCostumeSnapshot(requestId, costumeId)
+                    withTimeoutOrNull(10_000L) { deferred.await() }
+                } finally {
+                    costumeSnapshotWaiters.remove(requestId)
+                }
+
+                if (snapshot == null ||
+                    snapshot.first != costumeId ||
+                    !CostumeVisionDescriber.isValidSnapshotDataUrl(snapshot.second)
+                ) {
+                    if (!isAuto) {
+                        showBannerMessage("Gagal mengambil gambar kostum. Pastikan panggung Rem tampil lalu coba lagi.")
+                    } else {
+                        showBannerMessage("Kostum diimpor, namun snapshot otomatis gagal. Analisis ulang lewat Kelola Kostum.")
+                    }
+                    return@launch
+                }
+
+                val visionResult = CostumeVisionDescriber.describe(sseClient.httpClient, snapshot.second)
+                visionResult.onSuccess { desc ->
+                    val saveResult = withContext(Dispatchers.IO) {
+                        costumeStore.updateCostumeDescription(costumeId, desc)
+                    }
+                    saveResult.onSuccess { updated ->
+                        val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
+                        _uiState.update { it.copy(availableCostumes = options) }
+                        showBannerMessage("Deskripsi kostum \"${updated.displayName}\" diperbarui AI")
+                    }.onFailure { err ->
+                        showBannerMessage(err.message ?: "Gagal menyimpan deskripsi kostum")
+                    }
+                }.onFailure { err ->
+                    val detail = err.message ?: "gagal menghubungi model vision"
+                    if (isAuto) {
+                        showBannerMessage("Kostum diimpor, namun analisis AI otomatis dilewati: $detail")
+                    } else {
+                        showBannerMessage("Gagal analisis kostum: $detail")
+                    }
+                }
+            } finally {
+                _uiState.update { st ->
+                    if (st.describingCostumeId == costumeId) st.copy(describingCostumeId = null) else st
+                }
+            }
+        }
+    }
+
     fun deleteCostume(id: String) {
         viewModelScope.launch {
+            if (pendingDescribeCostumeId == id) {
+                pendingDescribeCostumeId = null
+                pendingDescribeIsAuto = false
+            }
             val result = withContext(Dispatchers.IO) { costumeStore.deleteCostume(id) }
             result.onSuccess {
                 val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
@@ -5414,6 +5557,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     // ── Live2DStageCallbacks ──────────────────────────────────────────────
     override fun onModelReady() {
         _uiState.update { it.copy(isModelReady = true, modelError = null) }
+        val pendingTarget = pendingDescribeCostumeId
+        if (pendingTarget != null && pendingTarget == _uiState.value.remCostume) {
+            val isAuto = pendingDescribeIsAuto
+            pendingDescribeCostumeId = null
+            pendingDescribeIsAuto = false
+            runCostumeVisionDescription(pendingTarget, isAuto = isAuto, waitRenderMs = 350L)
+        }
         viewModelScope.launch {
             restoreSessionAmbientMood(_activeSessionId.value)
             delay(450)
@@ -5424,6 +5574,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 stageController.playMotion("idle")
             }
         }
+    }
+
+    override fun onCostumeSnapshot(requestId: String, costumeId: String, dataUrl: String) {
+        costumeSnapshotWaiters.remove(requestId)?.complete(costumeId to dataUrl)
     }
 
     override fun onZoneTapped(zone: String) {
@@ -5462,6 +5616,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (failedId.isNotEmpty() && failedId != _uiState.value.remCostume) {
                 return
             }
+            if (pendingDescribeCostumeId == failedId) {
+                pendingDescribeCostumeId = null
+                pendingDescribeIsAuto = false
+            }
             val failedName = _uiState.value.availableCostumes
                 .firstOrNull { it.id == failedId }
                 ?.displayName
@@ -5497,6 +5655,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        pendingDescribeCostumeId = null
+        pendingDescribeIsAuto = false
+        costumeSnapshotWaiters.values.forEach { it.cancel() }
+        costumeSnapshotWaiters.clear()
         RemCallServiceHost.onEndCallRequested = null
         RemCallServiceHost.stop(getApplication())
         ambientController.setSpeaking(false)
