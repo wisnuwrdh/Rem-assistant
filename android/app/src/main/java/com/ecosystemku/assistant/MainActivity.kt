@@ -473,7 +473,7 @@ fun EcosystemKuShell(
                     )
 
                     if (selectedTab == AppTab.APPS) {
-                        val kronikEntries by asistenViewModel.kronikEntriesState.collectAsStateWithLifecycle()
+                        val kronikWindow by asistenViewModel.kronikWindowState.collectAsStateWithLifecycle()
                         val linkkuState by asistenViewModel.linkkuState.collectAsStateWithLifecycle()
                         val cuciMoneyState by asistenViewModel.cuciMoneyState.collectAsStateWithLifecycle()
                         val idekuState by asistenViewModel.idekuState.collectAsStateWithLifecycle()
@@ -488,7 +488,8 @@ fun EcosystemKuShell(
                         ) {
                             AppsHubScreen(
                                 profileName = asistenState.profileName,
-                                kronikEntries = kronikEntries,
+                                kronikEntries = kronikWindow.entries,
+                                kronikTotalCount = kronikWindow.totalPages,
                                 linkkuLinks = linkkuState.links,
                                 cuciMoneyState = cuciMoneyState,
                                 idekuState = idekuState,
@@ -599,7 +600,7 @@ fun EcosystemKuShell(
         }
 
         if (showKronik) {
-            val kronikEntries by asistenViewModel.kronikEntriesState.collectAsStateWithLifecycle()
+            val kronikWindow by asistenViewModel.kronikWindowState.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -608,9 +609,10 @@ fun EcosystemKuShell(
                     .clickable(interactionSource = blockerInteraction, indication = null) {}
             ) {
                 KronikScreen(
-                    entries = kronikEntries,
+                    windowState = kronikWindow,
                     actions = kronikActions,
                     onClose = { showKronik = false },
+                    onLoadMoreQuarters = asistenViewModel::loadMoreKronikQuarters,
                     modifier = Modifier.fillMaxSize(),
                     defaultOwnerName = asistenState.profileName
                 )

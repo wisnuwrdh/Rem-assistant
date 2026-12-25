@@ -168,7 +168,9 @@ internal fun KronikBookStage(
     activeTheme: KronikBookTheme,
     coverConfig: KronikCoverConfig,
     chapters: List<KronikChapter>,
-    entries: List<KronikEntryEntity>,
+    totalChapterCount: Int,
+    totalPageCount: Int,
+    hasOlderQuarters: Boolean,
     isCoverPhase: Boolean,
     isCoverFlipping: Boolean,
     showSettingsMenu: Boolean,
@@ -187,7 +189,8 @@ internal fun KronikBookStage(
     onImport: () -> Unit,
     onOpenEntry: (String) -> Unit,
     onTogglePin: (String) -> Unit,
-    onNewEntry: () -> Unit
+    onNewEntry: () -> Unit,
+    onLoadMoreQuarters: () -> Unit
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -205,8 +208,8 @@ internal fun KronikBookStage(
             // Top bar tombol kembali ke Apps Hub + info + tombol Ganti Cover
             KronikStudioTopBar(
                 theme = activeTheme,
-                chapterCount = chapters.size,
-                entryCount = entries.size,
+                chapterCount = totalChapterCount,
+                entryCount = totalPageCount,
                 onClose = onClose,
                 onOpenCoverPicker = onOpenCoverPicker
             )
@@ -223,8 +226,8 @@ internal fun KronikBookStage(
                 if (isCoverPhase) {
                     KronikBookCover(
                         config = coverConfig,
-                        entryCount = entries.size,
-                        chapterCount = chapters.size,
+                        entryCount = totalPageCount,
+                        chapterCount = totalChapterCount,
                         isFlipping = isCoverFlipping,
                         onOpen = onOpenBook,
                         modifier = Modifier.fillMaxSize()
@@ -233,6 +236,7 @@ internal fun KronikBookStage(
                     KronikBookSpread(
                         theme = activeTheme,
                         chapters = chapters,
+                        hasOlderQuarters = hasOlderQuarters,
                         showSettingsMenu = showSettingsMenu,
                         selectMode = selectMode,
                         selectedIds = selectedIds,
@@ -246,6 +250,7 @@ internal fun KronikBookStage(
                         onOpenEntry = onOpenEntry,
                         onTogglePin = onTogglePin,
                         onNewEntry = onNewEntry,
+                        onLoadMoreQuarters = onLoadMoreQuarters,
                         onSwipeCloseBook = onCloseBook,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -398,6 +403,7 @@ internal fun KronikBookCover(
 internal fun KronikBookSpread(
     theme: KronikBookTheme,
     chapters: List<KronikChapter>,
+    hasOlderQuarters: Boolean,
     showSettingsMenu: Boolean,
     selectMode: Boolean,
     selectedIds: Set<String>,
@@ -411,6 +417,7 @@ internal fun KronikBookSpread(
     onOpenEntry: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     onNewEntry: () -> Unit,
+    onLoadMoreQuarters: () -> Unit,
     onSwipeCloseBook: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -424,7 +431,7 @@ internal fun KronikBookSpread(
     val listState = rememberLazyListState()
     val paperFont = if (theme.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
 
-    LaunchedEffect(latestChapterKey, chapters.size) {
+    LaunchedEffect(latestChapterKey) {
         if (chapters.size > 1 && latestChapterKey != null) {
             listState.scrollToItem((chapters.size - 1).coerceAtLeast(0))
         }
@@ -640,6 +647,31 @@ internal fun KronikBookSpread(
                                 }
                             }
                         }
+                        if (hasOlderQuarters) {
+                            item(key = "load_more_quarters") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp, bottom = 2.dp)
+                                        .defaultMinSize(minHeight = 40.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(theme.chapterBg.copy(alpha = 0.5f))
+                                        .border(0.8.dp, theme.chapterBorder, RoundedCornerShape(6.dp))
+                                        .clickable(onClick = onLoadMoreQuarters)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Muat bab lebih lama",
+                                        fontFamily = paperFont,
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        color = theme.paperAccent
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -799,7 +831,10 @@ private fun KronikSpreadEntryRow(
                 fontStyle = FontStyle.Italic,
                 fontSize = 10.sp,
                 color = theme.inkLight,
-                modifier = Modifier.width(22.dp)
+                maxLines = 1,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 24.dp)
+                    .padding(end = 4.dp)
             )
 
             Text(

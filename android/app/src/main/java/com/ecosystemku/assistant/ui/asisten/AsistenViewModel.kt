@@ -151,6 +151,8 @@ import com.ecosystemku.assistant.ui.apps.kontenku.HookPattern
 import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuActions
 import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.kronik.KronikActions
+import com.ecosystemku.assistant.ui.apps.kronik.KronikHelpers
+import com.ecosystemku.assistant.ui.apps.kronik.KronikWindowUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuActions
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
@@ -569,12 +571,58 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val actionDispatcher = pipeline.actionDispatcher
     private val chatOrchestrator = pipeline.orchestrator
 
-    val kronikEntriesState: StateFlow<List<KronikEntryEntity>> =
-        kronikDao.observeVisibleEntries()
+    private val kronikExtraQuarters = MutableStateFlow(0)
+
+    fun loadMoreKronikQuarters() {
+        if (kronikWindowState.value.hasOlderQuarters) {
+            kronikExtraQuarters.update { it + 1 }
+        }
+    }
+
+    val kronikWindowState: StateFlow<KronikWindowUiState> =
+        combine(
+            kronikDao.observeVisibleDateMeta(),
+            kronikExtraQuarters
+        ) { allMeta, extraQuarters ->
+            KronikHelpers.computeGlobalQuarterWindow(
+                allMeta = allMeta,
+                minEntries = 200,
+                extraQuarters = extraQuarters
+            )
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { plan ->
+                when {
+                    plan.totalPages == 0 -> flowOf(KronikWindowUiState())
+                    // When all quarters are included, pass "" so legacy blank/non-ISO dates are also returned.
+                    !plan.hasOlderQuarters -> kronikDao.observeVisibleEntriesFromDate("")
+                        .map { entries ->
+                            KronikWindowUiState(
+                                entries = entries,
+                                totalChapters = plan.totalChapters,
+                                totalPages = plan.totalPages,
+                                startChapterIndex = plan.startChapterIndex,
+                                startPageNumber = plan.startPageNumber,
+                                hasOlderQuarters = false
+                            )
+                        }
+                    else -> kronikDao.observeVisibleEntriesFromDate(plan.cutoffDate)
+                        .map { entries ->
+                            KronikWindowUiState(
+                                entries = entries,
+                                totalChapters = plan.totalChapters,
+                                totalPages = plan.totalPages,
+                                startChapterIndex = plan.startChapterIndex,
+                                startPageNumber = plan.startPageNumber,
+                                hasOlderQuarters = true
+                            )
+                        }
+                }
+            }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000),
-                initialValue = emptyList()
+                initialValue = KronikWindowUiState()
             )
 
     val linkkuState: StateFlow<LinkkuUiState> =
@@ -4032,6 +4080,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             subAppActions.cancelKronikSaveJob()
             kronikDao.clearAll()
+            kronikExtraQuarters.value = 0
             showBannerMessage("Data Kronik berhasil direset")
         }
     }

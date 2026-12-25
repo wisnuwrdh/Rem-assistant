@@ -811,7 +811,9 @@ internal fun KronikEditorStage(
     onNewEntry: () -> Unit,
     onOpenMoodSheet: () -> Unit,
     onDismissMoodSheet: () -> Unit,
-    onDetectStateChange: (Boolean, String, KronikMood?) -> Unit
+    onDetectStateChange: (Boolean, String, KronikMood?) -> Unit,
+    startPageNumber: Int = 1,
+    totalPageCount: Int = orderedEntries.size
 ) {
     val scope = rememberCoroutineScope()
     val activeIndex = orderedEntries.indexOfFirst { it.id == currentEntryId }.let { idx ->
@@ -837,12 +839,14 @@ internal fun KronikEditorStage(
         ) { targetId ->
             val entryForPage = orderedEntries.firstOrNull { it.id == targetId } ?: activeEntry
             val pageIdx = orderedEntries.indexOfFirst { it.id == entryForPage.id }.coerceAtLeast(0)
+            val safeStartPage = startPageNumber.coerceAtLeast(1)
+            val effectiveTotal = maxOf(totalPageCount, safeStartPage + orderedEntries.size - 1).coerceAtLeast(1)
 
             KronikJournalPageEditor(
                 theme = activeTheme,
                 entry = entryForPage,
-                entryNumber = pageIdx + 1,
-                totalEntries = orderedEntries.size.coerceAtLeast(1),
+                entryNumber = safeStartPage + pageIdx,
+                totalEntries = effectiveTotal,
                 onBackToSpread = onBackToSpread,
                 onArchive = {
                     val nextFallback = orderedEntries.getOrNull(pageIdx + 1)?.id

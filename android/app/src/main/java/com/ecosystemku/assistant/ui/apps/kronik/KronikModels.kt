@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.ecosystemku.assistant.data.local.KronikBackupEntryDto
 import com.ecosystemku.assistant.data.local.KronikBackupWrapperDto
+import com.ecosystemku.assistant.data.local.KronikDateMetaRow
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.KronikHabitLogDto
 import com.ecosystemku.assistant.data.local.KronikMoodDto
@@ -195,20 +196,26 @@ object KronikHelpers {
         return sb.toString()
     }
 
-    internal fun resolveEntryLocalDate(
-        entry: KronikEntryEntity,
-        fallbackDate: LocalDate = LocalDate.now()
+    private fun resolveLocalDate(
+        date: String,
+        createdAt: String,
+        fallbackDate: LocalDate
     ): LocalDate {
-        val rawDate = entry.date.trim()
+        val rawDate = date.trim()
         if (rawDate.isNotEmpty()) {
             runCatching { return LocalDate.parse(rawDate) }
         }
-        val createdPrefix = entry.createdAt.trim().take(10)
+        val createdPrefix = createdAt.trim().take(10)
         if (createdPrefix.length == 10) {
             runCatching { return LocalDate.parse(createdPrefix) }
         }
         return fallbackDate
     }
+
+    internal fun resolveEntryLocalDate(
+        entry: KronikEntryEntity,
+        fallbackDate: LocalDate = LocalDate.now()
+    ): LocalDate = resolveLocalDate(entry.date, entry.createdAt, fallbackDate)
 
     private fun quarterPeriodLabel(year: Int, quarterIndex: Int): String = when (quarterIndex) {
         0 -> "Jan–Mar $year"
@@ -217,9 +224,72 @@ object KronikHelpers {
         else -> "Okt–Des $year"
     }
 
+    fun computeGlobalQuarterWindow(
+        allMeta: List<KronikDateMetaRow>,
+        minEntries: Int = 200,
+        extraQuarters: Int = 0,
+        fallbackDate: LocalDate = LocalDate.now()
+    ): KronikWindowPlan {
+        if (allMeta.isEmpty()) {
+            return KronikWindowPlan(
+                cutoffDate = "",
+                totalChapters = 0,
+                totalPages = 0,
+                startChapterIndex = 0,
+                startPageNumber = 1,
+                hasOlderQuarters = false
+            )
+        }
+
+        val quarterCounts = allMeta
+            .groupingBy { row ->
+                val ld = resolveLocalDate(row.date, row.createdAt, fallbackDate)
+                ld.year * 4 + (ld.monthValue - 1) / 3
+            }
+            .eachCount()
+            .entries
+            .sortedBy { it.key }
+
+        val totalChapters = quarterCounts.size
+        val totalPages = allMeta.size
+        val targetMin = minEntries.coerceAtLeast(1)
+        val safeExtra = extraQuarters.coerceAtLeast(0)
+
+        var startIdx = totalChapters - 1
+        var includedCount = quarterCounts[startIdx].value
+        while (startIdx > 0 && includedCount < targetMin) {
+            startIdx--
+            includedCount += quarterCounts[startIdx].value
+        }
+
+        startIdx = (startIdx - safeExtra).coerceAtLeast(0)
+
+        val cutoffQuarterKey = quarterCounts[startIdx].key
+        val cutoffYear = Math.floorDiv(cutoffQuarterKey, 4)
+        val cutoffQuarter = Math.floorMod(cutoffQuarterKey, 4)
+        val cutoffMonth = cutoffQuarter * 3 + 1
+        val cutoffDate = LocalDate.of(cutoffYear, cutoffMonth, 1).toString()
+
+        var precedingPages = 0
+        for (i in 0 until startIdx) {
+            precedingPages += quarterCounts[i].value
+        }
+
+        return KronikWindowPlan(
+            cutoffDate = cutoffDate,
+            totalChapters = totalChapters,
+            totalPages = totalPages,
+            startChapterIndex = startIdx,
+            startPageNumber = precedingPages + 1,
+            hasOlderQuarters = startIdx > 0
+        )
+    }
+
     fun groupEntriesIntoChapters(
         entries: List<KronikEntryEntity>,
-        fallbackDate: LocalDate = LocalDate.now()
+        fallbackDate: LocalDate = LocalDate.now(),
+        startChapterIndex: Int = 0,
+        startPageNumber: Int = 1
     ): List<KronikChapter> {
         if (entries.isEmpty()) return emptyList()
 
@@ -245,7 +315,8 @@ object KronikHelpers {
             .entries
             .sortedBy { it.key }
 
-        var nextPage = 1
+        val safeStartChapterIndex = startChapterIndex.coerceAtLeast(0)
+        var nextPage = startPageNumber.coerceAtLeast(1)
         return sortedBuckets.mapIndexed { chapterIdx, (_, bucketItems) ->
             val first = bucketItems.first()
             val sortedEntries = bucketItems
@@ -262,7 +333,7 @@ object KronikHelpers {
             nextPage += sortedEntries.size
             KronikChapter(
                 key = "${first.year}-Q${first.quarterIndex + 1}",
-                romanNumeral = toRomanNumeral(chapterIdx + 1),
+                romanNumeral = toRomanNumeral(safeStartChapterIndex + chapterIdx + 1),
                 periodLabel = quarterPeriodLabel(first.year, first.quarterIndex),
                 entries = sortedEntries,
                 startPageNumber = startPage
@@ -270,6 +341,24 @@ object KronikHelpers {
         }
     }
 }
+
+data class KronikWindowPlan(
+    val cutoffDate: String,
+    val totalChapters: Int,
+    val totalPages: Int,
+    val startChapterIndex: Int,
+    val startPageNumber: Int,
+    val hasOlderQuarters: Boolean
+)
+
+data class KronikWindowUiState(
+    val entries: List<KronikEntryEntity> = emptyList(),
+    val totalChapters: Int = 0,
+    val totalPages: Int = 0,
+    val startChapterIndex: Int = 0,
+    val startPageNumber: Int = 1,
+    val hasOlderQuarters: Boolean = false
+)
 
 data class KronikChapter(
     val key: String,

@@ -94,6 +94,7 @@ private val HUB_DATE_FMT = DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy", Loca
 fun AppsHubScreen(
     profileName: String = "Mahfud",
     kronikEntries: List<KronikEntryEntity> = emptyList(),
+    kronikTotalCount: Int = kronikEntries.size,
     linkkuLinks: List<LinkkuLinkEntity> = emptyList(),
     cuciMoneyState: CuciMoneyUiState = CuciMoneyUiState(),
     idekuState: IdekuUiState = IdekuUiState(),
@@ -495,6 +496,7 @@ fun AppsHubScreen(
                     }
 
                     val latestKronik = kronikEntries.firstOrNull()
+                    val displayKronikCount = maxOf(kronikTotalCount, kronikEntries.size)
                     val kronikPreviewQuote = when {
                         latestKronik == null -> "“Belum ada catatan jurnal…”"
                         latestKronik.title.isNotBlank() -> "“${latestKronik.title}”"
@@ -502,10 +504,11 @@ fun AppsHubScreen(
                         else -> "“(tanpa judul)”"
                     }
                     val kronikBadge = latestKronik?.moodStatus ?: "Jurnal"
-                    val kronikFooter = if (latestKronik != null) {
-                        "${KronikHelpers.formatShortIdDate(latestKronik.date)} · ${kronikEntries.size} lembaran"
-                    } else {
-                        "Ketuk untuk menulis"
+                    val kronikFooter = when {
+                        latestKronik != null ->
+                            "${KronikHelpers.formatShortIdDate(latestKronik.date)} · $displayKronikCount lembaran"
+                        displayKronikCount > 0 -> "$displayKronikCount lembaran"
+                        else -> "Ketuk untuk menulis"
                     }
 
                     BentoCard(

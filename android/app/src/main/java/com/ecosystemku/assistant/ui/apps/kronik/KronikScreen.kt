@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.ui.apps.SafFileIo
 import com.ecosystemku.assistant.ui.components.LocalRemToast
 import com.ecosystemku.assistant.ui.theme.isEcosystemLightTheme
@@ -44,11 +43,12 @@ private enum class KronikPhase {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun KronikScreen(
-    entries: List<KronikEntryEntity>,
+    windowState: KronikWindowUiState,
     actions: KronikActions,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    defaultOwnerName: String = KronikCoverConfig.DEFAULT_OWNER
+    defaultOwnerName: String = KronikCoverConfig.DEFAULT_OWNER,
+    onLoadMoreQuarters: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -178,8 +178,17 @@ fun KronikScreen(
         phase = KronikPhase.COVER
     }
 
-    val chapters = remember(entries) { KronikHelpers.groupEntriesIntoChapters(entries) }
+    val entries = windowState.entries
+    val chapters = remember(entries, windowState.startChapterIndex, windowState.startPageNumber) {
+        KronikHelpers.groupEntriesIntoChapters(
+            entries = entries,
+            startChapterIndex = windowState.startChapterIndex,
+            startPageNumber = windowState.startPageNumber
+        )
+    }
     val orderedEntries = remember(chapters) { chapters.flatMap { it.entries } }
+    val globalChapterCount = maxOf(windowState.totalChapters, chapters.size)
+    val globalPageCount = maxOf(windowState.totalPages, entries.size)
 
     fun openEditorFor(entryId: String?) {
         scope.launch {
@@ -234,7 +243,9 @@ fun KronikScreen(
                 activeTheme = activeTheme,
                 coverConfig = coverConfig,
                 chapters = chapters,
-                entries = entries,
+                totalChapterCount = globalChapterCount,
+                totalPageCount = globalPageCount,
+                hasOlderQuarters = windowState.hasOlderQuarters,
                 isCoverPhase = phase == KronikPhase.COVER,
                 isCoverFlipping = isCoverFlipping,
                 showSettingsMenu = showSettingsMenu,
@@ -280,7 +291,8 @@ fun KronikScreen(
                 },
                 onOpenEntry = { id -> openEditorFor(id) },
                 onTogglePin = { id -> actions.onTogglePin(id) },
-                onNewEntry = { createNewEntryAndOpen() }
+                onNewEntry = { createNewEntryAndOpen() },
+                onLoadMoreQuarters = onLoadMoreQuarters
             )
         } else {
             KronikEditorStage(
@@ -309,7 +321,9 @@ fun KronikScreen(
                     isDetectingMood = detecting
                     aiMoodHint = hint
                     aiSuggestedMood = suggested
-                }
+                },
+                startPageNumber = windowState.startPageNumber,
+                totalPageCount = globalPageCount
             )
         }
 

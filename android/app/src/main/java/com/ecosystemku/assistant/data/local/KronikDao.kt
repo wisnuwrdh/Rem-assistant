@@ -6,8 +6,19 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+data class KronikDateMetaRow(
+    val date: String,
+    val createdAt: String
+)
+
 @Dao
 interface KronikDao {
+    @Query("SELECT date, createdAt FROM kronik_entries WHERE isArchived = 0 ORDER BY date DESC")
+    fun observeVisibleDateMeta(): Flow<List<KronikDateMetaRow>>
+
+    @Query("SELECT * FROM kronik_entries WHERE isArchived = 0 AND date >= :minDate ORDER BY date DESC, updatedAt DESC")
+    fun observeVisibleEntriesFromDate(minDate: String): Flow<List<KronikEntryEntity>>
+
     @Query(
         """
         SELECT * FROM kronik_entries
