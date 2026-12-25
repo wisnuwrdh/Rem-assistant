@@ -310,103 +310,12 @@ internal fun TabunganViewContent(
 
         // Inline Uji Dampak Modal (matching HTML + deep 0-token Stress Test link)
         impactWishlist?.let { w ->
-            val activeBook = CuciMoneyHelpers.activeBook(uiState)
-            val bookAccIds = activeBook?.let { CuciMoneyHelpers.parseAccountIds(it.accountIdsJson).toSet() } ?: emptySet()
-            val liquidCash = uiState.accounts.filter { !it.isSavings && it.id in bookAccIds }.sumOf { it.balance }
-            val sisa = (w.price - w.saved).coerceAtLeast(0L)
-            val ratio = if (liquidCash > 0L) ((sisa * 100.0) / liquidCash).roundToInt() else 100
-            val isSafe = ratio <= 35
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xB8050706))
-                    .clickable { impactWishlist = null },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .padding(20.dp)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(CuciMoneyColors.SurfaceDark)
-                        .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(28.dp))
-                        .clickable(enabled = false) {}
-                        .padding(20.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Uji Dampak: ${w.title}",
-                            color = CuciMoneyColors.InkOnDark,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        CuciHeaderIconButton(onClick = { impactWishlist = null }, size = 36.dp) {
-                            Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = if (w.price > 0L) {
-                            "Kekurangan target saat ini adalah ${CuciMoneyHelpers.formatRp(sisa, uiState.visibility)} ($ratio% dari saldo likuid buku aktif)."
-                        } else {
-                            "Atur harga target terlebih dahulu untuk mensimulasikan dampak ke arus kas buku aktif."
-                        },
-                        color = CuciMoneyColors.InkOnDark,
-                        style = CuciMoneyTypography.TabularStyle,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CuciMoneyColors.BgObsidian)
-                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
-                            .padding(14.dp)
-                    ) {
-                        Text("Simulasi Status", color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = if (isSafe) "Aman direalisasikan bertahap" else "Disarankan cicil tabungan bulanan",
-                            color = if (isSafe) CuciMoneyColors.SemanticInDark else CuciMoneyColors.SemanticWarn,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    if (w.price > 0L) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CuciMoneyColors.AccentLime)
-                                .clickable {
-                                    impactWishlist = null
-                                    onOpenStressTest(w)
-                                }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Simulasi Mendalam (0-Token)",
-                                color = CuciMoneyColors.InkOnLight,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    }
-                }
-            }
+            TabunganImpactDialog(
+                uiState = uiState,
+                impactWishlist = w,
+                onOpenStressTest = onOpenStressTest,
+                onDismiss = { impactWishlist = null }
+            )
         }
     }
 }
@@ -1243,6 +1152,114 @@ internal fun WishlistWithdrawSheet(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabunganImpactDialog(
+    uiState: CuciMoneyUiState,
+    impactWishlist: CuciWishlistEntity,
+    onOpenStressTest: (CuciWishlistEntity, Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    impactWishlist.let { w ->
+        val activeBook = CuciMoneyHelpers.activeBook(uiState)
+        val bookAccIds = activeBook?.let { CuciMoneyHelpers.parseAccountIds(it.accountIdsJson).toSet() } ?: emptySet()
+        val liquidCash = uiState.accounts.filter { !it.isSavings && it.id in bookAccIds }.sumOf { it.balance }
+        val sisa = (w.price - w.saved).coerceAtLeast(0L)
+        val ratio = if (liquidCash > 0L) ((sisa * 100.0) / liquidCash).roundToInt() else 100
+        val isSafe = ratio <= 35
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xB8050706))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(20.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(CuciMoneyColors.SurfaceDark)
+                    .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(28.dp))
+                    .clickable(enabled = false) {}
+                    .padding(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Uji Dampak: ${w.title}",
+                        color = CuciMoneyColors.InkOnDark,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CuciHeaderIconButton(onClick = onDismiss, size = 36.dp) {
+                        Icon(Icons.Outlined.Close, "Tutup", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = if (w.price > 0L) {
+                        "Kekurangan target saat ini adalah ${CuciMoneyHelpers.formatRp(sisa, uiState.visibility)} ($ratio% dari saldo likuid buku aktif)."
+                    } else {
+                        "Atur harga target terlebih dahulu untuk mensimulasikan dampak ke arus kas buku aktif."
+                    },
+                    color = CuciMoneyColors.InkOnDark,
+                    style = CuciMoneyTypography.TabularStyle,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CuciMoneyColors.BgObsidian)
+                        .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
+                        .padding(14.dp)
+                ) {
+                    Text("Simulasi Status", color = CuciMoneyColors.InkMutedDark, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (isSafe) "Aman direalisasikan bertahap" else "Disarankan cicil tabungan bulanan",
+                        color = if (isSafe) CuciMoneyColors.SemanticInDark else CuciMoneyColors.SemanticWarn,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                if (w.price > 0L) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CuciMoneyColors.AccentLime)
+                            .clickable {
+                                onDismiss()
+                                onOpenStressTest(w)
+                            }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Simulasi Mendalam (0-Token)",
+                            color = CuciMoneyColors.InkOnLight,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
             }
         }
     }

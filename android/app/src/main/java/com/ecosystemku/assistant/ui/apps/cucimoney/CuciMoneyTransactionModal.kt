@@ -1,5 +1,6 @@
 package com.ecosystemku.assistant.ui.apps.cucimoney
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -62,8 +63,8 @@ import com.ecosystemku.assistant.data.local.CuciCategoryEntity
 import com.ecosystemku.assistant.data.local.CuciMemberEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.ui.components.RemDatePickerDialog
-import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun AddEditTransactionModal(
@@ -233,485 +234,67 @@ internal fun AddEditTransactionModal(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Header + 3-Tab Segmented Control
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = if (editTrx != null) "Edit Transaksi" else "Catat Transaksi",
-                        color = CuciMoneyColors.InkOnDark,
-                        fontFamily = CuciMoneyTypography.Family,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    CuciHeaderIconButton(onClick = onClose, size = 40.dp) {
-                        Icon(Icons.Outlined.Close, "Tutup dialog", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+            TxHeaderSegmentedControl(
+                isEditing = editTrx != null,
+                trxType = trxType,
+                onSelectType = { id ->
+                    trxType = id
+                    if (id != "transfer") {
+                        val first = uiState.categories.firstOrNull { it.type == id || it.type == "both" }
+                        if (first != null && uiState.categories.filter { it.type == id || it.type == "both" }.none { it.id == selectedCatId }) {
+                            selectedCatId = first.id
+                        }
                     }
-                }
+                },
+                onClose = onClose
+            )
 
-                Spacer(modifier = Modifier.height(10.dp))
 
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val segFontSize = if (maxWidth < 330.dp) 11.sp else 12.sp
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CuciMoneyColors.SurfaceDark)
-                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(
-                            "expense" to "Pengeluaran",
-                            "income" to "Pemasukan",
-                            "transfer" to "Transfer"
-                        ).forEach { (id, lbl) ->
-                            val sel = trxType == id
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (sel) CuciMoneyColors.AccentLime else Color.Transparent)
-                                    .clickable {
-                                        trxType = id
-                                        if (id != "transfer") {
-                                            val first = uiState.categories.firstOrNull { it.type == id || it.type == "both" }
-                                            if (first != null && uiState.categories.filter { it.type == id || it.type == "both" }.none { it.id == selectedCatId }) {
-                                                selectedCatId = first.id
-                                            }
-                                        }
-                                    }
-                                    .padding(horizontal = 4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = lbl,
-                                    color = if (sel) CuciMoneyColors.InkOnLight else CuciMoneyColors.InkMutedDark,
-                                    fontFamily = CuciMoneyTypography.Family,
-                                    fontSize = segFontSize,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+            TxCategoryOrTransferBody(
+                trxType = trxType,
+                modeColor = modeColor,
+                middleScrollState = middleScrollState,
+                fromAcc = fromAcc,
+                toAcc = toAcc,
+                filteredCats = filteredCats,
+                selectedCatId = selectedCatId,
+                onPickFromWallet = { showWalletFor = "from" },
+                onPickToWallet = { showWalletFor = "to" },
+                onSelectCategory = { selectedCatId = it },
+                onAddCategory = { showNewCatModal = true }
+            )
+
+            TxCalculatorPanel(
+                editTrx = editTrx,
+                trxType = trxType,
+                modeColor = modeColor,
+                note = note,
+                expr = expr,
+                computedAmount = computedAmount,
+                selectedCat = selectedCat,
+                fromAcc = fromAcc,
+                member = member,
+                selectedDate = selectedDate,
+                onNoteChange = { note = it },
+                onPickFromWallet = { showWalletFor = "from" },
+                onPickMember = { showMemberPicker = true },
+                onPickDate = { showDatePicker = true },
+                onKeypadKey = { key ->
+                    when (key) {
+                        "⌫" -> if (expr.isNotEmpty()) expr = expr.dropLast(1)
+                        "÷", "×", "−", "+" -> {
+                            if (expr.isNotEmpty() && expr.last() !in listOf('÷', '×', '−', '+')) {
+                                expr += key
+                            } else if (expr.isNotEmpty()) {
+                                expr = expr.dropLast(1) + key
                             }
                         }
+                        "000" -> if (expr.isNotEmpty() && expr.last().isDigit()) expr += "000"
+                        else -> if (expr.length < 24) expr += key
                     }
-                }
-            }
-
-            // Middle scrollable area: Category grid (responsive 4/3 cols) OR Transfer Pair
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(middleScrollState)
-                    .padding(horizontal = 16.dp)
-            ) {
-                if (trxType == "transfer") {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Transfer Antar Akun",
-                        color = CuciMoneyColors.InkMutedDark,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TransferAccountCard(
-                            modifier = Modifier.weight(1f),
-                            label = "Dari Akun",
-                            acc = fromAcc,
-                            balanceColor = CuciMoneyColors.AccentLime,
-                            onClick = { showWalletFor = "from" }
-                        )
-                        CuciHeaderIconButton(
-                            onClick = {
-                                val tmp = fromAccId
-                                fromAccId = toAccId
-                                toAccId = tmp
-                            },
-                            size = 44.dp
-                        ) {
-                            Icon(Icons.Outlined.SwapHoriz, "Tukar akun asal dan tujuan", tint = CuciMoneyColors.AccentSky, modifier = Modifier.size(18.dp))
-                        }
-                        TransferAccountCard(
-                            modifier = Modifier.weight(1f),
-                            label = "Ke Akun",
-                            acc = toAcc,
-                            balanceColor = CuciMoneyColors.AccentSky,
-                            onClick = { showWalletFor = "to" }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                } else {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    ) {
-                        val cols = if (maxWidth < 310.dp) 3 else 4
-                        val totalItems = filteredCats.size + 1 // +1 for "Tambah" tile
-                        val rowsCount = (totalItems + cols - 1) / cols
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (r in 0 until rowsCount) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    for (c in 0 until cols) {
-                                        val idx = r * cols + c
-                                        if (idx < filteredCats.size) {
-                                            val cat = filteredCats[idx]
-                                            val isSel = cat.id == selectedCatId
-                                            val activeBg = if (trxType == "income") {
-                                                CuciMoneyColors.SemanticInDark.copy(alpha = 0.14f)
-                                            } else {
-                                                CuciMoneyColors.SemanticOutDark.copy(alpha = 0.14f)
-                                            }
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 62.dp)
-                                                    .clip(RoundedCornerShape(13.dp))
-                                                    .background(if (isSel) activeBg else CuciMoneyColors.SurfaceDark)
-                                                    .border(
-                                                        1.2.dp,
-                                                        if (isSel) modeColor else CuciMoneyColors.BorderDark,
-                                                        RoundedCornerShape(13.dp)
-                                                    )
-                                                    .clickable { selectedCatId = cat.id }
-                                                    .padding(vertical = 7.dp, horizontal = 4.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = CuciMoneyHelpers.categoryIconVector(cat.emoji),
-                                                    contentDescription = cat.name,
-                                                    tint = if (isSel) modeColor else CuciMoneyColors.InkMutedDark,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                                Spacer(modifier = Modifier.height(3.dp))
-                                                Text(
-                                                    text = cat.name,
-                                                    color = if (isSel) CuciMoneyColors.InkOnDark else CuciMoneyColors.InkMutedDark,
-                                                    fontFamily = CuciMoneyTypography.Family,
-                                                    fontSize = 10.5.sp,
-                                                    lineHeight = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        } else if (idx == filteredCats.size) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 62.dp)
-                                                    .clip(RoundedCornerShape(13.dp))
-                                                    .background(CuciMoneyColors.SurfaceDark)
-                                                    .border(1.dp, CuciMoneyColors.AccentLime.copy(alpha = 0.55f), RoundedCornerShape(13.dp))
-                                                    .clickable { showNewCatModal = true }
-                                                    .padding(vertical = 7.dp, horizontal = 4.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Add,
-                                                    contentDescription = "Tambah kategori",
-                                                    tint = CuciMoneyColors.AccentLime,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                                Spacer(modifier = Modifier.height(3.dp))
-                                                Text(
-                                                    text = "Tambah",
-                                                    color = CuciMoneyColors.AccentLime,
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        } else {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-            }
-
-            // Bottom Calculator Panel (in-place expression & amount updates, zero scroll reset)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(CuciMoneyColors.SurfaceDark)
-                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                // Note input
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CuciMoneyColors.BgObsidian)
-                        .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    BasicTextField(
-                        value = note,
-                        onValueChange = { note = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
-                        cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
-                        modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { inner ->
-                            if (note.isEmpty()) {
-                                Text(
-                                    text = if (trxType == "transfer") "Catatan transfer (opsional)" else "${selectedCat?.name ?: "Catatan"} (opsional)",
-                                    color = CuciMoneyColors.InkMutedDark,
-                                    fontSize = 13.5.sp
-                                )
-                            }
-                            inner()
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Wallet pill + In-Place Expression & Evaluated Amount
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CuciMoneyColors.BgObsidian)
-                        .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CuciMoneyColors.SurfaceDark2)
-                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(10.dp))
-                            .clickable { showWalletFor = "from" }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = CuciMoneyHelpers.accountIconVector(fromAcc),
-                            contentDescription = null,
-                            tint = CuciMoneyColors.AccentLime,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (trxType == "transfer") {
-                                "${fromAcc?.name ?: "-"} → ${toAcc?.name ?: "-"}"
-                            } else {
-                                fromAcc?.name ?: "Dompet"
-                            },
-                            color = CuciMoneyColors.InkOnDark,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (expr.any { it in listOf('+', '−', '×', '÷') }) {
-                            Text(
-                                text = expr,
-                                color = CuciMoneyColors.InkMutedDark,
-                                style = CuciMoneyTypography.TabularStyle,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = CuciMoneyHelpers.formatRp(computedAmount, true),
-                            color = modeColor,
-                            style = CuciMoneyTypography.TabularStyle,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Meta Chip Row: Member, Date, Save+Next, Save
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CuciMoneyColors.BgObsidian)
-                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
-                            .clickable { showMemberPicker = true }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = CuciMoneyHelpers.memberIconVector(member?.emoji),
-                            contentDescription = null,
-                            tint = CuciMoneyColors.AccentLime,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = member?.name ?: "Saya",
-                            color = CuciMoneyColors.InkOnDark,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CuciMoneyColors.BgObsidian)
-                            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
-                            .clickable { showDatePicker = true }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Outlined.CalendarToday, null, tint = CuciMoneyColors.AccentLime, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = CuciMoneyHelpers.formatDayMonthShort(selectedDate),
-                            color = CuciMoneyColors.InkOnDark,
-                            style = CuciMoneyTypography.TabularStyle,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-
-                    if (editTrx == null) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CuciMoneyColors.PrimaryDim)
-                                .border(1.dp, CuciMoneyColors.AccentLime, RoundedCornerShape(12.dp))
-                                .clickable { submit(keepOpen = true) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Add, "Simpan dan lanjut catat", tint = CuciMoneyColors.AccentLime, modifier = Modifier.size(18.dp))
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CuciMoneyColors.AccentLime)
-                            .clickable { submit(keepOpen = false) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Check, "Simpan transaksi", tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // 4x4 Calculator Keypad
-                val rows = listOf(
-                    listOf("7", "8", "9", "÷"),
-                    listOf("4", "5", "6", "×"),
-                    listOf("1", "2", "3", "−"),
-                    listOf("000", "0", "⌫", "+")
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    rows.forEach { r ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            r.forEach { key ->
-                                val isOp = key in listOf("÷", "×", "−", "+")
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isOp) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
-                                        .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            when (key) {
-                                                "⌫" -> if (expr.isNotEmpty()) expr = expr.dropLast(1)
-                                                "÷", "×", "−", "+" -> {
-                                                    if (expr.isNotEmpty() && expr.last() !in listOf('÷', '×', '−', '+')) {
-                                                        expr += key
-                                                    } else if (expr.isNotEmpty()) {
-                                                        expr = expr.dropLast(1) + key
-                                                    }
-                                                }
-                                                "000" -> if (expr.isNotEmpty() && expr.last().isDigit()) expr += "000"
-                                                else -> if (expr.length < 24) expr += key
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (key == "⌫") {
-                                        Icon(Icons.AutoMirrored.Outlined.Backspace, "Hapus digit", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
-                                    } else {
-                                        Text(
-                                            text = key,
-                                            color = if (isOp) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
-                                            style = CuciMoneyTypography.TabularStyle,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                },
+                onSubmit = ::submit
+            )
         }
 
         if (showWalletFor != null) {
@@ -1478,6 +1061,507 @@ internal fun MemberCreateEditModal(
                 contentAlignment = Alignment.Center
             ) {
                 Text("Simpan Anggota", color = CuciMoneyColors.InkOnLight, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.TxCategoryOrTransferBody(
+    trxType: String,
+    modeColor: Color,
+    middleScrollState: ScrollState,
+    fromAcc: CuciAccountEntity?,
+    toAcc: CuciAccountEntity?,
+    filteredCats: List<CuciCategoryEntity>,
+    selectedCatId: Long,
+    onPickFromWallet: () -> Unit,
+    onPickToWallet: () -> Unit,
+    onSelectCategory: (Long) -> Unit,
+    onAddCategory: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .verticalScroll(middleScrollState)
+            .padding(horizontal = 16.dp)
+    ) {
+        if (trxType == "transfer") {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Transfer Antar Akun",
+                color = CuciMoneyColors.InkMutedDark,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TransferAccountCard(
+                    modifier = Modifier.weight(1f),
+                    label = "Dari Akun",
+                    acc = fromAcc,
+                    balanceColor = CuciMoneyColors.AccentLime,
+                    onClick = onPickFromWallet
+                )
+                CuciHeaderIconButton(
+                    onClick = {
+                        val tmp = fromAccId
+                        fromAccId = toAccId
+                        toAccId = tmp
+                    },
+                    size = 44.dp
+                ) {
+                    Icon(Icons.Outlined.SwapHoriz, "Tukar akun asal dan tujuan", tint = CuciMoneyColors.AccentSky, modifier = Modifier.size(18.dp))
+                }
+                TransferAccountCard(
+                    modifier = Modifier.weight(1f),
+                    label = "Ke Akun",
+                    acc = toAcc,
+                    balanceColor = CuciMoneyColors.AccentSky,
+                    onClick = onPickToWallet
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        } else {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+            ) {
+                val cols = if (maxWidth < 310.dp) 3 else 4
+                val totalItems = filteredCats.size + 1 // +1 for "Tambah" tile
+                val rowsCount = (totalItems + cols - 1) / cols
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (r in 0 until rowsCount) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (c in 0 until cols) {
+                                val idx = r * cols + c
+                                if (idx < filteredCats.size) {
+                                    val cat = filteredCats[idx]
+                                    val isSel = cat.id == selectedCatId
+                                    val activeBg = if (trxType == "income") {
+                                        CuciMoneyColors.SemanticInDark.copy(alpha = 0.14f)
+                                    } else {
+                                        CuciMoneyColors.SemanticOutDark.copy(alpha = 0.14f)
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 62.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(if (isSel) activeBg else CuciMoneyColors.SurfaceDark)
+                                            .border(
+                                                1.2.dp,
+                                                if (isSel) modeColor else CuciMoneyColors.BorderDark,
+                                                RoundedCornerShape(13.dp)
+                                            )
+                                            .clickable { onSelectCategory(cat.id) }
+                                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = CuciMoneyHelpers.categoryIconVector(cat.emoji),
+                                            contentDescription = cat.name,
+                                            tint = if (isSel) modeColor else CuciMoneyColors.InkMutedDark,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = cat.name,
+                                            color = if (isSel) CuciMoneyColors.InkOnDark else CuciMoneyColors.InkMutedDark,
+                                            fontFamily = CuciMoneyTypography.Family,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                } else if (idx == filteredCats.size) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 62.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(CuciMoneyColors.SurfaceDark)
+                                            .border(1.dp, CuciMoneyColors.AccentLime.copy(alpha = 0.55f), RoundedCornerShape(13.dp))
+                                            .clickable(onClick = onAddCategory)
+                                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Add,
+                                            contentDescription = "Tambah kategori",
+                                            tint = CuciMoneyColors.AccentLime,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = "Tambah",
+                                            color = CuciMoneyColors.AccentLime,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun TxCalculatorPanel(
+    editTrx: CuciTransactionEntity?,
+    trxType: String,
+    modeColor: Color,
+    note: String,
+    expr: String,
+    computedAmount: Long,
+    selectedCat: CuciCategoryEntity?,
+    fromAcc: CuciAccountEntity?,
+    member: CuciMemberEntity?,
+    selectedDate: String,
+    onNoteChange: (String) -> Unit,
+    onPickFromWallet: () -> Unit,
+    onPickMember: () -> Unit,
+    onPickDate: () -> Unit,
+    onKeypadKey: (String) -> Unit,
+    onSubmit: (keepOpen: Boolean) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(CuciMoneyColors.SurfaceDark)
+            .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        // Note input
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(CuciMoneyColors.BgObsidian)
+                .border(1.dp, CuciMoneyColors.BorderDarkStrong, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            BasicTextField(
+                value = note,
+                onValueChange = onNoteChange,
+                singleLine = true,
+                textStyle = TextStyle(color = CuciMoneyColors.InkOnDark, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                cursorBrush = SolidColor(CuciMoneyColors.AccentLime),
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { inner ->
+                    if (note.isEmpty()) {
+                        Text(
+                            text = if (trxType == "transfer") "Catatan transfer (opsional)" else "${selectedCat?.name ?: "Catatan"} (opsional)",
+                            color = CuciMoneyColors.InkMutedDark,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                    inner()
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Wallet pill + In-Place Expression & Evaluated Amount
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CuciMoneyColors.BgObsidian)
+                .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(14.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CuciMoneyColors.SurfaceDark2)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onPickFromWallet)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = CuciMoneyHelpers.accountIconVector(fromAcc),
+                    contentDescription = null,
+                    tint = CuciMoneyColors.AccentLime,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (trxType == "transfer") {
+                        "${fromAcc?.name ?: "-"} → ${toAcc?.name ?: "-"}"
+                    } else {
+                        fromAcc?.name ?: "Dompet"
+                    },
+                    color = CuciMoneyColors.InkOnDark,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.weight(1f)
+            ) {
+                if (expr.any { it in listOf('+', '−', '×', '÷') }) {
+                    Text(
+                        text = expr,
+                        color = CuciMoneyColors.InkMutedDark,
+                        style = CuciMoneyTypography.TabularStyle,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = CuciMoneyHelpers.formatRp(computedAmount, true),
+                    color = modeColor,
+                    style = CuciMoneyTypography.TabularStyle,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Meta Chip Row: Member, Date, Save+Next, Save
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CuciMoneyColors.BgObsidian)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onPickMember)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = CuciMoneyHelpers.memberIconVector(member?.emoji),
+                    contentDescription = null,
+                    tint = CuciMoneyColors.AccentLime,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = member?.name ?: "Saya",
+                    color = CuciMoneyColors.InkOnDark,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CuciMoneyColors.BgObsidian)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onPickDate)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Outlined.CalendarToday, null, tint = CuciMoneyColors.AccentLime, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = CuciMoneyHelpers.formatDayMonthShort(selectedDate),
+                    color = CuciMoneyColors.InkOnDark,
+                    style = CuciMoneyTypography.TabularStyle,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
+            if (editTrx == null) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CuciMoneyColors.PrimaryDim)
+                        .border(1.dp, CuciMoneyColors.AccentLime, RoundedCornerShape(12.dp))
+                        .clickable { onSubmit(true) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Add, "Simpan dan lanjut catat", tint = CuciMoneyColors.AccentLime, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CuciMoneyColors.AccentLime)
+                    .clickable { onSubmit(false) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Check, "Simpan transaksi", tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // 4x4 Calculator Keypad
+        val rows = listOf(
+            listOf("7", "8", "9", "÷"),
+            listOf("4", "5", "6", "×"),
+            listOf("1", "2", "3", "−"),
+            listOf("000", "0", "⌫", "+")
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            rows.forEach { r ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    r.forEach { key ->
+                        val isOp = key in listOf("÷", "×", "−", "+")
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isOp) CuciMoneyColors.PrimaryDim else CuciMoneyColors.BgObsidian)
+                                .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onKeypadKey(key)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (key == "⌫") {
+                                Icon(Icons.AutoMirrored.Outlined.Backspace, "Hapus digit", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+                            } else {
+                                Text(
+                                    text = key,
+                                    color = if (isOp) CuciMoneyColors.AccentLime else CuciMoneyColors.InkOnDark,
+                                    style = CuciMoneyTypography.TabularStyle,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TxHeaderSegmentedControl(
+    isEditing: Boolean,
+    trxType: String,
+    onSelectType: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (isEditing) "Edit Transaksi" else "Catat Transaksi",
+                color = CuciMoneyColors.InkOnDark,
+                fontFamily = CuciMoneyTypography.Family,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            CuciHeaderIconButton(onClick = onClose, size = 40.dp) {
+                Icon(Icons.Outlined.Close, "Tutup dialog", tint = CuciMoneyColors.InkOnDark, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val segFontSize = if (maxWidth < 330.dp) 11.sp else 12.sp
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CuciMoneyColors.SurfaceDark)
+                    .border(1.dp, CuciMoneyColors.BorderDark, RoundedCornerShape(16.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    "expense" to "Pengeluaran",
+                    "income" to "Pemasukan",
+                    "transfer" to "Transfer"
+                ).forEach { (id, lbl) ->
+                    val sel = trxType == id
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (sel) CuciMoneyColors.AccentLime else Color.Transparent)
+                            .clickable { onSelectType(id) }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = lbl,
+                            color = if (sel) CuciMoneyColors.InkOnLight else CuciMoneyColors.InkMutedDark,
+                            fontFamily = CuciMoneyTypography.Family,
+                            fontSize = segFontSize,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
     }

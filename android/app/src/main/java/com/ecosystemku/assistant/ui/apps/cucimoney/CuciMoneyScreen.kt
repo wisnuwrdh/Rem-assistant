@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -65,7 +65,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
@@ -76,6 +75,53 @@ import com.ecosystemku.assistant.data.local.CuciWishlistEntity
 import com.ecosystemku.assistant.ui.apps.SafFileIo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private class CuciMoneyHostState(nowYear: Int, nowMonth: Int) {
+    var activeTab by mutableStateOf(CuciTab.BUKU)
+    var viewMonth by mutableIntStateOf(nowMonth)
+    var viewYear by mutableIntStateOf(nowYear)
+
+    var analysisPeriod by mutableStateOf(CuciAnalysisPeriod.MONTH)
+    var analysisTab by mutableStateOf(CuciAnalysisTab.ALL)
+    var anaMonth by mutableIntStateOf(nowMonth)
+    var anaYear by mutableIntStateOf(nowYear)
+
+    var showBookSheet by mutableStateOf(false)
+    var showCreateBookPrompt by mutableStateOf(false)
+    var showSearchModal by mutableStateOf(false)
+    var showAllTrxSheet by mutableStateOf(false)
+
+    var showAddEditTrx by mutableStateOf(false)
+    var defaultTrxType by mutableStateOf("expense")
+    var editingTrx by mutableStateOf<CuciTransactionEntity?>(null)
+    var detailTrx by mutableStateOf<CuciTransactionEntity?>(null)
+
+    var detailAccount by mutableStateOf<CuciAccountEntity?>(null)
+    var showAddEditAccount by mutableStateOf(false)
+    var editingAccount by mutableStateOf<CuciAccountEntity?>(null)
+    var pendingNewAccStyle by mutableStateOf<Pair<String, String>?>(null)
+
+    var catDetailPair by mutableStateOf<Pair<Long, String>?>(null)
+    var budgetDetailMonthYear by mutableStateOf<Pair<Int, Int>?>(null)
+    var setupBudgetMonthYear by mutableStateOf<Pair<Int, Int>?>(null)
+
+    var showCategoryManager by mutableStateOf(false)
+    var editingCategory by mutableStateOf<CuciCategoryEntity?>(null)
+    var creatingCatType by mutableStateOf<String?>(null)
+
+    var showMemberManager by mutableStateOf(false)
+    var editingMember by mutableStateOf<CuciMemberEntity?>(null)
+    var creatingMember by mutableStateOf(false)
+
+    var detailWishlistId by mutableStateOf<String?>(null)
+    var editingWishlist by mutableStateOf<CuciWishlistEntity?>(null)
+    var creatingWishlist by mutableStateOf(false)
+    var depositWishlistId by mutableStateOf<String?>(null)
+    var withdrawWishlistState by mutableStateOf<Pair<String, Boolean>?>(null)
+
+    var confirmState by mutableStateOf<CuciConfirmState?>(null)
+    var toastState by mutableStateOf<Pair<String, String>?>(null)
+}
 
 private data class CuciConfirmState(
     val title: String,
@@ -96,69 +142,25 @@ fun CuciMoneyScreen(
     val scope = rememberCoroutineScope()
     val (nowYear, nowMonth) = CuciMoneyHelpers.currentYearMonth()
 
-    var activeTab by remember { mutableStateOf(CuciTab.BUKU) }
-    var viewMonth by remember { mutableIntStateOf(nowMonth) }
-    var viewYear by remember { mutableIntStateOf(nowYear) }
-
-    var analysisPeriod by remember { mutableStateOf(CuciAnalysisPeriod.MONTH) }
-    var analysisTab by remember { mutableStateOf(CuciAnalysisTab.ALL) }
-    var anaMonth by remember { mutableIntStateOf(nowMonth) }
-    var anaYear by remember { mutableIntStateOf(nowYear) }
-
-    // Modal & Sheet states
-    var showBookSheet by remember { mutableStateOf(false) }
-    var showCreateBookPrompt by remember { mutableStateOf(false) }
-    var showSearchModal by remember { mutableStateOf(false) }
-    var showAllTrxSheet by remember { mutableStateOf(false) }
-
-    var showAddEditTrx by remember { mutableStateOf(false) }
-    var defaultTrxType by remember { mutableStateOf("expense") }
-    var editingTrx by remember { mutableStateOf<CuciTransactionEntity?>(null) }
-    var detailTrx by remember { mutableStateOf<CuciTransactionEntity?>(null) }
-
-    var detailAccount by remember { mutableStateOf<CuciAccountEntity?>(null) }
-    var showAddEditAccount by remember { mutableStateOf(false) }
-    var editingAccount by remember { mutableStateOf<CuciAccountEntity?>(null) }
-    var pendingNewAccStyle by remember { mutableStateOf<Pair<String, String>?>(null) }
-
-    var catDetailPair by remember { mutableStateOf<Pair<Long, String>?>(null) }
-    var budgetDetailMonthYear by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var setupBudgetMonthYear by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-
-    var showCategoryManager by remember { mutableStateOf(false) }
-    var editingCategory by remember { mutableStateOf<CuciCategoryEntity?>(null) }
-    var creatingCatType by remember { mutableStateOf<String?>(null) }
-
-    var showMemberManager by remember { mutableStateOf(false) }
-    var editingMember by remember { mutableStateOf<CuciMemberEntity?>(null) }
-    var creatingMember by remember { mutableStateOf(false) }
-
-    var detailWishlistId by remember { mutableStateOf<String?>(null) }
-    var editingWishlist by remember { mutableStateOf<CuciWishlistEntity?>(null) }
-    var creatingWishlist by remember { mutableStateOf(false) }
-    var depositWishlistId by remember { mutableStateOf<String?>(null) }
-    var withdrawWishlistState by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-
-    var confirmState by remember { mutableStateOf<CuciConfirmState?>(null) }
-    var toastState by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val st = remember { CuciMoneyHostState(nowYear, nowMonth) }
 
     fun showToast(msg: String, type: String = "ok") {
-        toastState = msg to type
+        st.toastState = msg to type
     }
 
-    LaunchedEffect(toastState) {
-        if (toastState != null) {
+    LaunchedEffect(st.toastState) {
+        if (st.toastState != null) {
             delay(2600)
-            toastState = null
+            st.toastState = null
         }
     }
 
-    LaunchedEffect(uiState.accounts, pendingNewAccStyle) {
-        val pending = pendingNewAccStyle ?: return@LaunchedEffect
+    LaunchedEffect(uiState.accounts, st.pendingNewAccStyle) {
+        val pending = st.pendingNewAccStyle ?: return@LaunchedEffect
         val matched = uiState.accounts.lastOrNull { it.name.equals(pending.first, ignoreCase = true) }
         if (matched != null) {
             actions.onSetAccountCardStyle(matched.id, pending.second)
-            pendingNewAccStyle = null
+            st.pendingNewAccStyle = null
         }
     }
 
@@ -203,7 +205,7 @@ fun CuciMoneyScreen(
                 if (raw.isNullOrBlank()) {
                     showToast("File backup kosong atau tidak valid", "err")
                 } else {
-                    confirmState = CuciConfirmState(
+                    st.confirmState = CuciConfirmState(
                         title = "Restore Data?",
                         message = "Semua data CuciMoney+ saat ini akan digantikan oleh file backup ini.",
                         confirmLabel = "Restore",
@@ -223,41 +225,42 @@ fun CuciMoneyScreen(
     // Handle back navigation through nested modals, sub-tabs, and finally back to Apps Hub
     BackHandler(enabled = true) {
         when {
-            confirmState != null -> confirmState = null
-            showCreateBookPrompt -> showCreateBookPrompt = false
-            showAddEditTrx -> { showAddEditTrx = false; editingTrx = null }
-            showAddEditAccount -> { showAddEditAccount = false; editingAccount = null }
-            detailAccount != null -> detailAccount = null
-            catDetailPair != null -> catDetailPair = null
-            setupBudgetMonthYear != null -> setupBudgetMonthYear = null
-            budgetDetailMonthYear != null -> budgetDetailMonthYear = null
-            creatingCatType != null -> { creatingCatType = null; editingCategory = null }
-            editingCategory != null -> editingCategory = null
-            showCategoryManager -> showCategoryManager = false
-            creatingMember -> { creatingMember = false; editingMember = null }
-            editingMember != null -> editingMember = null
-            showMemberManager -> showMemberManager = false
-            depositWishlistId != null -> depositWishlistId = null
-            withdrawWishlistState != null -> withdrawWishlistState = null
-            creatingWishlist -> { creatingWishlist = false; editingWishlist = null }
-            editingWishlist != null -> editingWishlist = null
-            detailWishlistId != null -> detailWishlistId = null
-            detailTrx != null -> detailTrx = null
-            showSearchModal -> showSearchModal = false
-            showAllTrxSheet -> showAllTrxSheet = false
-            showBookSheet -> showBookSheet = false
-            activeTab == CuciTab.TABUNGAN -> activeTab = CuciTab.DOMPET
-            activeTab != CuciTab.BUKU -> activeTab = CuciTab.BUKU
+            st.confirmState != null -> st.confirmState = null
+            st.showCreateBookPrompt -> st.showCreateBookPrompt = false
+            st.showAddEditTrx -> { st.showAddEditTrx = false; st.editingTrx = null }
+            st.showAddEditAccount -> { st.showAddEditAccount = false; st.editingAccount = null }
+            st.detailAccount != null -> st.detailAccount = null
+            st.catDetailPair != null -> st.catDetailPair = null
+            st.setupBudgetMonthYear != null -> st.setupBudgetMonthYear = null
+            st.budgetDetailMonthYear != null -> st.budgetDetailMonthYear = null
+            st.creatingCatType != null -> { st.creatingCatType = null; st.editingCategory = null }
+            st.editingCategory != null -> st.editingCategory = null
+            st.showCategoryManager -> st.showCategoryManager = false
+            st.creatingMember -> { st.creatingMember = false; st.editingMember = null }
+            st.editingMember != null -> st.editingMember = null
+            st.showMemberManager -> st.showMemberManager = false
+            st.depositWishlistId != null -> st.depositWishlistId = null
+            st.withdrawWishlistState != null -> st.withdrawWishlistState = null
+            st.creatingWishlist -> { st.creatingWishlist = false; st.editingWishlist = null }
+            st.editingWishlist != null -> st.editingWishlist = null
+            st.detailWishlistId != null -> st.detailWishlistId = null
+            st.detailTrx != null -> st.detailTrx = null
+            st.showSearchModal -> st.showSearchModal = false
+            st.showAllTrxSheet -> st.showAllTrxSheet = false
+            st.showBookSheet -> st.showBookSheet = false
+            st.activeTab == CuciTab.TABUNGAN -> st.activeTab = CuciTab.DOMPET
+            st.activeTab != CuciTab.BUKU -> st.activeTab = CuciTab.BUKU
             else -> onBack()
         }
     }
 
-    val resolvedDetailAccount = detailAccount?.let { cur -> uiState.accounts.firstOrNull { it.id == cur.id } ?: cur }
-    val resolvedDetailWishlist = detailWishlistId?.let { id -> uiState.wishlists.firstOrNull { it.id == id } }
-    val resolvedDepositWishlist = depositWishlistId?.let { id -> uiState.wishlists.firstOrNull { it.id == id } }
-    val resolvedWithdrawWishlist = withdrawWishlistState?.let { (id, realize) ->
+    val resolvedDetailAccount = st.detailAccount?.let { cur -> uiState.accounts.firstOrNull { it.id == cur.id } ?: cur }
+    val resolvedDetailWishlist = st.detailWishlistId?.let { id -> uiState.wishlists.firstOrNull { it.id == id } }
+    val resolvedDepositWishlist = st.depositWishlistId?.let { id -> uiState.wishlists.firstOrNull { it.id == id } }
+    val resolvedWithdrawWishlist = st.withdrawWishlistState?.let { (id, realize) ->
         uiState.wishlists.firstOrNull { it.id == id }?.let { it to realize }
     }
+
 
     Box(
         modifier = Modifier
@@ -297,712 +300,58 @@ fun CuciMoneyScreen(
             // Main Content + Anchored White Bottom Nav with Protruding Lime FAB
             Box(modifier = Modifier.weight(1f)) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    when (activeTab) {
-                        CuciTab.BUKU -> BukuTabContent(
-                            uiState = uiState,
-                            viewMonth = viewMonth,
-                            viewYear = viewYear,
-                            onChangeMonth = { delta ->
-                                var m = viewMonth + delta
-                                var y = viewYear
-                                if (m < 0) { m = 11; y-- }
-                                if (m > 11) { m = 0; y++ }
-                                if (y < nowYear || (y == nowYear && m <= nowMonth)) {
-                                    viewMonth = m
-                                    viewYear = y
-                                }
-                            },
-                            onOpenSearch = { showSearchModal = true },
-                            onOpenBookSheet = { showBookSheet = true },
-                            onToggleVisibility = actions.onToggleVisibility,
-                            onOpenTransfer = {
-                                editingTrx = null
-                                defaultTrxType = "transfer"
-                                showAddEditTrx = true
-                            },
-                            onOpenTabungan = { activeTab = CuciTab.TABUNGAN },
-                            onOpenLainnya = { activeTab = CuciTab.LAINNYA },
-                            onOpenAddAccount = {
-                                editingAccount = null
-                                showAddEditAccount = true
-                            },
-                            onOpenAccountDetail = { detailAccount = it },
-                            onOpenAllTransactions = { showAllTrxSheet = true },
-                            onOpenBudgetDetail = { m, y -> budgetDetailMonthYear = m to y },
-                            onOpenSetupBudget = { m, y -> setupBudgetMonthYear = m to y },
-                            onOpenTrxDetail = { detailTrx = it },
-                            onOpenRecordTrx = {
-                                editingTrx = null
-                                defaultTrxType = "expense"
-                                showAddEditTrx = true
-                            },
-                            onRetryLoad = actions.onRetryLoad
-                        )
-
-                        CuciTab.DOMPET -> DompetTabContent(
-                            uiState = uiState,
-                            onBack = { activeTab = CuciTab.BUKU },
-                            onToggleVisibility = actions.onToggleVisibility,
-                            onOpenAccountDetail = { detailAccount = it },
-                            onOpenAddAccount = {
-                                editingAccount = null
-                                showAddEditAccount = true
-                            },
-                            onOpenTabungan = { activeTab = CuciTab.TABUNGAN },
-                            onRetryLoad = actions.onRetryLoad
-                        )
-
-                        CuciTab.ANALISIS -> AnalisisTabContent(
-                            uiState = uiState,
-                            period = analysisPeriod,
-                            activeTab = analysisTab,
-                            viewMonth = anaMonth,
-                            viewYear = anaYear,
-                            onBack = { activeTab = CuciTab.BUKU },
-                            onSelectPeriod = { analysisPeriod = it },
-                            onSelectTab = { analysisTab = it },
-                            onChangePeriodOffset = { delta ->
-                                when (analysisPeriod) {
-                                    CuciAnalysisPeriod.MONTH -> {
-                                        var m = anaMonth + delta
-                                        var y = anaYear
-                                        if (m < 0) { m = 11; y-- }
-                                        if (m > 11) { m = 0; y++ }
-                                        if (y < nowYear || (y == nowYear && m <= nowMonth)) {
-                                            anaMonth = m
-                                            anaYear = y
-                                        }
-                                    }
-                                    CuciAnalysisPeriod.YEAR -> {
-                                        val y = anaYear + delta
-                                        if (y <= nowYear) anaYear = y
-                                    }
-                                    CuciAnalysisPeriod.ALL -> Unit
-                                }
-                            },
-                            onToggleVisibility = actions.onToggleVisibility,
-                            onOpenCatDetail = { cid, dir -> catDetailPair = cid to dir },
-                            onOpenBudgetDetail = { m, y -> budgetDetailMonthYear = m to y },
-                            onOpenSetupBudget = { m, y -> setupBudgetMonthYear = m to y },
-                            onRetryLoad = actions.onRetryLoad
-                        )
-
-                        CuciTab.TABUNGAN -> TabunganViewContent(
-                            uiState = uiState,
-                            onBack = { activeTab = CuciTab.DOMPET },
-                            onToggleVisibility = actions.onToggleVisibility,
-                            onOpenNewWishlist = {
-                                editingWishlist = null
-                                creatingWishlist = true
-                            },
-                            onOpenDetail = { detailWishlistId = it.id },
-                            onOpenDeposit = { depositWishlistId = it.id },
-                            onOpenWithdraw = { w, realize -> withdrawWishlistState = w.id to realize },
-                            onOpenEditWishlist = {
-                                editingWishlist = it
-                                creatingWishlist = true
-                            },
-                            onOpenStressTest = { target ->
-                                onOpenStressTest(
-                                    com.ecosystemku.assistant.ui.components.StressPreviewMode.WISHLIST,
-                                    com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
-                                        title = "Beli ${target.title}",
-                                        bookNameOrId = uiState.currentBookId.toString(),
-                                        excludeWishlistTitleOrId = target.id,
-                                        oneTimeSpendRupiah = (target.price - target.saved).coerceAtLeast(0L)
-                                    )
-                                )
-                            },
-                            onRetryLoad = actions.onRetryLoad
-                        )
-
-                        CuciTab.LAINNYA -> LainnyaTabContent(
-                            uiState = uiState,
-                            onBack = { activeTab = CuciTab.BUKU },
-                            onOpenBooks = { showBookSheet = true },
-                            onOpenAccounts = { activeTab = CuciTab.DOMPET },
-                            onOpenAllTransactions = { showAllTrxSheet = true },
-                            onOpenSearch = { showSearchModal = true },
-                            onOpenBudget = {
-                                analysisTab = CuciAnalysisTab.BUDGET
-                                activeTab = CuciTab.ANALISIS
-                            },
-                            onOpenTabungan = { activeTab = CuciTab.TABUNGAN },
-                            onOpenCategories = { showCategoryManager = true },
-                            onOpenMembers = { showMemberManager = true },
-                            onExportCsv = {
-                                scope.launch {
-                                    val csv = actions.onExportCsv()
-                                    pendingCsvContent = csv
-                                    csvLauncher.launch("cucimoney_transaksi_${CuciMoneyHelpers.todayDateStr()}.csv")
-                                }
-                            },
-                            onBackupJson = {
-                                scope.launch {
-                                    val json = actions.onExportBackupJson()
-                                    pendingJsonContent = json
-                                    backupLauncher.launch("cucimoney_backup_${CuciMoneyHelpers.todayDateStr()}.json")
-                                }
-                            },
-                            onRestoreJson = {
-                                restoreLauncher.launch(arrayOf("application/json", "*/*"))
-                            },
-                            onResetData = {
-                                confirmState = CuciConfirmState(
-                                    title = "Reset Semua Data?",
-                                    message = "Semua buku, akun, transaksi, budget, dan tabungan akan dikembalikan ke data awal.",
-                                    confirmLabel = "Reset Data",
-                                    isDanger = true
-                                ) {
-                                    scope.launch {
-                                        actions.onResetAllData()
-                                        showToast("Data berhasil direset", "ok")
-                                    }
-                                }
-                            }
-                        )
-                    }
+                    CuciMoneyMainArea(
+                        st = st,
+                        uiState = uiState,
+                        actions = actions,
+                        nowYear = nowYear,
+                        nowMonth = nowMonth,
+                        onOpenStressTest = onOpenStressTest,
+                        onLaunchCsv = { payload, name ->
+                            pendingCsvContent = payload
+                            csvLauncher.launch(name)
+                        },
+                        onLaunchJson = { payload, name ->
+                            pendingJsonContent = payload
+                            backupLauncher.launch(name)
+                        },
+                        onLaunchImport = { mimes -> restoreLauncher.launch(mimes) },
+                        showToast = ::showToast
+                    )
                 }
 
-                // White Bottom Navigation Bar + Centered Protruding Lime FAB
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(CuciMoneyColors.SheetLight)
-                            .border(1.dp, CuciMoneyColors.BorderLight)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BottomNavItem(
-                            icon = Icons.Outlined.MenuBook,
-                            label = "Buku",
-                            selected = activeTab == CuciTab.BUKU,
-                            modifier = Modifier.weight(1f)
-                        ) { activeTab = CuciTab.BUKU }
-
-                        BottomNavItem(
-                            icon = Icons.Outlined.AccountBalanceWallet,
-                            label = "Dompet",
-                            selected = activeTab == CuciTab.DOMPET || activeTab == CuciTab.TABUNGAN,
-                            modifier = Modifier.weight(1f)
-                        ) { activeTab = CuciTab.DOMPET }
-
-                        // Center spacer slot for protruding FAB
-                        Spacer(modifier = Modifier.width(68.dp))
-
-                        BottomNavItem(
-                            icon = Icons.Outlined.BarChart,
-                            label = "Analisis",
-                            selected = activeTab == CuciTab.ANALISIS,
-                            modifier = Modifier.weight(1f)
-                        ) { activeTab = CuciTab.ANALISIS }
-
-                        BottomNavItem(
-                            icon = Icons.Outlined.GridView,
-                            label = "Lainnya",
-                            selected = activeTab == CuciTab.LAINNYA,
-                            modifier = Modifier.weight(1f)
-                        ) { activeTab = CuciTab.LAINNYA }
-                    }
-
-                    // Protruding Centered Lime FAB (+)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .offset(y = (-18).dp)
-                            .size(56.dp)
-                            .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
-                            .clip(CircleShape)
-                            .background(CuciMoneyColors.AccentLime)
-                            .border(4.dp, CuciMoneyColors.SheetLight, CircleShape)
-                            .clickable {
-                                editingTrx = null
-                                defaultTrxType = "expense"
-                                showAddEditTrx = true
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = "Catat transaksi baru",
-                            tint = CuciMoneyColors.InkOnLight,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                }
+                CuciMoneyBottomNavBar(st = st)
             }
         }
 
-        // Overlays stack
-        if (showBookSheet) {
-            BookSelectorSheet(
-                uiState = uiState,
-                onClose = { showBookSheet = false },
-                onSelect = { id ->
-                    actions.onSelectBook(id)
-                    showBookSheet = false
-                },
-                onAddBook = { showCreateBookPrompt = true },
-                onDeleteBook = { book ->
-                    confirmState = CuciConfirmState(
-                        title = "Hapus Buku \"${book.name}\"?",
-                        message = "Semua transaksi dan budget di buku ini akan dihapus dan saldo akun disesuaikan.",
-                        confirmLabel = "Hapus Buku",
-                        isDanger = true
-                    ) {
-                        scope.launch {
-                            val err = actions.onDeleteBook(book.id)
-                            if (err != null) showToast(err, "err")
-                            else showToast("Buku dihapus", "ok")
-                        }
-                    }
-                }
-            )
-        }
+        CuciMoneyBookAndAccountOverlays(
+            st = st,
+            uiState = uiState,
+            actions = actions,
+            resolvedDetailAccount = resolvedDetailAccount,
+            showToast = ::showToast
+        )
 
-        if (showCreateBookPrompt) {
-            CuciPromptDialog(
-                title = "Buku Baru",
-                placeholder = "Nama buku (misal: Liburan)",
-                onClose = { showCreateBookPrompt = false },
-                onConfirm = { name ->
-                    scope.launch {
-                        val ok = actions.onCreateBook(name)
-                        if (ok) {
-                            showToast("Buku \"$name\" dibuat", "ok")
-                            showCreateBookPrompt = false
-                        } else {
-                            showToast("Nama buku tidak boleh kosong", "err")
-                        }
-                    }
-                }
-            )
-        }
+        CuciMoneyCategoryAndMemberOverlays(
+            st = st,
+            uiState = uiState,
+            actions = actions,
+            showToast = ::showToast
+        )
 
-        if (showSearchModal) {
-            SearchTransactionsModal(
-                uiState = uiState,
-                onClose = { showSearchModal = false },
-                onOpenTrxDetail = { detailTrx = it }
-            )
-        }
-
-        if (showAllTrxSheet) {
-            AllTransactionsSheet(
-                uiState = uiState,
-                onClose = { showAllTrxSheet = false },
-                onOpenTrxDetail = { detailTrx = it }
-            )
-        }
-
-        if (resolvedDetailAccount != null) {
-            AccountDetailModal(
-                uiState = uiState,
-                account = resolvedDetailAccount,
-                initialMonth = viewMonth,
-                initialYear = viewYear,
-                onClose = { detailAccount = null },
-                onEdit = {
-                    editingAccount = resolvedDetailAccount
-                    showAddEditAccount = true
-                },
-                onSelectCardStyle = { styleId ->
-                    actions.onSetAccountCardStyle(resolvedDetailAccount.id, styleId)
-                },
-                onOpenTrxDetail = { detailTrx = it }
-            )
-        }
-
-        if (showAddEditAccount) {
-            val activeBook = CuciMoneyHelpers.activeBook(uiState)
-            val bookAccIds = activeBook?.let { CuciMoneyHelpers.parseAccountIds(it.accountIdsJson).toSet() } ?: emptySet()
-            AddEditAccountModal(
-                editingAccount = editingAccount,
-                currentBookAccountIds = bookAccIds,
-                cardStyles = uiState.cardStyles,
-                onClose = { showAddEditAccount = false; editingAccount = null },
-                onSave = { name, type, icon, bal, notes, useInBook, includeAsset, cardStyleId ->
-                    scope.launch {
-                        val existingId = editingAccount?.id
-                        val err = actions.onSaveAccount(existingId, name, type, icon, bal, notes, useInBook, includeAsset)
-                        if (err != null) {
-                            showToast(err, "err")
-                        } else {
-                            if (existingId != null) {
-                                actions.onSetAccountCardStyle(existingId, cardStyleId)
-                            } else {
-                                pendingNewAccStyle = name to cardStyleId
-                            }
-                            showToast(if (editingAccount != null) "Dompet diperbarui" else "Dompet ditambahkan", "ok")
-                            showAddEditAccount = false
-                            editingAccount = null
-                        }
-                    }
-                },
-                onDelete = editingAccount?.let { acc ->
-                    {
-                        confirmState = CuciConfirmState(
-                            title = "Hapus Akun \"${acc.name}\"?",
-                            message = "Akun akan dihapus permanen. Transaksi lama tetap ada.",
-                            confirmLabel = "Hapus",
-                            isDanger = true
-                        ) {
-                            scope.launch {
-                                actions.onDeleteAccount(acc.id)
-                                showAddEditAccount = false
-                                editingAccount = null
-                                detailAccount = null
-                                showToast("Akun dihapus", "ok")
-                            }
-                        }
-                    }
-                }
-            )
-        }
-
-        catDetailPair?.let { (cid, dir) ->
-            CategoryTransactionsModal(
-                uiState = uiState,
-                categoryId = cid,
-                direction = dir,
-                period = analysisPeriod,
-                viewMonth = anaMonth,
-                viewYear = anaYear,
-                onClose = { catDetailPair = null },
-                onOpenTrxDetail = { detailTrx = it }
-            )
-        }
-
-        budgetDetailMonthYear?.let { (bm, by) ->
-            BudgetDetailSheet(
-                uiState = uiState,
-                month = bm,
-                year = by,
-                onClose = { budgetDetailMonthYear = null },
-                onEdit = {
-                    budgetDetailMonthYear = null
-                    setupBudgetMonthYear = bm to by
-                },
-                onDelete = {
-                    confirmState = CuciConfirmState(
-                        title = "Hapus Budget?",
-                        message = "Master budget bulan ${CuciMoneyHelpers.MONTH_NAMES[bm]} $by akan dihapus.",
-                        confirmLabel = "Hapus",
-                        isDanger = true
-                    ) {
-                        scope.launch {
-                            actions.onDeleteMasterBudget(bm, by)
-                            budgetDetailMonthYear = null
-                            showToast("Budget dihapus", "ok")
-                        }
-                    }
-                }
-            )
-        }
-
-        setupBudgetMonthYear?.let { (bm, by) ->
-            val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
-            val existing = uiState.masterBudgets.firstOrNull { it.bookId == bookId && it.month == bm && it.year == by }
-            SetupMasterBudgetModal(
-                existing = existing,
-                month = bm,
-                year = by,
-                onClose = { setupBudgetMonthYear = null },
-                onSave = { limit, start, end, note ->
-                    scope.launch {
-                        val err = actions.onSaveMasterBudget(bm, by, limit, start, end, note)
-                        if (err != null) showToast(err, "err")
-                        else {
-                            showToast("Master budget disimpan", "ok")
-                            setupBudgetMonthYear = null
-                        }
-                    }
-                }
-            )
-        }
-
-        if (showCategoryManager) {
-            CategoryModal(
-                categories = uiState.categories,
-                transactions = uiState.transactions,
-                managerMode = true,
-                onSelect = {},
-                onAddClick = { t ->
-                    editingCategory = null
-                    creatingCatType = t
-                },
-                onEditClick = { cat ->
-                    editingCategory = cat
-                    creatingCatType = cat.type
-                },
-                onMove = { id, delta, filterType ->
-                    scope.launch { actions.onMoveCategory(id, delta, filterType) }
-                },
-                onDelete = { cat ->
-                    val used = uiState.transactions.count { it.categoryId == cat.id }
-                    confirmState = CuciConfirmState(
-                        title = "Hapus Kategori \"${cat.name}\"?",
-                        message = if (used > 0) "Ada $used transaksi menggunakan kategori ini." else "Kategori akan dihapus.",
-                        confirmLabel = "Hapus",
-                        isDanger = true
-                    ) {
-                        scope.launch {
-                            actions.onDeleteCategory(cat.id)
-                            showToast("Kategori dihapus", "ok")
-                        }
-                    }
-                },
-                onClose = { showCategoryManager = false }
-            )
-        }
-
-        creatingCatType?.let { cType ->
-            CategoryCreateEditModal(
-                existing = editingCategory,
-                defaultType = cType,
-                onSave = { name, emoji ->
-                    scope.launch {
-                        actions.onSaveCategory(editingCategory?.id, name, emoji, cType)
-                        creatingCatType = null
-                        editingCategory = null
-                        showToast("Kategori disimpan", "ok")
-                    }
-                },
-                onDelete = editingCategory?.let { cat ->
-                    {
-                        confirmState = CuciConfirmState(
-                            title = "Hapus Kategori \"${cat.name}\"?",
-                            message = "Kategori akan dihapus dari daftar.",
-                            confirmLabel = "Hapus",
-                            isDanger = true
-                        ) {
-                            scope.launch {
-                                actions.onDeleteCategory(cat.id)
-                                creatingCatType = null
-                                editingCategory = null
-                                showToast("Kategori dihapus", "ok")
-                            }
-                        }
-                    }
-                },
-                onClose = { creatingCatType = null; editingCategory = null }
-            )
-        }
-
-        if (showMemberManager) {
-            MemberModal(
-                members = uiState.members,
-                selectedMemberId = "",
-                managerMode = true,
-                onSelect = {},
-                onAddClick = { editingMember = null; creatingMember = true },
-                onEditClick = { m -> editingMember = m; creatingMember = true },
-                onMove = { id, delta -> scope.launch { actions.onMoveMember(id, delta) } },
-                onDelete = { m ->
-                    confirmState = CuciConfirmState(
-                        title = "Hapus Anggota \"${m.name}\"?",
-                        message = "Anggota akan dihapus dari daftar.",
-                        confirmLabel = "Hapus",
-                        isDanger = true
-                    ) {
-                        scope.launch {
-                            actions.onDeleteMember(m.id)
-                            showToast("Anggota dihapus", "ok")
-                        }
-                    }
-                },
-                onClose = { showMemberManager = false }
-            )
-        }
-
-        if (creatingMember) {
-            MemberCreateEditModal(
-                existing = editingMember,
-                onSave = { name, emoji ->
-                    scope.launch {
-                        actions.onSaveMember(editingMember?.id, name, emoji)
-                        creatingMember = false
-                        editingMember = null
-                        showToast("Anggota disimpan", "ok")
-                    }
-                },
-                onDelete = editingMember?.takeIf { it.id != "m1" }?.let { m ->
-                    {
-                        scope.launch {
-                            actions.onDeleteMember(m.id)
-                            creatingMember = false
-                            editingMember = null
-                            showToast("Anggota dihapus", "ok")
-                        }
-                    }
-                },
-                onClose = { creatingMember = false; editingMember = null }
-            )
-        }
-
-        if (resolvedDetailWishlist != null) {
-            WishlistDetailSheet(
-                item = resolvedDetailWishlist,
-                visible = uiState.visibility,
-                onClose = { detailWishlistId = null },
-                onEdit = {
-                    editingWishlist = resolvedDetailWishlist
-                    creatingWishlist = true
-                },
-                onDeposit = { depositWishlistId = resolvedDetailWishlist.id },
-                onWithdraw = { realize -> withdrawWishlistState = resolvedDetailWishlist.id to realize },
-                onStressTest = if (resolvedDetailWishlist.status != "Selesai" && resolvedDetailWishlist.price > 0L) {
-                    {
-                        val target = resolvedDetailWishlist
-                        detailWishlistId = null
-                        onOpenStressTest(
-                            com.ecosystemku.assistant.ui.components.StressPreviewMode.WISHLIST,
-                            com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
-                                title = "Beli ${target.title}",
-                                bookNameOrId = uiState.currentBookId.toString(),
-                                excludeWishlistTitleOrId = target.id,
-                                oneTimeSpendRupiah = (target.price - target.saved).coerceAtLeast(0L)
-                            )
-                        )
-                    }
-                } else null
-            )
-        }
-
-        if (creatingWishlist) {
-            WishlistFormSheet(
-                existing = editingWishlist,
-                onClose = { creatingWishlist = false; editingWishlist = null },
-                onSave = { title, price, priority, image ->
-                    scope.launch {
-                        actions.onSaveWishlist(editingWishlist?.id, title, price, priority, image)
-                        creatingWishlist = false
-                        editingWishlist = null
-                        showToast("Wishlist disimpan", "ok")
-                    }
-                },
-                onDelete = editingWishlist?.let { w ->
-                    {
-                        scope.launch {
-                            val err = actions.onDeleteWishlist(w.id)
-                            if (err != null) {
-                                showToast(err, "err")
-                            } else {
-                                creatingWishlist = false
-                                editingWishlist = null
-                                detailWishlistId = null
-                                showToast("Wishlist dihapus", "ok")
-                            }
-                        }
-                    }
-                }
-            )
-        }
-
-        if (resolvedDepositWishlist != null) {
-            WishlistDepositSheet(
-                uiState = uiState,
-                item = resolvedDepositWishlist,
-                onClose = { depositWishlistId = null },
-                onDeposit = { accId, amt ->
-                    scope.launch {
-                        val err = actions.onDepositWishlist(resolvedDepositWishlist.id, accId, amt)
-                        if (err != null) showToast(err, "err")
-                        else {
-                            showToast("Setoran tabungan berhasil", "ok")
-                            depositWishlistId = null
-                        }
-                    }
-                }
-            )
-        }
-
-        if (resolvedWithdrawWishlist != null) {
-            val (wItem, defRealize) = resolvedWithdrawWishlist
-            WishlistWithdrawSheet(
-                uiState = uiState,
-                item = wItem,
-                realizeDefault = defRealize,
-                onClose = { withdrawWishlistState = null },
-                onConfirm = { accId, realize, markDone ->
-                    scope.launch {
-                        val err = actions.onWithdrawWishlist(wItem.id, accId, realize, markDone)
-                        if (err != null) showToast(err, "err")
-                        else {
-                            showToast(if (realize) "Tabungan dicairkan!" else "Dana dikembalikan ke akun", "ok")
-                            withdrawWishlistState = null
-                        }
-                    }
-                }
-            )
-        }
-
-        detailTrx?.let { trx ->
-            TransactionDetailDialog(
-                uiState = uiState,
-                trx = trx,
-                onClose = { detailTrx = null },
-                onEdit = {
-                    if (trx.savingsPot != null) {
-                        showToast("Transaksi tabungan wishlist hanya bisa dikelola dari menu Tabungan", "err")
-                    } else {
-                        detailTrx = null
-                        editingTrx = trx
-                        showAddEditTrx = true
-                    }
-                },
-                onDelete = {
-                    if (trx.savingsPot != null) {
-                        showToast("Transaksi tabungan wishlist tidak dapat dihapus langsung", "err")
-                    } else {
-                        confirmState = CuciConfirmState(
-                            title = "Hapus Transaksi?",
-                            message = "Saldo akun akan disesuaikan otomatis.",
-                            confirmLabel = "Hapus",
-                            isDanger = true
-                        ) {
-                            scope.launch {
-                                val err = actions.onDeleteTransaction(trx.id)
-                                if (err != null) showToast(err, "err")
-                                else {
-                                    detailTrx = null
-                                    showToast("Transaksi dihapus", "ok")
-                                }
-                            }
-                        }
-                    }
-                }
-            )
-        }
-
-        if (showAddEditTrx) {
-            AddEditTransactionModal(
-                uiState = uiState,
-                editTrx = editingTrx,
-                initialTrxType = defaultTrxType,
-                onClose = { showAddEditTrx = false; editingTrx = null },
-                onToast = ::showToast,
-                onSave = actions.onSaveTransaction,
-                onSaveCategory = actions.onSaveCategory,
-                onSaveMember = actions.onSaveMember
-            )
-        }
-
-        confirmState?.let { c ->
-            CuciConfirmDialog(
-                state = c,
-                onDismiss = { confirmState = null }
-            )
-        }
+        CuciMoneyWishlistAndTrxOverlays(
+            st = st,
+            uiState = uiState,
+            actions = actions,
+            resolvedDetailWishlist = resolvedDetailWishlist,
+            resolvedDepositWishlist = resolvedDepositWishlist,
+            resolvedWithdrawWishlist = resolvedWithdrawWishlist,
+            showToast = ::showToast
+        )
 
         // Toast Banner
         AnimatedVisibility(
-            visible = toastState != null,
+            visible = st.toastState != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -1010,7 +359,7 @@ fun CuciMoneyScreen(
                 .statusBarsPadding()
                 .padding(top = 48.dp, start = 24.dp, end = 24.dp)
         ) {
-            toastState?.let { (msg, type) ->
+            st.toastState?.let { (msg, type) ->
                 val bg = if (type == "err") CuciMoneyColors.SemanticOutDark else CuciMoneyColors.AccentLime
                 val fg = if (type == "err") Color.White else CuciMoneyColors.InkOnLight
                 Box(
@@ -1023,6 +372,754 @@ fun CuciMoneyScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CuciMoneyMainArea(
+    st: CuciMoneyHostState,
+    uiState: CuciMoneyUiState,
+    actions: CuciMoneyActions,
+    nowYear: Int,
+    nowMonth: Int,
+    onOpenStressTest: (com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario) -> Unit,
+    onLaunchCsv: (String, String) -> Unit,
+    onLaunchJson: (String, String) -> Unit,
+    onLaunchImport: (Array<String>) -> Unit,
+    showToast: (String, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    when (st.activeTab) {
+        CuciTab.BUKU -> BukuTabContent(
+            uiState = uiState,
+            viewMonth = st.viewMonth,
+            viewYear = st.viewYear,
+            onChangeMonth = { delta ->
+                var m = st.viewMonth + delta
+                var y = st.viewYear
+                if (m < 0) { m = 11; y-- }
+                if (m > 11) { m = 0; y++ }
+                if (y < nowYear || (y == nowYear && m <= nowMonth)) {
+                    st.viewMonth = m
+                    st.viewYear = y
+                }
+            },
+            onOpenSearch = { st.showSearchModal = true },
+            onOpenBookSheet = { st.showBookSheet = true },
+            onToggleVisibility = actions.onToggleVisibility,
+            onOpenTransfer = {
+                st.editingTrx = null
+                st.defaultTrxType = "transfer"
+                st.showAddEditTrx = true
+            },
+            onOpenTabungan = { st.activeTab = CuciTab.TABUNGAN },
+            onOpenLainnya = { st.activeTab = CuciTab.LAINNYA },
+            onOpenAddAccount = {
+                st.editingAccount = null
+                st.showAddEditAccount = true
+            },
+            onOpenAccountDetail = { st.detailAccount = it },
+            onOpenAllTransactions = { st.showAllTrxSheet = true },
+            onOpenBudgetDetail = { m, y -> st.budgetDetailMonthYear = m to y },
+            onOpenSetupBudget = { m, y -> st.setupBudgetMonthYear = m to y },
+            onOpenTrxDetail = { st.detailTrx = it },
+            onOpenRecordTrx = {
+                st.editingTrx = null
+                st.defaultTrxType = "expense"
+                st.showAddEditTrx = true
+            },
+            onRetryLoad = actions.onRetryLoad
+        )
+
+        CuciTab.DOMPET -> DompetTabContent(
+            uiState = uiState,
+            onBack = { st.activeTab = CuciTab.BUKU },
+            onToggleVisibility = actions.onToggleVisibility,
+            onOpenAccountDetail = { st.detailAccount = it },
+            onOpenAddAccount = {
+                st.editingAccount = null
+                st.showAddEditAccount = true
+            },
+            onOpenTabungan = { st.activeTab = CuciTab.TABUNGAN },
+            onRetryLoad = actions.onRetryLoad
+        )
+
+        CuciTab.ANALISIS -> AnalisisTabContent(
+            uiState = uiState,
+            period = st.analysisPeriod,
+            activeTab = st.analysisTab,
+            viewMonth = st.anaMonth,
+            viewYear = st.anaYear,
+            onBack = { st.activeTab = CuciTab.BUKU },
+            onSelectPeriod = { st.analysisPeriod = it },
+            onSelectTab = { st.analysisTab = it },
+            onChangePeriodOffset = { delta ->
+                when (st.analysisPeriod) {
+                    CuciAnalysisPeriod.MONTH -> {
+                        var m = st.anaMonth + delta
+                        var y = st.anaYear
+                        if (m < 0) { m = 11; y-- }
+                        if (m > 11) { m = 0; y++ }
+                        if (y < nowYear || (y == nowYear && m <= nowMonth)) {
+                            st.anaMonth = m
+                            st.anaYear = y
+                        }
+                    }
+                    CuciAnalysisPeriod.YEAR -> {
+                        val y = st.anaYear + delta
+                        if (y <= nowYear) st.anaYear = y
+                    }
+                    CuciAnalysisPeriod.ALL -> Unit
+                }
+            },
+            onToggleVisibility = actions.onToggleVisibility,
+            onOpenCatDetail = { cid, dir -> st.catDetailPair = cid to dir },
+            onOpenBudgetDetail = { m, y -> st.budgetDetailMonthYear = m to y },
+            onOpenSetupBudget = { m, y -> st.setupBudgetMonthYear = m to y },
+            onRetryLoad = actions.onRetryLoad
+        )
+
+        CuciTab.TABUNGAN -> TabunganViewContent(
+            uiState = uiState,
+            onBack = { st.activeTab = CuciTab.DOMPET },
+            onToggleVisibility = actions.onToggleVisibility,
+            onOpenNewWishlist = {
+                st.editingWishlist = null
+                st.creatingWishlist = true
+            },
+            onOpenDetail = { st.detailWishlistId = it.id },
+            onOpenDeposit = { st.depositWishlistId = it.id },
+            onOpenWithdraw = { w, realize -> st.withdrawWishlistState = w.id to realize },
+            onOpenEditWishlist = {
+                st.editingWishlist = it
+                st.creatingWishlist = true
+            },
+            onOpenStressTest = { target ->
+                onOpenStressTest(
+                    com.ecosystemku.assistant.ui.components.StressPreviewMode.WISHLIST,
+                    com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
+                        title = "Beli ${target.title}",
+                        bookNameOrId = uiState.currentBookId.toString(),
+                        excludeWishlistTitleOrId = target.id,
+                        oneTimeSpendRupiah = (target.price - target.saved).coerceAtLeast(0L)
+                    )
+                )
+            },
+            onRetryLoad = actions.onRetryLoad
+        )
+
+        CuciTab.LAINNYA -> LainnyaTabContent(
+            uiState = uiState,
+            onBack = { st.activeTab = CuciTab.BUKU },
+            onOpenBooks = { st.showBookSheet = true },
+            onOpenAccounts = { st.activeTab = CuciTab.DOMPET },
+            onOpenAllTransactions = { st.showAllTrxSheet = true },
+            onOpenSearch = { st.showSearchModal = true },
+            onOpenBudget = {
+                st.analysisTab = CuciAnalysisTab.BUDGET
+                st.activeTab = CuciTab.ANALISIS
+            },
+            onOpenTabungan = { st.activeTab = CuciTab.TABUNGAN },
+            onOpenCategories = { st.showCategoryManager = true },
+            onOpenMembers = { st.showMemberManager = true },
+            onExportCsv = {
+                scope.launch {
+                    val csv = actions.onExportCsv()
+                    onLaunchCsv(csv, "cucimoney_transaksi_${CuciMoneyHelpers.todayDateStr()}.csv")
+                }
+            },
+            onBackupJson = {
+                scope.launch {
+                    val json = actions.onExportBackupJson()
+                    onLaunchJson(json, "cucimoney_backup_${CuciMoneyHelpers.todayDateStr()}.json")
+                }
+            },
+            onRestoreJson = {
+                onLaunchImport(arrayOf("application/json", "*/*"))
+            },
+            onResetData = {
+                st.confirmState = CuciConfirmState(
+                    title = "Reset Semua Data?",
+                    message = "Semua buku, akun, transaksi, budget, dan tabungan akan dikembalikan ke data awal.",
+                    confirmLabel = "Reset Data",
+                    isDanger = true
+                ) {
+                    scope.launch {
+                        actions.onResetAllData()
+                        showToast("Data berhasil direset", "ok")
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.CuciMoneyBottomNavBar(
+    st: CuciMoneyHostState
+) {
+    // White Bottom Navigation Bar + Centered Protruding Lime FAB
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CuciMoneyColors.SheetLight)
+                .border(1.dp, CuciMoneyColors.BorderLight)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BottomNavItem(
+                icon = Icons.Outlined.MenuBook,
+                label = "Buku",
+                selected = st.activeTab == CuciTab.BUKU,
+                modifier = Modifier.weight(1f)
+            ) { st.activeTab = CuciTab.BUKU }
+
+            BottomNavItem(
+                icon = Icons.Outlined.AccountBalanceWallet,
+                label = "Dompet",
+                selected = st.activeTab == CuciTab.DOMPET || st.activeTab == CuciTab.TABUNGAN,
+                modifier = Modifier.weight(1f)
+            ) { st.activeTab = CuciTab.DOMPET }
+
+            // Center spacer slot for protruding FAB
+            Spacer(modifier = Modifier.width(68.dp))
+
+            BottomNavItem(
+                icon = Icons.Outlined.BarChart,
+                label = "Analisis",
+                selected = st.activeTab == CuciTab.ANALISIS,
+                modifier = Modifier.weight(1f)
+            ) { st.activeTab = CuciTab.ANALISIS }
+
+            BottomNavItem(
+                icon = Icons.Outlined.GridView,
+                label = "Lainnya",
+                selected = st.activeTab == CuciTab.LAINNYA,
+                modifier = Modifier.weight(1f)
+            ) { st.activeTab = CuciTab.LAINNYA }
+        }
+
+        // Protruding Centered Lime FAB (+)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = (-18).dp)
+                .size(56.dp)
+                .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(CuciMoneyColors.AccentLime)
+                .border(4.dp, CuciMoneyColors.SheetLight, CircleShape)
+                .clickable {
+                    st.editingTrx = null
+                    st.defaultTrxType = "expense"
+                    st.showAddEditTrx = true
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = "Catat transaksi baru",
+                tint = CuciMoneyColors.InkOnLight,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CuciMoneyBookAndAccountOverlays(
+    st: CuciMoneyHostState,
+    uiState: CuciMoneyUiState,
+    actions: CuciMoneyActions,
+    resolvedDetailAccount: CuciAccountEntity?,
+    showToast: (String, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    if (st.showBookSheet) {
+        BookSelectorSheet(
+            uiState = uiState,
+            onClose = { st.showBookSheet = false },
+            onSelect = { id ->
+                actions.onSelectBook(id)
+                st.showBookSheet = false
+            },
+            onAddBook = { st.showCreateBookPrompt = true },
+            onDeleteBook = { book ->
+                st.confirmState = CuciConfirmState(
+                    title = "Hapus Buku \"${book.name}\"?",
+                    message = "Semua transaksi dan budget di buku ini akan dihapus dan saldo akun disesuaikan.",
+                    confirmLabel = "Hapus Buku",
+                    isDanger = true
+                ) {
+                    scope.launch {
+                        val err = actions.onDeleteBook(book.id)
+                        if (err != null) showToast(err, "err")
+                        else showToast("Buku dihapus", "ok")
+                    }
+                }
+            }
+        )
+    }
+
+    if (st.showCreateBookPrompt) {
+        CuciPromptDialog(
+            title = "Buku Baru",
+            placeholder = "Nama buku (misal: Liburan)",
+            onClose = { st.showCreateBookPrompt = false },
+            onConfirm = { name ->
+                scope.launch {
+                    val ok = actions.onCreateBook(name)
+                    if (ok) {
+                        showToast("Buku \"$name\" dibuat", "ok")
+                        st.showCreateBookPrompt = false
+                    } else {
+                        showToast("Nama buku tidak boleh kosong", "err")
+                    }
+                }
+            }
+        )
+    }
+
+    if (st.showSearchModal) {
+        SearchTransactionsModal(
+            uiState = uiState,
+            onClose = { st.showSearchModal = false },
+            onOpenTrxDetail = { st.detailTrx = it }
+        )
+    }
+
+    if (st.showAllTrxSheet) {
+        AllTransactionsSheet(
+            uiState = uiState,
+            onClose = { st.showAllTrxSheet = false },
+            onOpenTrxDetail = { st.detailTrx = it }
+        )
+    }
+
+    if (resolvedDetailAccount != null) {
+        AccountDetailModal(
+            uiState = uiState,
+            account = resolvedDetailAccount,
+            initialMonth = st.viewMonth,
+            initialYear = st.viewYear,
+            onClose = { st.detailAccount = null },
+            onEdit = {
+                st.editingAccount = resolvedDetailAccount
+                st.showAddEditAccount = true
+            },
+            onSelectCardStyle = { styleId ->
+                actions.onSetAccountCardStyle(resolvedDetailAccount.id, styleId)
+            },
+            onOpenTrxDetail = { st.detailTrx = it }
+        )
+    }
+
+    if (st.showAddEditAccount) {
+        val activeBook = CuciMoneyHelpers.activeBook(uiState)
+        val bookAccIds = activeBook?.let { CuciMoneyHelpers.parseAccountIds(it.accountIdsJson).toSet() } ?: emptySet()
+        AddEditAccountModal(
+            editingAccount = st.editingAccount,
+            currentBookAccountIds = bookAccIds,
+            cardStyles = uiState.cardStyles,
+            onClose = { st.showAddEditAccount = false; st.editingAccount = null },
+            onSave = { name, type, icon, bal, notes, useInBook, includeAsset, cardStyleId ->
+                scope.launch {
+                    val existingId = st.editingAccount?.id
+                    val err = actions.onSaveAccount(existingId, name, type, icon, bal, notes, useInBook, includeAsset)
+                    if (err != null) {
+                        showToast(err, "err")
+                    } else {
+                        if (existingId != null) {
+                            actions.onSetAccountCardStyle(existingId, cardStyleId)
+                        } else {
+                            st.pendingNewAccStyle = name to cardStyleId
+                        }
+                        showToast(if (st.editingAccount != null) "Dompet diperbarui" else "Dompet ditambahkan", "ok")
+                        st.showAddEditAccount = false
+                        st.editingAccount = null
+                    }
+                }
+            },
+            onDelete = st.editingAccount?.let { acc ->
+                {
+                    st.confirmState = CuciConfirmState(
+                        title = "Hapus Akun \"${acc.name}\"?",
+                        message = "Akun akan dihapus permanen. Transaksi lama tetap ada.",
+                        confirmLabel = "Hapus",
+                        isDanger = true
+                    ) {
+                        scope.launch {
+                            actions.onDeleteAccount(acc.id)
+                            st.showAddEditAccount = false
+                            st.editingAccount = null
+                            st.detailAccount = null
+                            showToast("Akun dihapus", "ok")
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CuciMoneyCategoryAndMemberOverlays(
+    st: CuciMoneyHostState,
+    uiState: CuciMoneyUiState,
+    actions: CuciMoneyActions,
+    showToast: (String, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    st.catDetailPair?.let { (cid, dir) ->
+        CategoryTransactionsModal(
+            uiState = uiState,
+            categoryId = cid,
+            direction = dir,
+            period = st.analysisPeriod,
+            viewMonth = st.anaMonth,
+            viewYear = st.anaYear,
+            onClose = { st.catDetailPair = null },
+            onOpenTrxDetail = { st.detailTrx = it }
+        )
+    }
+
+    st.budgetDetailMonthYear?.let { (bm, by) ->
+        BudgetDetailSheet(
+            uiState = uiState,
+            month = bm,
+            year = by,
+            onClose = { st.budgetDetailMonthYear = null },
+            onEdit = {
+                st.budgetDetailMonthYear = null
+                st.setupBudgetMonthYear = bm to by
+            },
+            onDelete = {
+                st.confirmState = CuciConfirmState(
+                    title = "Hapus Budget?",
+                    message = "Master budget bulan ${CuciMoneyHelpers.MONTH_NAMES[bm]} $by akan dihapus.",
+                    confirmLabel = "Hapus",
+                    isDanger = true
+                ) {
+                    scope.launch {
+                        actions.onDeleteMasterBudget(bm, by)
+                        st.budgetDetailMonthYear = null
+                        showToast("Budget dihapus", "ok")
+                    }
+                }
+            }
+        )
+    }
+
+    st.setupBudgetMonthYear?.let { (bm, by) ->
+        val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
+        val existing = uiState.masterBudgets.firstOrNull { it.bookId == bookId && it.month == bm && it.year == by }
+        SetupMasterBudgetModal(
+            existing = existing,
+            month = bm,
+            year = by,
+            onClose = { st.setupBudgetMonthYear = null },
+            onSave = { limit, start, end, note ->
+                scope.launch {
+                    val err = actions.onSaveMasterBudget(bm, by, limit, start, end, note)
+                    if (err != null) showToast(err, "err")
+                    else {
+                        showToast("Master budget disimpan", "ok")
+                        st.setupBudgetMonthYear = null
+                    }
+                }
+            }
+        )
+    }
+
+    if (st.showCategoryManager) {
+        CategoryModal(
+            categories = uiState.categories,
+            transactions = uiState.transactions,
+            managerMode = true,
+            onSelect = {},
+            onAddClick = { t ->
+                st.editingCategory = null
+                st.creatingCatType = t
+            },
+            onEditClick = { cat ->
+                st.editingCategory = cat
+                st.creatingCatType = cat.type
+            },
+            onMove = { id, delta, filterType ->
+                scope.launch { actions.onMoveCategory(id, delta, filterType) }
+            },
+            onDelete = { cat ->
+                val used = uiState.transactions.count { it.categoryId == cat.id }
+                st.confirmState = CuciConfirmState(
+                    title = "Hapus Kategori \"${cat.name}\"?",
+                    message = if (used > 0) "Ada $used transaksi menggunakan kategori ini." else "Kategori akan dihapus.",
+                    confirmLabel = "Hapus",
+                    isDanger = true
+                ) {
+                    scope.launch {
+                        actions.onDeleteCategory(cat.id)
+                        showToast("Kategori dihapus", "ok")
+                    }
+                }
+            },
+            onClose = { st.showCategoryManager = false }
+        )
+    }
+
+    st.creatingCatType?.let { cType ->
+        CategoryCreateEditModal(
+            existing = st.editingCategory,
+            defaultType = cType,
+            onSave = { name, emoji ->
+                scope.launch {
+                    actions.onSaveCategory(st.editingCategory?.id, name, emoji, cType)
+                    st.creatingCatType = null
+                    st.editingCategory = null
+                    showToast("Kategori disimpan", "ok")
+                }
+            },
+            onDelete = st.editingCategory?.let { cat ->
+                {
+                    st.confirmState = CuciConfirmState(
+                        title = "Hapus Kategori \"${cat.name}\"?",
+                        message = "Kategori akan dihapus dari daftar.",
+                        confirmLabel = "Hapus",
+                        isDanger = true
+                    ) {
+                        scope.launch {
+                            actions.onDeleteCategory(cat.id)
+                            st.creatingCatType = null
+                            st.editingCategory = null
+                            showToast("Kategori dihapus", "ok")
+                        }
+                    }
+                }
+            },
+            onClose = { st.creatingCatType = null; st.editingCategory = null }
+        )
+    }
+
+    if (st.showMemberManager) {
+        MemberModal(
+            members = uiState.members,
+            selectedMemberId = "",
+            managerMode = true,
+            onSelect = {},
+            onAddClick = { st.editingMember = null; st.creatingMember = true },
+            onEditClick = { m -> st.editingMember = m; st.creatingMember = true },
+            onMove = { id, delta -> scope.launch { actions.onMoveMember(id, delta) } },
+            onDelete = { m ->
+                st.confirmState = CuciConfirmState(
+                    title = "Hapus Anggota \"${m.name}\"?",
+                    message = "Anggota akan dihapus dari daftar.",
+                    confirmLabel = "Hapus",
+                    isDanger = true
+                ) {
+                    scope.launch {
+                        actions.onDeleteMember(m.id)
+                        showToast("Anggota dihapus", "ok")
+                    }
+                }
+            },
+            onClose = { st.showMemberManager = false }
+        )
+    }
+
+    if (st.creatingMember) {
+        MemberCreateEditModal(
+            existing = st.editingMember,
+            onSave = { name, emoji ->
+                scope.launch {
+                    actions.onSaveMember(st.editingMember?.id, name, emoji)
+                    st.creatingMember = false
+                    st.editingMember = null
+                    showToast("Anggota disimpan", "ok")
+                }
+            },
+            onDelete = st.editingMember?.takeIf { it.id != "m1" }?.let { m ->
+                {
+                    scope.launch {
+                        actions.onDeleteMember(m.id)
+                        st.creatingMember = false
+                        st.editingMember = null
+                        showToast("Anggota dihapus", "ok")
+                    }
+                }
+            },
+            onClose = { st.creatingMember = false; st.editingMember = null }
+        )
+    }
+}
+
+@Composable
+private fun CuciMoneyWishlistAndTrxOverlays(
+    st: CuciMoneyHostState,
+    uiState: CuciMoneyUiState,
+    actions: CuciMoneyActions,
+    resolvedDetailWishlist: CuciWishlistEntity?,
+    resolvedDepositWishlist: CuciWishlistEntity?,
+    resolvedWithdrawWishlist: Pair<CuciWishlistEntity, Boolean>?,
+    showToast: (String, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    if (resolvedDetailWishlist != null) {
+        WishlistDetailSheet(
+            item = resolvedDetailWishlist,
+            visible = uiState.visibility,
+            onClose = { st.detailWishlistId = null },
+            onEdit = {
+                st.editingWishlist = resolvedDetailWishlist
+                st.creatingWishlist = true
+            },
+            onDeposit = { st.depositWishlistId = resolvedDetailWishlist.id },
+            onWithdraw = { realize -> st.withdrawWishlistState = resolvedDetailWishlist.id to realize },
+            onStressTest = if (resolvedDetailWishlist.status != "Selesai" && resolvedDetailWishlist.price > 0L) {
+                {
+                    val target = resolvedDetailWishlist
+                    st.detailWishlistId = null
+                    onOpenStressTest(
+                        com.ecosystemku.assistant.ui.components.StressPreviewMode.WISHLIST,
+                        com.ecosystemku.assistant.domain.stresstest.StressTestScenario(
+                            title = "Beli ${target.title}",
+                            bookNameOrId = uiState.currentBookId.toString(),
+                            excludeWishlistTitleOrId = target.id,
+                            oneTimeSpendRupiah = (target.price - target.saved).coerceAtLeast(0L)
+                        )
+                    )
+                }
+            } else null
+        )
+    }
+
+    if (st.creatingWishlist) {
+        WishlistFormSheet(
+            existing = st.editingWishlist,
+            onClose = { st.creatingWishlist = false; st.editingWishlist = null },
+            onSave = { title, price, priority, image ->
+                scope.launch {
+                    actions.onSaveWishlist(st.editingWishlist?.id, title, price, priority, image)
+                    st.creatingWishlist = false
+                    st.editingWishlist = null
+                    showToast("Wishlist disimpan", "ok")
+                }
+            },
+            onDelete = st.editingWishlist?.let { w ->
+                {
+                    scope.launch {
+                        val err = actions.onDeleteWishlist(w.id)
+                        if (err != null) {
+                            showToast(err, "err")
+                        } else {
+                            st.creatingWishlist = false
+                            st.editingWishlist = null
+                            st.detailWishlistId = null
+                            showToast("Wishlist dihapus", "ok")
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    if (resolvedDepositWishlist != null) {
+        WishlistDepositSheet(
+            uiState = uiState,
+            item = resolvedDepositWishlist,
+            onClose = { st.depositWishlistId = null },
+            onDeposit = { accId, amt ->
+                scope.launch {
+                    val err = actions.onDepositWishlist(resolvedDepositWishlist.id, accId, amt)
+                    if (err != null) showToast(err, "err")
+                    else {
+                        showToast("Setoran tabungan berhasil", "ok")
+                        st.depositWishlistId = null
+                    }
+                }
+            }
+        )
+    }
+
+    if (resolvedWithdrawWishlist != null) {
+        val (wItem, defRealize) = resolvedWithdrawWishlist
+        WishlistWithdrawSheet(
+            uiState = uiState,
+            item = wItem,
+            realizeDefault = defRealize,
+            onClose = { st.withdrawWishlistState = null },
+            onConfirm = { accId, realize, markDone ->
+                scope.launch {
+                    val err = actions.onWithdrawWishlist(wItem.id, accId, realize, markDone)
+                    if (err != null) showToast(err, "err")
+                    else {
+                        showToast(if (realize) "Tabungan dicairkan!" else "Dana dikembalikan ke akun", "ok")
+                        st.withdrawWishlistState = null
+                    }
+                }
+            }
+        )
+    }
+
+    st.detailTrx?.let { trx ->
+        TransactionDetailDialog(
+            uiState = uiState,
+            trx = trx,
+            onClose = { st.detailTrx = null },
+            onEdit = {
+                if (trx.savingsPot != null) {
+                    showToast("Transaksi tabungan wishlist hanya bisa dikelola dari menu Tabungan", "err")
+                } else {
+                    st.detailTrx = null
+                    st.editingTrx = trx
+                    st.showAddEditTrx = true
+                }
+            },
+            onDelete = {
+                if (trx.savingsPot != null) {
+                    showToast("Transaksi tabungan wishlist tidak dapat dihapus langsung", "err")
+                } else {
+                    st.confirmState = CuciConfirmState(
+                        title = "Hapus Transaksi?",
+                        message = "Saldo akun akan disesuaikan otomatis.",
+                        confirmLabel = "Hapus",
+                        isDanger = true
+                    ) {
+                        scope.launch {
+                            val err = actions.onDeleteTransaction(trx.id)
+                            if (err != null) showToast(err, "err")
+                            else {
+                                st.detailTrx = null
+                                showToast("Transaksi dihapus", "ok")
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    if (st.showAddEditTrx) {
+        AddEditTransactionModal(
+            uiState = uiState,
+            editTrx = st.editingTrx,
+            initialTrxType = st.defaultTrxType,
+            onClose = { st.showAddEditTrx = false; st.editingTrx = null },
+            onToast = ::showToast,
+            onSave = actions.onSaveTransaction,
+            onSaveCategory = actions.onSaveCategory,
+            onSaveMember = actions.onSaveMember
+        )
+    }
+
+    st.confirmState?.let { c ->
+        CuciConfirmDialog(
+            state = c,
+            onDismiss = { st.confirmState = null }
+        )
     }
 }
 
