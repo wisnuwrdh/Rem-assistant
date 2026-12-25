@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.assistant.live2d.CostumeOption
+import com.ecosystemku.assistant.live2d.CostumeStore
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
 import com.ecosystemku.assistant.ui.components.RemInputDialog
@@ -208,7 +211,10 @@ internal fun CostumeSelectorSection(
 internal fun ManageCostumesDialog(
     costumes: List<CostumeOption>,
     activeCostumeId: String,
+    describingCostumeId: String? = null,
     onRenameCostume: (String, String) -> Unit,
+    onUpdateCostumeDescription: (String, String) -> Unit = { _, _ -> },
+    onAnalyzeCostume: (String) -> Unit = {},
     onDeleteCostume: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -217,6 +223,8 @@ internal fun ManageCostumesDialog(
 
     var pendingRename by remember { mutableStateOf<CostumeOption?>(null) }
     var renameInput by remember { mutableStateOf("") }
+    var pendingEditDesc by remember { mutableStateOf<CostumeOption?>(null) }
+    var descInput by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<CostumeOption?>(null) }
 
     Dialog(
@@ -255,7 +263,7 @@ internal fun ManageCostumesDialog(
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(ElevatedSurface)
                         .border(1.dp, BorderSubtle, CircleShape)
@@ -266,7 +274,7 @@ internal fun ManageCostumesDialog(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "Tutup",
                         tint = TextMuted,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -285,13 +293,17 @@ internal fun ManageCostumesDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(customCostumes, key = { it.id }) { option ->
                         val isActive = option.id == activeCostumeId
+                        val isAnalyzingThis = describingCostumeId == option.id
+                        val analyzeEnabled = describingCostumeId == null
                         val dateLabel = if (option.importedAtMs > 0L) dateFmt.format(Date(option.importedAtMs)) else "-"
-                        Row(
+                        val hasDesc = option.description.isNotBlank()
+
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
@@ -301,61 +313,149 @@ internal fun ManageCostumesDialog(
                                     if (isActive) AccentBlue.copy(alpha = 0.5f) else BorderSubtle,
                                     RoundedCornerShape(12.dp)
                                 )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isActive) "${option.displayName} (Aktif)" else option.displayName,
-                                    fontFamily = UiSans,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${formatCostumeSizeMb(option.sizeBytes)} • $dateLabel",
-                                    fontFamily = UiSans,
-                                    fontSize = 11.sp,
-                                    color = TextMuted
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(SecondarySurface)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(9.dp))
-                                    .clickable {
-                                        renameInput = option.displayName
-                                        pendingRename = option
-                                    },
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = "Ganti nama ${option.displayName}",
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isActive) "${option.displayName} (Aktif)" else option.displayName,
+                                        fontFamily = UiSans,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${formatCostumeSizeMb(option.sizeBytes)} • $dateLabel",
+                                        fontFamily = UiSans,
+                                        fontSize = 11.5.sp,
+                                        color = TextMuted
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SecondarySurface)
+                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            renameInput = option.displayName
+                                            pendingRename = option
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Ganti nama ${option.displayName}",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SemanticDanger.copy(alpha = 0.12f))
+                                        .border(1.dp, SemanticDanger.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                        .clickable { pendingDelete = option },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Hapus ${option.displayName}",
+                                        tint = SemanticDanger,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(SemanticDanger.copy(alpha = 0.12f))
-                                    .border(1.dp, SemanticDanger.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
-                                    .clickable { pendingDelete = option },
-                                contentAlignment = Alignment.Center
+
+                            Text(
+                                text = if (hasDesc) option.description else "Belum ada deskripsi visual.",
+                                fontFamily = UiSans,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                fontStyle = if (hasDesc) FontStyle.Normal else FontStyle.Italic,
+                                color = TextMuted,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Hapus ${option.displayName}",
-                                    tint = SemanticDanger,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SecondarySurface)
+                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                        .clickable(enabled = analyzeEnabled) { onAnalyzeCostume(option.id) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (isAnalyzingThis) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                strokeWidth = 1.8.dp,
+                                                color = AccentBlue
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Refresh,
+                                                contentDescription = null,
+                                                tint = if (analyzeEnabled) AccentBlue else TextMuted,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isAnalyzingThis) "Menganalisis..." else "Analisis AI",
+                                            fontFamily = UiSans,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (analyzeEnabled || isAnalyzingThis) AccentBlue else TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SecondarySurface)
+                                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            descInput = option.description
+                                            pendingEditDesc = option
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (hasDesc) "Edit deskripsi" else "Tulis deskripsi",
+                                        fontFamily = UiSans,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -378,6 +478,30 @@ internal fun ManageCostumesDialog(
                 pendingRename = null
             },
             onDismiss = { pendingRename = null }
+        )
+    }
+
+    pendingEditDesc?.let { target ->
+        RemInputDialog(
+            subtitle = "Deskripsi Kostum",
+            helperText = "Dipakai Rem agar tahu detail pakaian \"${target.displayName}\".",
+            value = descInput,
+            onValueChange = { descInput = it },
+            placeholder = "Contoh: Gaun putih berenda dengan pita biru muda",
+            maxLength = CostumeStore.MAX_DESCRIPTION_LEN,
+            singleLine = false,
+            confirmText = "Simpan",
+            confirmEnabled = true,
+            destructiveActionText = if (target.description.isNotBlank()) "Hapus" else null,
+            onDestructiveAction = {
+                onUpdateCostumeDescription(target.id, "")
+                pendingEditDesc = null
+            },
+            onConfirm = {
+                onUpdateCostumeDescription(target.id, descInput)
+                pendingEditDesc = null
+            },
+            onDismiss = { pendingEditDesc = null }
         )
     }
 

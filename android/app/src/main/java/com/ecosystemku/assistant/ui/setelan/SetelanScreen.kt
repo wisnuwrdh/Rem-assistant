@@ -160,6 +160,7 @@ fun SetelanScreen(
     remCostume: String = "maid",
     availableCostumes: List<com.ecosystemku.assistant.live2d.CostumeOption> = com.ecosystemku.assistant.live2d.CostumeStore.builtInOptions(),
     isImportingCostume: Boolean = false,
+    describingCostumeId: String? = null,
     includeCostumesInManualBackup: Boolean = true,
     includeCostumesInCloudBackup: Boolean = false,
     stageWallpaperFile: String? = null,
@@ -225,6 +226,8 @@ fun SetelanScreen(
     onSetRemCostume: (String) -> Unit = {},
     onImportCostumeZip: (Uri) -> Unit = {},
     onRenameCostume: (String, String) -> Unit = { _, _ -> },
+    onUpdateCostumeDescription: (String, String) -> Unit = { _, _ -> },
+    onAnalyzeCostume: (String) -> Unit = {},
     onDeleteCostume: (String) -> Unit = {},
     onSetIncludeCostumesInManualBackup: (Boolean) -> Unit = {},
     onSetIncludeCostumesInCloudBackup: (Boolean) -> Unit = {},
@@ -897,7 +900,10 @@ fun SetelanScreen(
         ManageCostumesDialog(
             costumes = availableCostumes,
             activeCostumeId = remCostume,
+            describingCostumeId = describingCostumeId,
             onRenameCostume = onRenameCostume,
+            onUpdateCostumeDescription = onUpdateCostumeDescription,
+            onAnalyzeCostume = onAnalyzeCostume,
             onDeleteCostume = onDeleteCostume,
             onDismiss = { showManageCostumesDialog = false }
         )
