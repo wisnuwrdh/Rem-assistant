@@ -72,13 +72,13 @@ class ChatSseClient {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
+    val httpClient: OkHttpClient = AppHttpClient.shared.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private val rawTestClient: OkHttpClient = OkHttpClient.Builder()
+    private val rawTestClient: OkHttpClient = AppHttpClient.shared.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)

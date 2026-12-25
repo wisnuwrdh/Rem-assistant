@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.ecosystemku.assistant.data.hesych.HesychBackupCodec
 import com.ecosystemku.assistant.data.hesych.HesychBiometric
 import com.ecosystemku.assistant.data.hesych.HesychBreachChecker
+import com.ecosystemku.assistant.data.hesych.HesychDecryptCache
 import com.ecosystemku.assistant.data.hesych.HesychHealth
 import com.ecosystemku.assistant.data.hesych.HesychHealthReport
 import com.ecosystemku.assistant.data.hesych.HesychTotp
@@ -17,6 +18,7 @@ import com.ecosystemku.assistant.data.local.AssistantDatabase
 import com.ecosystemku.assistant.data.local.HesychCategory
 import com.ecosystemku.assistant.data.local.HesychHistoryEntity
 import com.ecosystemku.assistant.data.local.HesychVaultItem
+import com.ecosystemku.assistant.data.network.AppHttpClient
 import java.util.concurrent.TimeUnit
 import javax.crypto.SecretKey
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +28,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 
 data class HesychUiState(
     val isInitialized: Boolean = false,
@@ -56,10 +57,11 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
     private val dao = db.hesychDao()
     private val repo = HesychVaultRepository(dao)
     private val prefs = application.getSharedPreferences("hesych_prefs", Context.MODE_PRIVATE)
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = AppHttpClient.shared.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+    private val decryptCache = HesychDecryptCache()
 
     private val _uiState = MutableStateFlow(HesychUiState())
     val uiState: StateFlow<HesychUiState> = _uiState.asStateFlow()
@@ -91,10 +93,20 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                 val dek = activeDek
                 val decrypted = if (dek != null) {
                     withContext(Dispatchers.Default) {
-                        rows.mapNotNull { row -> runCatching { repo.decryptRow(dek, row) }.getOrNull() }
+                        decryptCache.reconcile(rows) { row ->
+                            runCatching { repo.decryptRow(dek, row) }.getOrNull()
+                        }
                     }
                 } else {
+                    decryptCache.clear()
                     emptyList()
+                }
+                if (activeDek !== dek) {
+                    if (activeDek == null) {
+                        decryptCache.clear()
+                    }
+                    _uiState.update { it.copy(storedItemCount = rows.size) }
+                    return@collect
                 }
                 _uiState.update {
                     it.copy(
@@ -129,6 +141,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                 val dek = withContext(Dispatchers.Default) {
                     repo.setupMasterPassword(password)
                 }
+                decryptCache.clear()
                 activeDek = dek
                 val items = repo.loadDecryptedItems(dek)
                 _uiState.update {
@@ -176,6 +189,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                         .putInt(PREF_FAILED_ATTEMPTS, 0)
                         .putLong(PREF_LOCKOUT_UNTIL, 0L)
                         .apply()
+                    decryptCache.clear()
                     activeDek = result.dek
                     val items = repo.loadDecryptedItems(result.dek)
                     _uiState.update {
@@ -236,6 +250,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
 
     fun lock() {
         activeDek = null
+        decryptCache.clear()
         _uiState.update {
             it.copy(
                 isUnlocked = false,
@@ -471,6 +486,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                         .putInt(PREF_FAILED_ATTEMPTS, 0)
                         .putLong(PREF_LOCKOUT_UNTIL, 0L)
                         .apply()
+                    decryptCache.clear()
                     activeDek = dek
                     val items = repo.loadDecryptedItems(dek)
                     _uiState.update {
@@ -547,6 +563,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         activeDek = null
+        decryptCache.clear()
         super.onCleared()
     }
 }
