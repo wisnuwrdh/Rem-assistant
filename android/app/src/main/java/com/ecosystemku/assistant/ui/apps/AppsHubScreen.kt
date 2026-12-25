@@ -80,9 +80,11 @@ import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
 import com.ecosystemku.assistant.ui.theme.isEcosystemLightTheme
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val HUB_DATE_FMT = DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy", Locale("in", "ID"))
 
 /**
  * Tab 2 — Apps Hub.
@@ -108,8 +110,8 @@ fun AppsHubScreen(
     modifier: Modifier = Modifier
 ) {
     val todayLabel = remember {
-        SimpleDateFormat("EEEE, dd MMM yyyy", Locale("in", "ID"))
-            .format(Date())
+        LocalDate.now()
+            .format(HUB_DATE_FMT)
             .replaceFirstChar { it.uppercase() }
     }
     val timeGreeting = remember {

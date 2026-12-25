@@ -366,6 +366,11 @@ object DailyOsHelpers {
     private val fmtTopDate = DateTimeFormatter.ofPattern("EEEE, d MMMM", ID_LOCALE)
     private val fmtFullDate = DateTimeFormatter.ofPattern("d MMMM yyyy", ID_LOCALE)
     private val fmtShortDate = DateTimeFormatter.ofPattern("d MMM", ID_LOCALE)
+    private val fmtMonthYear = DateTimeFormatter.ofPattern("MMMM yyyy", ID_LOCALE)
+    private val fmtTrendShort = DateTimeFormatter.ofPattern("EEE d", ID_LOCALE)
+    private val fmtTrendLong = fmtShortDate
+    private val REGEX_NEWLINE_WS = Regex("\\s*\\n\\s*")
+    private val REGEX_ISO_DATE_PREFIX = Regex("""^\d{4}-\d{2}-\d{2}.*""")
 
     private val activeDaysCache = BoundedLruCache<String, List<Int>>(64)
     private val subTasksCache = BoundedLruCache<String, List<DailyOsSubTask>>(64)
@@ -393,6 +398,10 @@ object DailyOsHelpers {
         return runCatching {
             LocalDate.parse(dateStr).format(fmtShortDate)
         }.getOrDefault(dateStr)
+    }
+
+    fun formatMonthYear(ym: YearMonth): String {
+        return ym.atDay(1).format(fmtMonthYear).replaceFirstChar { it.uppercase(ID_LOCALE) }
     }
 
     fun dayOfWeekNum(d: LocalDate): Int {
@@ -542,11 +551,35 @@ object DailyOsHelpers {
         }
     }
 
-    fun isHabitScheduled(habit: DailyOsHabitEntity, dateStr: String): Boolean {
+    private fun parseActiveDaysSet(raw: String): Set<Int> {
+        val list = parseActiveDays(raw)
+        return if (list.isEmpty()) emptySet() else list.toSet()
+    }
+
+    private fun earliestValidLogDate(history: Map<String, List<DailyOsHistoryLog>>): LocalDate? {
+        var earliest: LocalDate? = null
+        for ((dateKey, logs) in history) {
+            if (logs.isEmpty()) continue
+            if (dateKey.length != 10 || !REGEX_ISO_DATE_PREFIX.matches(dateKey)) continue
+            val parsed = runCatching { LocalDate.parse(dateKey) }.getOrNull() ?: continue
+            if (earliest == null || parsed.isBefore(earliest)) earliest = parsed
+        }
+        return earliest
+    }
+
+    fun isHabitScheduled(activeDays: Set<Int>, dayOfWeek: Int): Boolean {
+        return activeDays.isEmpty() || dayOfWeek in activeDays
+    }
+
+    fun isHabitScheduled(habit: DailyOsHabitEntity, date: LocalDate): Boolean {
         val activeDays = parseActiveDays(habit.activeDaysJson)
         if (activeDays.isEmpty()) return true
+        return dayOfWeekNum(date) in activeDays
+    }
+
+    fun isHabitScheduled(habit: DailyOsHabitEntity, dateStr: String): Boolean {
         val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return true
-        return dayOfWeekNum(d) in activeDays
+        return isHabitScheduled(habit, d)
     }
 
     fun recalculateXp(habits: List<DailyOsHabitEntity>): Int {
@@ -559,40 +592,71 @@ object DailyOsHelpers {
         return total
     }
 
-    fun calculateHabitStreak(habit: DailyOsHabitEntity, today: String = todayStr()): Int {
-        val history = parseHistory(habit.historyJson)
+    private fun calculateHabitStreakParsed(
+        history: Map<String, List<DailyOsHistoryLog>>,
+        activeDays: Set<Int>,
+        todayDate: LocalDate
+    ): Int {
+        val earliestLogDate = earliestValidLogDate(history) ?: return 0
         var streak = 0
-        var cur = LocalDate.parse(today)
-        repeat(365) {
-            val ds = cur.toString()
-            val logs = history[ds].orEmpty()
+        var cur = todayDate
+        for (i in 0 until 365) {
+            if (cur.isBefore(earliestLogDate)) return streak
+            val logs = history[cur.toString()]
             when {
-                logs.isNotEmpty() -> {
+                !logs.isNullOrEmpty() -> {
                     streak++
                     cur = cur.minusDays(1)
                 }
-                ds == today -> cur = cur.minusDays(1)
-                !isHabitScheduled(habit, ds) -> cur = cur.minusDays(1)
+                i == 0 -> cur = cur.minusDays(1)
+                !isHabitScheduled(activeDays, dayOfWeekNum(cur)) -> cur = cur.minusDays(1)
                 else -> return streak
             }
         }
         return streak
     }
 
+    fun calculateHabitStreak(habit: DailyOsHabitEntity, today: String = todayStr()): Int {
+        val history = parseHistory(habit.historyJson)
+        if (history.isEmpty()) return 0
+        val activeDays = parseActiveDaysSet(habit.activeDaysJson)
+        val todayDate = LocalDate.parse(today)
+        return calculateHabitStreakParsed(history, activeDays, todayDate)
+    }
+
     fun calculateOverallStreak(habits: List<DailyOsHabitEntity>, today: String = todayStr()): Int {
-        val activeHabits = habits.filter { !it.archived }
-        if (activeHabits.isEmpty()) return 0
-        val histMap = activeHabits.associate { it.id to parseHistory(it.historyJson) }
+        if (habits.isEmpty()) return 0
+        val activeData = habits.mapNotNull { h ->
+            if (h.archived) null else parseActiveDaysSet(h.activeDaysJson) to parseHistory(h.historyJson)
+        }
+        if (activeData.isEmpty()) return 0
+        var earliestLogDate: LocalDate? = null
+        for ((_, hist) in activeData) {
+            val d = earliestValidLogDate(hist) ?: continue
+            if (earliestLogDate == null || d.isBefore(earliestLogDate)) earliestLogDate = d
+        }
+        val minDate = earliestLogDate ?: return 0
+        val todayDate = LocalDate.parse(today)
         var streak = 0
-        var cur = LocalDate.parse(today)
-        repeat(3650) {
+        var cur = todayDate
+        for (i in 0 until 3650) {
+            if (cur.isBefore(minDate)) return streak
             val ds = cur.toString()
-            val scheduled = activeHabits.filter { isHabitScheduled(it, ds) }
-            val hasActivity = scheduled.isNotEmpty() && scheduled.any { histMap[it.id]?.get(ds).orEmpty().isNotEmpty() }
+            val dow = dayOfWeekNum(cur)
+            var hasScheduled = false
+            var hasActivity = false
+            for ((activeDays, hist) in activeData) {
+                if (!isHabitScheduled(activeDays, dow)) continue
+                hasScheduled = true
+                if (!hist[ds].isNullOrEmpty()) {
+                    hasActivity = true
+                    break
+                }
+            }
             when {
                 hasActivity -> streak++
-                ds == today -> Unit
-                scheduled.isEmpty() -> Unit
+                i == 0 -> Unit
+                !hasScheduled -> Unit
                 else -> return streak
             }
             cur = cur.minusDays(1)
@@ -623,41 +687,52 @@ object DailyOsHelpers {
     }
 
     fun calculate7DayAvgPct(habits: List<DailyOsHabitEntity>, today: String = todayStr()): Int {
-        val activeHabits = habits.filter { !it.archived }
-        if (activeHabits.isEmpty()) return 0
+        if (habits.isEmpty()) return 0
+        val parsed = habits.mapNotNull { h ->
+            if (h.archived) null else {
+                val activeDays = parseActiveDaysSet(h.activeDaysJson)
+                val subs = parseSubTasks(h.subTasksJson)
+                val slots = if (subs.isNotEmpty()) subs.size else 1
+                Triple(activeDays, slots, parseHistory(h.historyJson))
+            }
+        }
+        if (parsed.isEmpty()) return 0
         val todayDate = LocalDate.parse(today)
-        val parsed = activeHabits.map { it to parseHistory(it.historyJson) }
         var total = 0
         var done = 0
         for (i in 0 until 7) {
-            val ds = todayDate.minusDays(i.toLong()).toString()
-            parsed.forEach { (h, hist) ->
-                if (!isHabitScheduled(h, ds)) return@forEach
-                val subs = parseSubTasks(h.subTasksJson)
-                total += if (subs.isNotEmpty()) subs.size else 1
-                done += hist[ds].orEmpty().size
+            val d = todayDate.minusDays(i.toLong())
+            val ds = d.toString()
+            val dow = dayOfWeekNum(d)
+            for ((activeDays, slots, hist) in parsed) {
+                if (!isHabitScheduled(activeDays, dow)) continue
+                total += slots
+                done += hist[ds]?.size ?: 0
             }
         }
         return if (total == 0) 0 else ((done.toDouble() / total.toDouble()) * 100.0).roundToInt().coerceAtMost(100)
     }
 
     fun calculateTrendPoints(habits: List<DailyOsHabitEntity>, rangeDays: Int, today: String = todayStr()): List<Pair<String, Int>> {
-        val activeHabits = habits.filter { !it.archived }
-        val parsed = activeHabits.map { h ->
-            val subs = parseSubTasks(h.subTasksJson)
-            Triple(h, if (subs.isNotEmpty()) subs.size else 1, parseHistory(h.historyJson))
+        val parsed = habits.mapNotNull { h ->
+            if (h.archived) null else {
+                val activeDays = parseActiveDaysSet(h.activeDaysJson)
+                val subs = parseSubTasks(h.subTasksJson)
+                Triple(activeDays, if (subs.isNotEmpty()) subs.size else 1, parseHistory(h.historyJson))
+            }
         }
         val todayDate = LocalDate.parse(today)
-        val lblFmt = DateTimeFormatter.ofPattern(if (rangeDays <= 30) "EEE d" else "d MMM", ID_LOCALE)
+        val lblFmt = if (rangeDays <= 30) fmtTrendShort else fmtTrendLong
         return (rangeDays - 1 downTo 0).map { offset ->
             val d = todayDate.minusDays(offset.toLong())
             val ds = d.toString()
+            val dow = dayOfWeekNum(d)
             var dt = 0
             var dd = 0
-            parsed.forEach { (h, slots, hist) ->
-                if (!isHabitScheduled(h, ds)) return@forEach
+            for ((activeDays, slots, hist) in parsed) {
+                if (!isHabitScheduled(activeDays, dow)) continue
                 dt += slots
-                dd += hist[ds].orEmpty().size
+                dd += hist[ds]?.size ?: 0
             }
             val pct = if (dt == 0) 0 else ((dd.toDouble() / dt.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
             d.format(lblFmt) to pct
@@ -665,30 +740,37 @@ object DailyOsHelpers {
     }
 
     fun getHabitStats30Days(habits: List<DailyOsHabitEntity>, today: String = todayStr()): List<DailyOsHabit30Stat> {
+        if (habits.isEmpty()) return emptyList()
         val todayDate = LocalDate.parse(today)
-        return habits.filter { !it.archived }.map { h ->
+        return habits.mapNotNull { h ->
+            if (h.archived) return@mapNotNull null
+            val activeDays = parseActiveDaysSet(h.activeDaysJson)
             val hist = parseHistory(h.historyJson)
             val subs = parseSubTasks(h.subTasksJson)
             val totalSlots = if (subs.isNotEmpty()) subs.size else 1
-            val scheduledDays = mutableListOf<String>()
-            val completedDays = mutableListOf<String>()
-            val skipDays = mutableListOf<String>()
+            var scheduledCount = 0
+            var completedCount = 0
+            var skipCount = 0
+            val schedByDay = IntArray(7)
+            val skipByDay = IntArray(7)
 
             for (i in 0 until 30) {
-                val ds = todayDate.minusDays(i.toLong()).toString()
-                if (!isHabitScheduled(h, ds)) continue
-                scheduledDays.add(ds)
-                val logCount = hist[ds].orEmpty().size
-                if (logCount >= totalSlots) completedDays.add(ds)
-                else if (ds != today) skipDays.add(ds)
+                val d = todayDate.minusDays(i.toLong())
+                val dow = dayOfWeekNum(d)
+                if (!isHabitScheduled(activeDays, dow)) continue
+                scheduledCount++
+                schedByDay[dow]++
+                val logCount = hist[d.toString()]?.size ?: 0
+                if (logCount >= totalSlots) {
+                    completedCount++
+                } else if (i != 0) {
+                    skipCount++
+                    skipByDay[dow]++
+                }
             }
-            val rate = if (scheduledDays.isEmpty()) 0 else ((completedDays.size.toDouble() / scheduledDays.size) * 100.0).roundToInt()
-            val streak = calculateHabitStreak(h, today)
+            val rate = if (scheduledCount == 0) 0 else ((completedCount.toDouble() / scheduledCount) * 100.0).roundToInt()
+            val streak = calculateHabitStreakParsed(hist, activeDays, todayDate)
 
-            val skipByDay = IntArray(7)
-            val schedByDay = IntArray(7)
-            scheduledDays.forEach { ds -> schedByDay[dayOfWeekNum(LocalDate.parse(ds))]++ }
-            skipDays.forEach { ds -> skipByDay[dayOfWeekNum(LocalDate.parse(ds))]++ }
             val weakDays = (0 until 7).mapNotNull { dow ->
                 val total = schedByDay[dow]
                 if (total >= 3 && ((skipByDay[dow].toDouble() / total) * 100.0).roundToInt() >= 50) {
@@ -699,9 +781,9 @@ object DailyOsHelpers {
             DailyOsHabit30Stat(
                 name = h.name,
                 category = h.category.ifBlank { "General" },
-                scheduledCount = scheduledDays.size,
-                completedCount = completedDays.size,
-                skipCount = skipDays.size,
+                scheduledCount = scheduledCount,
+                completedCount = completedCount,
+                skipCount = skipCount,
                 completionRate = rate,
                 currentStreak = streak,
                 weakDays = weakDays
@@ -727,25 +809,26 @@ object DailyOsHelpers {
             ym.atDay(1) to ym.atEndOfMonth()
         }
 
-        val dates = mutableListOf<String>()
+        val dateEntries = mutableListOf<Pair<LocalDate, String>>()
+        val dateByStr = mutableMapOf<String, LocalDate>()
         var cursor = startDate
         while (!cursor.isAfter(endDate)) {
-            dates.add(cursor.toString())
+            val ds = cursor.toString()
+            dateEntries.add(cursor to ds)
+            dateByStr[ds] = cursor
             cursor = cursor.plusDays(1)
         }
 
         val periodLabel = if (isWeek) {
-            "${formatShortDate(startDate.toString())} – ${formatShortDate(endDate.toString())} ${endDate.year}"
+            "${startDate.format(fmtShortDate)} – ${endDate.format(fmtShortDate)} ${endDate.year}"
         } else {
-            startDate.format(DateTimeFormatter.ofPattern("MMMM yyyy", ID_LOCALE))
-                .replaceFirstChar { it.uppercase(ID_LOCALE) }
+            formatMonthYear(YearMonth.from(startDate))
         }
 
         val pctOf = { d: Int, t: Int -> if (t == 0) "–" else "${((d.toDouble() / t) * 100.0).roundToInt()}%" }
-        val cellSafe = { s: String -> s.replace("|", "\\|").replace(Regex("\\s*\\n\\s*"), " ") }
-        val longFmt = DateTimeFormatter.ofPattern("d MMMM yyyy", ID_LOCALE)
+        val cellSafe = { s: String -> s.replace("|", "\\|").replace(REGEX_NEWLINE_WS, " ") }
 
-        data class DayCell(val ds: String, val status: String, val done: Int = 0, val slots: Int = 0)
+        data class DayCell(val ds: String, val date: LocalDate, val status: String, val done: Int = 0, val slots: Int = 0)
         data class HabitAnalysis(
             val habit: DailyOsHabitEntity,
             val days: List<DayCell>,
@@ -757,19 +840,25 @@ object DailyOsHelpers {
             val slotsTotal: Int
         )
 
-        val rows = habits.filter { !it.archived }.mapNotNull { h ->
+        val rows = habits.mapNotNull { h ->
+            if (h.archived) return@mapNotNull null
+            val activeDays = parseActiveDaysSet(h.activeDaysJson)
             val subs = parseSubTasks(h.subTasksJson)
             val slots = if (subs.isNotEmpty()) subs.size else 1
             val hist = parseHistory(h.historyJson)
-            val histDates = hist.filterValues { it.isNotEmpty() }.keys.sorted()
-            val startFrom = h.createdAt.ifBlank { histDates.firstOrNull() ?: "0000-00-00" }
+            val startFrom = h.createdAt.ifBlank {
+                hist.entries.asSequence()
+                    .filter { it.value.isNotEmpty() }
+                    .map { it.key }
+                    .minOrNull() ?: "0000-00-00"
+            }
             var scheduled = 0; var full = 0; var partial = 0; var miss = 0; var sDone = 0; var sTotal = 0
-            val cells = dates.map { ds ->
+            val cells = dateEntries.map { (date, ds) ->
                 when {
-                    ds > today -> DayCell(ds, "future")
-                    ds < startFrom || !isHabitScheduled(h, ds) -> DayCell(ds, "off")
+                    ds > today -> DayCell(ds, date, "future")
+                    ds < startFrom || !isHabitScheduled(activeDays, dayOfWeekNum(date)) -> DayCell(ds, date, "off")
                     else -> {
-                        val d = (hist[ds].orEmpty().size).coerceAtMost(slots)
+                        val d = (hist[ds]?.size ?: 0).coerceAtMost(slots)
                         val st = when {
                             d >= slots -> "full"
                             d > 0 -> "partial"
@@ -782,7 +871,7 @@ object DailyOsHelpers {
                             "miss" -> miss++
                         }
                         sDone += d; sTotal += slots
-                        DayCell(ds, st, d, slots)
+                        DayCell(ds, date, st, d, slots)
                     }
                 }
             }
@@ -806,7 +895,7 @@ object DailyOsHelpers {
                 val ds = runCatching {
                     Instant.parse(rawComp).atZone(ZoneId.systemDefault()).toLocalDate().toString()
                 }.getOrElse {
-                    if (Regex("""^\d{4}-\d{2}-\d{2}.*""").matches(rawComp)) rawComp.take(10) else return@mapNotNull null
+                    if (REGEX_ISO_DATE_PREFIX.matches(rawComp)) rawComp.take(10) else return@mapNotNull null
                 }
                 if (ds in startStr..endStr) DoneTodo(t, ds) else null
             }
@@ -819,10 +908,10 @@ object DailyOsHelpers {
         val lines = mutableListOf<String>()
         lines.add("# ${if (isWeek) "Summary Mingguan" else "Summary Bulanan"} — $periodLabel")
         lines.add("")
-        lines.add("> **Periode:** ${startDate.format(longFmt)} → ${endDate.format(longFmt)}  ")
-        lines.add("> **Dibuat:** ${LocalDate.now().format(longFmt)}")
+        lines.add("> **Periode:** ${startDate.format(fmtFullDate)} → ${endDate.format(fmtFullDate)}  ")
+        lines.add("> **Dibuat:** ${LocalDate.now().format(fmtFullDate)}")
         if (endStr >= today && startStr <= today) {
-            lines.add("> _Periode masih berjalan — data dihitung sampai ${LocalDate.parse(today).format(longFmt)}._")
+            lines.add("> _Periode masih berjalan — data dihitung sampai ${now.format(fmtFullDate)}._")
         }
         lines.add("")
         lines.add("## 📊 Ringkasan")
@@ -846,12 +935,11 @@ object DailyOsHelpers {
         } else {
             val sym = mapOf("full" to "✅", "partial" to "🔸", "miss" to "❌", "off" to "➖", "future" to "·")
             if (isWeek) {
-                val head = dates.map { ds ->
-                    val d = LocalDate.parse(ds)
+                val head = dateEntries.map { (d, _) ->
                     "${DAY_NAMES_SHORT[dayOfWeekNum(d)]} ${d.dayOfMonth}"
                 }
                 lines.add("| Habit | ${head.joinToString(" | ")} | Capaian |")
-                lines.add("|---|${dates.joinToString("|") { ":-:" }}|:-:|")
+                lines.add("|---|${dateEntries.joinToString("|") { ":-:" }}|:-:|")
                 rows.forEach { r ->
                     lines.add("| ${cellSafe(r.habit.name)} | ${r.days.joinToString(" | ") { sym[it.status] ?: "·" }} | ${pctOf(r.slotsDone, r.slotsTotal)} |")
                 }
@@ -869,12 +957,11 @@ object DailyOsHelpers {
             lines.add("")
             var anyGap = false
             rows.forEach { r ->
-                val lbl = { ds: String ->
-                    val d = LocalDate.parse(ds)
+                val lbl = { d: LocalDate ->
                     if (isWeek) "${DAY_NAMES_SHORT[dayOfWeekNum(d)]} ${d.dayOfMonth}" else d.dayOfMonth.toString()
                 }
-                val miss = r.days.filter { it.status == "miss" }.map { lbl(it.ds) }
-                val part = r.days.filter { it.status == "partial" }.map { lbl(it.ds) }
+                val miss = r.days.filter { it.status == "miss" }.map { lbl(it.date) }
+                val part = r.days.filter { it.status == "partial" }.map { lbl(it.date) }
                 if (miss.isNotEmpty() || part.isNotEmpty()) {
                     anyGap = true
                     val parts = buildList {
@@ -889,27 +976,28 @@ object DailyOsHelpers {
         }
 
         if (!isWeek) {
-            val chunks = mutableListOf<MutableList<String>>()
-            dates.forEach { ds ->
-                val d = LocalDate.parse(ds)
-                if (chunks.isEmpty() || d.dayOfWeek == DayOfWeek.MONDAY) chunks.add(mutableListOf())
-                chunks.last().add(ds)
+            val chunks = mutableListOf<MutableList<Pair<LocalDate, String>>>()
+            dateEntries.forEach { entry ->
+                if (chunks.isEmpty() || entry.first.dayOfWeek == DayOfWeek.MONDAY) chunks.add(mutableListOf())
+                chunks.last().add(entry)
             }
             lines.add("## 📈 Tren per Minggu")
             lines.add("")
             lines.add("| Minggu | Rentang | Capaian habit | To-do selesai |")
             lines.add("|---|---|:-:|:-:|")
             chunks.forEachIndexed { i, c ->
+                val cStart = c.first().second
+                val cEnd = c.last().second
                 var d = 0; var t = 0
                 rows.forEach { r ->
                     r.days.forEach { day ->
-                        if (day.ds in c && day.slots > 0) {
+                        if (day.ds in cStart..cEnd && day.slots > 0) {
                             d += day.done; t += day.slots
                         }
                     }
                 }
-                val td = doneTodos.count { it.ds in c }
-                lines.add("| ${i + 1} | ${formatShortDate(c.first())} – ${formatShortDate(c.last())} | ${pctOf(d, t)} | $td |")
+                val td = doneTodos.count { it.ds in cStart..cEnd }
+                lines.add("| ${i + 1} | ${c.first().first.format(fmtShortDate)} – ${c.last().first.format(fmtShortDate)} | ${pctOf(d, t)} | $td |")
             }
             lines.add("")
         }
@@ -923,8 +1011,8 @@ object DailyOsHelpers {
             doneTodos.forEach { (t, ds) ->
                 if (ds != lastDs) {
                     if (lastDs != null) lines.add("")
-                    val d = LocalDate.parse(ds)
-                    lines.add("**${DAY_NAMES_FULL[dayOfWeekNum(d)]}, ${formatShortDate(ds)}**")
+                    val d = dateByStr[ds] ?: LocalDate.parse(ds)
+                    lines.add("**${DAY_NAMES_FULL[dayOfWeekNum(d)]}, ${d.format(fmtShortDate)}**")
                     lines.add("")
                     lastDs = ds
                 }

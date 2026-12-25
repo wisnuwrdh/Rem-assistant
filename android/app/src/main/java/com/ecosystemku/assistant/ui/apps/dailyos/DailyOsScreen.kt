@@ -92,8 +92,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private sealed interface ConfirmRequest {
@@ -1847,10 +1845,8 @@ private fun MonthlyCalendarShell(
     dayDotsProvider: (dateStr: String, isSelected: Boolean) -> List<Color>,
     detailContent: @Composable ColumnScope.() -> Unit
 ) {
-    val idLocale = remember { Locale("in", "ID") }
     val monthTitle = remember(calMonth) {
-        calMonth.atDay(1).format(DateTimeFormatter.ofPattern("MMMM yyyy", idLocale))
-            .replaceFirstChar { it.uppercase(idLocale) }
+        DailyOsHelpers.formatMonthYear(calMonth)
     }
 
     val firstDay = calMonth.atDay(1)
