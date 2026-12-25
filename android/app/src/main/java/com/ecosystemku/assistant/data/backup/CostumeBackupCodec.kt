@@ -222,7 +222,8 @@ object CostumeBackupCodec {
                 sizeBytes = sizeBytes,
                 textureCount = metaRec?.textureCount?.takeIf { it > 0 } ?: localTexCount,
                 baseTextureSource = metaRec?.baseTextureSource?.takeIf { it.isNotBlank() } ?: "local",
-                physicsSource = metaRec?.physicsSource?.takeIf { it.isNotBlank() } ?: "none"
+                physicsSource = metaRec?.physicsSource?.takeIf { it.isNotBlank() } ?: "none",
+                description = CostumeStore.normalizeDescription(metaRec?.description)
             )
             mergedById[id] = finalRec
             restoredCount++

@@ -319,4 +319,45 @@ class CostumeStoreTest {
         assertTrue(store.costumeDir(rec.id).exists())
         assertTrue(File(root, CostumeStore.INDEX_FILENAME).exists())
     }
+
+    @Test
+    fun updateAndNormalizeCostumeDescriptionPersistsAndRejectsBuiltIns() {
+        val root = tempFolder.newFolder("costumes_desc")
+        val store = CostumeStore(root, fakeProvider())
+        val zip = buildZip(
+            mapOf(
+                "Character.moc3" to fakeMocBytes,
+                "Character.model3.json" to rawStudioModel3Json.toByteArray(),
+                "textures/texture_00.png" to swimsuitTexBytes,
+                "textures/texture_01.png" to customTex01Bytes
+            )
+        )
+        val rec = store.importCostumeZip(ByteArrayInputStream(zip), "rem_dress.zip").getOrThrow()
+
+        assertTrue(store.updateCostumeDescription("maid", "custom").isFailure)
+        assertTrue(store.updateCostumeDescription("swimsuit", "custom").isFailure)
+
+        val updated = store.updateCostumeDescription(
+            rec.id,
+            "  \"Gaun putih\nberenda   biru muda.\"  "
+        ).getOrThrow()
+        assertEquals("Gaun putih berenda biru muda.", updated.description)
+        assertEquals(
+            "Gaun putih berenda biru muda.",
+            store.listCostumeOptions().first { it.id == rec.id }.description
+        )
+
+        val cleared = store.updateCostumeDescription(rec.id, "   ").getOrThrow()
+        assertEquals("", cleared.description)
+
+        val longInput = "a".repeat(CostumeStore.MAX_DESCRIPTION_LEN + 40)
+        assertEquals(CostumeStore.MAX_DESCRIPTION_LEN, CostumeStore.normalizeDescription(longInput).length)
+    }
+
+    @Test
+    fun builtInOptionsIncludeVerifiedDefaultDescriptions() {
+        val builtIns = CostumeStore.builtInOptions().associateBy { it.id }
+        assertTrue(builtIns["maid"]?.description?.contains("hitam-putih") == true)
+        assertTrue(builtIns["swimsuit"]?.description?.contains("polkadot") == true)
+    }
 }

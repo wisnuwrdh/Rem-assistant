@@ -83,7 +83,8 @@ class CostumeStore(
                     isBuiltIn = false,
                     modelUrl = "/costumes/${rec.id}/$MODEL_JSON_FILENAME",
                     sizeBytes = rec.sizeBytes,
-                    importedAtMs = rec.importedAtMs
+                    importedAtMs = rec.importedAtMs,
+                    description = normalizeDescription(rec.description)
                 )
             }
         return builtIns + custom
@@ -316,6 +317,24 @@ class CostumeStore(
                 throw IllegalArgumentException("Kostum tidak ditemukan.")
             }
             val updated = existing[idx].copy(displayName = trimmed)
+            val nextList = existing.toMutableList().apply { set(idx, updated) }
+            saveIndex(nextList)
+            updated
+        }
+    }
+
+    fun updateCostumeDescription(id: String, description: String): Result<CustomCostumeRecord> = runCatching {
+        if (id in CostumePrefsKeys.RESERVED_IDS) {
+            throw IllegalArgumentException("Deskripsi kostum bawaan tidak dapat diubah.")
+        }
+        val cleaned = normalizeDescription(description)
+        synchronized(storeLock) {
+            val existing = listCostumeRecords()
+            val idx = existing.indexOfFirst { it.id == id }
+            if (idx < 0) {
+                throw IllegalArgumentException("Kostum tidak ditemukan.")
+            }
+            val updated = existing[idx].copy(description = cleaned)
             val nextList = existing.toMutableList().apply { set(idx, updated) }
             saveIndex(nextList)
             updated
@@ -626,12 +645,14 @@ class CostumeStore(
         private const val MAX_SUBFOLDER_DEPTH = 3
         private const val MAX_ID_LEN = 40
         private const val MAX_DISPLAY_NAME_LEN = 40
+        const val MAX_DESCRIPTION_LEN = 280
 
         private val storeLock = Any()
         private val DEDUP_BASES = listOf("rem_swimsuit", "rem")
         private val NON_ID_CHAR_REGEX = Regex("[^a-z0-9]+")
         private val MULTI_UNDERSCORE_REGEX = Regex("_+")
         private val SINGLE_SEGMENT_REGEX = Regex("^[a-z0-9_]+$")
+        private val MULTI_SPACE_REGEX = Regex("\\s+")
         private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
         private val json = Json {
@@ -644,18 +665,34 @@ class CostumeStore(
             encodeDefaults = true
         }
 
+        fun normalizeDescription(raw: String?): String {
+            var cleaned = raw
+                ?.replace(MULTI_SPACE_REGEX, " ")
+                ?.trim()
+                .orEmpty()
+            while (cleaned.length >= 2 &&
+                ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+                    (cleaned.startsWith('\'') && cleaned.endsWith('\'')))
+            ) {
+                cleaned = cleaned.substring(1, cleaned.length - 1).trim()
+            }
+            return cleaned.take(MAX_DESCRIPTION_LEN).trim()
+        }
+
         fun builtInOptions(): List<CostumeOption> = listOf(
             CostumeOption(
                 id = CostumePrefsKeys.COSTUME_MAID_ID,
                 displayName = "Maid",
                 isBuiltIn = true,
-                modelUrl = "./characters/rem/Character.model3.json"
+                modelUrl = "./characters/rem/Character.model3.json",
+                description = "Gaun maid hitam-putih dengan celemek putih berenda lis hitam, lengan terpisah hitam berenda putih, pita leher kecil hitam, bando maid hitam-putih, stoking putih panjang, dan sepatu hitam bertali."
             ),
             CostumeOption(
                 id = CostumePrefsKeys.COSTUME_SWIMSUIT_ID,
                 displayName = "Swimsuit",
                 isBuiltIn = true,
-                modelUrl = "./characters/rem_swimsuit/Character.model3.json"
+                modelUrl = "./characters/rem_swimsuit/Character.model3.json",
+                description = "Baju renang biru motif polkadot dengan rok rumbai biru-putih, pita rumbai biru-putih, kalung emas kecil berliontin kerang, serta aksesori bunga kembang sepatu merah-kuning di rambut."
             )
         )
     }

@@ -21,7 +21,8 @@ data class CustomCostumeRecord(
     val sizeBytes: Long,
     val textureCount: Int,
     val baseTextureSource: String,
-    val physicsSource: String
+    val physicsSource: String,
+    val description: String = ""
 )
 
 @Serializable
@@ -36,7 +37,8 @@ data class CostumeOption(
     val isBuiltIn: Boolean,
     val modelUrl: String,
     val sizeBytes: Long = 0L,
-    val importedAtMs: Long = 0L
+    val importedAtMs: Long = 0L,
+    val description: String = ""
 ) {
     /**
      * URL dengan cache-buster untuk kostum impor agar WebView tidak memakai tekstur lama

@@ -218,4 +218,36 @@ class CostumeBackupCodecTest {
         assertFalse(File(staging, "swimsuit").exists())
         assertTrue(File(staging, "baju_tidur/Character.moc3").exists())
     }
+
+    @Test
+    fun unpackPreservesDescriptionAndLegacyMetaDefaultsEmpty() {
+        val src = CostumeStore(tempFolder.newFolder("src_desc"), dummyProvider)
+        val r1 = seedCostume(src, "wedding_dress", "Wedding Dress", 300L)
+        val described = src.updateCostumeDescription(r1.id, "Gaun pengantin putih berenda panjang.").getOrThrow()
+
+        val zipBytes = packToBytes(src)
+        val metaJson = CostumeBackupCodec.encodeMeta(
+            CostumesBackupMetaDto(activeCostumeId = "wedding_dress", costumes = listOf(described))
+        )
+        val decodedMeta = CostumeBackupCodec.decodeMeta(metaJson)
+        val staging = tempFolder.newFolder("staging_desc")
+        stageFromZip(zipBytes, staging)
+
+        val dst = CostumeStore(tempFolder.newFolder("dst_desc"), dummyProvider)
+        CostumeBackupCodec.unpackCostumeFiles(
+            stagedCostumesDir = staging,
+            meta = decodedMeta,
+            store = dst,
+            currentActiveCostumeId = "maid",
+            replaceAll = true
+        )
+        assertEquals(
+            "Gaun pengantin putih berenda panjang.",
+            dst.listCostumeRecords().first { it.id == "wedding_dress" }.description
+        )
+
+        val legacyJson = """{"version":1,"activeCostumeId":"wedding_dress","costumes":[{"id":"wedding_dress","displayName":"Wedding Dress","importedAtMs":300,"sizeBytes":10,"textureCount":2,"baseTextureSource":"rem_swimsuit","physicsSource":"rem_swimsuit"}]}"""
+        val legacyMeta = CostumeBackupCodec.decodeMeta(legacyJson)
+        assertEquals("", legacyMeta?.costumes?.firstOrNull()?.description)
+    }
 }
