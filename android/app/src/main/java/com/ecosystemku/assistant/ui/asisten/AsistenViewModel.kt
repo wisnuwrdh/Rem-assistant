@@ -602,12 +602,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
 
+    private val cuciMutationVersion = AtomicLong(0L)
+
     private fun observeCuciTransactionsInvalidation(): Flow<Long> = callbackFlow {
-        val version = AtomicLong(0L)
-        trySend(0L)
+        trySend(cuciMutationVersion.incrementAndGet())
         val observer = object : InvalidationTracker.Observer(arrayOf("cuci_transactions")) {
             override fun onInvalidated(tables: Set<String>) {
-                trySend(version.incrementAndGet())
+                trySend(cuciMutationVersion.incrementAndGet())
             }
         }
         db.invalidationTracker.addObserver(observer)

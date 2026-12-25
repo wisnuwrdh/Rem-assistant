@@ -13,6 +13,8 @@ import com.ecosystemku.assistant.domain.asisten.SubAppSnapshotLoader
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyActions
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHistoryHelpers
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import java.util.Locale
 
@@ -469,6 +471,26 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
         },
         onLoadAllBookTransactions = { bookId ->
             cuciMoneyDao.getTransactionsByBookAll(bookId)
+        },
+        onLoadTransferPair = { pairId ->
+            withContext(Dispatchers.IO) {
+                cuciMoneyDao.getTransactionsByPair(pairId)
+            }
+        },
+        onLoadAccountCurveHistoryThroughToday = { accountId, startDate ->
+            withContext(Dispatchers.IO) {
+                cuciMoneyDao.getTransactionsByAccountGlobalAndDateRange(
+                    accountId = accountId,
+                    startDate = startDate,
+                    endDate = CuciMoneyHistoryHelpers.ACCOUNT_HISTORY_MAX_DATE
+                )
+            }
+        },
+        onLoadGlobalCategoryUsageCounts = {
+            withContext(Dispatchers.IO) {
+                cuciMoneyDao.countTransactionsByCategoryAllBooks()
+                    .associate { it.categoryId to it.count }
+            }
         }
     )
 }

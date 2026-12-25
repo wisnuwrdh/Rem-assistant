@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +86,8 @@ internal fun AddEditTransactionModal(
         memberId: String
     ) -> String?,
     onSaveCategory: suspend (editId: Long?, name: String, emoji: String, type: String) -> Long?,
-    onSaveMember: suspend (editId: String?, name: String, emoji: String) -> Unit
+    onSaveMember: suspend (editId: String?, name: String, emoji: String) -> Unit,
+    onLoadTransferPair: suspend (pairId: Long) -> List<CuciTransactionEntity> = { emptyList() }
 ) {
     val scope = rememberCoroutineScope()
     val activeBook = CuciMoneyHelpers.activeBook(uiState)
@@ -97,10 +99,18 @@ internal fun AddEditTransactionModal(
         filtered.ifEmpty { uiState.accounts.filter { !it.isSavings } }
     }
 
+    val editPairId = editTrx?.transferPair
     val initialPair = remember(editTrx, uiState.transactions) {
-        if (editTrx?.transferPair != null) {
-            uiState.transactions.firstOrNull { it.transferPair == editTrx.transferPair && it.id != editTrx.id }
+        if (editPairId != null) {
+            uiState.transactions.firstOrNull { it.transferPair == editPairId && it.id != editTrx.id }
         } else null
+    }
+    val needsTransferPairLoad = editTrx != null && editPairId != null && initialPair == null
+    var isTransferPairLoading by remember(editTrx?.id, editPairId) {
+        mutableStateOf(needsTransferPairLoad)
+    }
+    var transferPairLoadFailed by remember(editTrx?.id, editPairId) {
+        mutableStateOf(false)
     }
 
     val resolvedInitialType = when {
@@ -148,6 +158,30 @@ internal fun AddEditTransactionModal(
         )
     }
 
+    LaunchedEffect(editTrx?.id, editPairId, initialPair?.id) {
+        if (editTrx == null || editPairId == null || initialPair != null) {
+            isTransferPairLoading = false
+            transferPairLoadFailed = false
+            return@LaunchedEffect
+        }
+        isTransferPairLoading = true
+        transferPairLoadFailed = false
+        val loadedLegs = onLoadTransferPair(editPairId)
+        val sibling = loadedLegs.firstOrNull { it.id != editTrx.id }
+        if (sibling == null) {
+            transferPairLoadFailed = true
+        } else {
+            if (editTrx.direction == "in") {
+                fromAccId = sibling.accountId
+                toAccId = editTrx.accountId
+            } else {
+                fromAccId = editTrx.accountId
+                toAccId = sibling.accountId
+            }
+        }
+        isTransferPairLoading = false
+    }
+
     var selectedDate by remember(editTrx) { mutableStateOf(editTrx?.date ?: CuciMoneyHelpers.todayDateStr()) }
     var selectedMemberId by remember(editTrx) {
         mutableStateOf(editTrx?.memberId ?: uiState.members.firstOrNull()?.id ?: "m1")
@@ -169,6 +203,12 @@ internal fun AddEditTransactionModal(
     val member = uiState.members.firstOrNull { it.id == selectedMemberId } ?: uiState.members.firstOrNull()
 
     val computedAmount = CuciMoneyHelpers.evalCalcExpression(expr)
+    val saveBlockedMessage = when {
+        editPairId != null && isTransferPairLoading -> "Memuat pasangan transfer…"
+        editPairId != null && transferPairLoadFailed -> "Pasangan transfer tidak ditemukan. Simpan diblokir."
+        else -> null
+    }
+    val isSaveBlocked = saveBlockedMessage != null
     val modeColor = when (trxType) {
         "income" -> CuciMoneyColors.SemanticInDark
         "transfer" -> CuciMoneyColors.AccentSky
@@ -178,6 +218,10 @@ internal fun AddEditTransactionModal(
     val middleScrollState = rememberScrollState()
 
     fun submit(keepOpen: Boolean) {
+        if (isSaveBlocked) {
+            onToast(saveBlockedMessage ?: "Pasangan transfer belum siap.", "err")
+            return
+        }
         val amt = CuciMoneyHelpers.evalCalcExpression(expr)
         if (amt <= 0L) {
             onToast("Masukkan nominal lebih dari 0 lewat keypad.", "err")
@@ -299,7 +343,10 @@ internal fun AddEditTransactionModal(
                         else -> if (expr.length < 24) expr += key
                     }
                 },
-                onSubmit = ::submit
+                onSubmit = ::submit,
+                isSaveBlocked = isSaveBlocked,
+                saveBlockedMessage = saveBlockedMessage,
+                saveBlockedIsError = editPairId != null && transferPairLoadFailed
             )
         }
 
@@ -1249,7 +1296,10 @@ private fun TxCalculatorPanel(
     onPickMember: () -> Unit,
     onPickDate: () -> Unit,
     onKeypadKey: (String) -> Unit,
-    onSubmit: (keepOpen: Boolean) -> Unit
+    onSubmit: (keepOpen: Boolean) -> Unit,
+    isSaveBlocked: Boolean = false,
+    saveBlockedMessage: String? = null,
+    saveBlockedIsError: Boolean = false
 ) {
     Column(
         modifier = Modifier
@@ -1364,6 +1414,16 @@ private fun TxCalculatorPanel(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        if (!saveBlockedMessage.isNullOrBlank()) {
+            Text(
+                text = saveBlockedMessage,
+                color = if (saveBlockedIsError) CuciMoneyColors.SemanticOutDark else CuciMoneyColors.InkMutedDark,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+        }
+
         // Meta Chip Row: Member, Date, Save+Next, Save
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1441,12 +1501,17 @@ private fun TxCalculatorPanel(
                 modifier = Modifier
                     .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(CuciMoneyColors.AccentLime)
-                    .clickable { onSubmit(false) }
+                    .background(if (isSaveBlocked) CuciMoneyColors.SurfaceDark2 else CuciMoneyColors.AccentLime)
+                    .clickable(enabled = !isSaveBlocked) { onSubmit(false) }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Check, "Simpan transaksi", tint = CuciMoneyColors.InkOnLight, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Outlined.Check,
+                    "Simpan transaksi",
+                    tint = if (isSaveBlocked) CuciMoneyColors.InkMutedDark else CuciMoneyColors.InkOnLight,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
 

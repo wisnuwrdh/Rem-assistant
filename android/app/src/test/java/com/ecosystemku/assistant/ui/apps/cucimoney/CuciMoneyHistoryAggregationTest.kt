@@ -142,4 +142,63 @@ class CuciMoneyHistoryAggregationTest {
             CuciMoneyHistoryHelpers.sixMonthStartDate(2026, 10)
         )
     }
+
+    @Test
+    fun computeAccountSixMonthCurve_includesCrossBookTransactionsForSharedAccount() {
+        // Shared accountId = 5L mutated across bookId = 1L and bookId = 2L
+        // currentBalance = 1_200_000L today (2026-12):
+        // Dec global net = +300k (book 1) - 200k (book 2) = +100k -> Nov end = 1_100_000L
+        // Nov global net = -100k (book 1) + 500k (book 2) = +400k -> Oct end = 700_000L
+        val globalTrxs = listOf(
+            CuciTransactionEntity(
+                id = 21L,
+                bookId = 1L,
+                title = "Gaji Book 1",
+                amount = 300_000L,
+                direction = "in",
+                categoryId = 9L,
+                accountId = 5L,
+                date = "2026-12-05"
+            ),
+            CuciTransactionEntity(
+                id = 22L,
+                bookId = 2L,
+                title = "Operasional Book 2",
+                amount = 200_000L,
+                direction = "out",
+                categoryId = 4L,
+                accountId = 5L,
+                date = "2026-12-12"
+            ),
+            CuciTransactionEntity(
+                id = 23L,
+                bookId = 1L,
+                title = "Makan Book 1",
+                amount = 100_000L,
+                direction = "out",
+                categoryId = 1L,
+                accountId = 5L,
+                date = "2026-11-10"
+            ),
+            CuciTransactionEntity(
+                id = 24L,
+                bookId = 2L,
+                title = "Invoice Book 2",
+                amount = 500_000L,
+                direction = "in",
+                categoryId = 10L,
+                accountId = 5L,
+                date = "2026-11-20"
+            )
+        )
+        val curve = CuciMoneyHistoryHelpers.computeAccountSixMonthCurve(
+            currentBalance = 1_200_000L,
+            accountId = 5L,
+            transactionsThroughToday = globalTrxs,
+            referenceMonth = YearMonth.of(2026, 11)
+        )
+        assertEquals(6, curve.size)
+        assertEquals(1_100_000L, curve.last().second) // 2026-11 end balance
+        assertEquals(700_000L, curve[curve.size - 2].second) // 2026-10 end balance
+    }
 }

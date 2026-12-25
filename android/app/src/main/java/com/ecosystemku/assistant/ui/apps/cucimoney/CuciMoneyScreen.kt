@@ -723,7 +723,8 @@ private fun CuciMoneyBookAndAccountOverlays(
                 actions.onSetAccountCardStyle(resolvedDetailAccount.id, styleId)
             },
             onOpenTrxDetail = { st.detailTrx = it },
-            onLoadAccountHistoryThroughToday = actions.onLoadAccountHistoryThroughToday
+            onLoadAccountHistoryThroughToday = actions.onLoadAccountHistoryThroughToday,
+            onLoadAccountCurveHistoryThroughToday = actions.onLoadAccountCurveHistoryThroughToday
         )
     }
 
@@ -847,10 +848,9 @@ private fun CuciMoneyCategoryAndMemberOverlays(
     }
 
     if (st.showCategoryManager) {
-        val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
-        var categoryUsageCounts by remember(bookId) { mutableStateOf<Map<Long, Int>?>(null) }
-        LaunchedEffect(bookId, uiState.mutationVersion) {
-            categoryUsageCounts = actions.onLoadCategoryUsageCounts(bookId)
+        var categoryUsageCounts by remember { mutableStateOf<Map<Long, Int>?>(null) }
+        LaunchedEffect(uiState.mutationVersion) {
+            categoryUsageCounts = actions.onLoadGlobalCategoryUsageCounts()
         }
         CategoryModal(
             categories = uiState.categories,
@@ -1116,7 +1116,8 @@ private fun CuciMoneyWishlistAndTrxOverlays(
                         }
                     }
                 }
-            }
+            },
+            onLoadTransferPair = actions.onLoadTransferPair
         )
     }
 
@@ -1129,7 +1130,8 @@ private fun CuciMoneyWishlistAndTrxOverlays(
             onToast = ::showToast,
             onSave = actions.onSaveTransaction,
             onSaveCategory = actions.onSaveCategory,
-            onSaveMember = actions.onSaveMember
+            onSaveMember = actions.onSaveMember,
+            onLoadTransferPair = actions.onLoadTransferPair
         )
     }
 
@@ -1284,13 +1286,24 @@ private fun TransactionDetailDialog(
     trx: CuciTransactionEntity,
     onClose: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onLoadTransferPair: suspend (pairId: Long) -> List<CuciTransactionEntity> = { emptyList() }
 ) {
-    val isTransfer = trx.transferPair != null
+    val pairId = trx.transferPair
+    val isTransfer = pairId != null
     val cat = uiState.categories.firstOrNull { it.id == trx.categoryId }
     val acc = uiState.accounts.firstOrNull { it.id == trx.accountId }
     val member = uiState.members.firstOrNull { it.id == trx.memberId }
-    val pair = if (isTransfer) uiState.transactions.firstOrNull { it.transferPair == trx.transferPair && it.id != trx.id } else null
+    val windowPair = remember(uiState.transactions, pairId, trx.id) {
+        if (pairId != null) {
+            uiState.transactions.firstOrNull { it.transferPair == pairId && it.id != trx.id }
+        } else null
+    }
+    var loadedPair by remember(pairId, trx.id) { mutableStateOf<List<CuciTransactionEntity>?>(null) }
+    LaunchedEffect(pairId, uiState.mutationVersion) {
+        loadedPair = if (pairId != null) onLoadTransferPair(pairId) else null
+    }
+    val pair = loadedPair?.firstOrNull { it.id != trx.id } ?: windowPair
     val pairAcc = pair?.let { p -> uiState.accounts.firstOrNull { it.id == p.accountId } }
 
     val color = when {

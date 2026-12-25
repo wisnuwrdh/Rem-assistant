@@ -168,7 +168,10 @@ data class CuciMoneyActions(
     val onSearchBookTransactions: suspend (bookId: Long, query: String) -> List<CuciTransactionEntity> = { _, _ -> emptyList() },
     val onLoadBookTransactionCount: suspend (bookId: Long) -> Int = { 0 },
     val onLoadCategoryUsageCounts: suspend (bookId: Long) -> Map<Long, Int> = { emptyMap() },
-    val onLoadAllBookTransactions: suspend (bookId: Long) -> List<CuciTransactionEntity> = { emptyList() }
+    val onLoadAllBookTransactions: suspend (bookId: Long) -> List<CuciTransactionEntity> = { emptyList() },
+    val onLoadTransferPair: suspend (pairId: Long) -> List<CuciTransactionEntity> = { emptyList() },
+    val onLoadAccountCurveHistoryThroughToday: suspend (accountId: Long, startDate: String) -> List<CuciTransactionEntity> = { _, _ -> emptyList() },
+    val onLoadGlobalCategoryUsageCounts: suspend () -> Map<Long, Int> = { emptyMap() }
 )
 
 object CuciMoneyColors {

@@ -126,6 +126,19 @@ interface CuciMoneyDao {
     @Query(
         """
         SELECT * FROM cuci_transactions
+        WHERE accountId = :accountId AND date >= :startDate AND date <= :endDate
+        ORDER BY date DESC, createdAt DESC
+        """
+    )
+    suspend fun getTransactionsByAccountGlobalAndDateRange(
+        accountId: Long,
+        startDate: String,
+        endDate: String
+    ): List<CuciTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM cuci_transactions
         WHERE bookId = :bookId
           AND categoryId = :categoryId
           AND direction = :direction
@@ -211,6 +224,15 @@ interface CuciMoneyDao {
         """
     )
     suspend fun countTransactionsByCategoryInBook(bookId: Long): List<CuciCategoryCountRow>
+
+    @Query(
+        """
+        SELECT categoryId, COUNT(*) AS count
+        FROM cuci_transactions
+        GROUP BY categoryId
+        """
+    )
+    suspend fun countTransactionsByCategoryAllBooks(): List<CuciCategoryCountRow>
 
     @Query("SELECT * FROM cuci_master_budgets ORDER BY year DESC, month DESC")
     suspend fun getAllMasterBudgets(): List<CuciMasterBudgetEntity>
