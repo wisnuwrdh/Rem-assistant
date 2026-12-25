@@ -75,7 +75,10 @@ import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.local.CuciCategoryEntity
+import com.ecosystemku.assistant.data.local.CuciMasterBudgetEntity
 import com.ecosystemku.assistant.data.local.CuciMemberEntity
+import com.ecosystemku.assistant.data.local.CuciTransactionEntity
+import com.ecosystemku.assistant.data.local.CuciWishlistEntity
 import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
 import com.ecosystemku.assistant.data.local.KgEdgeEntity
@@ -109,6 +112,7 @@ import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemEmotionalState
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.domain.asisten.RemVoiceClipSelector
+import com.ecosystemku.assistant.domain.asisten.SubAppSnapshotLoader
 import com.ecosystemku.assistant.live2d.AndroidCostumeBaseAssetsProvider
 import com.ecosystemku.assistant.live2d.CostumeOption
 import com.ecosystemku.assistant.live2d.CostumePrefsKeys
@@ -167,6 +171,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -175,6 +180,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -208,6 +215,67 @@ object AsistenSessionModeHelpers {
             role = "assistant",
             content = "Mode Obrolan Temporary aktif (Read-Only). Riwayat obrolan & memori tidak akan disimpan, Tuan."
         )
+}
+
+internal data class CuciMoneyPrimaryDbBundle(
+    val books: List<CuciBookEntity>,
+    val accounts: List<CuciAccountEntity>,
+    val categories: List<CuciCategoryEntity>,
+    val members: List<CuciMemberEntity>
+)
+
+internal data class CuciMoneyPrefsSnapshot(
+    val currentBookId: Long = 1L,
+    val visibility: Boolean = true,
+    val budgetCollapsed: Boolean = false,
+    val lastAccByBook: Map<Long, Long> = emptyMap(),
+    val cardStyles: Map<Long, String> = emptyMap()
+)
+
+internal data class DailyOsPrefsSnapshot(
+    val isDarkTheme: Boolean = false,
+    val doneSectionOpen: Boolean = true,
+    val notifHabitTime: String = "07:00",
+    val notifTodoTime: String = "15:00",
+    val memoryDate: String = "",
+    val coachMemory: DailyOsCoachMemoryDto? = null
+)
+
+internal data class IdekuPrefsSnapshot(
+    val categories: List<String> = IdekuHelpers.DEFAULT_CATEGORIES,
+    val viewMode: IdekuViewMode = IdekuViewMode.GROUP
+)
+
+internal data class LinkkuPrefsSnapshot(
+    val hasPin: Boolean = false,
+    val extraTagsNormal: List<String> = emptyList(),
+    val extraTagsPriv: List<String> = emptyList()
+)
+
+internal object SubAppSliceHelpers {
+    fun assembleCuciMoneyState(
+        primary: CuciMoneyPrimaryDbBundle,
+        transactions: List<CuciTransactionEntity>,
+        masterBudgets: List<CuciMasterBudgetEntity>,
+        wishlists: List<CuciWishlistEntity>,
+        prefs: CuciMoneyPrefsSnapshot
+    ): CuciMoneyUiState {
+        val activeBookId = SubAppSnapshotLoader.resolveActiveBookId(primary.books, prefs.currentBookId)
+        return CuciMoneyUiState(
+            books = primary.books,
+            accounts = primary.accounts,
+            categories = primary.categories,
+            members = primary.members,
+            transactions = transactions,
+            masterBudgets = masterBudgets,
+            wishlists = wishlists,
+            currentBookId = activeBookId,
+            visibility = prefs.visibility,
+            budgetCollapsed = prefs.budgetCollapsed,
+            lastAccByBook = prefs.lastAccByBook,
+            cardStyles = prefs.cardStyles
+        )
+    }
 }
 
 data class AsistenUiState(
@@ -279,13 +347,7 @@ data class AsistenUiState(
     val kgWeeklyReflectionDay: Int = Calendar.SUNDAY,
     val kgWeeklyReflectionTime: String = "20:00",
     val lastSimilarityScoreLabel: String = "Belum pernah diuji",
-    val kronikEntries: List<KronikEntryEntity> = emptyList(),
     val kronikBannerMessage: String? = null,
-    val linkkuState: LinkkuUiState = LinkkuUiState(),
-    val cuciMoneyState: CuciMoneyUiState = CuciMoneyUiState(),
-    val idekuState: IdekuUiState = IdekuUiState(),
-    val dailyOsState: DailyOsUiState = DailyOsUiState(),
-    val kontenKuState: KontenKuUiState = KontenKuUiState(),
     val deviceLocationOptIn: Boolean = false,
     val twsAssistDirectCallEnabled: Boolean = false,
     val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
@@ -366,6 +428,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     private val _uiState = MutableStateFlow(AsistenUiState())
     val uiState: StateFlow<AsistenUiState> = _uiState.asStateFlow()
+
+    private val cuciPrefsFlow = MutableStateFlow(readCuciPrefsSnapshot())
+    private val dailyOsPrefsFlow = MutableStateFlow(readDailyOsPrefsSnapshot())
+    private val idekuPrefsFlow = MutableStateFlow(readIdekuPrefsSnapshot())
+    private val linkkuPrefsFlow = MutableStateFlow(readLinkkuPrefsSnapshot())
 
     val mouthLevel: StateFlow<Float> = audioManager.mouthLevel
     val callListeningState: StateFlow<CallListeningSnapshot> = callAudioLoopController.snapshot
@@ -472,6 +539,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         onDeviceEvent = { event -> _deviceEvents.tryEmit(event) },
         onLastCuciAccSaved = { refreshCuciPrefsIntoState() }
     )
+    private val subAppSnapshotLoader = pipeline.subAppSnapshotLoader
     private val kgRepository = pipeline.kgRepository
     private val behavioralSignalSync = pipeline.behavioralSignalSync
     private val skillFileStore = pipeline.skillFileStore
@@ -481,6 +549,162 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val linkkuMetaClient = pipeline.linkkuMetaClient
     private val actionDispatcher = pipeline.actionDispatcher
     private val chatOrchestrator = pipeline.orchestrator
+
+    val kronikEntriesState: StateFlow<List<KronikEntryEntity>> =
+        kronikDao.observeVisibleEntries()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptyList()
+            )
+
+    val linkkuState: StateFlow<LinkkuUiState> =
+        combine(
+            linkkuDao.observeAllLinks(),
+            linkkuDao.observeCategories(),
+            linkkuPrefsFlow
+        ) { links, cats, prefs ->
+            LinkkuUiState(
+                links = links,
+                categories = cats,
+                extraTagsNormal = prefs.extraTagsNormal,
+                extraTagsPriv = prefs.extraTagsPriv,
+                hasPin = prefs.hasPin
+            )
+        }
+            .onStart { subAppSnapshotLoader.ensureDefaultSeeded() }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = LinkkuUiState(
+                    extraTagsNormal = linkkuPrefsFlow.value.extraTagsNormal,
+                    extraTagsPriv = linkkuPrefsFlow.value.extraTagsPriv,
+                    hasPin = linkkuPrefsFlow.value.hasPin
+                )
+            )
+
+    val cuciMoneyState: StateFlow<CuciMoneyUiState> =
+        combine(
+            combine(
+                cuciMoneyDao.observeBooks(),
+                cuciMoneyDao.observeAccounts(),
+                cuciMoneyDao.observeCategories(),
+                cuciMoneyDao.observeMembers()
+            ) { books, accounts, categories, members ->
+                CuciMoneyPrimaryDbBundle(
+                    books = books,
+                    accounts = accounts,
+                    categories = categories,
+                    members = members
+                )
+            },
+            combine(
+                cuciMoneyDao.observeTransactions(),
+                cuciMoneyDao.observeMasterBudgets(),
+                cuciMoneyDao.observeWishlists()
+            ) { trxs, budgets, wishlists ->
+                Triple(trxs, budgets, wishlists)
+            },
+            cuciPrefsFlow
+        ) { primary, secondary, prefs ->
+            SubAppSliceHelpers.assembleCuciMoneyState(
+                primary = primary,
+                transactions = secondary.first,
+                masterBudgets = secondary.second,
+                wishlists = secondary.third,
+                prefs = prefs
+            )
+        }
+            .onStart { subAppSnapshotLoader.ensureDefaultSeeded() }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = CuciMoneyUiState(
+                    currentBookId = cuciPrefsFlow.value.currentBookId,
+                    visibility = cuciPrefsFlow.value.visibility,
+                    budgetCollapsed = cuciPrefsFlow.value.budgetCollapsed,
+                    lastAccByBook = cuciPrefsFlow.value.lastAccByBook,
+                    cardStyles = cuciPrefsFlow.value.cardStyles
+                )
+            )
+
+    val idekuState: StateFlow<IdekuUiState> =
+        combine(
+            idekuDao.observeAll(),
+            cuciMoneyDao.observeWishlists(),
+            idekuPrefsFlow
+        ) { items, wishlists, prefs ->
+            IdekuUiState(
+                ideas = items,
+                categories = prefs.categories,
+                wishlists = wishlists,
+                viewMode = prefs.viewMode
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = IdekuUiState(
+                categories = idekuPrefsFlow.value.categories,
+                viewMode = idekuPrefsFlow.value.viewMode
+            )
+        )
+
+    val dailyOsState: StateFlow<DailyOsUiState> =
+        combine(
+            dailyOsDao.observeHabits(),
+            dailyOsDao.observeTodos(),
+            dailyOsPrefsFlow
+        ) { habits, todos, prefs ->
+            DailyOsUiState(
+                habits = habits,
+                todos = todos,
+                coachMemory = prefs.coachMemory,
+                memoryDate = prefs.memoryDate,
+                notifHabitTime = prefs.notifHabitTime,
+                notifTodoTime = prefs.notifTodoTime,
+                isDarkTheme = prefs.isDarkTheme,
+                doneSectionOpen = prefs.doneSectionOpen
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = DailyOsUiState(
+                coachMemory = dailyOsPrefsFlow.value.coachMemory,
+                memoryDate = dailyOsPrefsFlow.value.memoryDate,
+                notifHabitTime = dailyOsPrefsFlow.value.notifHabitTime,
+                notifTodoTime = dailyOsPrefsFlow.value.notifTodoTime,
+                isDarkTheme = dailyOsPrefsFlow.value.isDarkTheme,
+                doneSectionOpen = dailyOsPrefsFlow.value.doneSectionOpen
+            )
+        )
+
+    val dailyOsNotifTimes: StateFlow<Pair<String, String>> =
+        dailyOsPrefsFlow
+            .map { it.notifHabitTime to it.notifTodoTime }
+            .distinctUntilChanged()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = dailyOsPrefsFlow.value.notifHabitTime to dailyOsPrefsFlow.value.notifTodoTime
+            )
+
+    val kontenKuState: StateFlow<KontenKuUiState> =
+        combine(
+            kontenKuDao.observeProfile(),
+            kontenKuDao.observeItems(),
+            kontenKuDao.observeHooks()
+        ) { profile, items, hooks ->
+            KontenKuUiState(
+                profile = profile ?: ContentProfileEntity(),
+                items = items,
+                hooks = hooks
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = KontenKuUiState()
+        )
+
     private val subAppActions = AsistenSubAppActions(
         SubAppActionDeps(
             scope = viewModelScope,
@@ -493,7 +717,49 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             idekuAiClient = idekuAiClient,
             kronikMoodClient = kronikMoodClient,
             linkkuMetaClient = linkkuMetaClient,
-            currentUiState = { _uiState.value },
+            currentCuciMoneyState = {
+                val cur = cuciMoneyState.value
+                val prefs = cuciPrefsFlow.value
+                val activeBookId = if (cur.books.isNotEmpty()) {
+                    SubAppSnapshotLoader.resolveActiveBookId(cur.books, prefs.currentBookId)
+                } else {
+                    prefs.currentBookId
+                }
+                cur.copy(
+                    currentBookId = activeBookId,
+                    visibility = prefs.visibility,
+                    budgetCollapsed = prefs.budgetCollapsed,
+                    lastAccByBook = prefs.lastAccByBook,
+                    cardStyles = prefs.cardStyles
+                )
+            },
+            currentDailyOsState = {
+                val prefs = dailyOsPrefsFlow.value
+                dailyOsState.value.copy(
+                    coachMemory = prefs.coachMemory,
+                    memoryDate = prefs.memoryDate,
+                    notifHabitTime = prefs.notifHabitTime,
+                    notifTodoTime = prefs.notifTodoTime,
+                    isDarkTheme = prefs.isDarkTheme,
+                    doneSectionOpen = prefs.doneSectionOpen
+                )
+            },
+            currentIdekuState = {
+                val prefs = idekuPrefsFlow.value
+                idekuState.value.copy(
+                    categories = prefs.categories,
+                    viewMode = prefs.viewMode
+                )
+            },
+            currentLinkkuState = {
+                val prefs = linkkuPrefsFlow.value
+                linkkuState.value.copy(
+                    hasPin = prefs.hasPin,
+                    extraTagsNormal = prefs.extraTagsNormal,
+                    extraTagsPriv = prefs.extraTagsPriv
+                )
+            },
+            currentKontenKuState = { kontenKuState.value },
             onRefreshDailyOsPrefs = ::refreshDailyOsPrefsIntoState,
             onRefreshIdekuPrefs = ::refreshIdekuPrefsIntoState,
             onRefreshCuciPrefs = ::refreshCuciPrefsIntoState,
@@ -1102,12 +1368,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 }
         }
 
-        viewModelScope.launch {
-            kronikDao.observeVisibleEntries().collect { list ->
-                _uiState.update { it.copy(kronikEntries = list) }
-            }
-        }
-
         viewModelScope.launch(Dispatchers.IO) {
             skillRegistry.ensureBuiltinsSeeded()
             skillRegistry.syncInternalFilesToDb()
@@ -1180,130 +1440,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         skills = uiSkills,
                         skillReferencesBySkillId = refsMap
-                    )
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            if (!linkkuPrefs.getBoolean("lk_seeded_cats", false) && linkkuDao.getAllCategories().isEmpty()) {
-                linkkuDao.upsertCategories(LinkkuHelpers.DEFAULT_CATEGORIES)
-                linkkuPrefs.edit().putBoolean("lk_seeded_cats", true).apply()
-            }
-            refreshLinkkuPrefsIntoState()
-            combine(
-                linkkuDao.observeAllLinks(),
-                linkkuDao.observeCategories()
-            ) { links, cats -> links to cats }
-                .collect { (links, cats) ->
-                    _uiState.update { state ->
-                        state.copy(
-                            linkkuState = state.linkkuState.copy(
-                                links = links,
-                                categories = cats
-                            )
-                        )
-                    }
-                }
-        }
-
-        viewModelScope.launch {
-            seedCuciMoneyIfNeeded()
-            refreshCuciPrefsIntoState()
-            val primaryFlow = combine(
-                cuciMoneyDao.observeBooks(),
-                cuciMoneyDao.observeAccounts(),
-                cuciMoneyDao.observeCategories(),
-                cuciMoneyDao.observeMembers()
-            ) { books, accounts, categories, members ->
-                listOf(books, accounts, categories, members)
-            }
-            val secondaryFlow = combine(
-                cuciMoneyDao.observeTransactions(),
-                cuciMoneyDao.observeMasterBudgets(),
-                cuciMoneyDao.observeWishlists()
-            ) { trxs, budgets, wishlists ->
-                Triple(trxs, budgets, wishlists)
-            }
-            combine(primaryFlow, secondaryFlow) { p, s -> p to s }
-                .collect { (p, s) ->
-                    @Suppress("UNCHECKED_CAST")
-                    val books = p[0] as List<CuciBookEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val accounts = p[1] as List<CuciAccountEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val categories = p[2] as List<CuciCategoryEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val members = p[3] as List<CuciMemberEntity>
-                    _uiState.update { state ->
-                        val activeBookId = if (books.any { it.id == state.cuciMoneyState.currentBookId }) {
-                            state.cuciMoneyState.currentBookId
-                        } else {
-                            books.firstOrNull()?.id ?: 1L
-                        }
-                        state.copy(
-                            cuciMoneyState = state.cuciMoneyState.copy(
-                                books = books,
-                                accounts = accounts,
-                                categories = categories,
-                                members = members,
-                                transactions = s.first,
-                                masterBudgets = s.second,
-                                wishlists = s.third,
-                                currentBookId = activeBookId
-                            ),
-                            idekuState = state.idekuState.copy(
-                                wishlists = s.third
-                            )
-                        )
-                    }
-                }
-        }
-
-        viewModelScope.launch {
-            refreshIdekuPrefsIntoState()
-            idekuDao.observeAll().collect { items ->
-                _uiState.update { state ->
-                    state.copy(
-                        idekuState = state.idekuState.copy(ideas = items)
-                    )
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            refreshDailyOsPrefsIntoState()
-            combine(
-                dailyOsDao.observeHabits(),
-                dailyOsDao.observeTodos()
-            ) { habits, todos -> habits to todos }
-                .collect { (habits, todos) ->
-                    _uiState.update { state ->
-                        state.copy(
-                            dailyOsState = state.dailyOsState.copy(
-                                habits = habits,
-                                todos = todos
-                            )
-                        )
-                    }
-                }
-        }
-
-        viewModelScope.launch {
-            combine(
-                kontenKuDao.observeProfile(),
-                kontenKuDao.observeItems(),
-                kontenKuDao.observeHooks()
-            ) { profile, items, hooks ->
-                Triple(profile ?: ContentProfileEntity(), items, hooks)
-            }.collect { (profile, items, hooks) ->
-                _uiState.update { state ->
-                    state.copy(
-                        kontenKuState = KontenKuUiState(
-                            profile = profile,
-                            items = items,
-                            hooks = hooks
-                        )
                     )
                 }
             }
@@ -3628,21 +3764,21 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     suspend fun buildStressTestSnapshot(bookIdOverride: Long? = null): com.ecosystemku.assistant.domain.stresstest.StressTestSnapshot {
-        val state = _uiState.value
+        val subCtx = subAppSnapshotLoader.loadContext()
         val kronikEntries = withContext(Dispatchers.IO) { db.kronikDao().getVisibleEntries(200) }
         val kgTriples = withContext(Dispatchers.IO) { kgRepository.getActiveTriples(40) }
         return com.ecosystemku.assistant.domain.stresstest.StressTestSnapshot(
             today = LocalDate.now(),
-            currentBookId = bookIdOverride ?: state.cuciMoneyState.currentBookId,
-            books = state.cuciMoneyState.books,
-            accounts = state.cuciMoneyState.accounts,
-            transactions = state.cuciMoneyState.transactions,
-            masterBudgets = state.cuciMoneyState.masterBudgets,
-            wishlists = state.cuciMoneyState.wishlists,
-            habits = state.dailyOsState.habits,
-            todos = state.dailyOsState.todos,
-            ideas = state.idekuState.ideas,
-            kontenItems = state.kontenKuState.items,
+            currentBookId = bookIdOverride ?: subCtx.cuciMoneyState.currentBookId,
+            books = subCtx.cuciMoneyState.books,
+            accounts = subCtx.cuciMoneyState.accounts,
+            transactions = subCtx.cuciMoneyState.transactions,
+            masterBudgets = subCtx.cuciMoneyState.masterBudgets,
+            wishlists = subCtx.cuciMoneyState.wishlists,
+            habits = subCtx.dailyOsState.habits,
+            todos = subCtx.dailyOsState.todos,
+            ideas = subCtx.idekuState.ideas,
+            kontenItems = subCtx.kontenKuState.items,
             kronikEntries = kronikEntries,
             kgTriples = kgTriples
         )
@@ -3864,21 +4000,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun seedCuciMoneyIfNeeded() {
-        if (cuciMoneyDao.getAllBooks().isEmpty()) {
-            cuciMoneyDao.replaceAllData(
-                books = CuciMoneyHelpers.DEFAULT_BOOKS,
-                accounts = CuciMoneyHelpers.DEFAULT_ACCOUNTS,
-                categories = CuciMoneyHelpers.DEFAULT_CATEGORIES,
-                members = CuciMoneyHelpers.DEFAULT_MEMBERS,
-                transactions = emptyList(),
-                budgets = emptyList(),
-                wishlists = emptyList()
-            )
-        }
-    }
-
-    private fun refreshCuciPrefsIntoState() {
+    private fun readCuciPrefsSnapshot(): CuciMoneyPrefsSnapshot {
         val bookId = cuciPrefs.getLong("cm_book_id", 1L)
         val vis = cuciPrefs.getBoolean("cm_vis", true)
         val collapsed = cuciPrefs.getBoolean("cm_budget_collapsed", false)
@@ -3891,17 +4013,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             CuciMoneyHelpers.json.decodeFromString<Map<Long, String>>(cardStylesRaw)
         }.getOrDefault(emptyMap())
 
-        _uiState.update { state ->
-            state.copy(
-                cuciMoneyState = state.cuciMoneyState.copy(
-                    currentBookId = bookId,
-                    visibility = vis,
-                    budgetCollapsed = collapsed,
-                    lastAccByBook = lastAccMap,
-                    cardStyles = cardStylesMap
-                )
-            )
-        }
+        return CuciMoneyPrefsSnapshot(
+            currentBookId = bookId,
+            visibility = vis,
+            budgetCollapsed = collapsed,
+            lastAccByBook = lastAccMap,
+            cardStyles = cardStylesMap
+        )
+    }
+
+    private fun refreshCuciPrefsIntoState() {
+        cuciPrefsFlow.value = readCuciPrefsSnapshot()
     }
 
     fun resetCuciMoneyData() {
@@ -3927,7 +4049,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun refreshIdekuPrefsIntoState() {
+    private fun readIdekuPrefsSnapshot(): IdekuPrefsSnapshot {
         val catsRaw = idekuPrefs.getString("ik_categories", null)
         val cats = if (!catsRaw.isNullOrBlank()) {
             runCatching { IdekuHelpers.json.decodeFromString<List<String>>(catsRaw) }
@@ -3942,14 +4064,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val viewMode = runCatching { IdekuViewMode.valueOf(modeName ?: IdekuViewMode.GROUP.name) }
             .getOrDefault(IdekuViewMode.GROUP)
 
-        _uiState.update { state ->
-            state.copy(
-                idekuState = state.idekuState.copy(
-                    categories = cats,
-                    viewMode = viewMode
-                )
-            )
-        }
+        return IdekuPrefsSnapshot(
+            categories = cats,
+            viewMode = viewMode
+        )
+    }
+
+    private fun refreshIdekuPrefsIntoState() {
+        idekuPrefsFlow.value = readIdekuPrefsSnapshot()
     }
 
     fun resetIdekuData() {
@@ -3964,7 +4086,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun refreshDailyOsPrefsIntoState() {
+    private fun readDailyOsPrefsSnapshot(): DailyOsPrefsSnapshot {
         val dark = dailyOsPrefs.getBoolean("do_dark_theme", false)
         val doneOpen = dailyOsPrefs.getBoolean("do_done_open", true)
         val notifHabit = dailyOsPrefs.getString("do_notif_habit", "07:00") ?: "07:00"
@@ -3975,18 +4097,18 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             runCatching { DailyOsHelpers.json.decodeFromString<DailyOsCoachMemoryDto>(memRaw) }.getOrNull()
         } else null
 
-        _uiState.update { state ->
-            state.copy(
-                dailyOsState = state.dailyOsState.copy(
-                    isDarkTheme = dark,
-                    doneSectionOpen = doneOpen,
-                    notifHabitTime = notifHabit,
-                    notifTodoTime = notifTodo,
-                    memoryDate = memDate,
-                    coachMemory = mem
-                )
-            )
-        }
+        return DailyOsPrefsSnapshot(
+            isDarkTheme = dark,
+            doneSectionOpen = doneOpen,
+            notifHabitTime = notifHabit,
+            notifTodoTime = notifTodo,
+            memoryDate = memDate,
+            coachMemory = mem
+        )
+    }
+
+    private fun refreshDailyOsPrefsIntoState() {
+        dailyOsPrefsFlow.value = readDailyOsPrefsSnapshot()
     }
 
     fun resetDailyOsData() {
@@ -4107,17 +4229,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setCloudPassphrase(passphrase: String) = cloudBackupDelegate.setCloudPassphrase(passphrase)
 
     private fun checkAndRefreshCoachMemoryInBackground() {
-        val state = _uiState.value.dailyOsState
-        val active = state.habits.filter { !it.archived }
-        if (active.isEmpty()) return
+        val prefs = dailyOsPrefsFlow.value
         val today = DailyOsHelpers.todayStr()
-        val needsUpdate = state.coachMemory == null || state.memoryDate.isBlank() || runCatching {
-            ChronoUnit.DAYS.between(LocalDate.parse(state.memoryDate), LocalDate.parse(today)) >= 3L
+        val needsUpdate = prefs.coachMemory == null || prefs.memoryDate.isBlank() || runCatching {
+            ChronoUnit.DAYS.between(LocalDate.parse(prefs.memoryDate), LocalDate.parse(today)) >= 3L
         }.getOrDefault(true)
         if (!needsUpdate) return
 
         viewModelScope.launch {
-            val stats = DailyOsHelpers.getHabitStats30Days(state.habits, today)
+            val habits = withContext(Dispatchers.IO) { dailyOsDao.getAllHabits() }
+            if (habits.none { !it.archived }) return@launch
+            val stats = DailyOsHelpers.getHabitStats30Days(habits, today)
             if (stats.isEmpty()) return@launch
             val statsText = stats.joinToString("\n") { s ->
                 "- \"${s.name}\" (${s.category}): ${s.completedCount}/${s.scheduledCount} hari (${s.completionRate}%), streak ${s.currentStreak}h" +
@@ -4141,19 +4263,19 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun createCuciMoneyActions(): CuciMoneyActions = subAppActions.createCuciMoneyActions()
 
-    private fun refreshLinkkuPrefsIntoState() {
+    private fun readLinkkuPrefsSnapshot(): LinkkuPrefsSnapshot {
         val hasPin = !linkkuPrefs.getString("lk_pin", null).isNullOrBlank()
         val extraNormal = LinkkuHelpers.parseTags(linkkuPrefs.getString("lk_tags_normal", "[]").orEmpty())
         val extraPriv = LinkkuHelpers.parseTags(linkkuPrefs.getString("lk_tags_priv", "[]").orEmpty())
-        _uiState.update { state ->
-            state.copy(
-                linkkuState = state.linkkuState.copy(
-                    hasPin = hasPin,
-                    extraTagsNormal = extraNormal,
-                    extraTagsPriv = extraPriv
-                )
-            )
-        }
+        return LinkkuPrefsSnapshot(
+            hasPin = hasPin,
+            extraTagsNormal = extraNormal,
+            extraTagsPriv = extraPriv
+        )
+    }
+
+    private fun refreshLinkkuPrefsIntoState() {
+        linkkuPrefsFlow.value = readLinkkuPrefsSnapshot()
     }
 
     fun createLinkkuActions(): LinkkuActions = subAppActions.createLinkkuActions()
@@ -4171,7 +4293,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun createKontenKuActions(): KontenKuActions = subAppActions.createKontenKuActions()
 
     suspend fun generateKontenHookVariations(item: ContentItemEntity): Result<List<HookVariationOption>> {
-        return kontenKuAiClient.generateHookVariations(item, _uiState.value.kontenKuState.profile)
+        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
+        return kontenKuAiClient.generateHookVariations(item, profile)
     }
 
     suspend fun repurposeKontenContent(
@@ -4179,11 +4302,12 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         targetPlatform: String,
         targetFormat: String
     ): Result<RepurposeDraftResult> {
+        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
         return kontenKuAiClient.repurposeContent(
             item = item,
             targetPlatform = targetPlatform,
             targetFormat = targetFormat,
-            profile = _uiState.value.kontenKuState.profile
+            profile = profile
         )
     }
 
@@ -4191,15 +4315,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         unscheduled: List<ContentItemEntity>,
         weekStartDate: String
     ): Result<List<PlannedScheduleSuggestion>> {
+        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
         return kontenKuAiClient.planWeeklySchedule(
             unscheduled = unscheduled,
             weekStartDate = weekStartDate,
-            profile = _uiState.value.kontenKuState.profile
+            profile = profile
         )
     }
 
     suspend fun suggestKontenPillars(nicheHint: String): Result<List<String>> {
-        return kontenKuAiClient.suggestPillars(nicheHint, _uiState.value.kontenKuState.profile)
+        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
+        return kontenKuAiClient.suggestPillars(nicheHint, profile)
     }
 
     // ── Ambient Sound Mixer (Foreground Service via AmbientPlaybackController) ──

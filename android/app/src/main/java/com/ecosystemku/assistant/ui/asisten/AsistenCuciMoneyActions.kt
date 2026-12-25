@@ -9,6 +9,7 @@ import com.ecosystemku.assistant.data.local.CuciMoneyDao
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.CuciWishlistEntity
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
+import com.ecosystemku.assistant.domain.asisten.SubAppSnapshotLoader
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyActions
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import kotlinx.serialization.encodeToString
@@ -27,7 +28,7 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
 
     return CuciMoneyActions(
         onToggleVisibility = {
-            val next = !deps.currentUiState().cuciMoneyState.visibility
+            val next = !deps.currentCuciMoneyState().visibility
             cuciPrefs.edit().putBoolean("cm_vis", next).apply()
             deps.onRefreshCuciPrefs()
         },
@@ -52,7 +53,10 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
         },
         onDeleteBook = { bookId ->
             val books = cuciMoneyDao.getAllBooks()
-            val curBookId = deps.currentUiState().cuciMoneyState.currentBookId
+            val curBookId = SubAppSnapshotLoader.resolveActiveBookId(
+                books,
+                deps.currentCuciMoneyState().currentBookId
+            )
             val bookTrxs = cuciMoneyDao.getTransactionsByBook(bookId)
             when {
                 books.size <= 1 -> "Minimal harus ada 1 buku"
@@ -68,12 +72,12 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
             }
         },
         onToggleBudgetCollapsed = {
-            val next = !deps.currentUiState().cuciMoneyState.budgetCollapsed
+            val next = !deps.currentCuciMoneyState().budgetCollapsed
             cuciPrefs.edit().putBoolean("cm_budget_collapsed", next).apply()
             deps.onRefreshCuciPrefs()
         },
         onSaveTransaction = { editId, type, amount, title, categoryId, accountId, toAccountId, date, memberId ->
-            val bookId = deps.currentUiState().cuciMoneyState.currentBookId
+            val bookId = deps.currentCuciMoneyState().currentBookId
             if (amount <= 0L) return@CuciMoneyActions "Nominal harus lebih dari 0"
 
             if (editId != null) {
@@ -132,7 +136,7 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
         },
         onSaveAccount = { editId, name, type, icon, balance, notes, useInBook, includeAsset ->
             if (name.isBlank()) return@CuciMoneyActions "Nama akun wajib diisi"
-            val activeBookId = deps.currentUiState().cuciMoneyState.currentBookId
+            val activeBookId = deps.currentCuciMoneyState().currentBookId
             val existing = editId?.let { cuciMoneyDao.getAccountById(it) }
             val accId = existing?.id ?: CuciMoneyHelpers.generateId()
             cuciMoneyDao.upsertAccount(
@@ -241,7 +245,7 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
         },
         onSaveMasterBudget = { month, year, limitAmount, startDate, endDate, note ->
             if (limitAmount <= 0L) return@CuciMoneyActions "Nominal budget harus lebih dari 0"
-            val bookId = deps.currentUiState().cuciMoneyState.currentBookId
+            val bookId = deps.currentCuciMoneyState().currentBookId
             val existing = cuciMoneyDao.getAllMasterBudgets().firstOrNull {
                 it.bookId == bookId && it.month == month && it.year == year
             }
@@ -260,7 +264,7 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
             null
         },
         onDeleteMasterBudget = { month, year ->
-            val bookId = deps.currentUiState().cuciMoneyState.currentBookId
+            val bookId = deps.currentCuciMoneyState().currentBookId
             val existing = cuciMoneyDao.getAllMasterBudgets().firstOrNull {
                 it.bookId == bookId && it.month == month && it.year == year
             }
@@ -300,7 +304,7 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
                 wishId = wishId,
                 accountId = accountId,
                 amount = amount,
-                bookIdOverride = deps.currentUiState().cuciMoneyState.currentBookId
+                bookIdOverride = deps.currentCuciMoneyState().currentBookId
             )
         },
         onWithdrawWishlist = { wishId, accountId, realize, markDone ->
@@ -311,16 +315,37 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
                 accountId = accountId,
                 realize = realize,
                 markDone = markDone,
-                bookIdOverride = deps.currentUiState().cuciMoneyState.currentBookId
+                bookIdOverride = deps.currentCuciMoneyState().currentBookId
             )
         },
         onExportCsv = {
-            val state = deps.currentUiState().cuciMoneyState
-            val bookTrx = state.transactions.filter { it.bookId == state.currentBookId }
-            CuciMoneyHelpers.buildCsvExport(bookTrx, state.categories, state.accounts)
+            val base = deps.currentCuciMoneyState()
+            val resolvedBookId = SubAppSnapshotLoader.resolveActiveBookId(
+                cuciMoneyDao.getAllBooks(),
+                base.currentBookId
+            )
+            val bookTrx = cuciMoneyDao.getTransactionsByBook(resolvedBookId)
+            CuciMoneyHelpers.buildCsvExport(
+                bookTrx,
+                cuciMoneyDao.getAllCategories(),
+                cuciMoneyDao.getAllAccounts()
+            )
         },
         onExportBackupJson = {
-            CuciMoneyHelpers.buildBackupJson(deps.currentUiState().cuciMoneyState)
+            val base = deps.currentCuciMoneyState()
+            val books = cuciMoneyDao.getAllBooks()
+            CuciMoneyHelpers.buildBackupJson(
+                base.copy(
+                    books = books,
+                    accounts = cuciMoneyDao.getAllAccounts(),
+                    categories = cuciMoneyDao.getAllCategories(),
+                    members = cuciMoneyDao.getAllMembers(),
+                    transactions = cuciMoneyDao.getAllTransactions(),
+                    masterBudgets = cuciMoneyDao.getAllMasterBudgets(),
+                    wishlists = cuciMoneyDao.getAllWishlists(),
+                    currentBookId = SubAppSnapshotLoader.resolveActiveBookId(books, base.currentBookId)
+                )
+            )
         },
         onImportBackupJson = { raw ->
             runCatching {

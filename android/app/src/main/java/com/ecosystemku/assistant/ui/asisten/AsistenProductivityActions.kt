@@ -21,8 +21,8 @@ internal fun buildDailyOsActions(deps: SubAppActionDeps): DailyOsActions {
     val dailyOsDao = deps.db.dailyOsDao()
     val dailyOsPrefs = deps.dailyOsPrefs
 
-    fun idekuInProgressDtos(): List<DailyOsIdekuIdeaDto> =
-        deps.currentUiState().idekuState.ideas
+    suspend fun idekuInProgressDtos(): List<DailyOsIdekuIdeaDto> =
+        deps.db.idekuDao().getAll()
             .filter { it.type == "Idea" && it.status == "Proses" }
             .map { DailyOsIdekuIdeaDto(title = it.title, category = it.category, notes = it.notes) }
 
@@ -172,12 +172,12 @@ internal fun buildDailyOsActions(deps: SubAppActionDeps): DailyOsActions {
             }
         },
         onToggleDoneSectionOpen = {
-            val next = !deps.currentUiState().dailyOsState.doneSectionOpen
+            val next = !deps.currentDailyOsState().doneSectionOpen
             dailyOsPrefs.edit().putBoolean("do_done_open", next).apply()
             deps.onRefreshDailyOsPrefs()
         },
         onToggleTheme = {
-            val next = !deps.currentUiState().dailyOsState.isDarkTheme
+            val next = !deps.currentDailyOsState().isDarkTheme
             dailyOsPrefs.edit().putBoolean("do_dark_theme", next).apply()
             deps.onRefreshDailyOsPrefs()
         },
@@ -232,7 +232,7 @@ internal fun buildDailyOsActions(deps: SubAppActionDeps): DailyOsActions {
                 todayLabel = DailyOsHelpers.formatFullDate(today),
                 habitSummary = habitSummary,
                 todoSummary = todoSummary,
-                memory = deps.currentUiState().dailyOsState.coachMemory,
+                memory = deps.currentDailyOsState().coachMemory,
                 idekuIdeas = idekuInProgressDtos()
             )
         },
@@ -286,7 +286,7 @@ internal fun buildDailyOsActions(deps: SubAppActionDeps): DailyOsActions {
                 habitGapSummary = habitGapSummary,
                 doneTodosText = doneTodosText,
                 activeTodosText = activeTodosText,
-                memory = deps.currentUiState().dailyOsState.coachMemory,
+                memory = deps.currentDailyOsState().coachMemory,
                 idekuIdeas = idekuInProgressDtos()
             )
         },
@@ -312,7 +312,7 @@ internal fun buildDailyOsActions(deps: SubAppActionDeps): DailyOsActions {
             DailyOsHelpers.buildBackupJson(
                 habits = dailyOsDao.getAllHabits(),
                 todos = dailyOsDao.getAllTodos(),
-                coachMemory = deps.currentUiState().dailyOsState.coachMemory
+                coachMemory = deps.currentDailyOsState().coachMemory
             )
         },
         onImportJson = { raw ->
@@ -417,7 +417,7 @@ internal fun buildIdekuActions(deps: SubAppActionDeps): IdekuActions {
         },
         onAddCategory = { raw ->
             val clean = raw.trim()
-            val cur = deps.currentUiState().idekuState.categories
+            val cur = deps.currentIdekuState().categories
             if (clean.isEmpty() || cur.any { it.equals(clean, ignoreCase = true) }) {
                 false
             } else {
@@ -428,7 +428,7 @@ internal fun buildIdekuActions(deps: SubAppActionDeps): IdekuActions {
             }
         },
         onDeleteCategory = { cat ->
-            val cur = deps.currentUiState().idekuState.categories
+            val cur = deps.currentIdekuState().categories
             if (cur.size <= 1) {
                 false
             } else {

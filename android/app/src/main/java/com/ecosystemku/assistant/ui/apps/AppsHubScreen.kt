@@ -158,9 +158,15 @@ fun AppsHubScreen(
                 SectionHeaderRow(title = "SNAPSHOT HARI INI", subtitle = "Ringkasan Lintas App")
 
                 // Card A: CuciMoney+ Hero Finance (Room-backed)
-                val cuciBook = remember(cuciMoneyState) { CuciMoneyHelpers.activeBook(cuciMoneyState) }
-                val cuciBalance = remember(cuciMoneyState) { CuciMoneyHelpers.activeBookBalance(cuciMoneyState) }
-                val cuciTodayExp = remember(cuciMoneyState) { CuciMoneyHelpers.activeBookTodayExpense(cuciMoneyState) }
+                val cuciBook = remember(cuciMoneyState.books, cuciMoneyState.currentBookId) {
+                    CuciMoneyHelpers.activeBook(cuciMoneyState)
+                }
+                val cuciBalance = remember(cuciMoneyState.books, cuciMoneyState.accounts, cuciMoneyState.currentBookId) {
+                    CuciMoneyHelpers.activeBookBalance(cuciMoneyState)
+                }
+                val cuciTodayExp = remember(cuciMoneyState.books, cuciMoneyState.transactions, cuciMoneyState.currentBookId) {
+                    CuciMoneyHelpers.activeBookTodayExpense(cuciMoneyState)
+                }
 
                 BentoCard(modifier = Modifier.clickable { onOpenCuciMoney() }) {
                     Row(

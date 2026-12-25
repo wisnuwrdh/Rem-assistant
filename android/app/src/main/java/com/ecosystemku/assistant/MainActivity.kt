@@ -473,6 +473,12 @@ fun EcosystemKuShell(
                     )
 
                     if (selectedTab == AppTab.APPS) {
+                        val kronikEntries by asistenViewModel.kronikEntriesState.collectAsStateWithLifecycle()
+                        val linkkuState by asistenViewModel.linkkuState.collectAsStateWithLifecycle()
+                        val cuciMoneyState by asistenViewModel.cuciMoneyState.collectAsStateWithLifecycle()
+                        val idekuState by asistenViewModel.idekuState.collectAsStateWithLifecycle()
+                        val dailyOsState by asistenViewModel.dailyOsState.collectAsStateWithLifecycle()
+                        val kontenKuState by asistenViewModel.kontenKuState.collectAsStateWithLifecycle()
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -482,12 +488,12 @@ fun EcosystemKuShell(
                         ) {
                             AppsHubScreen(
                                 profileName = asistenState.profileName,
-                                kronikEntries = asistenState.kronikEntries,
-                                linkkuLinks = asistenState.linkkuState.links,
-                                cuciMoneyState = asistenState.cuciMoneyState,
-                                idekuState = asistenState.idekuState,
-                                dailyOsState = asistenState.dailyOsState,
-                                kontenKuState = asistenState.kontenKuState,
+                                kronikEntries = kronikEntries,
+                                linkkuLinks = linkkuState.links,
+                                cuciMoneyState = cuciMoneyState,
+                                idekuState = idekuState,
+                                dailyOsState = dailyOsState,
+                                kontenKuState = kontenKuState,
                                 onOpenKronik = { showKronik = true },
                                 onOpenLinkku = { showLinkku = true },
                                 onOpenCuciMoney = { showCuciMoney = true },
@@ -593,6 +599,7 @@ fun EcosystemKuShell(
         }
 
         if (showKronik) {
+            val kronikEntries by asistenViewModel.kronikEntriesState.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -601,7 +608,7 @@ fun EcosystemKuShell(
                     .clickable(interactionSource = blockerInteraction, indication = null) {}
             ) {
                 KronikScreen(
-                    entries = asistenState.kronikEntries,
+                    entries = kronikEntries,
                     actions = kronikActions,
                     onClose = { showKronik = false },
                     modifier = Modifier.fillMaxSize(),
@@ -611,6 +618,7 @@ fun EcosystemKuShell(
         }
 
         if (showLinkku) {
+            val linkkuState by asistenViewModel.linkkuState.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -619,7 +627,7 @@ fun EcosystemKuShell(
                     .clickable(interactionSource = blockerInteraction, indication = null) {}
             ) {
                 LinkkuScreen(
-                    uiState = asistenState.linkkuState,
+                    uiState = linkkuState,
                     actions = linkkuActions,
                     onClose = { showLinkku = false },
                     onSaveToHookBank = asistenViewModel::saveLinkkuToHookBank,
@@ -629,6 +637,7 @@ fun EcosystemKuShell(
         }
 
         if (showCuciMoney) {
+            val cuciMoneyState by asistenViewModel.cuciMoneyState.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -637,7 +646,7 @@ fun EcosystemKuShell(
                     .clickable(interactionSource = blockerInteraction, indication = null) {}
             ) {
                 CuciMoneyScreen(
-                    uiState = asistenState.cuciMoneyState,
+                    uiState = cuciMoneyState,
                     actions = cuciMoneyActions,
                     onBack = { showCuciMoney = false },
                     onOpenStressTest = { mode, scenario -> activeStressTestSeed = mode to scenario }
@@ -646,6 +655,7 @@ fun EcosystemKuShell(
         }
 
         if (showIdeku) {
+            val idekuState by asistenViewModel.idekuState.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -654,7 +664,7 @@ fun EcosystemKuShell(
                     .clickable(interactionSource = blockerInteraction, indication = null) {}
             ) {
                 IdekuScreen(
-                    uiState = asistenState.idekuState,
+                    uiState = idekuState,
                     actions = idekuActions,
                     onClose = { showIdeku = false },
                     onPromoteToKontenKu = asistenViewModel::promoteIdekuToKontenKu,
@@ -665,6 +675,7 @@ fun EcosystemKuShell(
         }
 
         if (showDailyOs) {
+            val dailyOsState by asistenViewModel.dailyOsState.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -673,7 +684,7 @@ fun EcosystemKuShell(
                     .clickable(interactionSource = blockerInteraction, indication = null) {}
             ) {
                 DailyOsScreen(
-                    uiState = asistenState.dailyOsState,
+                    uiState = dailyOsState,
                     actions = dailyOsActions,
                     onClose = { showDailyOs = false },
                     modifier = Modifier.fillMaxSize()
@@ -698,6 +709,7 @@ fun EcosystemKuShell(
         }
 
         if (showKontenKu) {
+            val kontenKuState by asistenViewModel.kontenKuState.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -706,7 +718,7 @@ fun EcosystemKuShell(
                     .clickable(interactionSource = blockerInteraction, indication = null) {}
             ) {
                 KontenKuScreen(
-                    uiState = asistenState.kontenKuState,
+                    uiState = kontenKuState,
                     actions = wrappedKontenKuActions,
                     onClose = { showKontenKu = false },
                     profileName = asistenState.profileName,
@@ -895,6 +907,7 @@ private fun SetelanTabHost(
     onStartSkillCreator: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val dailyOsNotifTimes by asistenViewModel.dailyOsNotifTimes.collectAsStateWithLifecycle()
     SetelanScreen(
         profileName = asistenState.profileName,
         lastBackupLabel = asistenState.lastBackupLabel,
@@ -929,8 +942,8 @@ private fun SetelanTabHost(
         localPiperTestMessage = asistenState.localPiperTestMessage,
         notifHabitEnabled = asistenState.notifHabitEnabled,
         notifTodoEnabled = asistenState.notifTodoEnabled,
-        notifHabitTime = asistenState.dailyOsState.notifHabitTime,
-        notifTodoTime = asistenState.dailyOsState.notifTodoTime,
+        notifHabitTime = dailyOsNotifTimes.first,
+        notifTodoTime = dailyOsNotifTimes.second,
         proactiveNotifEnabled = asistenState.proactiveNotifEnabled,
         proactiveFinanceEnabled = asistenState.proactiveFinanceEnabled,
         proactiveHabitsEnabled = asistenState.proactiveHabitsEnabled,
