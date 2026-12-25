@@ -3,7 +3,7 @@
 **EcosystemKu — Asisten Rem** (`com.ecosystemku.assistant`) adalah aplikasi **Android Native** dengan karakter interaktif **Live2D (Cubism 4 — Rem)**, ikon launcher kustom (`ic_launcher_rem_photo.jpg`), arsitektur 3-tab (**Asisten** · **Apps** · **Setelan**), serta **7 modul produktivitas & utilitas lokal**: **Daily OS**, **CuciMoney+**, **IdeKu**, **Kronik**, **LinkKu**, **KontenKu**, dan **Hesych**.
 
 Repositori ini difokuskan **100% pada aplikasi Android (`android/`)**:
-* **Android Native App (`android/`):** Kotlin + Jetpack Compose + Material 3 + Room SQLite (**v22** + **7 tabel FTS4**) + WebView Live2D + Media3 ExoPlayer + Piper VITS lokal (`sherpa-onnx`) — berjalan **100% standalone (BYOK / Bring Your Own Key)** langsung dari perangkat ke penyedia LLM & TTS pilihan pengguna.
+* **Android Native App (`android/`):** Kotlin + Jetpack Compose + Material 3 + Room SQLite (**v23** + **13 indeks B-tree** + **7 tabel FTS4**) + WebView Live2D + Media3 ExoPlayer + Piper VITS lokal (`sherpa-onnx`) — berjalan **100% standalone (BYOK / Bring Your Own Key)** langsung dari perangkat ke penyedia LLM & TTS pilihan pengguna.
 
 ---
 
@@ -13,7 +13,7 @@ Repositori ini difokuskan **100% pada aplikasi Android (`android/`)**:
 - [2. Live2D Stage, Sistem Audio TTS, & Pemutar Media](#2-live2d-stage-sistem-audio-tts--pemutar-media)
 - [3. Protokol Tag Chat Rem](#3-protokol-tag-chat-rem)
 - [4. Ekosistem Sub-App, Setelan, & Komponen UI](#4-ekosistem-sub-app-setelan--komponen-ui)
-- [5. Skema Database Android (Room v22 + FTS4)](#5-skema-database-android-room-v22--fts4)
+- [5. Skema Database Android (Room v23 + FTS4)](#5-skema-database-android-room-v23--fts4)
 - [6. Struktur Proyek](#6-struktur-proyek)
 - [7. Android Studio, Signing, Build APK, & CI/CD](#7-android-studio-signing-build-apk--cicd)
 - [8. Status Saat Ini & Pengujian Otomatis](#8-status-saat-ini--pengujian-otomatis)
@@ -30,7 +30,7 @@ flowchart LR
         UI["Jetpack Compose UI\n(Asisten · Apps · Setelan · Otak Digital)"]
         VM["AsistenViewModel\n(StateFlow, Sessions, Sub-Apps)"]
         ORCH["domain/asisten Pipeline\n(Orchestrator · PromptBuilder · SearchEngine · ActionDispatcher)"]
-        DB[("Room SQLite v22\n28 Entities + 7 FTS4 Virtual Tables")]
+        DB[("Room SQLite v23\n28 Entities + 13 Indeks + 7 FTS4 Virtual Tables")]
         KS["ApiKeyStore\n(Android Keystore AES-256-GCM)"]
         WV["WebView Live2D\n(stage.html + stage.js + Cubism 4)"]
         EXO["TtsAudioManager\n(ExoPlayer + Piper VITS + AudioTrack)"]
@@ -60,7 +60,7 @@ flowchart LR
 
 ### Prinsip Desain Kunci
 * **Bring Your Own Key (BYOK), Zero Hardcoded Secrets:** Tidak ada API key bawaan di repositori. Kredensial LLM, Vision, STT, ElevenLabs, dan Fish Audio disimpan terenkripsi **AES-256-GCM** di `AndroidKeyStore` (`ApiKeyStore.kt`).
-* **Koneksi Langsung Tanpa Proxy Server:** Seluruh client jaringan Android (`ChatSseClient`, `DirectLlmClient`, `CloudSttClient`, `TtsAudioManager`, `MemoryClient`, `KronikMoodClient`, `IdekuAiClient`, `DailyOsAiClient`, `KontenKuAiClient`, `LinkkuMetaClient`) berkomunikasi langsung ke endpoint tujuan.
+* **Koneksi Langsung Tanpa Proxy Server:** Seluruh client jaringan Android (`ChatSseClient` & `HesychViewModel` berbagi pool `AppHttpClient`, ditambah `DirectLlmClient`, `CloudSttClient`, `TtsAudioManager`, `MemoryClient`, `KronikMoodClient`, `IdekuAiClient`, `DailyOsAiClient`, `KontenKuAiClient`, `LinkkuMetaClient`) berkomunikasi langsung ke endpoint tujuan.
 * **WebView Khusus Stage Live2D:** Seluruh UI memakai Jetpack Compose; WebView hanya dipakai di layer panggung untuk merender aset `android/app/src/main/assets/live2d/` melalui `WebViewAssetLoader`.
 * **Local-First & Portable:** Seluruh data obrolan, memori, Knowledge Graph, skill, dan 7 modul produktivitas tersimpan lokal di SQLite/filesDir serta dapat di-export/import sebagai **Ecosystem ZIP v3** maupun **Cloud Backup Google Drive (`appDataFolder`)**.
 * **Diagnostik Crash Terisolasi:** `EcosystemKuApp` memasang `UncaughtExceptionHandler` yang mengalihkan crash ke `CrashActivity` pada proses terpisah (`:crash`) dengan stacktrace lengkap dan tombol **Salin Error**.
@@ -69,7 +69,7 @@ flowchart LR
 
 ## 1. Asisten Virtual Rem & Pipeline Konteks
 
-Pipeline AI dipisahkan dari `AsistenViewModel` ke paket [`domain/asisten/`](android/app/src/main/java/com/ecosystemku/assistant/domain/asisten/) (`AsistenPipelineFactory`, `RemChatOrchestrator`, `RemPromptBuilder`, `RemSessionStore`, `LocalArchiveSearchEngine`, `RemActionDispatcher`, `RemVoiceClipSelector`, `CallSentenceSplitter`, `CallTurnEndpointHelper`, `ListeningCommandHelper`):
+Pipeline AI dipisahkan dari `AsistenViewModel` ke paket [`domain/asisten/`](android/app/src/main/java/com/ecosystemku/assistant/domain/asisten/) (`AsistenPipelineFactory`, `RemChatOrchestrator`, `RemPromptBuilder`, `RemSessionStore`, `LocalArchiveSearchEngine`, `RemActionDispatcher`, `RemVoiceClipSelector`, `SubAppSnapshotLoader`, `CallSentenceSplitter`, `CallTurnEndpointHelper`, `ListeningCommandHelper`):
 
 ### A. Penyusunan Prompt Selektif (`RemPromptBuilder`)
 Sebelum memanggil LLM, klien menyusun konteks adaptif dengan *token budgeting* selektif:
@@ -91,7 +91,7 @@ Sebelum memanggil LLM, klien menyusun konteks adaptif dengan *token budgeting* s
 1. **Round Loop (`RemChatOrchestrator` + `PromptTurnCache` + `ReasoningEffortPreset`):**
    * Mengirim maksimal 10 pesan terakhir + `personalizedPrompt` via SSE (`/chat/completions`) dengan preset `max_tokens` (`1000` / `1800` / `3000`) dan opsi **Tingkat penalaran** (`Otomatis` / `Rendah` / `Sedang` / `Tinggi` lewat `ReasoningEffortMenuSection` di chat utama & Overlay; `Sedang` menjaga lantai `max_tokens >= 1800`, `Tinggi >= 3000`, Mode Telepon memakai `Rendah`, dengan auto-fallback & cache per `(baseUrl, model)` bila endpoint menolak `reasoning_effort`).
    * Dalam mode `Otomatis` (`ToolCallMode.AUTO`), `RemToolDefinitions.toolsForContext` menyusun skema **OpenAI Tool Calling** dinamis (`manage_skill` hanya saat konteks skill, `read_document` hanya saat ada lampiran dokumen), mengurai `delta.tool_calls` via `ToolCallMapper`, menyaring kebocoran markup DSML/Harmony `<|channel|>` di `SseTagParser`, memulihkan respons kosong/`max_tokens` reasoning, dan otomatis *fallback* + cache ke mode Tag Teks jika endpoint mengembalikan HTTP 400/422.
-   * Sepanjang giliran multi-putaran (`step 0..8`), `PromptTurnCache` meng-cache konteks DB statis tanpa full-table scan. Tombol **Stop** membatalkan `streamJob` dan audio seketika.
+   * Sepanjang giliran multi-putaran (`step 0..8`), `PromptTurnCache` meng-cache konteks DB statis tanpa full-table scan (`SubAppSnapshotLoader` memuat snapshot modul secara on-demand, dan `invalidateSubAppContext()` membersihkan seluruh 7 slot cache: `subAppContext`, `base`, `skillKey`, `skillSlice`, `candidateJournals`, `modulesKey`, `modulesSlice`). Tombol **Stop** membatalkan `streamJob` dan audio seketika.
 2. **Pencarian Arsip Lokal Hibrida FTS4 & Pembaca Dokumen Adaptif (`LocalArchiveSearchEngine` & `ChatDocumentProcessor`):**
    * Menggabungkan **SQLite FTS4 `MATCH`** (7 tabel virtual) dengan `IndonesianQueryExpander` dan `HybridSearchScorer` (BM25-inspired + frasa + *recency decay*), plus parser filter terstruktur `cuci`/`ideku`/`konten`/`device`/`kg`.
    * Mendukung **Multimodal Input (Vision)** maks 2 gambar/pesan (`VisionPayloadHelper`) serta lampiran **`.pdf` / `.md` / `.txt` / `.json`** maks 2 dokumen/pesan (`ChatAttachmentStorage`): PDF diekstrak offline via `pdfbox-android` (`PdfTextExtractor`) langsung dari stream tanpa menduplikasi biner, disaring header/footer berulang & nomor halaman, dengan anggaran dokumen hingga `120.000` karakter (`maxContentChars` di `ChatSseClient`) dan *auto-compact fallback* ke `16.000` karakter + peta struktur & pembacaan bertahap `read_document`.
@@ -220,32 +220,33 @@ Respons LLM dapat menyertakan tag tersembunyi berikut (dibersihkan dari bubble c
 
 ## 4. Ekosistem Sub-App, Setelan, & Komponen UI
 
-Seluruh overlay sub-app dibungkus pointer blocker di `MainActivity.kt` agar sentuhan tidak tembus ke `AppsHubScreen`, menggunakan `DateTimeFormatter` statis, `ThreadLocal<NumberFormat>`, [`BoundedLruCache`](android/app/src/main/java/com/ecosystemku/assistant/data/local/BoundedLruCache.kt), dan `LazyColumn` ber-`key` stabil.
+Seluruh overlay sub-app dibungkus pointer blocker di `MainActivity.kt` agar sentuhan tidak tembus ke `AppsHubScreen`, menggunakan `DateTimeFormatter` statis (`HUB_DATE_FMT` + kunci `remember` sempit di `AppsHubScreen.kt`), `ThreadLocal<NumberFormat>`, [`BoundedLruCache`](android/app/src/main/java/com/ecosystemku/assistant/data/local/BoundedLruCache.kt), dan `LazyColumn` ber-`key` stabil. State 6 modul diiris keluar dari `AsistenUiState` menjadi `StateFlow` terpisah ber-`SharingStarted.WhileSubscribed(5_000)` (`kronikWindowState`, `linkkuState`, `cuciMoneyState`, `idekuState`, `dailyOsState`, `kontenKuState`, ditambah `dailyOsNotifTimes` untuk `SetelanTabHost`), dengan `CuciMoneyPrimaryDbBundle` bertipe kuat (tanpa `@Suppress("UNCHECKED_CAST")`) dan `SubAppSnapshotLoader` agar `AssistOverlayViewModel` tidak menjalankan observer modul secara eager. Ekspor/impor SAF 5 modul sub-app dipindahkan ke `SafFileIo` (`Dispatchers.IO`, aman `CancellationException`; di samping stream lokal di `HesychExtraSheets.kt`), sementara alokasi `Path`/`Brush` Canvas di-cache dengan `Modifier.drawWithCache`.
 
 ### 1. Daily OS (`dailyos/`)
 * **Tabs (`DailyOsTab`):** `HABIT`, `TODO`, `STATS`, `AI` + tombol `SETTINGS` di Top Bar.
-* **Fitur:** Habit tracker harian (sub-task & `activeDaysJson` + log riwayat per tanggal), To-Do mode `Daftar` & `Kalender` (`DailyOsTodoViewMode`: prioritas `urgent`/`soon`/`normal`, kalender bulanan, penjadwalan cepat, deadline, sub-task), statistik konsistensi, notifikasi terjadwal (`DailyOsNotificationHelper`), serta 4 mode AI (`coach`, `memory`, `parse_todo`, `recommend_todo`).
+* **Fitur & Optimasi:** Habit tracker harian (sub-task & `activeDaysJson` + log riwayat per tanggal), To-Do mode `Daftar` & `Kalender` (`DailyOsTodoViewMode`: prioritas `urgent`/`soon`/`normal`, kalender bulanan, penjadwalan cepat, deadline, sub-task), statistik konsistensi (`DailyOsStatsTab.kt` dengan `drawWithCache`), notifikasi terjadwal (`DailyOsNotificationHelper`), serta 4 mode AI (`coach`, `memory`, `parse_todo`, `recommend_todo`). `DailyOsModels.kt` meng-*hoist* `DateTimeFormatter`/`Regex` dan memakai `earliestValidLogDate` untuk *early-exit* loop streak; `DailyOsDao.getMaxTodoSortOrder()` menghitung agregat langsung di SQLite; dan `DailyOsAiClient` memakai `DirectLlmClient.extractFirstValidJsonElement` + `coerceInputValues = true`.
 
 ### 2. CuciMoney+ (`cucimoney/`)
 * **Tabs (`CuciTab`):** `BUKU`, `DOMPET`, `ANALISIS` (`ALL`, `EXPENSE`, `INCOME`, `BUDGET`), `TABUNGAN`, `LAINNYA`, dengan bottom bar terang + FAB `+` untuk Catat Transaksi (`Pengeluaran`, `Pemasukan`, `Transfer`).
-* **Fitur & Visual:** Tema **Obsidian + Lime** dengan angka tabular (`tnum`), kartu dompet vektor bermerek (`CuciMoneyWalletCards.kt`: *SeaBank*, *DANA*, *GoPay*, *BNI*, *ShopeePay*, *Dana Cash*, plus *Lime Volt*/*Sky Ice*/*Obsidian Matte* via `cm_card_styles`), ikon vektor `Icons.Outlined.*` (`CuciMoneyIcons.kt`), grafik arus kas dual-spline 6 bulan & ring gauge *Master Budget*, manajemen multi-buku/kategori/anggota, export CSV & backup/restore JSON, serta tabungan Wishlist (setor, cairkan/batalkan, **Uji Dampak 0-token** via `StressTestPreviewSheet`, & sinkron realisasi **IdeKu**).
+* **Fitur & Visual:** Tema **Obsidian + Lime** dengan angka tabular (`tnum`), kartu dompet vektor bermerek (`CuciMoneyWalletCards.kt`: *SeaBank*, *DANA*, *GoPay*, *BNI*, *ShopeePay*, *Dana Cash*, plus *Lime Volt*/*Sky Ice*/*Obsidian Matte* via `cm_card_styles`), ikon vektor `Icons.Outlined.*` (`CuciMoneyIcons.kt`), grafik arus kas dual-spline 6 bulan & ring gauge *Master Budget* (`CuciMoneyCharts.kt`, `CuciMoneyTabsSecondary.kt`, dan `CuciMoneyWalletCards.kt` memakai `drawWithCache`), manajemen multi-buku/kategori/anggota, export CSV & backup/restore JSON, serta tabungan Wishlist (setor, cairkan/batalkan, **Uji Dampak 0-token** via `StressTestPreviewSheet`, & sinkron realisasi **IdeKu**).
+* **Windowing & Kueri Terindeks (Opsi 1A):** Flow default per buku dibatasi 90 hari aktif (`observeTransactionsForBookSince`), sementara seluruh tampilan historis memakai kueri DAO penuh terindeks: `Buku`, `AccountDetailModal` (kurva global lintas-buku via `getTransactionsByAccountGlobalAndDateRange`), `Analisis` (`MONTH`/`YEAR`/`ALL`), `CategoryTransactionsModal`, `BudgetDetailSheet`, `SearchTransactionsModal`, `AllTransactionsSheet`, hitung global `Lainnya`/`CategoryModal`, guard pemuatan pasangan `transferPair` >90 hari (`getTransactionsByPair`), serta export/backup riwayat penuh.
 
 ### 3. IdeKu (`ideku/`)
 * **Mode Tampilan (`IdekuViewMode`):** `GROUP`, `FLAT`, `GRID`.
-* **Fitur:** Mengelola **Idea** (kategori, prioritas, catatan, jalur eksekusi, **Uji Kapasitas Proyek 0-Token**, & promosi **"Jadikan Konten"** ke KontenKu) dan **Wishlist** (harga, **Uji Dampak Beli 0-Token**, & sinkron dua arah `CuciWishlistEntity`), plus fitur AI **Perkaya** & **Breakdown Prompt**.
+* **Fitur:** Mengelola **Idea** (kategori, prioritas, catatan, jalur eksekusi, **Uji Kapasitas Proyek 0-Token**, & promosi **"Jadikan Konten"** ke KontenKu) dan **Wishlist** (harga, **Uji Dampak Beli 0-Token**, & sinkron dua arah `CuciWishlistEntity`), plus fitur AI **Perkaya** & **Breakdown Prompt** (`IdekuAiClient` membersihkan blok `<think>` dan hanya membuka *outer code fence* seimbang agar prosa serta blok bersarang tetap utuh).
 
 ### 4. Kronik (`kronik/`)
-* **Fitur:** Jurnal pribadi (markdown/plain, pin, arsip, ekspor/impor JSON) dengan **pengelompokan Bab otomatis per 3 bulan** (`KronikHelpers.groupEntriesIntoChapters`: `Bab I, II, III...` lipat-buka), **11 tema cover & kertas interaktif** (`KronikThemes.kt` + `KronikCoverStore` + sinkron kontras system bar), serta **7 status mood** + deteksi mood AI otomatis.
+* **Fitur & Paginasi (Opsi 2A):** Jurnal pribadi (markdown/plain, pin, arsip, ekspor/impor JSON) dengan **pengelompokan Bab otomatis per 3 bulan** (`KronikHelpers.groupEntriesIntoChapters`: `Bab I, II, III...` lipat-buka), **paginasi kronologis per batas kuartal** (`observeVisibleDateMeta` + `observeVisibleEntriesFromDate` tanpa `pinned DESC`, penomoran global `Bab`/`Hal.` akurat di `Daftar Isi` & editor, tombol **"Muat bab lebih lama"**, serta `getVisibleEntries` tetap utuh untuk konteks Rem), **11 tema cover & kertas interaktif** (`KronikThemes.kt` dengan `drawWithCache` + `KronikCoverStore` + sinkron kontras system bar), serta **7 status mood** + deteksi mood AI otomatis (`KronikMoodClient` memakai `DirectLlmClient.unwrapThinkAndCodeFence`).
 
 ### 5. LinkKu (`linkku/`)
-* **Fitur:** Pengelola bookmark dengan kategori, tag, auto-fetch judul & `og:image`/thumbnail YouTube (`LinkkuMetaClient`), aksi **"Simpan ke Bank Hook"** ke KontenKu, serta **Mode Privat ber-PIN 4-digit** terenkripsi **PBKDF2 (100.000 iterasi) + AES-GCM** (`LinkkuCrypto`).
+* **Fitur:** Pengelola bookmark dengan kategori, tag, auto-fetch judul & `og:image`/thumbnail YouTube (`LinkkuMetaClient`: `YOUTUBE_ID_REGEX` *hoisted*, guard redirect SSRF maks 3 hop, validasi `Content-Type` `image/*`, batas `4 MiB`, downsampling `inSampleSize` ke `512 px`, dan `LruCache` terbatasi `8 MiB`), aksi **"Simpan ke Bank Hook"** ke KontenKu, serta **Mode Privat ber-PIN 4-digit** terenkripsi **PBKDF2 (100.000 iterasi) + AES-GCM** (`LinkkuCrypto`).
 
 ### 6. KontenKu (`kontenku/`)
-* **Tabs (`KontenKuTab`):** `Dapur Konten` (`DAPUR`), `Jadwal` (`JADWAL`), `Profil & Catatan` (`PROFIL`).
+* **Tabs (`KontenKuTab`):** `Dapur Konten` (`DAPUR` / `KontenKuDapurTab.kt`), `Jadwal` (`JADWAL` / `KontenKuJadwalTab.kt`), `Profil & Catatan` (`PROFIL` / `KontenKuProfilTab.kt`), dengan modal terpisah di `KontenKuEditorModals.kt` & `KontenKuAiModals.kt`.
 * **Fitur:** Pipeline 4 status (*Masih Ide*, *Lagi Ditulis*, *Siap Posting*, *Sudah Tayang*), tujuan konten (*Tarik Orang Baru*, *Beri Edukasi*, *Jualan / Ajak Beli*), fitur AI (`KontenKuAiClient`: *3 Variasi Pembuka*, *Ubah Format / Repurpose*, *Bantu Atur Jadwal*, *Saran Pilar*), kalender Senin–Minggu + **Uji Target Konten Mingguan (0-Token)**, **Kirim ke Daily OS**, **Brand IQ**, **Bank Hook** + input suara, review mingguan, serta handoff **Poles Bareng Rem** / **Evaluasi di Chat Rem** (`kontenku-strategist`).
 
 ### 7. Hesych (`hesych/`)
-* **Fitur:** Vault password terenkripsi AES-256-GCM + Argon2id/PBKDF2 + TOTP + deteksi kesehatan/breach + biometrik + perlindungan `FLAG_SECURE`.
+* **Fitur:** Vault password terenkripsi AES-256-GCM + Argon2id/PBKDF2 + TOTP + deteksi kesehatan/breach (`HesychViewModel` berbagi pool `AppHttpClient`) + biometrik + perlindungan `FLAG_SECURE`, ditambah `HesychDecryptCache` untuk cache dekripsi vault inkremental di luar lock (`shouldCommit` + `@Volatile clearEpoch`, dibersihkan via `clear()` saat lock, ganti DEK, & `onCleared()`).
 
 ### 8. Setelan (`SetelanScreen.kt` & 6 Sub-Halaman Kategori)
 Halaman utama `Hub` (`SetelanScreen.kt` + `SetelanComponents.kt`) mengoordinasikan **Profil**, **Tampilan** (Mode Warna, Kostum, Wallpaper manual), **Tentang**, serta **6 sub-halaman terpisah** (`BackHandler`):
@@ -262,9 +263,9 @@ Halaman utama `Hub` (`SetelanScreen.kt` + `SetelanComponents.kt`) mengoordinasik
 
 ---
 
-## 5. Skema Database Android (Room v22 + FTS4)
+## 5. Skema Database Android (Room v23 + FTS4)
 
-`AssistantDatabase` (`version = 22`, `exportSchema = true`) mengelola **28 Entity standar** serta **7 Entitas Virtual FTS4 (`@Fts4`)** dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_21_22` beserta trigger sinkronisasi otomatis Room FTS4:
+`AssistantDatabase` (`version = 23`, `exportSchema = true`) mengelola **28 Entity standar**, **13 indeks sekunder B-tree (`@Index`)** di **7 tabel modul** (6 modul sub-app), serta **7 Entitas Virtual FTS4 (`@Fts4`)** dengan migrasi eksplisit `MIGRATION_1_2` hingga `MIGRATION_22_23` beserta trigger sinkronisasi otomatis Room FTS4:
 
 | Domain | Entity | Peran Utama |
 | --- | --- | --- |
@@ -296,7 +297,21 @@ Halaman utama `Hub` (`SetelanScreen.kt` + `SetelanComponents.kt`) mengoordinasik
 | **Hesych (Vault)** | `HesychItemEntity` | Item vault terenkripsi AES-256-GCM (`title`, `username`, `password`, `totpSecret`, `customFieldsJson`, metadata) |
 | | `HesychHistoryEntity` | Riwayat password lama per item (maks 10 entri) |
 | | `HesychMetaEntity` | Envelope kunci Argon2id/PBKDF2 (`pw_envelope`) & verifier vault |
-| **Indeks FTS4 (`v22`)** | `KronikFtsEntity` · `IdekuFtsEntity` · `ChatMessageFtsEntity` · `KgNodeFtsEntity` · `UserMemoryFtsEntity` · `SkillReferenceFtsEntity` · `ContentItemFtsEntity` | Tabel virtual SQLite FTS4 yang disinkronkan otomatis oleh trigger untuk kueri `MATCH` cepat lintas-arsip, referensi skill, & KontenKu |
+| **Indeks FTS4 (sejak v22)** | `KronikFtsEntity` · `IdekuFtsEntity` · `ChatMessageFtsEntity` · `KgNodeFtsEntity` · `UserMemoryFtsEntity` · `SkillReferenceFtsEntity` · `ContentItemFtsEntity` | Tabel virtual SQLite FTS4 yang disinkronkan otomatis oleh trigger untuk kueri `MATCH` cepat lintas-arsip, referensi skill, & KontenKu |
+
+### Indeks Sekunder B-Tree (`MIGRATION_22_23` — `v23`)
+
+| Tabel | Jumlah | Indeks (`@Index`) |
+| --- | :---: | --- |
+| `cuci_transactions` | 5 | `(bookId, date, createdAt)`, `(bookId, accountId, date)`, `(bookId, categoryId)`, `(transferPair)`, `(accountId)` |
+| `cuci_master_budgets` | 1 | `(bookId, year, month)` |
+| `dailyos_todos` | 1 | `(done, deadline, sortOrder)` |
+| `kronik_entries` | 2 | `(isArchived, date)`, `(isArchived, pinned, date)` |
+| `linkku_links` | 1 | `(isPrivate, ts)` |
+| `ideku_ideas` | 1 | `(type, status)` |
+| `content_items` | 2 | `(scheduledDate, status)`, `(updatedAt)` |
+
+*Kueri pendamping:* `DailyOsDao.getMaxTodoSortOrder()`, kueri riwayat penuh terindeks di `CuciMoneyDao` (`observeTransactionsForBookSince`, `getTransactionsByPair`, `getTransactionsByAccountGlobalAndDateRange`, `getTransactionsByBookCategoryAndDateRange`, `countTransactionsByCategoryAllBooks`, dsb.), serta paginasi kuartal di `KronikDao` (`observeVisibleDateMeta`, `observeVisibleEntriesFromDate`).
 
 ---
 
@@ -312,7 +327,7 @@ Halaman utama `Hub` (`SetelanScreen.kt` + `SetelanComponents.kt`) mengoordinasik
 │       ├── rem-assistant.jks          # Keystore tetap debug/release agar update APK menimpa versi lama
 │       └── src/
 │           ├── androidTest/           # AssistantDatabaseMigrationTest (MigrationTestHelper + schemas)
-│           ├── test/                  # 79 JVM unit tests
+│           ├── test/                  # 96 JVM unit tests
 │           └── main/
 │               ├── assets/live2d/     # stage.html, stage.js, vendor Cubism4/Pixi, model Maid & Swimsuit + 96 audio .mp3
 │               ├── assets/skills/     # 8 skill markdown bawaan (cucimoney-financial-advisor, digital-twin-interviewer, future-stress-test, ideku-execution-strategist, kontenku-strategist, kronik-reflection-therapist, rem-skill-architect, weekly-life-review)
@@ -322,21 +337,28 @@ Halaman utama `Hub` (`SetelanScreen.kt` + `SetelanComponents.kt`) mengoordinasik
 │                   ├── data/audio/        # TtsAudioManager, CloudTtsPipeline, CallAudioRouter, CallAudioModes, CallBargeInMonitor, CallEarconPlayer, CallVadRecorder, RemCallService, RemCallAudioLoopController, RemMediaPlaybackService, RemMediaControllerHost, DocumentBookPlayer, DocumentSpeechPlanner, LocalMusicRepository, PlaybackSource, ListeningPlaybackActions, BookBookmarkStore, TtsProvider, ElevenLabsTtsProvider, FishAudioTtsProvider, TtsProviderRegistry, TtsEngineMode, IndonesianTtsNormalizer, InMemoryWavDataSource, LocalPiperModelStore, LocalPiperTtsEngine, & LocalPiperOnnxMetadataHelper
 │                   ├── data/backup/       # EcosystemBackupRepository, SkillBackupCodec, & KontenKuBackupCodec
 │                   ├── data/cloud/        # CloudBackupModels, CloudBackupCrypto, GoogleDriveBackupClient, & CloudBackupWorker
-│                   ├── data/hesych/       # HesychCrypto, HesychTotp, HesychPasswordGenerator, HesychHealth, HesychBreachChecker, HesychBiometric, HesychBackupCodec, & HesychVaultRepository
+│                   ├── data/hesych/       # HesychCrypto, HesychDecryptCache, HesychTotp, HesychPasswordGenerator, HesychHealth, HesychBreachChecker, HesychBiometric, HesychBackupCodec, & HesychVaultRepository
 │                   ├── data/kg/           # KnowledgeGraphModels, KnowledgeGraphRepository, BehavioralSignalSync, & SimilarityBenchmark
-│                   ├── data/local/        # AssistantDatabase (v22 + FTS4), BoundedLruCache, ChatAttachmentStorage, ChatDocumentProcessor, PdfTextExtractor, ApiKeyStore, Entities, FtsEntities, & DAOs
-│                   ├── data/network/      # ChatSseClient, CloudSttClient, VisionPayloadHelper, ToolCallingModels, ToolCallMapper, DirectLlmClient, MemoryClient, SseTagParser, UrlSafetyFilter, LinkkuMetaClient, DailyOsAiClient, IdekuAiClient, KronikMoodClient, & KontenKuAiClient
+│                   ├── data/local/        # AssistantDatabase (v23 + 13 indeks + FTS4), BoundedLruCache, ChatAttachmentStorage, ChatDocumentProcessor, PdfTextExtractor, ApiKeyStore, Entities, FtsEntities, & DAOs
+│                   ├── data/network/      # AppHttpClient, ChatSseClient, CloudSttClient, VisionPayloadHelper, ToolCallingModels, ToolCallMapper, DirectLlmClient, MemoryClient, SseTagParser, UrlSafetyFilter, LinkkuMetaClient, DailyOsAiClient, IdekuAiClient, KronikMoodClient, & KontenKuAiClient
 │                   ├── data/search/       # IndonesianQueryExpander & HybridSearchScorer
 │                   ├── data/skills/       # RemSkillRegistry, SkillMarkdownParser, MarkdownReferenceChunker, SkillFileStore, SkillReferenceRetriever, ExternalSkillSyncManager, & SkillUiModels
 │                   ├── device/            # AndroidDeviceBridge
-│                   ├── domain/asisten/    # AsistenPipelineFactory, RemChatOrchestrator, RemEmotionalState, RemPromptBuilder, RemSessionStore, RemVoiceClipSelector, CallSentenceSplitter, CallTurnEndpointHelper, ListeningCommandHelper, LocalArchiveSearchEngine, & RemActionDispatcher
+│                   ├── domain/asisten/    # AsistenPipelineFactory, RemChatOrchestrator, RemEmotionalState, RemPromptBuilder, RemSessionStore, RemVoiceClipSelector, SubAppSnapshotLoader, CallSentenceSplitter, CallTurnEndpointHelper, ListeningCommandHelper, LocalArchiveSearchEngine, & RemActionDispatcher
 │                   ├── domain/stresstest/ # FutureStressTestModels & FutureStressTestEngine
 │                   ├── live2d/            # Live2DStageController
 │                   ├── notifications/     # DailyOsNotificationHelper, DailyOsAlarmReceiver, ProactiveEvaluator, ProactiveCheckWorker, & BootReceiver
 │                   └── ui/
 │                       ├── asisten/       # AsistenScreen, RemCallScreen, RemVoiceInputDialog, ListeningPlayerSheet, MusicLibrarySheet, AsistenViewModel, AsistenCloudBackupDelegate, AsistenSubAppActions, AsistenProductivityActions, AsistenCuciMoneyActions, & AsistenLifeContentActions
 │                       ├── assist/        # RemAssistOverlayActivity, AssistOverlaySheet, & AssistOverlayViewModel
-│                       ├── apps/          # AppsHubScreen + cucimoney/, dailyos/, hesych/, ideku/, kontenku/, kronik/, linkku/
+│                       ├── apps/          # AppsHubScreen, SafFileIo, + modul terstruktur:
+│                       │                  #   cucimoney/ (CuciMoneyScreen, CuciMoneyModels, CuciMoneyIcons, CuciMoneyWalletCards, CuciMoneyCharts, CuciMoneyTabsPrimary, CuciMoneyTabsSecondary, CuciMoneyTabungan, CuciMoneyAccountModals, CuciMoneyTransactionModal)
+│                       │                  #   dailyos/   (DailyOsScreen, DailyOsModels, DailyOsHabitTab, DailyOsTodoTab, DailyOsStatsTab, DailyOsAiTab, DailyOsModals)
+│                       │                  #   hesych/    (HesychScreen, HesychViewModel, HesychSheets, HesychExtraSheets)
+│                       │                  #   ideku/     (IdekuScreen, IdekuModels, IdekuModals)
+│                       │                  #   kontenku/  (KontenKuScreen, KontenKuModels, KontenKuDapurTab, KontenKuJadwalTab, KontenKuProfilTab, KontenKuEditorModals, KontenKuAiModals)
+│                       │                  #   kronik/    (KronikScreen, KronikModels, KronikThemes, KronikSpreadView, KronikEditorView)
+│                       │                  #   linkku/    (LinkkuScreen, LinkkuModels, LinkkuComponents, LinkkuDialogs)
 │                       ├── components/    # MentionCommandSuggestionsPopup, ReasoningEffortMenuSection, RemAlertDialog, RemAvatar, RemFormattedText, RemInputDialog, RemPickers, RemToast, & StressTestPreviewSheet
 │                       ├── kg/            # KnowledgeGraphScreen
 │                       ├── navigation/    # BottomNavBar
@@ -373,10 +395,13 @@ Halaman utama `Hub` (`SetelanScreen.kt` + `SetelanComponents.kt`) mengoordinasik
 ## 8. Status Saat Ini & Pengujian Otomatis
 
 ### Ringkasan Status
-* Pipeline AI standalone BYOK aktif penuh dengan SSE streaming, Native Tool Calling auto-fallback, `ReasoningEffortPreset`, pembaca dokumen adaptif `.pdf`/`.md`/`.txt`/`.json`, Personal Knowledge Graph (Room v22 + FTS4), **8 skill bawaan** + skill eksternal/internal + referensi FTS4, **7 modul produktivitas**, **124 klip suara bawaan**, Cloud TTS modular, **Piper VITS lokal dwibahasa (`ID + EN`, `ENCODING_PCM_16BIT`)**, layanan media latar `@listeningbook` & `@playmusic`, Mode Telepon hands-free (AEC barge-in + background TWS service + Cloud STT), Overlay Asisten Sistem, serta backup ZIP v3 + Google Drive.
-* Pemecahan file UI/parser berukuran besar yang tersisa (`AsistenScreen.kt`, `DailyOsScreen.kt`, `LinkkuScreen.kt`, `SseTagParser.kt`, `KontenKuScreen.kt`) bersifat opsional.
+* Pipeline AI standalone BYOK aktif penuh dengan SSE streaming, Native Tool Calling auto-fallback, `ReasoningEffortPreset`, pembaca dokumen adaptif `.pdf`/`.md`/`.txt`/`.json`, Personal Knowledge Graph (Room v23 + 13 indeks B-tree + FTS4), **8 skill bawaan** + skill eksternal/internal + referensi FTS4, **7 modul produktivitas**, **124 klip suara bawaan**, Cloud TTS modular, **Piper VITS lokal dwibahasa (`ID + EN`, `ENCODING_PCM_16BIT`)**, layanan media latar `@listeningbook` & `@playmusic`, Mode Telepon hands-free (AEC barge-in + background TWS service + Cloud STT), Overlay Asisten Sistem, serta backup ZIP v3 + Google Drive.
+* Tiga fase optimasi modul sub-app telah selesai di kode: indeks Room `v23` + `DailyOsDao.getMaxTodoSortOrder()`, `SubAppSnapshotLoader` + irisan 6 `StateFlow` `WhileSubscribed(5_000)` + `PromptTurnCache.invalidateSubAppContext()` (7 slot), hardening `LinkkuMetaClient` & AI client (`DailyOsAiClient`, `IdekuAiClient`, `KronikMoodClient`), `SafFileIo` (`Dispatchers.IO`), `drawWithCache`, `AppHttpClient` + `HesychDecryptCache`, pemecahan UI 5 modul (`cucimoney/`, `dailyos/`, `kontenku/`, `kronik/`, `linkku/`), windowing & kueri terindeks **CuciMoney+ (Opsi 1A)**, serta paginasi kuartal **Kronik (Opsi 2A)**.
+* Pemecahan file berukuran besar yang masih tersisa (`AsistenScreen.kt`, `SseTagParser.kt`) bersifat opsional.
 
-### Pengujian Otomatis (`79` JVM Unit Tests + `1` Instrumented Test)
+### Pengujian Otomatis (`96` JVM Unit Tests + `1` Instrumented Test)
+> **Status verifikasi lokal:** Unit test baru dan uji migrasi SQL telah ditambahkan serta diverifikasi secara statis / melalui SQLite di cabang ini. Karena `java`, `javac`, `gradle`, `kotlinc`, dan `ANDROID_HOME` tidak terpasang di lingkungan lokal ini, eksekusi penuh Gradle (`gradle :app:testDebugUnitTest :app:assembleDebug`) **belum dijalankan secara lokal dan menunggu CI** (`.github/workflows/android-apk.yml`).
+
 * **JVM Unit Tests (`android/app/src/test/`, `isReturnDefaultValues = true`):**
-  `AndroidDeviceBridgeAppMatchTest`, `ApiKeyStoreTtsTest`, `AsistenUiHelpersTest`, `AssistCallLaunchPolicyTest`, `BehavioralSignalSyncTest`, `BookBookmarkStoreTest`, `BoundedLruCacheTest`, `CallAudioPolicyTest`, `CallBargeInVadHelpersTest`, `CallEarconParserTest`, `CallSentenceSplitterTest`, `CallTurnEndpointHelperTest`, `ChatAttachmentsCodecTest`, `ChatContextTraceCodecTest`, `ChatDocumentProcessorTest`, `ChatDocumentToolTest`, `ChatSseClientTest`, `CloudBackupCryptoTest`, `CloudSttClientTest`, `CuciMoneyBalanceTest`, `CuciMoneyIconsTest`, `DailyOsChecklistHelpersTest`, `DailyOsNotificationHelperTest`, `DailyOsTodoCalendarHelpersTest`, `DocumentBookPlayerHelpersTest`, `DocumentSpeechPlannerTest`, `EcosystemSkillBackupTest`, `ExternalSkillReconcilerTest`, `FutureStressTestEngineTest`, `HesychBackupCodecTest`, `HesychBreachTest`, `HesychCryptoTest`, `HesychHealthTest`, `HesychPasswordGeneratorTest`, `HesychTotpTest`, `HybridSearchScorerTest`, `IndonesianQueryExpanderTest`, `KnowledgeGraphModelsTest`, `KontenKuActionDispatcherTest`, `KontenKuAiClientTest`, `KontenKuBackupCodecTest`, `KontenKuHelpersTest`, `KontenKuSearchEngineTest`, `KronikChaptersTest`, `LinkkuCryptoTest`, `ListeningCommandHelperTest`, `LocalMusicSearchHelpersTest`, `LocalPiperAudioHelpersTest`, `LocalPiperModelStoreTest`, `LocalPiperOnnxMetadataHelperTest`, `MarkdownReferenceChunkerTest`, `MemoryClientParsingTest`, `MemoryNoiseFilterTest`, `ProactiveEvaluatorTest`, `RemActionTargetResolutionTest`, `RemEmotionalStateTest`, `RemOrchestratorStatusTest`, `RemPromptBuilderOptimizationTest`, `RemPromptBuilderSkillTest`, `RemRichTextParserTest`, `RemSessionStoreTest`, `RemSkillRegistryTest`, `RemVoiceClipSelectorTest`, `SimilarityBenchmarkTest`, `SkillFileStoreTest`, `SkillMarkdownParserTest`, `SkillReferenceRetrieverTest`, `SseTagParserKontenTest`, `SseTagParserSkillTest`, `SseTagParserTest`, `StressTestToolMappingTest`, `ToolCallMapperKontenTest`, `ToolCallMapperSkillTest`, `ToolCallMapperTest`, `TtsAudioHelpersTest`, `TtsAudioPolicyTest`, `UrlSafetyFilterTest`, `VisionPayloadHelperTest`, `VoiceTranscriptHelperTest`.
+  `AmbientModelsTest`, `AmbientPlaybackHelperTest`, `AndroidDeviceBridgeAppMatchTest`, `ApiKeyStoreTtsTest`, `AsistenUiHelpersTest`, `AssistCallLaunchPolicyTest`, `AssistantDatabaseMigrationSqlTest`, `BehavioralSignalSyncTest`, `BookBookmarkStoreTest`, `BoundedLruCacheTest`, `CallAudioPolicyTest`, `CallBargeInVadHelpersTest`, `CallEarconParserTest`, `CallSentenceSplitterTest`, `CallTurnEndpointHelperTest`, `ChatAttachmentsCodecTest`, `ChatContextTraceCodecTest`, `ChatDocumentProcessorTest`, `ChatDocumentToolTest`, `ChatSseClientTest`, `CloudBackupCryptoTest`, `CloudSttClientTest`, `CostumeBackupCodecTest`, `CostumeStoreTest`, `CuciMoneyBalanceTest`, `CuciMoneyHistoryAggregationTest`, `CuciMoneyIconsTest`, `DailyOsChecklistHelpersTest`, `DailyOsNotificationHelperTest`, `DailyOsStatsOptimizationTest`, `DailyOsTodoCalendarHelpersTest`, `DocumentBookPlayerHelpersTest`, `DocumentSpeechPlannerTest`, `EcosystemCostumeBackupTest`, `EcosystemSkillBackupTest`, `ExternalSkillReconcilerTest`, `FutureStressTestEngineTest`, `HesychBackupCodecTest`, `HesychBreachTest`, `HesychCryptoTest`, `HesychDecryptCacheTest`, `HesychHealthTest`, `HesychPasswordGeneratorTest`, `HesychTotpTest`, `HybridSearchScorerTest`, `IndonesianQueryExpanderTest`, `KnowledgeGraphModelsTest`, `KontenKuActionDispatcherTest`, `KontenKuAiClientTest`, `KontenKuBackupCodecTest`, `KontenKuHelpersTest`, `KontenKuSearchEngineTest`, `KronikChaptersTest`, `LinkkuCryptoTest`, `LinkkuMetaClientHelpersTest`, `ListeningCommandHelperTest`, `LocalMusicSearchHelpersTest`, `LocalPiperAudioHelpersTest`, `LocalPiperModelStoreTest`, `LocalPiperOnnxMetadataHelperTest`, `MarkdownReferenceChunkerTest`, `MemoryClientParsingTest`, `MemoryNoiseFilterTest`, `ModuleAiClientsParsingTest`, `ProactiveEvaluatorTest`, `RemActionTargetResolutionTest`, `RemEmotionalStateTest`, `RemOrchestratorStatusTest`, `RemPromptBuilderOptimizationTest`, `RemPromptBuilderSkillTest`, `RemRichTextParserTest`, `RemSessionStoreTest`, `RemSkillRegistryTest`, `RemVoiceClipSelectorTest`, `SafFileIoTest`, `SimilarityBenchmarkTest`, `SkillFileStoreTest`, `SkillMarkdownParserTest`, `SkillReferenceRetrieverTest`, `SseTagParserKontenTest`, `SseTagParserSkillTest`, `SseTagParserTest`, `StageParticleScheduleTest`, `StageScheduleResolverTest`, `StageWallpaperStorageTest`, `StressTestToolMappingTest`, `SubAppSliceHelpersTest`, `SubAppSnapshotLoaderTest`, `ToolCallMapperKontenTest`, `ToolCallMapperSkillTest`, `ToolCallMapperTest`, `TtsAudioHelpersTest`, `TtsAudioPolicyTest`, `UrlSafetyFilterTest`, `VisionPayloadHelperTest`, `VoiceTranscriptHelperTest`.
 * **Instrumented Test (`android/app/src/androidTest/`):** `AssistantDatabaseMigrationTest` (`MigrationTestHelper` + `exportSchema = true`).
