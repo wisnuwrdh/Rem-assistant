@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -245,203 +244,40 @@ fun HabitEditorModal(
                     }
                 }
 
-                // Ikon
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ModalFieldLabel("Ikon", pal)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(pal.surface2)
-                            .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                            .clickable { iconGridOpen = !iconGridOpen }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(
-                                imageVector = DailyOsHelpers.iconFor(selectedIcon),
-                                contentDescription = null,
-                                tint = pal.text,
-                                modifier = Modifier.size(18.dp)
+                HabitIconPickerSection(
+                    pal = pal,
+                    selectedIcon = selectedIcon,
+                    iconGridOpen = iconGridOpen,
+                    onToggleIconGrid = { iconGridOpen = !iconGridOpen },
+                    onSelectIcon = { key ->
+                        selectedIcon = key
+                        iconGridOpen = false
+                    }
+                )
+
+                HabitScheduleSection(
+                    pal = pal,
+                    activeDays = activeDays,
+                    onToggleDay = { dayNum ->
+                        activeDays = if (dayNum in activeDays) activeDays - dayNum else activeDays + dayNum
+                    },
+                    onSetDays = { activeDays = it }
+                )
+
+                HabitSubTasksSection(
+                    pal = pal,
+                    subTasks = subTasks,
+                    onUpdateSubTask = { idx, txt -> subTasks[idx] = subTasks[idx].copy(text = txt) },
+                    onRemoveSubTask = { idx -> subTasks.removeAt(idx) },
+                    onAddSubTask = {
+                        subTasks.add(
+                            DailyOsSubTask(
+                                id = "s_${System.currentTimeMillis()}_${subTasks.size}",
+                                text = ""
                             )
-                            Text(
-                                text = "Pilih Ikon (${DailyOsHelpers.iconLabel(selectedIcon)})",
-                                fontFamily = UiSans,
-                                fontSize = 13.sp,
-                                color = pal.text
-                            )
-                        }
-                        Icon(
-                            imageVector = if (iconGridOpen) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = pal.text2,
-                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    if (iconGridOpen) {
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(pal.surface2)
-                                .border(1.dp, pal.border, RoundedCornerShape(10.dp))
-                                .padding(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            DailyOsHelpers.HABIT_ICONS.forEach { def ->
-                                val isSel = selectedIcon == def.key
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSel) pal.accent else pal.surface)
-                                        .border(1.dp, if (isSel) pal.accent else pal.border, RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            selectedIcon = def.key
-                                            iconGridOpen = false
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = def.icon,
-                                        contentDescription = def.label,
-                                        tint = if (isSel) pal.accentFg else pal.text,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Jadwal Hari Aktif
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ModalFieldLabel("Jadwal Hari Aktif", pal)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        DailyOsHelpers.DAY_LABELS.forEach { (dayNum, label) ->
-                            val isActive = dayNum in activeDays
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isActive) pal.accent else pal.surface2)
-                                    .border(1.dp, if (isActive) pal.accent else pal.border, RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        activeDays = if (isActive) activeDays - dayNum else activeDays + dayNum
-                                    }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontFamily = UiSans,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isActive) pal.accentFg else pal.text2
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val presets = listOf(
-                            "Setiap Hari" to emptyList(),
-                            "Senin–Jumat" to listOf(1, 2, 3, 4, 5),
-                            "Sen, Rab, Jum" to listOf(1, 3, 5),
-                            "Akhir Pekan" to listOf(0, 6)
-                        )
-                        presets.forEach { (label, days) ->
-                            val matches = activeDays.sorted() == days.sorted()
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (matches) pal.surface2 else Color.Transparent)
-                                    .border(1.dp, if (matches) pal.accent else pal.border, RoundedCornerShape(7.dp))
-                                    .clickable { activeDays = days }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontFamily = UiSans,
-                                    fontSize = 11.sp,
-                                    color = if (matches) pal.text else pal.text2
-                                )
-                            }
-                        }
-                    }
-
-                    val scheduleHint = if (activeDays.isEmpty()) {
-                        "Semua hari aktif (default: setiap hari)"
-                    } else {
-                        "Aktif: ${activeDays.sorted().joinToString(", ") { DailyOsHelpers.dayShortLabel(it) }}"
-                    }
-                    Text(scheduleHint, fontFamily = UiSans, fontSize = 11.sp, color = pal.text3)
-                }
-
-                // Sub-Checklist
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ModalFieldLabel("Checklist (opsional — kosong = 1 aktivitas)", pal)
-                    subTasks.forEachIndexed { idx, sub ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                DailyOsTextInput(
-                                    value = sub.text,
-                                    onValueChange = { txt -> subTasks[idx] = sub.copy(text = txt) },
-                                    placeholder = "Sub-aktivitas...",
-                                    pal = pal
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(pal.surface2)
-                                    .border(1.dp, pal.border, RoundedCornerShape(8.dp))
-                                    .clickable { subTasks.removeAt(idx) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Hapus", tint = pal.text2, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .border(1.dp, pal.border, RoundedCornerShape(9.dp))
-                            .clickable {
-                                subTasks.add(
-                                    DailyOsSubTask(
-                                        id = "s_${System.currentTimeMillis()}_${subTasks.size}",
-                                        text = ""
-                                    )
-                                )
-                            }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, tint = pal.text2, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("Tambah Checklist", fontFamily = UiSans, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = pal.text2)
-                    }
-                }
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -911,5 +747,219 @@ private fun QuickChip(
             fontWeight = FontWeight.Medium,
             color = if (active) pal.accentFg else pal.text2
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HabitIconPickerSection(
+    pal: DailyOsThemePalette,
+    selectedIcon: String,
+    iconGridOpen: Boolean,
+    onToggleIconGrid: () -> Unit,
+    onSelectIcon: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ModalFieldLabel("Ikon", pal)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(pal.surface2)
+                .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                .clickable { onToggleIconGrid() }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = DailyOsHelpers.iconFor(selectedIcon),
+                    contentDescription = null,
+                    tint = pal.text,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Pilih Ikon (${DailyOsHelpers.iconLabel(selectedIcon)})",
+                    fontFamily = UiSans,
+                    fontSize = 13.sp,
+                    color = pal.text
+                )
+            }
+            Icon(
+                imageVector = if (iconGridOpen) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = pal.text2,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        if (iconGridOpen) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.surface2)
+                    .border(1.dp, pal.border, RoundedCornerShape(10.dp))
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                DailyOsHelpers.HABIT_ICONS.forEach { def ->
+                    val isSel = selectedIcon == def.key
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSel) pal.accent else pal.surface)
+                            .border(1.dp, if (isSel) pal.accent else pal.border, RoundedCornerShape(8.dp))
+                            .clickable {
+                                onSelectIcon(def.key)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = def.icon,
+                            contentDescription = def.label,
+                            tint = if (isSel) pal.accentFg else pal.text,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitScheduleSection(
+    pal: DailyOsThemePalette,
+    activeDays: List<Int>,
+    onToggleDay: (Int) -> Unit,
+    onSetDays: (List<Int>) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ModalFieldLabel("Jadwal Hari Aktif", pal)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            DailyOsHelpers.DAY_LABELS.forEach { (dayNum, label) ->
+                val isActive = dayNum in activeDays
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isActive) pal.accent else pal.surface2)
+                        .border(1.dp, if (isActive) pal.accent else pal.border, RoundedCornerShape(8.dp))
+                        .clickable {
+                            onToggleDay(dayNum)
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isActive) pal.accentFg else pal.text2
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val presets = listOf(
+                "Setiap Hari" to emptyList(),
+                "Senin–Jumat" to listOf(1, 2, 3, 4, 5),
+                "Sen, Rab, Jum" to listOf(1, 3, 5),
+                "Akhir Pekan" to listOf(0, 6)
+            )
+            presets.forEach { (label, days) ->
+                val matches = activeDays.sorted() == days.sorted()
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (matches) pal.surface2 else Color.Transparent)
+                        .border(1.dp, if (matches) pal.accent else pal.border, RoundedCornerShape(7.dp))
+                        .clickable { onSetDays(days) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        color = if (matches) pal.text else pal.text2
+                    )
+                }
+            }
+        }
+
+        val scheduleHint = if (activeDays.isEmpty()) {
+            "Semua hari aktif (default: setiap hari)"
+        } else {
+            "Aktif: ${activeDays.sorted().joinToString(", ") { DailyOsHelpers.dayShortLabel(it) }}"
+        }
+        Text(scheduleHint, fontFamily = UiSans, fontSize = 11.sp, color = pal.text3)
+    }
+}
+
+@Composable
+private fun HabitSubTasksSection(
+    pal: DailyOsThemePalette,
+    subTasks: List<DailyOsSubTask>,
+    onUpdateSubTask: (Int, String) -> Unit,
+    onRemoveSubTask: (Int) -> Unit,
+    onAddSubTask: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ModalFieldLabel("Checklist (opsional — kosong = 1 aktivitas)", pal)
+        subTasks.forEachIndexed { idx, sub ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    DailyOsTextInput(
+                        value = sub.text,
+                        onValueChange = { txt -> onUpdateSubTask(idx, txt) },
+                        placeholder = "Sub-aktivitas...",
+                        pal = pal
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.surface2)
+                        .border(1.dp, pal.border, RoundedCornerShape(8.dp))
+                        .clickable { onRemoveSubTask(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Hapus", tint = pal.text2, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .border(1.dp, pal.border, RoundedCornerShape(9.dp))
+                .clickable { onAddSubTask() }
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = null, tint = pal.text2, modifier = Modifier.size(15.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Tambah Checklist", fontFamily = UiSans, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = pal.text2)
+        }
     }
 }

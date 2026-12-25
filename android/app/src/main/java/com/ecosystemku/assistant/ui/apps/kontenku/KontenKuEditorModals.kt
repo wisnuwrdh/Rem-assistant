@@ -24,18 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,9 +50,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.assistant.data.local.ContentHookEntity
 import com.ecosystemku.assistant.data.local.ContentItemEntity
 import com.ecosystemku.assistant.data.local.ContentProfileEntity
-import com.ecosystemku.assistant.data.network.HookVariationOption
-import com.ecosystemku.assistant.data.network.PlannedScheduleSuggestion
-import com.ecosystemku.assistant.data.network.RepurposeDraftResult
+import com.ecosystemku.assistant.ui.asisten.RemVoiceInputDialog
 import com.ecosystemku.assistant.ui.components.RemDatePickerDialog
 import com.ecosystemku.assistant.ui.theme.AppKontenKu
 import com.ecosystemku.assistant.ui.theme.BorderLight
@@ -66,15 +59,14 @@ import com.ecosystemku.assistant.ui.theme.DominantBg
 import com.ecosystemku.assistant.ui.theme.ElevatedSurface
 import com.ecosystemku.assistant.ui.theme.SecondarySurface
 import com.ecosystemku.assistant.ui.theme.SemanticDanger
-import com.ecosystemku.assistant.ui.theme.SemanticSuccess
 import com.ecosystemku.assistant.ui.theme.TextMuted
 import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.TextSubtle
 import com.ecosystemku.assistant.ui.theme.UiSans
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private val idDateFmt = DateTimeFormatter.ofPattern("EEE, dd MMM", Locale("in", "ID"))
 
@@ -158,95 +150,27 @@ internal fun KontenKuItemEditorModal(
                     placeholder = "Mis. 3 Kesalahan Pemula Saat Mulai..."
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
-                KontenFieldLabel("PLATFORM")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    platforms.forEach { p ->
-                        KontenSelectChip(
-                            label = p,
-                            selected = platform.equals(p, ignoreCase = true),
-                            onClick = {
-                                platform = p
-                                val available = KontenKuHelpers.PLATFORM_FORMATS[p].orEmpty()
-                                if (available.isNotEmpty() && format !in available) {
-                                    format = available.first()
-                                }
-                            }
-                        )
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                KontenFieldLabel("FORMAT")
-                val formatOptions = KontenKuHelpers.PLATFORM_FORMATS[platform] ?: listOf("Video", "Post")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    formatOptions.forEach { f ->
-                        KontenSelectChip(
-                            label = f,
-                            selected = format.equals(f, ignoreCase = true),
-                            onClick = { format = f }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                KontenFieldLabel("STATUS PRODUKSI")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ContentStage.entries.forEach { st ->
-                        KontenSelectChip(
-                            label = st.label,
-                            selected = stage == st,
-                            onClick = { stage = st }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                KontenFieldLabel("TUJUAN KONTEN")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ContentFunnel.entries.forEach { fn ->
-                        KontenSelectChip(
-                            label = fn.label,
-                            selected = funnel == fn,
-                            onClick = { funnel = fn }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                KontenFieldLabel("PILAR KONTEN")
-                KontenTextField(
-                    value = pillar,
-                    onValueChange = { pillar = it },
-                    placeholder = "Mis. Edukasi Praktis"
-                )
-                if (profilePillars.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        profilePillars.forEach { p ->
-                            KontenSelectChip(
-                                label = p,
-                                selected = pillar.equals(p, ignoreCase = true),
-                                onClick = { pillar = p }
-                            )
+                ItemEditorClassificationFields(
+                    platforms = platforms,
+                    platform = platform,
+                    format = format,
+                    stage = stage,
+                    funnel = funnel,
+                    pillar = pillar,
+                    profilePillars = profilePillars,
+                    onSelectPlatform = { p ->
+                        platform = p
+                        val available = KontenKuHelpers.PLATFORM_FORMATS[p].orEmpty()
+                        if (available.isNotEmpty() && format !in available) {
+                            format = available.first()
                         }
-                    }
-                }
+                    },
+                    onSelectFormat = { format = it },
+                    onSelectStage = { stage = it },
+                    onSelectFunnel = { funnel = it },
+                    onPillarChange = { pillar = it }
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
                 KontenFieldLabel("PEMBUKA (HOOK)")
@@ -450,452 +374,103 @@ internal fun KontenKuItemEditorModal(
     }
 }
 
-@Composable
-internal fun KontenKuHookVariationsModal(
-    item: ContentItemEntity,
-    isLoading: Boolean,
-    options: List<HookVariationOption>,
-    errorText: String?,
-    onRetry: () -> Unit,
-    onApplyHook: (String) -> Unit,
-    onSaveToBankHook: (HookVariationOption) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(SecondarySurface)
-                .border(1.dp, BorderLight, RoundedCornerShape(22.dp))
-                .padding(20.dp)
-        ) {
-            ModalHeader(
-                title = "3 Variasi Pembuka",
-                subtitle = item.title.ifBlank { item.platform },
-                onDismiss = onDismiss
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-
-            when {
-                isLoading -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(color = AppKontenKu, modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                        Text("Rem sedang meracik 3 variasi pembuka...", color = TextMuted, fontSize = 12.5.sp)
-                    }
-                }
-                errorText != null -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(errorText, color = SemanticDanger, fontSize = 12.5.sp, lineHeight = 18.sp)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ElevatedSurface)
-                                .border(1.dp, BorderLight, RoundedCornerShape(10.dp))
-                                .clickable(onClick = onRetry)
-                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                        ) {
-                            Text("Coba Lagi", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        options.forEach { opt ->
-                            val patLabel = HookPattern.fromKey(opt.pattern).label
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(ElevatedSurface)
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                                    .padding(13.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(AppKontenKu.copy(alpha = 0.16f))
-                                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                                ) {
-                                    Text(patLabel, color = AppKontenKu, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                Text(opt.hookText, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp)
-                                if (opt.angleNote.isNotBlank()) {
-                                    Text(opt.angleNote, color = TextMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(AppKontenKu)
-                                            .clickable { onApplyHook(opt.hookText) }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("Pakai Pembuka", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(SecondarySurface)
-                                            .border(1.dp, BorderLight, RoundedCornerShape(9.dp))
-                                            .clickable { onSaveToBankHook(opt) }
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("+ Bank Hook", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun KontenKuRepurposeModal(
-    sourceItem: ContentItemEntity,
-    onGenerate: suspend (targetPlatform: String, targetFormat: String) -> Result<RepurposeDraftResult>,
-    onSaveChildDraft: (RepurposeDraftResult) -> Unit,
-    onDismiss: () -> Unit
+private fun ItemEditorClassificationFields(
+    platforms: List<String>,
+    platform: String,
+    format: String,
+    stage: ContentStage,
+    funnel: ContentFunnel,
+    pillar: String,
+    profilePillars: List<String>,
+    onSelectPlatform: (String) -> Unit,
+    onSelectFormat: (String) -> Unit,
+    onSelectStage: (ContentStage) -> Unit,
+    onSelectFunnel: (ContentFunnel) -> Unit,
+    onPillarChange: (String) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-    val platforms = remember { KontenKuHelpers.PLATFORM_FORMATS.keys.toList() }
-    val initialPlatform = remember(sourceItem) {
-        platforms.firstOrNull { !it.equals(sourceItem.platform, ignoreCase = true) } ?: "Instagram"
-    }
-    var targetPlatform by remember(sourceItem) { mutableStateOf(initialPlatform) }
-    var targetFormat by remember(sourceItem) {
-        mutableStateOf(KontenKuHelpers.PLATFORM_FORMATS[initialPlatform]?.firstOrNull() ?: "Post")
-    }
-    var isLoading by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<RepurposeDraftResult?>(null) }
-    var errorText by remember { mutableStateOf<String?>(null) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    KontenFieldLabel("PLATFORM")
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(SecondarySurface)
-                .border(1.dp, BorderLight, RoundedCornerShape(22.dp))
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp)
-        ) {
-            ModalHeader(
-                title = "Ubah Format Konten",
-                subtitle = "Sumber: ${sourceItem.platform} (${sourceItem.format})",
-                onDismiss = onDismiss
+        platforms.forEach { p ->
+            KontenSelectChip(
+                label = p,
+                selected = platform.equals(p, ignoreCase = true),
+                onClick = {
+                    onSelectPlatform(p)
+                }
             )
-            Spacer(modifier = Modifier.height(14.dp))
-
-            KontenFieldLabel("PLATFORM TARGET")
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                platforms.forEach { p ->
-                    KontenSelectChip(
-                        label = p,
-                        selected = targetPlatform.equals(p, ignoreCase = true),
-                        onClick = {
-                            targetPlatform = p
-                            val fmts = KontenKuHelpers.PLATFORM_FORMATS[p].orEmpty()
-                            if (fmts.isNotEmpty() && targetFormat !in fmts) {
-                                targetFormat = fmts.first()
-                            }
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            KontenFieldLabel("FORMAT TARGET")
-            val fmts = KontenKuHelpers.PLATFORM_FORMATS[targetPlatform] ?: listOf("Post")
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                fmts.forEach { f ->
-                    KontenSelectChip(
-                        label = f,
-                        selected = targetFormat.equals(f, ignoreCase = true),
-                        onClick = { targetFormat = f }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(AppKontenKu)
-                    .clickable(enabled = !isLoading) {
-                        isLoading = true
-                        errorText = null
-                        scope.launch {
-                            val res = onGenerate(targetPlatform, targetFormat)
-                            isLoading = false
-                            res.onSuccess { preview = it }
-                                .onFailure { errorText = it.message ?: "Gagal mengadaptasi konten." }
-                        }
-                    }
-                    .padding(vertical = 11.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Outlined.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = if (isLoading) "Mengadaptasi konten..." else "Adaptasikan ke $targetPlatform ($targetFormat)",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            if (isLoading) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircularProgressIndicator(color = AppKontenKu, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Menyesuaikan ritme & struktur...", color = TextMuted, fontSize = 12.sp)
-                }
-            }
-
-            if (errorText != null) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(errorText.orEmpty(), color = SemanticDanger, fontSize = 12.5.sp)
-            }
-
-            val draft = preview
-            if (draft != null) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ElevatedSurface)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("${draft.platform} · ${draft.format}", color = AppKontenKu, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    if (draft.title.isNotBlank()) {
-                        Text(draft.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-                    if (draft.hook.isNotBlank()) {
-                        Text("Pembuka: ${draft.hook}", color = TextPrimary, fontSize = 12.5.sp, lineHeight = 18.sp)
-                    }
-                    if (draft.body.isNotBlank()) {
-                        Text(draft.body, color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
-                    }
-                    if (draft.cta.isNotBlank()) {
-                        Text("CTA: ${draft.cta}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(SemanticSuccess)
-                        .clickable { onSaveChildDraft(draft) }
-                        .padding(vertical = 11.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Simpan sebagai Draf Turunan", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun KontenKuSchedulePlannerModal(
-    weekLabel: String,
-    itemsById: Map<Long, ContentItemEntity>,
-    isLoading: Boolean,
-    suggestions: List<PlannedScheduleSuggestion>,
-    errorText: String?,
-    onRetry: () -> Unit,
-    onApplySelected: (List<PlannedScheduleSuggestion>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val checkedMap = remember(suggestions) {
-        mutableStateMapOf<Long, Boolean>().apply {
-            suggestions.forEach { put(it.itemId, true) }
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    Spacer(modifier = Modifier.height(10.dp))
+    KontenFieldLabel("FORMAT")
+    val formatOptions = KontenKuHelpers.PLATFORM_FORMATS[platform] ?: listOf("Video", "Post")
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(SecondarySurface)
-                .border(1.dp, BorderLight, RoundedCornerShape(22.dp))
-                .padding(20.dp)
-        ) {
-            ModalHeader(
-                title = "Bantu Atur Jadwal AI",
-                subtitle = weekLabel,
-                onDismiss = onDismiss
+        formatOptions.forEach { f ->
+            KontenSelectChip(
+                label = f,
+                selected = format.equals(f, ignoreCase = true),
+                onClick = { onSelectFormat(f) }
             )
-            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
 
-            when {
-                isLoading -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(color = AppKontenKu, modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
-                        Text("Menyeimbangkan tujuan & pilar minggu ini...", color = TextMuted, fontSize = 12.5.sp)
-                    }
-                }
-                errorText != null -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(errorText, color = SemanticDanger, fontSize = 12.5.sp)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ElevatedSurface)
-                                .border(1.dp, BorderLight, RoundedCornerShape(10.dp))
-                                .clickable(onClick = onRetry)
-                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                        ) {
-                            Text("Coba Lagi", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                suggestions.isEmpty() -> {
-                    Text(
-                        "Belum ada saran jadwal baru untuk item yang belum terjadwal.",
-                        color = TextMuted,
-                        fontSize = 12.5.sp,
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
-                }
-                else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 380.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        suggestions.forEach { sug ->
-                            val item = itemsById[sug.itemId]
-                            val checked = checkedMap[sug.itemId] ?: true
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ElevatedSurface)
-                                    .border(
-                                        1.dp,
-                                        if (checked) AppKontenKu.copy(alpha = 0.55f) else BorderSubtle,
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { checkedMap[sug.itemId] = !checked }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 2.dp)
-                                        .size(20.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (checked) AppKontenKu else SecondarySurface)
-                                        .border(1.dp, if (checked) AppKontenKu else BorderLight, RoundedCornerShape(6.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (checked) {
-                                        Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = item?.title?.ifBlank { "Konten #${sug.itemId}" } ?: "Konten #${sug.itemId}",
-                                        color = TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "${formatKontenShortDate(sug.scheduledDate)} (${sug.scheduledDate})" +
-                                            if (item != null) " · ${item.platform} · ${ContentFunnel.fromKey(item.funnel).label}" else "",
-                                        color = AppKontenKu,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    if (sug.reason.isNotBlank()) {
-                                        Text(sug.reason, color = TextMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    val selected = suggestions.filter { checkedMap[it.itemId] == true }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(if (selected.isNotEmpty()) AppKontenKu else ElevatedSurface)
-                            .clickable(enabled = selected.isNotEmpty()) { onApplySelected(selected) }
-                            .padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Terapkan ${selected.size} Jadwal Terpilih",
-                            color = if (selected.isNotEmpty()) Color.White else TextSubtle,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+    Spacer(modifier = Modifier.height(12.dp))
+    KontenFieldLabel("STATUS PRODUKSI")
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        ContentStage.entries.forEach { st ->
+            KontenSelectChip(
+                label = st.label,
+                selected = stage == st,
+                onClick = { onSelectStage(st) }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+    KontenFieldLabel("TUJUAN KONTEN")
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        ContentFunnel.entries.forEach { fn ->
+            KontenSelectChip(
+                label = fn.label,
+                selected = funnel == fn,
+                onClick = { onSelectFunnel(fn) }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+    KontenFieldLabel("PILAR KONTEN")
+    KontenTextField(
+        value = pillar,
+        onValueChange = onPillarChange,
+        placeholder = "Mis. Edukasi Praktis"
+    )
+    if (profilePillars.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            profilePillars.forEach { p ->
+                KontenSelectChip(
+                    label = p,
+                    selected = pillar.equals(p, ignoreCase = true),
+                    onClick = { onPillarChange(p) }
+                )
             }
         }
     }
@@ -1740,7 +1315,7 @@ internal fun KontenKuConfirmDialog(
 }
 
 @Composable
-private fun ModalHeader(
+internal fun ModalHeader(
     title: String,
     subtitle: String? = null,
     onDismiss: () -> Unit
@@ -1833,6 +1408,227 @@ internal fun KontenTextField(
             textStyle = TextStyle(fontFamily = UiSans, fontSize = 13.sp, color = TextPrimary),
             cursorBrush = SolidColor(AppKontenKu),
             modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+internal fun KontenKuEditorOverlays(
+    profile: ContentProfileEntity,
+    pillars: List<String>,
+    personas: List<ContentPersonaDto>,
+    ctas: List<ContentCtaTemplateDto>,
+    hooks: List<ContentHookEntity>,
+    reviews: List<ContentReviewEntryDto>,
+    actions: KontenKuActions,
+    profileName: String,
+    voiceAutoSendEnabled: Boolean,
+    onToggleVoiceAutoSend: (Boolean) -> Unit,
+    showItemEditor: Boolean,
+    editingItem: ContentItemEntity?,
+    editorPresetDate: String,
+    onDismissItemEditor: () -> Unit,
+    showBrandIqEditor: Boolean,
+    onSuggestPillars: suspend (String) -> Result<List<String>>,
+    onDismissBrandIq: () -> Unit,
+    showPersonaEditor: Boolean,
+    editingPersona: ContentPersonaDto?,
+    onDismissPersona: () -> Unit,
+    showCtaEditor: Boolean,
+    editingCta: ContentCtaTemplateDto?,
+    onDismissCta: () -> Unit,
+    showHookEditor: Boolean,
+    editingHook: ContentHookEntity?,
+    presetHookText: String,
+    onDismissHook: () -> Unit,
+    learningEditorTarget: ContentItemEntity?,
+    onDismissLearning: () -> Unit,
+    showReviewEditor: Boolean,
+    onDismissReview: () -> Unit,
+    deleteItemTarget: ContentItemEntity?,
+    onDismissDeleteItem: () -> Unit,
+    deleteHookTarget: ContentHookEntity?,
+    onDismissDeleteHook: () -> Unit,
+    showVoiceDialog: Boolean,
+    onDismissVoice: () -> Unit,
+    onVoiceSpoken: (String) -> Unit,
+    onFallbackSystemVoice: () -> Unit,
+    onToastSuccess: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    if (showItemEditor) {
+        KontenKuItemEditorModal(
+            initialItem = editingItem,
+            presetScheduledDate = editorPresetDate,
+            profilePillars = pillars,
+            ctaTemplates = ctas,
+            hooks = uiState.hooks,
+            onDismiss = onDismissItemEditor,
+            onSave = { item ->
+                onDismissItemEditor()
+                scope.launch {
+                    actions.onSaveItem(item)
+                    onToastSuccess("Draf konten tersimpan")
+                }
+            }
+        )
+    }
+
+    if (showBrandIqEditor) {
+        KontenKuBrandIqEditorModal(
+            profile = profile,
+            onSuggestPillars = onSuggestPillars,
+            onSave = { aud, tone, guard, nextPillars ->
+                onDismissBrandIq()
+                scope.launch {
+                    actions.onSaveProfile(
+                        profile.copy(
+                            audienceSummary = aud,
+                            brandTone = tone,
+                            guardrails = guard,
+                            pillarsJson = KontenKuHelpers.encodePillars(nextPillars)
+                        )
+                    )
+                    onToastSuccess("Brand IQ diperbarui")
+                }
+            },
+            onDismiss = { onDismissBrandIq() }
+        )
+    }
+
+    if (showPersonaEditor) {
+        KontenKuPersonaEditorModal(
+            initial = editingPersona,
+            onSave = { dto ->
+                onDismissPersona()
+                val exists = personas.any { it.id == dto.id }
+                val next = if (exists) personas.map { if (it.id == dto.id) dto else it } else personas + dto
+                                scope.launch {
+                    actions.onSaveProfile(profile.copy(personasJson = KontenKuHelpers.encodePersonas(next)))
+                    onToastSuccess("Persona disimpan")
+                }
+            },
+            onDismiss = onDismissPersona
+        )
+    }
+
+    if (showCtaEditor) {
+        KontenKuCtaEditorModal(
+            initial = editingCta,
+            onSave = { dto ->
+                onDismissCta()
+                val exists = ctas.any { it.id == dto.id }
+                val next = if (exists) ctas.map { if (it.id == dto.id) dto else it } else ctas + dto
+                                scope.launch {
+                    actions.onSaveProfile(profile.copy(ctaTemplatesJson = KontenKuHelpers.encodeCtas(next)))
+                    onToastSuccess("Template CTA disimpan")
+                }
+            },
+            onDismiss = onDismissCta
+        )
+    }
+
+    if (showHookEditor) {
+        KontenKuHookEditorModal(
+            initial = editingHook,
+            presetHookText = presetHookText,
+            onSave = { hookEntity ->
+                onDismissHook()
+                scope.launch {
+                    actions.onSaveHook(hookEntity)
+                    onToastSuccess("Hook tersimpan")
+                }
+            },
+            onDismiss = onDismissHook
+        )
+    }
+
+    val activeLearning = learningEditorTarget
+    if (activeLearning != null) {
+        KontenKuLearningEditorModal(
+            item = activeLearning,
+            onSave = { updated ->
+                onDismissLearning()
+                scope.launch {
+                    actions.onSaveItem(updated)
+                    onToastSuccess("Catatan hasil disimpan")
+                }
+            },
+            onEvaluateInChat = { updated ->
+                onDismissLearning()
+                scope.launch {
+                    actions.onSaveItem(updated)
+                    onToastSuccess("Catatan hasil disimpan")
+                    actions.onStartHandoff(updated, true)
+                }
+            },
+            onDismiss = { onDismissLearning() }
+        )
+    }
+
+    if (showReviewEditor) {
+        KontenKuReviewEditorModal(
+            onSave = { entry ->
+                onDismissReview()
+                scope.launch {
+                    actions.onSaveProfile(profile.copy(reviewsJson = KontenKuHelpers.encodeReviews(reviews + entry)))
+                    onToastSuccess("Review mingguan disimpan")
+                }
+            },
+            onDismiss = { onDismissReview() }
+        )
+    }
+
+    val delItem = deleteItemTarget
+    if (delItem != null) {
+        KontenKuConfirmDialog(
+            title = "Hapus Draf Konten?",
+            subtitle = "“${delItem.title.ifBlank { delItem.platform }}” akan dihapus permanen.",
+            onConfirm = {
+                onDismissDeleteItem()
+                scope.launch {
+                    actions.onDeleteItem(delItem.id)
+                    onToastSuccess("Konten dihapus")
+                }
+            },
+            onDismiss = { onDismissDeleteItem() }
+        )
+    }
+
+    val delHook = deleteHookTarget
+    if (delHook != null) {
+        KontenKuConfirmDialog(
+            title = "Hapus Hook?",
+            subtitle = "Hook “${delHook.hookText.take(60)}” akan dihapus dari Bank Hook.",
+            onConfirm = {
+                onDismissDeleteHook()
+                scope.launch {
+                    actions.onDeleteHook(delHook.id)
+                    onToastSuccess("Hook dihapus")
+                }
+            },
+            onDismiss = { onDismissDeleteHook() }
+        )
+    }
+
+    if (showVoiceDialog) {
+        RemVoiceInputDialog(
+            profileName = profileName,
+            autoSendEnabled = voiceAutoSendEnabled,
+            onToggleAutoSend = onToggleVoiceAutoSend,
+            onDismiss = { onDismissVoice() },
+            onResult = { spoken ->
+                onDismissVoice()
+                onVoiceSpoken(spoken)
+            },
+            onAutoSendResult = { spoken ->
+                onDismissVoice()
+                onVoiceSpoken(spoken)
+            },
+            onFallbackSystemVoice = {
+                onDismissVoice()
+                onFallbackSystemVoice()
+            }
         )
     }
 }
