@@ -10,12 +10,15 @@ import com.ecosystemku.assistant.data.local.LinkkuDao
 import com.ecosystemku.assistant.data.local.RemReminderDao
 import com.ecosystemku.assistant.data.local.UserMemoryDao
 import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.live2d.CostumeOption
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
+import com.ecosystemku.assistant.ui.asisten.StagePromptContextFormatter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
@@ -164,5 +167,51 @@ class RemPromptBuilderStageContextTest {
         )
 
         assertEquals("", section)
+    }
+
+    @Test
+    fun resolveCostumeNameUsesDisplayNameWithSafeFallback() {
+        val costumes = listOf(
+            CostumeOption(
+                id = "maid",
+                displayName = "Maid",
+                isBuiltIn = true,
+                modelUrl = "./characters/rem/Character.model3.json"
+            ),
+            CostumeOption(
+                id = "swimsuit",
+                displayName = "Swimsuit",
+                isBuiltIn = true,
+                modelUrl = "./characters/rem_swimsuit/Character.model3.json"
+            ),
+            CostumeOption(
+                id = "blank_name",
+                displayName = "   ",
+                isBuiltIn = false,
+                modelUrl = "/costumes/blank_name/Character.model3.json"
+            )
+        )
+
+        assertEquals("Swimsuit", StagePromptContextFormatter.resolveCostumeName("swimsuit", costumes))
+        assertEquals("summer_dress", StagePromptContextFormatter.resolveCostumeName(" summer_dress ", costumes))
+        assertEquals("blank_name", StagePromptContextFormatter.resolveCostumeName("blank_name", costumes))
+        assertNull(StagePromptContextFormatter.resolveCostumeName("   ", costumes))
+    }
+
+    @Test
+    fun resolveParticleLabelHandlesNoneUnknownAndActiveEffects() {
+        assertEquals("Mati", StagePromptContextFormatter.resolveParticleLabel("none", "high"))
+        assertEquals("Mati", StagePromptContextFormatter.resolveParticleLabel("unknown_fx", "low"))
+        assertEquals("Kunang-kunang (Lebat)", StagePromptContextFormatter.resolveParticleLabel("fireflies", "high"))
+    }
+
+    @Test
+    fun resolveWallpaperLabelHandlesDefaultRoundingAndBounds() {
+        assertEquals("bawaan", StagePromptContextFormatter.resolveWallpaperLabel(null, 0.35f))
+        assertEquals("bawaan", StagePromptContextFormatter.resolveWallpaperLabel("   ", 0.35f))
+        assertEquals("kustom (redup 35%)", StagePromptContextFormatter.resolveWallpaperLabel("wp_1.jpg", 0.35f))
+        assertEquals("kustom (redup 29%)", StagePromptContextFormatter.resolveWallpaperLabel("wp_1.jpg", 0.29f))
+        assertEquals("kustom (redup 0%)", StagePromptContextFormatter.resolveWallpaperLabel("wp_1.jpg", -0.2f))
+        assertEquals("kustom (redup 80%)", StagePromptContextFormatter.resolveWallpaperLabel("wp_1.jpg", 1.5f))
     }
 }

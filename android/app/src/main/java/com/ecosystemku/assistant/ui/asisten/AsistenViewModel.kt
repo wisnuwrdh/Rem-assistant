@@ -167,6 +167,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 import androidx.room.InvalidationTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -296,6 +297,32 @@ internal object SubAppSliceHelpers {
             mutationVersion = mutationVersion,
             windowStartDate = windowStartDate
         )
+    }
+}
+
+internal object StagePromptContextFormatter {
+    fun resolveCostumeName(costumeId: String, availableCostumes: List<CostumeOption>): String? {
+        val trimmedId = costumeId.trim()
+        if (trimmedId.isEmpty()) return null
+        return availableCostumes
+            .firstOrNull { it.id == trimmedId }
+            ?.displayName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: trimmedId
+    }
+
+    fun resolveParticleLabel(effectId: String?, densityId: String?): String {
+        val effect = StageParticleEffect.fromIdOrDefault(effectId)
+        if (effect == StageParticleEffect.NONE) return effect.label
+        val density = StageParticleDensity.fromIdOrDefault(densityId)
+        return "${effect.label} (${density.label})"
+    }
+
+    fun resolveWallpaperLabel(wallpaperFile: String?, wallpaperDim: Float): String {
+        if (wallpaperFile.isNullOrBlank()) return "bawaan"
+        val pct = (wallpaperDim.coerceIn(0f, 0.8f) * 100f).roundToInt()
+        return "kustom (redup $pct%)"
     }
 }
 
@@ -991,7 +1018,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             suppressChatAudio = false,
             isTemporaryChat = st.isTemporaryChat,
             temporaryActiveSkillIds = st.temporaryActiveSkillIds,
-            pinnedSkillIds = if (st.isTemporaryChat) st.temporaryPinnedSkillIds else st.pinnedSkillIds
+            pinnedSkillIds = if (st.isTemporaryChat) st.temporaryPinnedSkillIds else st.pinnedSkillIds,
+            activeCostumeName = StagePromptContextFormatter.resolveCostumeName(st.remCostume, st.availableCostumes),
+            activeParticleLabel = StagePromptContextFormatter.resolveParticleLabel(st.stageParticleEffect, st.stageParticleDensity),
+            stageWallpaperLabel = StagePromptContextFormatter.resolveWallpaperLabel(st.stageWallpaperFile, st.stageWallpaperDim)
         )
     }
 
