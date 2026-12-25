@@ -102,8 +102,8 @@ Tulis rapi, padat, langsung ke poin dalam bahasa Indonesia.
     companion object {
         private val THINK_BLOCK_REGEX = Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
         private val ORPHAN_THINK_END_REGEX = Regex("""^[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
-        private val FENCED_BLOCK_REGEX = Regex("""```([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)```""")
-        private val UNCLOSED_FENCE_LANG_REGEX = Regex("""^```([a-zA-Z0-9_+-]+)[ \t]*\r?\n""")
+        private val OPEN_FENCE_REGEX = Regex("""^ {0,3}(`{3,})([^`\r\n]*)$""")
+        private val CLOSE_FENCE_REGEX = Regex("""^ {0,3}(`{3,})[ \t]*$""")
 
         internal fun mapFailureMessage(err: Throwable): String =
             when (err.message) {
@@ -112,30 +112,46 @@ Tulis rapi, padat, langsung ke poin dalam bahasa Indonesia.
             }
 
         internal fun cleanResponseText(raw: String): String {
-            val unwrapped = DirectLlmClient.unwrapThinkAndCodeFence(raw).trim()
-            if (unwrapped.isEmpty()) return ""
             val noThink = raw
                 .replace(THINK_BLOCK_REGEX, "")
                 .replace(ORPHAN_THINK_END_REGEX, "")
                 .trim()
-            val firstFence = FENCED_BLOCK_REGEX.find(noThink)
-            if (firstFence != null) {
-                val lang = firstFence.groupValues[1]
-                if (lang.isNotEmpty() && !lang.equals("json", ignoreCase = true)) {
-                    return firstFence.groupValues[2].trim()
-                }
-            } else {
-                val unclosed = UNCLOSED_FENCE_LANG_REGEX.find(noThink)
-                if (unclosed != null) {
-                    val lang = unclosed.groupValues[1]
-                    if (!lang.equals("json", ignoreCase = true) &&
-                        (unwrapped == lang || unwrapped.startsWith("$lang\n") || unwrapped.startsWith("$lang\r\n"))
-                    ) {
-                        return unwrapped.removePrefix(lang).trim()
+            if (noThink.isEmpty()) return ""
+
+            val lines = noThink.lines()
+            if (lines.size < 2) return noThink
+
+            val openingFence = OPEN_FENCE_REGEX.matchEntire(lines[0]) ?: return noThink
+            val fenceStack = mutableListOf(openingFence.groupValues[1].length)
+
+            for (i in 1..lines.lastIndex) {
+                val line = lines[i]
+                val closeMatch = CLOSE_FENCE_REGEX.matchEntire(line)
+                if (closeMatch != null) {
+                    if (closeMatch.groupValues[1].length >= fenceStack.last()) {
+                        fenceStack.removeAt(fenceStack.lastIndex)
+                        if (fenceStack.isEmpty()) {
+                            return if (i == lines.lastIndex) {
+                                lines.subList(1, lines.lastIndex).joinToString("\n").trim()
+                            } else {
+                                noThink
+                            }
+                        }
                     }
+                    continue
+                }
+
+                val openMatch = OPEN_FENCE_REGEX.matchEntire(line)
+                if (openMatch != null && openMatch.groupValues[2].isNotBlank()) {
+                    fenceStack.add(openMatch.groupValues[1].length)
                 }
             }
-            return unwrapped
+
+            return if (fenceStack.size == 1) {
+                lines.subList(1, lines.size).joinToString("\n").trim()
+            } else {
+                noThink
+            }
         }
     }
 }

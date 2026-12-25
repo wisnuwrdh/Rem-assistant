@@ -87,8 +87,35 @@ class ModuleAiClientsParsingTest {
         assertEquals("- Langkah B", IdekuAiClient.cleanResponseText("<think>plan</think>\n```markdown\n- Langkah B"))
         assertEquals("{\"a\":1}", IdekuAiClient.cleanResponseText("<think>plan</think>\n```json\n{\"a\":1}\n```"))
         assertEquals("markdown\n- Tetap ada", IdekuAiClient.cleanResponseText("markdown\n- Tetap ada"))
+        assertEquals("Console.WriteLine();", IdekuAiClient.cleanResponseText("```c#\nConsole.WriteLine();\n```"))
         assertEquals("", IdekuAiClient.cleanResponseText("<think>reasoning</think>\n```markdown\n```"))
         assertEquals("", IdekuAiClient.cleanResponseText("<think>reasoning</think>\n   "))
+    }
+
+    @Test
+    fun idekuCleanResponseText_preservesProseAroundInnerCodeBlocks() {
+        val labeled = "Inti konsep:\n- Poin 1\n\n```bash\ngit init\n```\n\nLangkah lanjut:\n- Deploy"
+        assertEquals(labeled, IdekuAiClient.cleanResponseText("<think>plan</think>\n$labeled"))
+
+        val unlabeled = "Inti konsep:\n- Poin 1\n\n```\ncontoh mentah\n```\n\nLangkah lanjut:\n- Deploy"
+        assertEquals(unlabeled, IdekuAiClient.cleanResponseText(unlabeled))
+    }
+
+    @Test
+    fun idekuCleanResponseText_unwrapsOnlyOuterFenceWithNestedCodeBlock() {
+        val inner = "Inti konsep:\n```bash\ngit init\n```\n\nLangkah lanjut:\n- Deploy"
+        val wrapped = "<think>draft</think>\n```markdown\n$inner\n```"
+        assertEquals(inner, IdekuAiClient.cleanResponseText(wrapped))
+
+        val innerUnlabeled = "Contoh:\n```\nraw\n```\nSelesai"
+        val fourBackticks = "````markdown\n$innerUnlabeled\n````"
+        assertEquals(innerUnlabeled, IdekuAiClient.cleanResponseText(fourBackticks))
+    }
+
+    @Test
+    fun idekuCleanResponseText_preservesMultipleSeparateFencedBlocks() {
+        val multi = "```bash\ngit init\n```\n\nLalu jalankan:\n```python\nprint(1)\n```"
+        assertEquals(multi, IdekuAiClient.cleanResponseText("<think>steps</think>\n$multi"))
     }
 
     @Test
