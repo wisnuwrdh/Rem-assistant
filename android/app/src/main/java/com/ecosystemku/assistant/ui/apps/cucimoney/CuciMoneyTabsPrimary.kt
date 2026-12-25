@@ -39,7 +39,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +78,8 @@ internal fun BukuTabContent(
     onOpenSetupBudget: (Int, Int) -> Unit,
     onOpenTrxDetail: (CuciTransactionEntity) -> Unit,
     onOpenRecordTrx: () -> Unit,
-    onRetryLoad: () -> Unit
+    onRetryLoad: () -> Unit,
+    onLoadBookDateRange: suspend (bookId: Long, startDate: String, endDate: String) -> List<CuciTransactionEntity>
 ) {
     val activeBook = CuciMoneyHelpers.activeBook(uiState)
     val bookId = activeBook?.id ?: uiState.currentBookId
@@ -91,8 +96,40 @@ internal fun BukuTabContent(
     val monthPrefix = remember(viewYear, viewMonth) {
         String.format("%04d-%02d", viewYear, viewMonth + 1)
     }
-    val allBookTrxs = remember(uiState.transactions, bookId) {
-        uiState.transactions.filter { it.bookId == bookId }
+    val activeBudget = remember(uiState.masterBudgets, bookId, viewMonth, viewYear) {
+        uiState.masterBudgets.firstOrNull {
+            it.bookId == bookId && it.month == viewMonth && it.year == viewYear
+        }
+    }
+    val (monthStart, monthEnd) = remember(viewYear, viewMonth) {
+        CuciMoneyHistoryHelpers.monthDateRange(viewYear, viewMonth)
+    }
+    val effectiveStart = remember(monthStart, activeBudget?.startDate, activeBudget?.endDate) {
+        val bStart = activeBudget?.startDate.orEmpty()
+        val bEnd = activeBudget?.endDate.orEmpty()
+        if (bStart.isNotBlank() && bEnd.isNotBlank() && bStart < monthStart) bStart else monthStart
+    }
+    val effectiveEnd = remember(monthEnd, activeBudget?.startDate, activeBudget?.endDate) {
+        val bStart = activeBudget?.startDate.orEmpty()
+        val bEnd = activeBudget?.endDate.orEmpty()
+        if (bStart.isNotBlank() && bEnd.isNotBlank() && bEnd > monthEnd) bEnd else monthEnd
+    }
+    val windowStart = uiState.windowStartDate.ifBlank { CuciMoneyHistoryHelpers.computeWindowStartDate() }
+    val needsRangeFetch = effectiveStart < windowStart
+    var loadedRangeTrxs by remember(bookId) {
+        mutableStateOf<List<CuciTransactionEntity>?>(null)
+    }
+    LaunchedEffect(bookId, effectiveStart, effectiveEnd, needsRangeFetch, uiState.mutationVersion) {
+        loadedRangeTrxs = if (needsRangeFetch) {
+            onLoadBookDateRange(bookId, effectiveStart, effectiveEnd)
+        } else {
+            null
+        }
+    }
+    val sourceTrxs = if (needsRangeFetch) (loadedRangeTrxs ?: uiState.transactions) else uiState.transactions
+
+    val allBookTrxs = remember(sourceTrxs, bookId) {
+        sourceTrxs.filter { it.bookId == bookId }
     }
     val monthTrxs = remember(allBookTrxs, monthPrefix) {
         allBookTrxs.filter { it.date.startsWith(monthPrefix) }
@@ -110,12 +147,6 @@ internal fun BukuTabContent(
 
     val catById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val accById = remember(uiState.accounts) { uiState.accounts.associateBy { it.id } }
-
-    val activeBudget = remember(uiState.masterBudgets, bookId, viewMonth, viewYear) {
-        uiState.masterBudgets.firstOrNull {
-            it.bookId == bookId && it.month == viewMonth && it.year == viewYear
-        }
-    }
 
     val periodLabel = remember(viewMonth, viewYear) {
         "${CuciMoneyHelpers.MONTH_SHORT[viewMonth].uppercase()} $viewYear"
@@ -246,7 +277,8 @@ internal fun BukuTabContent(
                 onOpenAllTransactions = onOpenAllTransactions,
                 onOpenRecordTrx = onOpenRecordTrx,
                 onOpenTrxDetail = onOpenTrxDetail,
-                onRetryLoad = onRetryLoad
+                onRetryLoad = onRetryLoad,
+                budgetAndPairTrxs = sourceTrxs
             )
         }
     }
@@ -420,7 +452,8 @@ private fun BukuRecentTransactionsSheet(
     onOpenAllTransactions: () -> Unit,
     onOpenRecordTrx: () -> Unit,
     onOpenTrxDetail: (CuciTransactionEntity) -> Unit,
-    onRetryLoad: () -> Unit
+    onRetryLoad: () -> Unit,
+    budgetAndPairTrxs: List<CuciTransactionEntity>
 ) {
     Column(
         modifier = Modifier
@@ -491,7 +524,7 @@ private fun BukuRecentTransactionsSheet(
             else -> {
                 // Compact Budget Strip inside White Sheet
                 val spent = if (activeBudget != null) {
-                    computeBudgetSpent(activeBudget, uiState.transactions)
+                    computeBudgetSpent(activeBudget, budgetAndPairTrxs)
                 } else monthExpense
                 val limit = activeBudget?.limitAmount ?: 0L
                 val budgetPct = if (limit > 0L) ((spent * 100.0) / limit).toInt() else 0
@@ -573,7 +606,7 @@ private fun BukuRecentTransactionsSheet(
                         displayTrxs.take(15).forEach { t ->
                             val isTransfer = t.transferPair != null
                             if (isTransfer) {
-                                val pair = uiState.transactions.firstOrNull {
+                                val pair = budgetAndPairTrxs.firstOrNull {
                                     it.transferPair == t.transferPair && it.id != t.id
                                 }
                                 val outTrx = if (t.direction == "out") t else pair

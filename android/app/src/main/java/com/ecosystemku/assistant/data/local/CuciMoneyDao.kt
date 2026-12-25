@@ -6,6 +6,12 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
+
+data class CuciCategoryCountRow(
+    val categoryId: Long,
+    val count: Int
+)
 
 @Dao
 interface CuciMoneyDao {
@@ -25,6 +31,18 @@ interface CuciMoneyDao {
 
     @Query("SELECT * FROM cuci_transactions ORDER BY date DESC, createdAt DESC")
     fun observeTransactions(): Flow<List<CuciTransactionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM cuci_transactions
+        WHERE bookId = :bookId AND date >= :minDate
+        ORDER BY date DESC, createdAt DESC
+        """
+    )
+    fun observeTransactionsForBookSince(
+        bookId: Long,
+        minDate: String
+    ): Flow<List<CuciTransactionEntity>>
 
     @Query("SELECT * FROM cuci_master_budgets ORDER BY year DESC, month DESC")
     fun observeMasterBudgets(): Flow<List<CuciMasterBudgetEntity>>
@@ -68,6 +86,131 @@ interface CuciMoneyDao {
 
     @Query("SELECT * FROM cuci_transactions WHERE bookId = :bookId")
     suspend fun getTransactionsByBook(bookId: Long): List<CuciTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM cuci_transactions
+        WHERE bookId = :bookId
+        ORDER BY date DESC, createdAt DESC
+        """
+    )
+    suspend fun getTransactionsByBookAll(bookId: Long): List<CuciTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM cuci_transactions
+        WHERE bookId = :bookId AND date >= :startDate AND date <= :endDate
+        ORDER BY date DESC, createdAt DESC
+        """
+    )
+    suspend fun getTransactionsByBookAndDateRange(
+        bookId: Long,
+        startDate: String,
+        endDate: String
+    ): List<CuciTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM cuci_transactions
+        WHERE bookId = :bookId AND accountId = :accountId AND date >= :startDate AND date <= :endDate
+        ORDER BY date DESC, createdAt DESC
+        """
+    )
+    suspend fun getTransactionsByAccountAndDateRange(
+        bookId: Long,
+        accountId: Long,
+        startDate: String,
+        endDate: String
+    ): List<CuciTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM cuci_transactions
+        WHERE bookId = :bookId
+          AND categoryId = :categoryId
+          AND direction = :direction
+          AND transferPair IS NULL
+          AND (:startDate IS NULL OR date >= :startDate)
+          AND (:endDate IS NULL OR date <= :endDate)
+        ORDER BY date DESC, createdAt DESC
+        """
+    )
+    suspend fun getTransactionsByBookCategoryAndDateRange(
+        bookId: Long,
+        categoryId: Long,
+        direction: String,
+        startDate: String?,
+        endDate: String?
+    ): List<CuciTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM cuci_transactions
+        WHERE bookId = :bookId
+          AND (
+            :pattern = ''
+            OR LOWER(title) LIKE :pattern ESCAPE '\'
+            OR (:hasCatFilter = 1 AND categoryId IN (:categoryIds))
+            OR (:hasAccFilter = 1 AND accountId IN (:accountIds))
+          )
+        ORDER BY date DESC, createdAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchTransactionsInBookRaw(
+        bookId: Long,
+        pattern: String,
+        hasCatFilter: Int,
+        categoryIds: List<Long>,
+        hasAccFilter: Int,
+        accountIds: List<Long>,
+        limit: Int
+    ): List<CuciTransactionEntity>
+
+    suspend fun searchTransactionsInBook(
+        bookId: Long,
+        query: String,
+        limit: Int = 200
+    ): List<CuciTransactionEntity> = searchTransactionsInBookMatchingRefs(
+        bookId = bookId,
+        query = query,
+        categoryIds = emptyList(),
+        accountIds = emptyList(),
+        limit = limit
+    )
+
+    suspend fun searchTransactionsInBookMatchingRefs(
+        bookId: Long,
+        query: String,
+        categoryIds: List<Long>,
+        accountIds: List<Long>,
+        limit: Int = 200
+    ): List<CuciTransactionEntity> {
+        val clean = query.trim().lowercase(Locale.ROOT)
+        val pattern = if (clean.isEmpty()) "" else "%${escapeLikePattern(clean)}%"
+        return searchTransactionsInBookRaw(
+            bookId = bookId,
+            pattern = pattern,
+            hasCatFilter = if (categoryIds.isEmpty()) 0 else 1,
+            categoryIds = if (categoryIds.isEmpty()) listOf(-1L) else categoryIds,
+            hasAccFilter = if (accountIds.isEmpty()) 0 else 1,
+            accountIds = if (accountIds.isEmpty()) listOf(-1L) else accountIds,
+            limit = limit
+        )
+    }
+
+    @Query("SELECT COUNT(*) FROM cuci_transactions WHERE bookId = :bookId")
+    suspend fun countTransactionsByBook(bookId: Long): Int
+
+    @Query(
+        """
+        SELECT categoryId, COUNT(*) AS count
+        FROM cuci_transactions
+        WHERE bookId = :bookId
+        GROUP BY categoryId
+        """
+    )
+    suspend fun countTransactionsByCategoryInBook(bookId: Long): List<CuciCategoryCountRow>
 
     @Query("SELECT * FROM cuci_master_budgets ORDER BY year DESC, month DESC")
     suspend fun getAllMasterBudgets(): List<CuciMasterBudgetEntity>
@@ -214,3 +357,8 @@ interface CuciMoneyDao {
         if (wishlists.isNotEmpty()) upsertWishlists(wishlists)
     }
 }
+
+private fun escapeLikePattern(raw: String): String =
+    raw.replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")

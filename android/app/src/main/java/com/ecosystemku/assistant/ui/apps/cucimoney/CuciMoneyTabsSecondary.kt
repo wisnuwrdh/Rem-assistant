@@ -93,13 +93,12 @@ internal fun AnalisisTabContent(
     onOpenCatDetail: (categoryId: Long, direction: String) -> Unit,
     onOpenBudgetDetail: (month: Int, year: Int) -> Unit,
     onOpenSetupBudget: (month: Int, year: Int) -> Unit,
-    onRetryLoad: () -> Unit
+    onRetryLoad: () -> Unit,
+    onLoadBookDateRange: suspend (bookId: Long, startDate: String, endDate: String) -> List<CuciTransactionEntity>,
+    onLoadAllBookTransactions: suspend (bookId: Long) -> List<CuciTransactionEntity>
 ) {
     val activeBook = CuciMoneyHelpers.activeBook(uiState)
     val bookId = activeBook?.id ?: uiState.currentBookId
-    val bookTrxs = remember(uiState.transactions, bookId) {
-        uiState.transactions.filter { it.bookId == bookId && it.transferPair == null }
-    }
 
     val (nowYear, nowMonth) = CuciMoneyHelpers.currentYearMonth()
     val canAdvance = when (period) {
@@ -112,6 +111,55 @@ internal fun AnalisisTabContent(
         CuciAnalysisPeriod.MONTH -> "${CuciMoneyHelpers.MONTH_NAMES[viewMonth]} $viewYear"
         CuciAnalysisPeriod.YEAR -> "Tahun $viewYear"
         CuciAnalysisPeriod.ALL -> "Semua Waktu"
+    }
+
+    val targetMonth = if (period == CuciAnalysisPeriod.MONTH) viewMonth else nowMonth
+    val targetYear = if (period == CuciAnalysisPeriod.MONTH) viewYear else nowYear
+    val activeBudget = remember(uiState.masterBudgets, bookId, targetMonth, targetYear) {
+        uiState.masterBudgets.firstOrNull {
+            it.bookId == bookId && it.month == targetMonth && it.year == targetYear
+        }
+    }
+
+    val (effectiveStart, effectiveEnd) = remember(
+        period,
+        viewYear,
+        viewMonth,
+        activeBudget?.startDate,
+        activeBudget?.endDate
+    ) {
+        val (baseStart, baseEnd) = when (period) {
+            CuciAnalysisPeriod.MONTH -> {
+                val start = CuciMoneyHistoryHelpers.sixMonthStartDate(viewYear, viewMonth)
+                val end = CuciMoneyHistoryHelpers.monthDateRange(viewYear, viewMonth).second
+                start to end
+            }
+            CuciAnalysisPeriod.YEAR -> CuciMoneyHistoryHelpers.yearDateRange(viewYear)
+            CuciAnalysisPeriod.ALL -> "" to ""
+        }
+        val bStart = activeBudget?.startDate.orEmpty()
+        val bEnd = activeBudget?.endDate.orEmpty()
+        if (period != CuciAnalysisPeriod.ALL && bStart.isNotBlank() && bEnd.isNotBlank()) {
+            minOf(baseStart, bStart) to maxOf(baseEnd, bEnd)
+        } else {
+            baseStart to baseEnd
+        }
+    }
+
+    var loadedTrxs by remember(bookId, period) {
+        mutableStateOf<List<CuciTransactionEntity>?>(null)
+    }
+    LaunchedEffect(bookId, period, effectiveStart, effectiveEnd, uiState.mutationVersion) {
+        loadedTrxs = when (period) {
+            CuciAnalysisPeriod.ALL -> onLoadAllBookTransactions(bookId)
+            CuciAnalysisPeriod.MONTH, CuciAnalysisPeriod.YEAR ->
+                onLoadBookDateRange(bookId, effectiveStart, effectiveEnd)
+        }
+    }
+    val sourceTrxs = loadedTrxs ?: uiState.transactions
+
+    val bookTrxs = remember(sourceTrxs, bookId) {
+        sourceTrxs.filter { it.bookId == bookId && it.transferPair == null }
     }
 
     val curPrefix = remember(period, viewYear, viewMonth) {
@@ -153,14 +201,6 @@ internal fun AnalisisTabContent(
     }
     var selectedPointIdx by remember(period, viewYear, viewMonth, trendPoints.size) {
         mutableIntStateOf(defaultSelectedIdx)
-    }
-
-    val targetMonth = if (period == CuciAnalysisPeriod.MONTH) viewMonth else nowMonth
-    val targetYear = if (period == CuciAnalysisPeriod.MONTH) viewYear else nowYear
-    val activeBudget = remember(uiState.masterBudgets, bookId, targetMonth, targetYear) {
-        uiState.masterBudgets.firstOrNull {
-            it.bookId == bookId && it.month == targetMonth && it.year == targetYear
-        }
     }
 
     LazyColumn(
@@ -337,6 +377,7 @@ internal fun AnalisisTabContent(
                     analisisBudgetItems(
                         uiState = uiState,
                         activeBudget = activeBudget,
+                        budgetTransactions = sourceTrxs,
                         targetMonth = targetMonth,
                         targetYear = targetYear,
                         onOpenBudgetDetail = onOpenBudgetDetail,
@@ -354,6 +395,7 @@ internal fun AnalisisTabContent(
                         selectedPointIdx = selectedPointIdx,
                         onSelectPoint = { selectedPointIdx = it },
                         activeBudget = activeBudget,
+                        budgetTransactions = sourceTrxs,
                         targetMonth = targetMonth,
                         targetYear = targetYear,
                         onSelectTab = onSelectTab,
@@ -376,6 +418,7 @@ internal fun AnalisisTabContent(
 private fun LazyListScope.analisisBudgetItems(
     uiState: CuciMoneyUiState,
     activeBudget: CuciMasterBudgetEntity?,
+    budgetTransactions: List<CuciTransactionEntity>,
     targetMonth: Int,
     targetYear: Int,
     onOpenBudgetDetail: (month: Int, year: Int) -> Unit,
@@ -392,7 +435,7 @@ private fun LazyListScope.analisisBudgetItems(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
         } else {
-            val spent = computeBudgetSpent(activeBudget, uiState.transactions)
+            val spent = computeBudgetSpent(activeBudget, budgetTransactions)
             val pct = if (activeBudget.limitAmount > 0L) ((spent * 100.0) / activeBudget.limitAmount).toInt() else 0
             val clamped = pct.coerceIn(0, 100)
             val remaining = activeBudget.limitAmount - spent
@@ -541,6 +584,7 @@ private fun LazyListScope.analisisOverviewItems(
     selectedPointIdx: Int,
     onSelectPoint: (Int) -> Unit,
     activeBudget: CuciMasterBudgetEntity?,
+    budgetTransactions: List<CuciTransactionEntity>,
     targetMonth: Int,
     targetYear: Int,
     onSelectTab: (CuciAnalysisTab) -> Unit,
@@ -691,7 +735,7 @@ private fun LazyListScope.analisisOverviewItems(
 
     // Periwinkle Budget Insight Banner
     item {
-        val spent = if (activeBudget != null) computeBudgetSpent(activeBudget, uiState.transactions) else totalOut
+        val spent = if (activeBudget != null) computeBudgetSpent(activeBudget, budgetTransactions) else totalOut
         val limit = activeBudget?.limitAmount ?: 0L
         val budgetPct = if (limit > 0L) ((spent * 100.0) / limit).roundToInt() else 0
         val remaining = (limit - spent).coerceAtLeast(0L)
@@ -786,18 +830,39 @@ internal fun CategoryTransactionsModal(
     viewMonth: Int,
     viewYear: Int,
     onClose: () -> Unit,
-    onOpenTrxDetail: (CuciTransactionEntity) -> Unit
+    onOpenTrxDetail: (CuciTransactionEntity) -> Unit,
+    onLoadCategoryTransactions: suspend (
+        bookId: Long,
+        categoryId: Long,
+        direction: String,
+        startDate: String?,
+        endDate: String?
+    ) -> List<CuciTransactionEntity>
 ) {
     val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
     val cat = uiState.categories.firstOrNull { it.id == categoryId }
     val accById = remember(uiState.accounts) { uiState.accounts.associateBy { it.id } }
+
+    val (startDate, endDate) = remember(period, viewYear, viewMonth) {
+        when (period) {
+            CuciAnalysisPeriod.MONTH -> CuciMoneyHistoryHelpers.monthDateRange(viewYear, viewMonth)
+            CuciAnalysisPeriod.YEAR -> CuciMoneyHistoryHelpers.yearDateRange(viewYear)
+            CuciAnalysisPeriod.ALL -> null to null
+        }
+    }
+    var loadedTrxs by remember(bookId, categoryId, direction, startDate, endDate) {
+        mutableStateOf<List<CuciTransactionEntity>?>(null)
+    }
+    LaunchedEffect(bookId, categoryId, direction, startDate, endDate, uiState.mutationVersion) {
+        loadedTrxs = onLoadCategoryTransactions(bookId, categoryId, direction, startDate, endDate)
+    }
 
     val prefix = when (period) {
         CuciAnalysisPeriod.MONTH -> String.format("%04d-%02d", viewYear, viewMonth + 1)
         CuciAnalysisPeriod.YEAR -> String.format("%04d-", viewYear)
         CuciAnalysisPeriod.ALL -> ""
     }
-    val trxs = remember(uiState.transactions, bookId, categoryId, direction, prefix) {
+    val fallbackTrxs = remember(uiState.transactions, bookId, categoryId, direction, prefix) {
         uiState.transactions.filter { t ->
             t.bookId == bookId &&
                 t.transferPair == null &&
@@ -806,6 +871,7 @@ internal fun CategoryTransactionsModal(
                 (prefix.isEmpty() || t.date.startsWith(prefix))
         }.sortedByDescending { it.date }
     }
+    val trxs = loadedTrxs ?: fallbackTrxs
     val total = remember(trxs) { trxs.sumOf { it.amount } }
     val grouped = remember(trxs) { trxs.groupBy { it.date }.toSortedMap(compareByDescending { it }) }
 
@@ -915,7 +981,8 @@ internal fun BudgetDetailSheet(
     year: Int,
     onClose: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onLoadBookDateRange: suspend (bookId: Long, startDate: String, endDate: String) -> List<CuciTransactionEntity>
 ) {
     val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
     val budget = uiState.masterBudgets.firstOrNull {
@@ -925,7 +992,21 @@ internal fun BudgetDetailSheet(
         LaunchedEffect(Unit) { onClose() }
         return
     }
-    val spent = computeBudgetSpent(budget, uiState.transactions)
+    val (rangeStart, rangeEnd) = remember(year, month, budget.startDate, budget.endDate) {
+        if (budget.startDate.isNotBlank() && budget.endDate.isNotBlank()) {
+            budget.startDate to budget.endDate
+        } else {
+            CuciMoneyHistoryHelpers.monthDateRange(year, month)
+        }
+    }
+    var loadedTrxs by remember(bookId, rangeStart, rangeEnd) {
+        mutableStateOf<List<CuciTransactionEntity>?>(null)
+    }
+    LaunchedEffect(bookId, rangeStart, rangeEnd, uiState.mutationVersion) {
+        loadedTrxs = onLoadBookDateRange(bookId, rangeStart, rangeEnd)
+    }
+    val sourceTrxs = loadedTrxs ?: uiState.transactions
+    val spent = computeBudgetSpent(budget, sourceTrxs)
     val pct = if (budget.limitAmount > 0) ((spent * 100.0) / budget.limitAmount).toInt() else 0
     val clamped = pct.coerceIn(0, 100)
     val ringColor = when {
@@ -935,7 +1016,7 @@ internal fun BudgetDetailSheet(
     }
     val monthPrefix = String.format("%04d-%02d", year, month + 1)
     val catById = uiState.categories.associateBy { it.id }
-    val expByCat = uiState.transactions
+    val expByCat = sourceTrxs
         .filter { t ->
             t.bookId == bookId && t.direction == "out" && t.transferPair == null &&
                 if (budget.startDate.isNotBlank() && budget.endDate.isNotBlank()) t.date >= budget.startDate && t.date <= budget.endDate
@@ -1546,12 +1627,17 @@ internal fun LainnyaTabContent(
     onExportCsv: () -> Unit,
     onBackupJson: () -> Unit,
     onRestoreJson: () -> Unit,
-    onResetData: () -> Unit
+    onResetData: () -> Unit,
+    onLoadBookTransactionCount: suspend (bookId: Long) -> Int
 ) {
     val activeBook = CuciMoneyHelpers.activeBook(uiState)
     val bookId = activeBook?.id ?: uiState.currentBookId
     val nonSavingsAccCount = uiState.accounts.count { !it.isSavings }
-    val bookTrxCount = uiState.transactions.count { it.bookId == bookId }
+    var fullBookTrxCount by remember(bookId) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(bookId, uiState.mutationVersion) {
+        fullBookTrxCount = onLoadBookTransactionCount(bookId)
+    }
+    val bookTrxCount = fullBookTrxCount ?: uiState.transactions.count { it.bookId == bookId }
 
     val tiles = listOf(
         LainnyaTileItem(CuciLainnyaIcon.BUKU, "Buku", "${uiState.books.size}", onClick = onOpenBooks),

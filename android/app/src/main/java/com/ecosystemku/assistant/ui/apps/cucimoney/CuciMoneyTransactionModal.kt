@@ -510,7 +510,8 @@ internal fun CategoryModal(
     onEditClick: (CuciCategoryEntity) -> Unit,
     onMove: (id: Long, delta: Int, filterType: String) -> Unit,
     onDelete: (CuciCategoryEntity) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    usageCounts: Map<Long, Int>? = null
 ) {
     var filterType by remember { mutableStateOf("expense") }
     val filtered = remember(categories, filterType) {
@@ -597,7 +598,7 @@ internal fun CategoryModal(
             Spacer(modifier = Modifier.height(10.dp))
             LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { cat ->
-                    val usedCount = transactions.count { it.categoryId == cat.id }
+                    val usedCount = if (usageCounts != null) usageCounts[cat.id] ?: 0 else transactions.count { it.categoryId == cat.id }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

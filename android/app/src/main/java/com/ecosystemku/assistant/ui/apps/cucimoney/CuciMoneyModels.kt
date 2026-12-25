@@ -30,6 +30,7 @@ import kotlinx.serialization.json.Json
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Calendar
@@ -76,7 +77,9 @@ data class CuciMoneyUiState(
     val lastAccByBook: Map<Long, Long> = emptyMap(),
     val cardStyles: Map<Long, String> = emptyMap(),
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val mutationVersion: Long = 0L,
+    val windowStartDate: String = ""
 )
 
 data class CuciMoneyActions(
@@ -152,7 +155,20 @@ data class CuciMoneyActions(
     val onImportBackupJson: suspend (String) -> Result<Int>,
     val onResetAllData: suspend () -> Unit,
     val onSetAccountCardStyle: (accountId: Long, styleId: String) -> Unit = { _, _ -> },
-    val onRetryLoad: () -> Unit = {}
+    val onRetryLoad: () -> Unit = {},
+    val onLoadBookDateRange: suspend (bookId: Long, startDate: String, endDate: String) -> List<CuciTransactionEntity> = { _, _, _ -> emptyList() },
+    val onLoadAccountHistoryThroughToday: suspend (bookId: Long, accountId: Long, startDate: String) -> List<CuciTransactionEntity> = { _, _, _ -> emptyList() },
+    val onLoadCategoryTransactions: suspend (
+        bookId: Long,
+        categoryId: Long,
+        direction: String,
+        startDate: String?,
+        endDate: String?
+    ) -> List<CuciTransactionEntity> = { _, _, _, _, _ -> emptyList() },
+    val onSearchBookTransactions: suspend (bookId: Long, query: String) -> List<CuciTransactionEntity> = { _, _ -> emptyList() },
+    val onLoadBookTransactionCount: suspend (bookId: Long) -> Int = { 0 },
+    val onLoadCategoryUsageCounts: suspend (bookId: Long) -> Map<Long, Int> = { emptyMap() },
+    val onLoadAllBookTransactions: suspend (bookId: Long) -> List<CuciTransactionEntity> = { emptyList() }
 )
 
 object CuciMoneyColors {
@@ -719,4 +735,67 @@ object CuciMoneyHelpers {
 
     fun parseBackupJson(raw: String): CuciBackupWrapperDto =
         json.decodeFromString<CuciBackupWrapperDto>(raw)
+}
+
+object CuciMoneyHistoryHelpers {
+    const val ACCOUNT_HISTORY_MAX_DATE = "9999-12-31"
+    private const val MIN_WINDOW_DAYS = 90L
+
+    /**
+     * Returns the ISO start date (`YYYY-MM-01`) anchored to the first day of a month
+     * at least 90 days before [today].
+     */
+    fun computeWindowStartDate(today: LocalDate = LocalDate.now()): String =
+        today.minusDays(MIN_WINDOW_DAYS).withDayOfMonth(1).toString()
+
+    fun monthDateRange(year: Int, monthZeroBased: Int): Pair<String, String> {
+        val ym = YearMonth.of(year, monthZeroBased + 1)
+        return ym.atDay(1).toString() to ym.atEndOfMonth().toString()
+    }
+
+    fun yearDateRange(year: Int): Pair<String, String> =
+        YearMonth.of(year, 1).atDay(1).toString() to YearMonth.of(year, 12).atEndOfMonth().toString()
+
+    fun sixMonthStartDate(year: Int, monthZeroBased: Int): String =
+        YearMonth.of(year, monthZeroBased + 1).minusMonths(5).atDay(1).toString()
+
+    /**
+     * Reconstructs the 6-month end-of-month running balance curve ending at [referenceMonth]
+     * by walking backward from [currentBalance] using all transactions for [accountId]
+     * from the curve start through today (and any future-dated entries already applied to balance).
+     */
+    fun computeAccountSixMonthCurve(
+        currentBalance: Long,
+        accountId: Long,
+        transactionsThroughToday: List<CuciTransactionEntity>,
+        referenceMonth: YearMonth
+    ): List<Pair<YearMonth, Long>> {
+        val months = (5 downTo 0).map { referenceMonth.minusMonths(it.toLong()) }
+        val netByMonth = mutableMapOf<YearMonth, Long>()
+        var netAfterReference = 0L
+
+        for (t in transactionsThroughToday) {
+            if (t.accountId != accountId) continue
+            val ym = parseYearMonth(t.date) ?: continue
+            val delta = if (t.direction == "in") t.amount else -t.amount
+            if (ym.isAfter(referenceMonth)) {
+                netAfterReference += delta
+            } else {
+                netByMonth[ym] = (netByMonth[ym] ?: 0L) + delta
+            }
+        }
+
+        val balances = LongArray(months.size)
+        var runningBalance = currentBalance - netAfterReference
+        for (i in months.lastIndex downTo 0) {
+            balances[i] = runningBalance
+            runningBalance -= netByMonth[months[i]] ?: 0L
+        }
+        return months.mapIndexed { idx, ym -> ym to balances[idx] }
+    }
+
+    private fun parseYearMonth(dateStr: String): YearMonth? {
+        if (dateStr.length < 7) return null
+        return runCatching { YearMonth.parse(dateStr.take(7)) }.getOrNull()
+    }
 }

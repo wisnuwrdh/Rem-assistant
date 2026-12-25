@@ -136,6 +136,7 @@ import com.ecosystemku.assistant.notifications.ProactivePrefsKeys
 import com.ecosystemku.assistant.notifications.ProactiveRunResult
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyActions
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHistoryHelpers
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsActions
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
@@ -164,10 +165,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import androidx.room.InvalidationTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -175,10 +179,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -224,6 +231,14 @@ internal data class CuciMoneyPrimaryDbBundle(
     val members: List<CuciMemberEntity>
 )
 
+internal data class CuciMoneySecondaryDbBundle(
+    val transactions: List<CuciTransactionEntity>,
+    val windowStartDate: String,
+    val masterBudgets: List<CuciMasterBudgetEntity>,
+    val wishlists: List<CuciWishlistEntity>,
+    val mutationVersion: Long
+)
+
 internal data class CuciMoneyPrefsSnapshot(
     val currentBookId: Long = 1L,
     val visibility: Boolean = true,
@@ -258,7 +273,9 @@ internal object SubAppSliceHelpers {
         transactions: List<CuciTransactionEntity>,
         masterBudgets: List<CuciMasterBudgetEntity>,
         wishlists: List<CuciWishlistEntity>,
-        prefs: CuciMoneyPrefsSnapshot
+        prefs: CuciMoneyPrefsSnapshot,
+        mutationVersion: Long = 0L,
+        windowStartDate: String = ""
     ): CuciMoneyUiState {
         val activeBookId = SubAppSnapshotLoader.resolveActiveBookId(primary.books, prefs.currentBookId)
         return CuciMoneyUiState(
@@ -273,7 +290,9 @@ internal object SubAppSliceHelpers {
             visibility = prefs.visibility,
             budgetCollapsed = prefs.budgetCollapsed,
             lastAccByBook = prefs.lastAccByBook,
-            cardStyles = prefs.cardStyles
+            cardStyles = prefs.cardStyles,
+            mutationVersion = mutationVersion,
+            windowStartDate = windowStartDate
         )
     }
 }
@@ -583,10 +602,31 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
 
-    val cuciMoneyState: StateFlow<CuciMoneyUiState> =
+    private fun observeCuciTransactionsInvalidation(): Flow<Long> = callbackFlow {
+        val version = AtomicLong(0L)
+        trySend(0L)
+        val observer = object : InvalidationTracker.Observer(arrayOf("cuci_transactions")) {
+            override fun onInvalidated(tables: Set<String>) {
+                trySend(version.incrementAndGet())
+            }
+        }
+        db.invalidationTracker.addObserver(observer)
+        awaitClose { db.invalidationTracker.removeObserver(observer) }
+    }.conflate().flowOn(Dispatchers.IO)
+
+    val cuciMoneyState: StateFlow<CuciMoneyUiState> = run {
+        val booksFlow = cuciMoneyDao.observeBooks()
+        val activeBookIdFlow = combine(booksFlow, cuciPrefsFlow) { books, prefs ->
+            SubAppSnapshotLoader.resolveActiveBookId(books, prefs.currentBookId)
+        }.distinctUntilChanged()
+        val windowedTransactionsFlow = activeBookIdFlow.flatMapLatest { bookId ->
+            val windowStart = CuciMoneyHistoryHelpers.computeWindowStartDate()
+            cuciMoneyDao.observeTransactionsForBookSince(bookId, windowStart)
+                .map { trxs -> trxs to windowStart }
+        }
         combine(
             combine(
-                cuciMoneyDao.observeBooks(),
+                booksFlow,
                 cuciMoneyDao.observeAccounts(),
                 cuciMoneyDao.observeCategories(),
                 cuciMoneyDao.observeMembers()
@@ -599,20 +639,29 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 )
             },
             combine(
-                cuciMoneyDao.observeTransactions(),
+                windowedTransactionsFlow,
                 cuciMoneyDao.observeMasterBudgets(),
-                cuciMoneyDao.observeWishlists()
-            ) { trxs, budgets, wishlists ->
-                Triple(trxs, budgets, wishlists)
+                cuciMoneyDao.observeWishlists(),
+                observeCuciTransactionsInvalidation()
+            ) { trxsBundle, budgets, wishlists, mutationVersion ->
+                CuciMoneySecondaryDbBundle(
+                    transactions = trxsBundle.first,
+                    windowStartDate = trxsBundle.second,
+                    masterBudgets = budgets,
+                    wishlists = wishlists,
+                    mutationVersion = mutationVersion
+                )
             },
             cuciPrefsFlow
         ) { primary, secondary, prefs ->
             SubAppSliceHelpers.assembleCuciMoneyState(
                 primary = primary,
-                transactions = secondary.first,
-                masterBudgets = secondary.second,
-                wishlists = secondary.third,
-                prefs = prefs
+                transactions = secondary.transactions,
+                masterBudgets = secondary.masterBudgets,
+                wishlists = secondary.wishlists,
+                prefs = prefs,
+                mutationVersion = secondary.mutationVersion,
+                windowStartDate = secondary.windowStartDate
             )
         }
             .onStart { subAppSnapshotLoader.ensureDefaultSeeded() }
@@ -624,9 +673,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     visibility = cuciPrefsFlow.value.visibility,
                     budgetCollapsed = cuciPrefsFlow.value.budgetCollapsed,
                     lastAccByBook = cuciPrefsFlow.value.lastAccByBook,
-                    cardStyles = cuciPrefsFlow.value.cardStyles
+                    cardStyles = cuciPrefsFlow.value.cardStyles,
+                    windowStartDate = CuciMoneyHistoryHelpers.computeWindowStartDate()
                 )
             )
+    }
 
     val idekuState: StateFlow<IdekuUiState> =
         combine(

@@ -40,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,7 @@ import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import kotlin.math.max
 import com.ecosystemku.assistant.data.local.CuciCategoryEntity
+import java.time.YearMonth
 
 @Composable
 internal fun AccountDetailModal(
@@ -72,7 +74,8 @@ internal fun AccountDetailModal(
     onClose: () -> Unit,
     onEdit: () -> Unit,
     onSelectCardStyle: (String) -> Unit,
-    onOpenTrxDetail: (CuciTransactionEntity) -> Unit
+    onOpenTrxDetail: (CuciTransactionEntity) -> Unit,
+    onLoadAccountHistoryThroughToday: suspend (bookId: Long, accountId: Long, startDate: String) -> List<CuciTransactionEntity>
 ) {
     var detailMonth by remember(account.id) { mutableIntStateOf(initialMonth) }
     var detailYear by remember(account.id) { mutableIntStateOf(initialYear) }
@@ -81,12 +84,26 @@ internal fun AccountDetailModal(
     val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
     val catById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
 
+    val sixMonthStartDate = remember(detailYear, detailMonth) {
+        CuciMoneyHistoryHelpers.sixMonthStartDate(detailYear, detailMonth)
+    }
+    var accountHistory by remember(bookId, account.id) {
+        mutableStateOf<List<CuciTransactionEntity>?>(null)
+    }
+    LaunchedEffect(bookId, account.id, sixMonthStartDate, uiState.mutationVersion) {
+        accountHistory = onLoadAccountHistoryThroughToday(bookId, account.id, sixMonthStartDate)
+    }
+    val fallbackHistory = remember(uiState.transactions, bookId, account.id) {
+        uiState.transactions.filter { it.bookId == bookId && it.accountId == account.id }
+    }
+    val effectiveHistory = accountHistory ?: fallbackHistory
+
     val monthPrefix = remember(detailYear, detailMonth) {
         String.format("%04d-%02d", detailYear, detailMonth + 1)
     }
-    val monthTrx = remember(uiState.transactions, bookId, account.id, monthPrefix) {
-        uiState.transactions
-            .filter { it.bookId == bookId && it.accountId == account.id && it.date.startsWith(monthPrefix) }
+    val monthTrx = remember(effectiveHistory, monthPrefix) {
+        effectiveHistory
+            .filter { it.date.startsWith(monthPrefix) }
             .sortedByDescending { it.date }
     }
     val income = monthTrx.filter { it.direction == "in" }.sumOf { it.amount }
@@ -95,28 +112,16 @@ internal fun AccountDetailModal(
 
     val currentStyle = CuciMoneyHelpers.resolveCardStyle(account, uiState.cardStyles)
 
-    val chartData = remember(uiState.transactions, bookId, account.id, account.balance, detailMonth, detailYear) {
-        val labels = mutableListOf<String>()
-        val netFlows = mutableListOf<Long>()
-        for (i in 5 downTo 0) {
-            var m = detailMonth - i
-            var y = detailYear
-            while (m < 0) { m += 12; y-- }
-            while (m > 11) { m -= 12; y++ }
-            val prefix = String.format("%04d-%02d", y, m + 1)
-            val mTrx = uiState.transactions.filter { it.bookId == bookId && it.accountId == account.id && it.date.startsWith(prefix) }
-            val inc = mTrx.filter { it.direction == "in" }.sumOf { it.amount }
-            val exp = mTrx.filter { it.direction == "out" }.sumOf { it.amount }
-            labels.add(CuciMoneyHelpers.MONTH_SHORT[m])
-            netFlows.add(inc - exp)
-        }
-        val running = LongArray(6)
-        var bal = account.balance
-        for (i in 5 downTo 0) {
-            running[i] = bal.coerceAtLeast(0L)
-            bal -= netFlows[i]
-        }
-        labels to running.toList()
+    val chartData = remember(effectiveHistory, account.id, account.balance, detailMonth, detailYear) {
+        val curve = CuciMoneyHistoryHelpers.computeAccountSixMonthCurve(
+            currentBalance = account.balance,
+            accountId = account.id,
+            transactionsThroughToday = effectiveHistory,
+            referenceMonth = YearMonth.of(detailYear, detailMonth + 1)
+        )
+        val labels = curve.map { (ym, _) -> CuciMoneyHelpers.MONTH_SHORT[ym.monthValue - 1] }
+        val values = curve.map { (_, bal) -> bal }
+        labels to values
     }
 
     Column(

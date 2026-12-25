@@ -12,7 +12,9 @@ import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.domain.asisten.SubAppSnapshotLoader
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyActions
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHistoryHelpers
 import kotlinx.serialization.encodeToString
+import java.util.Locale
 
 /**
  * Membangun implementasi aksi sub-aplikasi keuangan [CuciMoneyActions].
@@ -416,6 +418,57 @@ internal fun buildCuciMoneyActions(deps: SubAppActionDeps): CuciMoneyActions {
         },
         onRetryLoad = {
             deps.onRefreshCuciPrefs()
+        },
+        onLoadBookDateRange = { bookId, startDate, endDate ->
+            cuciMoneyDao.getTransactionsByBookAndDateRange(bookId, startDate, endDate)
+        },
+        onLoadAccountHistoryThroughToday = { bookId, accountId, startDate ->
+            // Use max ISO date so any future-dated transactions already reflected in account.balance are reversed accurately.
+            cuciMoneyDao.getTransactionsByAccountAndDateRange(
+                bookId = bookId,
+                accountId = accountId,
+                startDate = startDate,
+                endDate = CuciMoneyHistoryHelpers.ACCOUNT_HISTORY_MAX_DATE
+            )
+        },
+        onLoadCategoryTransactions = { bookId, categoryId, direction, startDate, endDate ->
+            cuciMoneyDao.getTransactionsByBookCategoryAndDateRange(
+                bookId = bookId,
+                categoryId = categoryId,
+                direction = direction,
+                startDate = startDate,
+                endDate = endDate
+            )
+        },
+        onSearchBookTransactions = { bookId, query ->
+            val q = query.trim().lowercase(Locale.ROOT)
+            if (q.isEmpty()) {
+                cuciMoneyDao.searchTransactionsInBook(bookId, "", 200)
+            } else {
+                val matchingCatIds = cuciMoneyDao.getAllCategories()
+                    .filter { it.name.lowercase(Locale.ROOT).contains(q) }
+                    .map { it.id }
+                val matchingAccIds = cuciMoneyDao.getAllAccounts()
+                    .filter { it.name.lowercase(Locale.ROOT).contains(q) }
+                    .map { it.id }
+                cuciMoneyDao.searchTransactionsInBookMatchingRefs(
+                    bookId = bookId,
+                    query = q,
+                    categoryIds = matchingCatIds,
+                    accountIds = matchingAccIds,
+                    limit = 200
+                )
+            }
+        },
+        onLoadBookTransactionCount = { bookId ->
+            cuciMoneyDao.countTransactionsByBook(bookId)
+        },
+        onLoadCategoryUsageCounts = { bookId ->
+            cuciMoneyDao.countTransactionsByCategoryInBook(bookId)
+                .associate { it.categoryId to it.count }
+        },
+        onLoadAllBookTransactions = { bookId ->
+            cuciMoneyDao.getTransactionsByBookAll(bookId)
         }
     )
 }

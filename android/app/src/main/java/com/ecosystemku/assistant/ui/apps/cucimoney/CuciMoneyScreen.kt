@@ -429,7 +429,8 @@ private fun CuciMoneyMainArea(
                 st.defaultTrxType = "expense"
                 st.showAddEditTrx = true
             },
-            onRetryLoad = actions.onRetryLoad
+            onRetryLoad = actions.onRetryLoad,
+            onLoadBookDateRange = actions.onLoadBookDateRange
         )
 
         CuciTab.DOMPET -> DompetTabContent(
@@ -477,7 +478,9 @@ private fun CuciMoneyMainArea(
             onOpenCatDetail = { cid, dir -> st.catDetailPair = cid to dir },
             onOpenBudgetDetail = { m, y -> st.budgetDetailMonthYear = m to y },
             onOpenSetupBudget = { m, y -> st.setupBudgetMonthYear = m to y },
-            onRetryLoad = actions.onRetryLoad
+            onRetryLoad = actions.onRetryLoad,
+            onLoadBookDateRange = actions.onLoadBookDateRange,
+            onLoadAllBookTransactions = actions.onLoadAllBookTransactions
         )
 
         CuciTab.TABUNGAN -> TabunganViewContent(
@@ -550,7 +553,8 @@ private fun CuciMoneyMainArea(
                         showToast("Data berhasil direset", "ok")
                     }
                 }
-            }
+            },
+            onLoadBookTransactionCount = actions.onLoadBookTransactionCount
         )
     }
 }
@@ -690,7 +694,8 @@ private fun CuciMoneyBookAndAccountOverlays(
         SearchTransactionsModal(
             uiState = uiState,
             onClose = { st.showSearchModal = false },
-            onOpenTrxDetail = { st.detailTrx = it }
+            onOpenTrxDetail = { st.detailTrx = it },
+            onSearchBookTransactions = actions.onSearchBookTransactions
         )
     }
 
@@ -698,7 +703,8 @@ private fun CuciMoneyBookAndAccountOverlays(
         AllTransactionsSheet(
             uiState = uiState,
             onClose = { st.showAllTrxSheet = false },
-            onOpenTrxDetail = { st.detailTrx = it }
+            onOpenTrxDetail = { st.detailTrx = it },
+            onLoadAllBookTransactions = actions.onLoadAllBookTransactions
         )
     }
 
@@ -716,7 +722,8 @@ private fun CuciMoneyBookAndAccountOverlays(
             onSelectCardStyle = { styleId ->
                 actions.onSetAccountCardStyle(resolvedDetailAccount.id, styleId)
             },
-            onOpenTrxDetail = { st.detailTrx = it }
+            onOpenTrxDetail = { st.detailTrx = it },
+            onLoadAccountHistoryThroughToday = actions.onLoadAccountHistoryThroughToday
         )
     }
 
@@ -785,7 +792,8 @@ private fun CuciMoneyCategoryAndMemberOverlays(
             viewMonth = st.anaMonth,
             viewYear = st.anaYear,
             onClose = { st.catDetailPair = null },
-            onOpenTrxDetail = { st.detailTrx = it }
+            onOpenTrxDetail = { st.detailTrx = it },
+            onLoadCategoryTransactions = actions.onLoadCategoryTransactions
         )
     }
 
@@ -812,7 +820,8 @@ private fun CuciMoneyCategoryAndMemberOverlays(
                         showToast("Budget dihapus", "ok")
                     }
                 }
-            }
+            },
+            onLoadBookDateRange = actions.onLoadBookDateRange
         )
     }
 
@@ -838,6 +847,11 @@ private fun CuciMoneyCategoryAndMemberOverlays(
     }
 
     if (st.showCategoryManager) {
+        val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
+        var categoryUsageCounts by remember(bookId) { mutableStateOf<Map<Long, Int>?>(null) }
+        LaunchedEffect(bookId, uiState.mutationVersion) {
+            categoryUsageCounts = actions.onLoadCategoryUsageCounts(bookId)
+        }
         CategoryModal(
             categories = uiState.categories,
             transactions = uiState.transactions,
@@ -855,7 +869,8 @@ private fun CuciMoneyCategoryAndMemberOverlays(
                 scope.launch { actions.onMoveCategory(id, delta, filterType) }
             },
             onDelete = { cat ->
-                val used = uiState.transactions.count { it.categoryId == cat.id }
+                val counts = categoryUsageCounts
+                val used = if (counts != null) counts[cat.id] ?: 0 else uiState.transactions.count { it.categoryId == cat.id }
                 st.confirmState = CuciConfirmState(
                     title = "Hapus Kategori \"${cat.name}\"?",
                     message = if (used > 0) "Ada $used transaksi menggunakan kategori ini." else "Kategori akan dihapus.",
@@ -868,7 +883,8 @@ private fun CuciMoneyCategoryAndMemberOverlays(
                     }
                 }
             },
-            onClose = { st.showCategoryManager = false }
+            onClose = { st.showCategoryManager = false },
+            usageCounts = categoryUsageCounts
         )
     }
 
@@ -1418,14 +1434,23 @@ private fun DetailRow(label: String, value: String, leadingIcon: ImageVector? = 
 private fun SearchTransactionsModal(
     uiState: CuciMoneyUiState,
     onClose: () -> Unit,
-    onOpenTrxDetail: (CuciTransactionEntity) -> Unit
+    onOpenTrxDetail: (CuciTransactionEntity) -> Unit,
+    onSearchBookTransactions: suspend (bookId: Long, query: String) -> List<CuciTransactionEntity>
 ) {
     var query by remember { mutableStateOf("") }
     val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
     val catById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val accById = remember(uiState.accounts) { uiState.accounts.associateBy { it.id } }
 
-    val results = remember(uiState.transactions, bookId, query) {
+    var searchResults by remember(bookId) { mutableStateOf<List<CuciTransactionEntity>?>(null) }
+    LaunchedEffect(bookId, query, uiState.mutationVersion) {
+        if (query.isNotBlank()) {
+            delay(200L)
+        }
+        searchResults = onSearchBookTransactions(bookId, query)
+    }
+
+    val fallbackResults = remember(uiState.transactions, bookId, query, catById, accById) {
         val q = query.trim().lowercase()
         uiState.transactions
             .filter { t ->
@@ -1435,8 +1460,9 @@ private fun SearchTransactionsModal(
                     (accById[t.accountId]?.name?.lowercase()?.contains(q) == true))
             }
             .sortedByDescending { it.date }
-            .take(100)
+            .take(200)
     }
+    val results = searchResults ?: fallbackResults
 
     Column(
         modifier = Modifier
@@ -1516,16 +1542,22 @@ private fun SearchTransactionsModal(
 private fun AllTransactionsSheet(
     uiState: CuciMoneyUiState,
     onClose: () -> Unit,
-    onOpenTrxDetail: (CuciTransactionEntity) -> Unit
+    onOpenTrxDetail: (CuciTransactionEntity) -> Unit,
+    onLoadAllBookTransactions: suspend (bookId: Long) -> List<CuciTransactionEntity>
 ) {
     val bookId = CuciMoneyHelpers.activeBook(uiState)?.id ?: uiState.currentBookId
     val catById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val accById = remember(uiState.accounts) { uiState.accounts.associateBy { it.id } }
-    val allTrxs = remember(uiState.transactions, bookId) {
+    var loadedAllTrxs by remember(bookId) { mutableStateOf<List<CuciTransactionEntity>?>(null) }
+    LaunchedEffect(bookId, uiState.mutationVersion) {
+        loadedAllTrxs = onLoadAllBookTransactions(bookId)
+    }
+    val fallbackTrxs = remember(uiState.transactions, bookId) {
         uiState.transactions.filter { it.bookId == bookId }.sortedWith(
             compareByDescending<CuciTransactionEntity> { it.date }.thenByDescending { it.createdAt }
         )
     }
+    val allTrxs = loadedAllTrxs ?: fallbackTrxs
 
     Column(
         modifier = Modifier
