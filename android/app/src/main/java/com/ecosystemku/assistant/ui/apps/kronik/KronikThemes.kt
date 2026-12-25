@@ -1,7 +1,6 @@
 package com.ecosystemku.assistant.ui.apps.kronik
 
 import android.content.Context
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -658,72 +658,103 @@ private fun EspressoCoverBody(title: String, subtitle: String, owner: String) {
 @Composable
 private fun OrbitCoverBody(title: String, subtitle: String, owner: String, badgeText: String) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val topY = h * 0.44f
-            fun px(x: Float) = w * (x / 260f)
-            fun py(y: Float) = topY + (h - topY) * (y / 230f)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val topY = h * 0.44f
+                    fun px(x: Float) = w * (x / 260f)
+                    fun py(y: Float) = topY + (h - topY) * (y / 230f)
 
-            val cloudBg = Path().apply {
-                moveTo(0f, py(44f))
-                cubicTo(px(38f), py(44f), px(52f), py(18f), px(92f), py(18f))
-                cubicTo(px(122f), py(18f), px(134f), py(42f), px(170f), py(42f))
-                cubicTo(px(208f), py(42f), px(224f), py(20f), w, py(24f))
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-            drawPath(cloudBg, Color(0xFFEFE9FB))
+                    val cloudBg = Path().apply {
+                        moveTo(0f, py(44f))
+                        cubicTo(px(38f), py(44f), px(52f), py(18f), px(92f), py(18f))
+                        cubicTo(px(122f), py(18f), px(134f), py(42f), px(170f), py(42f))
+                        cubicTo(px(208f), py(42f), px(224f), py(20f), w, py(24f))
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    val wave = Path().apply {
+                        moveTo(0f, py(66f))
+                        cubicTo(px(48f), py(54f), px(88f), py(78f), px(136f), py(68f))
+                        cubicTo(px(186f), py(58f), px(214f), py(44f), w, py(52f))
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    val orbitPivot = Offset(px(132f), py(84f))
+                    val outerOvalColor = Color.White.copy(alpha = 0.78f)
+                    val outerOvalTopLeft = Offset(px(80f), py(62f))
+                    val outerOvalSize = Size(px(104f), py(106f) - py(62f))
+                    val outerOvalStroke = Stroke(width = 3f)
+                    val innerOvalTopLeft = Offset(px(98f), py(71f))
+                    val innerOvalSize = Size(px(68f), py(97f) - py(71f))
+                    val innerOvalStroke = Stroke(width = 2.4f)
+                    val visorTopLeft = Offset(px(128f), py(168f))
+                    val visorSize = Size(px(84f), py(204f) - py(168f))
+                    val visorCorner = CornerRadius(px(18f), px(18f))
+                    val visorStroke = Stroke(width = 3f)
+                    val c1 = Offset(px(48f), py(36f))
+                    val c2 = Offset(px(212f), py(86f))
+                    val c3 = Offset(px(52f), py(148f))
+                    val planetCenter = Offset(px(170f), py(186f))
+                    val eyeLeft = Offset(px(152f), py(186f))
+                    val eyeRight = Offset(px(188f), py(184f))
+                    val r1 = px(18f)
+                    val r2 = px(17f)
+                    val rOrbitDot = px(6f)
+                    val r3 = px(11f)
+                    val rPlanet = px(54f)
+                    val rEyeLeft = px(5.5f)
+                    val rEyeRight = px(4f)
 
-            val wave = Path().apply {
-                moveTo(0f, py(66f))
-                cubicTo(px(48f), py(54f), px(88f), py(78f), px(136f), py(68f))
-                cubicTo(px(186f), py(58f), px(214f), py(44f), w, py(52f))
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-            drawPath(wave, Color(0xFF9A7BC9))
+                    onDrawBehind {
+                        drawPath(cloudBg, Color(0xFFEFE9FB))
+                        drawPath(wave, Color(0xFF9A7BC9))
 
-            drawCircle(Color(0x99A88CD6), radius = px(18f), center = Offset(px(48f), py(36f)))
-            drawCircle(Color(0xB86B46A3), radius = px(17f), center = Offset(px(212f), py(86f)))
+                        drawCircle(Color(0x99A88CD6), radius = r1, center = c1)
+                        drawCircle(Color(0xB86B46A3), radius = r2, center = c2)
 
-            rotate(degrees = -18f, pivot = Offset(px(132f), py(84f))) {
-                drawOval(
-                    color = Color.White.copy(alpha = 0.78f),
-                    topLeft = Offset(px(80f), py(62f)),
-                    size = Size(px(104f), py(106f) - py(62f)),
-                    style = Stroke(width = 3f)
-                )
-                drawOval(
-                    color = Color(0xFFF2EAFF),
-                    topLeft = Offset(px(98f), py(71f)),
-                    size = Size(px(68f), py(97f) - py(71f)),
-                    style = Stroke(width = 2.4f)
-                )
-            }
-            drawCircle(Color(0xFFFFD873), radius = px(6f), center = Offset(px(132f), py(84f)))
-            drawCircle(Color(0xFFE25D7D), radius = px(11f), center = Offset(px(52f), py(148f)))
+                        rotate(degrees = -18f, pivot = orbitPivot) {
+                            drawOval(
+                                color = outerOvalColor,
+                                topLeft = outerOvalTopLeft,
+                                size = outerOvalSize,
+                                style = outerOvalStroke
+                            )
+                            drawOval(
+                                color = Color(0xFFF2EAFF),
+                                topLeft = innerOvalTopLeft,
+                                size = innerOvalSize,
+                                style = innerOvalStroke
+                            )
+                        }
+                        drawCircle(Color(0xFFFFD873), radius = rOrbitDot, center = orbitPivot)
+                        drawCircle(Color(0xFFE25D7D), radius = r3, center = c3)
 
-            // Stylized visor planet bottom-right
-            drawCircle(Color(0xFF3A245D), radius = px(54f), center = Offset(px(170f), py(186f)))
-            drawRoundRect(
-                color = Color(0xFF5E3A8E),
-                topLeft = Offset(px(128f), py(168f)),
-                size = Size(px(84f), py(204f) - py(168f)),
-                cornerRadius = CornerRadius(px(18f), px(18f))
-            )
-            drawRoundRect(
-                color = Color(0xFFD5C4F2),
-                topLeft = Offset(px(128f), py(168f)),
-                size = Size(px(84f), py(204f) - py(168f)),
-                cornerRadius = CornerRadius(px(18f), px(18f)),
-                style = Stroke(width = 3f)
-            )
-            drawCircle(Color(0xFFFFD873), radius = px(5.5f), center = Offset(px(152f), py(186f)))
-            drawCircle(Color(0xFFB79DF0), radius = px(4f), center = Offset(px(188f), py(184f)))
-        }
+                        // Stylized visor planet bottom-right
+                        drawCircle(Color(0xFF3A245D), radius = rPlanet, center = planetCenter)
+                        drawRoundRect(
+                            color = Color(0xFF5E3A8E),
+                            topLeft = visorTopLeft,
+                            size = visorSize,
+                            cornerRadius = visorCorner
+                        )
+                        drawRoundRect(
+                            color = Color(0xFFD5C4F2),
+                            topLeft = visorTopLeft,
+                            size = visorSize,
+                            cornerRadius = visorCorner,
+                            style = visorStroke
+                        )
+                        drawCircle(Color(0xFFFFD873), radius = rEyeLeft, center = eyeLeft)
+                        drawCircle(Color(0xFFB79DF0), radius = rEyeRight, center = eyeRight)
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -788,71 +819,88 @@ private fun OrbitCoverBody(title: String, subtitle: String, owner: String, badge
 @Composable
 private fun CobaltCoverBody(title: String, subtitle: String, owner: String, babLabel: String) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val topY = h * 0.46f
-            fun px(x: Float) = w * (x / 260f)
-            fun py(y: Float) = topY + (h - topY) * (y / 200f)
-            val outline = Color(0xFF0D2945)
-            val stroke = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val topY = h * 0.46f
+                    fun px(x: Float) = w * (x / 260f)
+                    fun py(y: Float) = topY + (h - topY) * (y / 200f)
+                    val outline = Color(0xFF0D2945)
+                    val stroke = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-            val bgCloud = Path().apply {
-                moveTo(px(18f), h)
-                cubicTo(px(18f), py(150f), px(56f), py(136f), px(86f), py(158f))
-                cubicTo(px(108f), py(120f), px(156f), py(118f), px(176f), py(150f))
-                cubicTo(px(206f), py(134f), px(246f), py(150f), px(248f), h)
-                close()
-            }
-            drawPath(bgCloud, Color.White)
+                    val bgCloud = Path().apply {
+                        moveTo(px(18f), h)
+                        cubicTo(px(18f), py(150f), px(56f), py(136f), px(86f), py(158f))
+                        cubicTo(px(108f), py(120f), px(156f), py(118f), px(176f), py(150f))
+                        cubicTo(px(206f), py(134f), px(246f), py(150f), px(248f), h)
+                        close()
+                    }
+                    val leftBody = Path().apply {
+                        moveTo(px(46f), h)
+                        cubicTo(px(48f), py(176f), px(92f), py(176f), px(94f), h)
+                    }
+                    val centerTorso = Path().apply {
+                        moveTo(px(110f), h)
+                        lineTo(px(118f), py(154f))
+                        lineTo(px(156f), py(154f))
+                        lineTo(px(164f), h)
+                        close()
+                    }
+                    val pointingArm = Path().apply {
+                        moveTo(px(118f), py(158f))
+                        lineTo(px(72f), py(118f))
+                        lineTo(px(82f), py(108f))
+                        lineTo(px(128f), py(144f))
+                    }
+                    val rightBody = Path().apply {
+                        moveTo(px(178f), h)
+                        cubicTo(px(180f), py(170f), px(228f), py(170f), px(230f), h)
+                    }
+                    val leftHeadCenter = Offset(px(70f), py(154f))
+                    val leftHeadR = px(16f)
+                    val centerHeadCenter = Offset(px(136f), py(126f))
+                    val centerHeadR = px(19f)
+                    val rightHeadCenter = Offset(px(204f), py(144f))
+                    val rightHeadR = px(17f)
+                    val eye1 = Offset(px(132f), py(123f))
+                    val eye2 = Offset(px(143f), py(123f))
+                    val eye3 = Offset(px(200f), py(142f))
+                    val eye4 = Offset(px(210f), py(142f))
 
-            // Left character
-            drawCircle(Color.White, radius = px(16f), center = Offset(px(70f), py(154f)))
-            drawCircle(outline, radius = px(16f), center = Offset(px(70f), py(154f)), style = stroke)
-            val leftBody = Path().apply {
-                moveTo(px(46f), h)
-                cubicTo(px(48f), py(176f), px(92f), py(176f), px(94f), h)
-            }
-            drawPath(leftBody, Color.White)
-            drawPath(leftBody, outline, style = stroke)
+                    onDrawBehind {
+                        drawPath(bgCloud, Color.White)
 
-            // Center character pointing forward
-            drawCircle(Color.White, radius = px(19f), center = Offset(px(136f), py(126f)))
-            drawCircle(outline, radius = px(19f), center = Offset(px(136f), py(126f)), style = stroke)
-            val centerTorso = Path().apply {
-                moveTo(px(110f), h)
-                lineTo(px(118f), py(154f))
-                lineTo(px(156f), py(154f))
-                lineTo(px(164f), h)
-                close()
-            }
-            drawPath(centerTorso, Color(0xFF4AAAF7))
-            drawPath(centerTorso, outline, style = stroke)
-            val pointingArm = Path().apply {
-                moveTo(px(118f), py(158f))
-                lineTo(px(72f), py(118f))
-                lineTo(px(82f), py(108f))
-                lineTo(px(128f), py(144f))
-            }
-            drawPath(pointingArm, Color.White)
-            drawPath(pointingArm, outline, style = stroke)
+                        // Left character
+                        drawCircle(Color.White, radius = leftHeadR, center = leftHeadCenter)
+                        drawCircle(outline, radius = leftHeadR, center = leftHeadCenter, style = stroke)
+                        drawPath(leftBody, Color.White)
+                        drawPath(leftBody, outline, style = stroke)
 
-            // Right character
-            drawCircle(Color.White, radius = px(17f), center = Offset(px(204f), py(144f)))
-            drawCircle(outline, radius = px(17f), center = Offset(px(204f), py(144f)), style = stroke)
-            val rightBody = Path().apply {
-                moveTo(px(178f), h)
-                cubicTo(px(180f), py(170f), px(228f), py(170f), px(230f), h)
-            }
-            drawPath(rightBody, Color(0xFF52B1FA))
-            drawPath(rightBody, outline, style = stroke)
+                        // Center character pointing forward
+                        drawCircle(Color.White, radius = centerHeadR, center = centerHeadCenter)
+                        drawCircle(outline, radius = centerHeadR, center = centerHeadCenter, style = stroke)
+                        drawPath(centerTorso, Color(0xFF4AAAF7))
+                        drawPath(centerTorso, outline, style = stroke)
+                        drawPath(pointingArm, Color.White)
+                        drawPath(pointingArm, outline, style = stroke)
 
-            // Eyes
-            drawCircle(outline, radius = 2.4f, center = Offset(px(132f), py(123f)))
-            drawCircle(outline, radius = 2.4f, center = Offset(px(143f), py(123f)))
-            drawCircle(outline, radius = 2.2f, center = Offset(px(200f), py(142f)))
-            drawCircle(outline, radius = 2.2f, center = Offset(px(210f), py(142f)))
-        }
+                        // Right character
+                        drawCircle(Color.White, radius = rightHeadR, center = rightHeadCenter)
+                        drawCircle(outline, radius = rightHeadR, center = rightHeadCenter, style = stroke)
+                        drawPath(rightBody, Color(0xFF52B1FA))
+                        drawPath(rightBody, outline, style = stroke)
+
+                        // Eyes
+                        drawCircle(outline, radius = 2.4f, center = eye1)
+                        drawCircle(outline, radius = 2.4f, center = eye2)
+                        drawCircle(outline, radius = 2.2f, center = eye3)
+                        drawCircle(outline, radius = 2.2f, center = eye4)
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier
@@ -916,59 +964,84 @@ private fun CobaltCoverBody(title: String, subtitle: String, owner: String, babL
 @Composable
 private fun SisyphusCoverBody(title: String, subtitle: String, owner: String) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val topY = h * 0.54f
-            fun px(x: Float) = w * (x / 260f)
-            fun py(y: Float) = topY + (h - topY) * (y / 185f)
-            val ink = Color(0xFF181B20)
-            val red = Color(0xFFD9231B)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val topY = h * 0.54f
+                    fun px(x: Float) = w * (x / 260f)
+                    fun py(y: Float) = topY + (h - topY) * (y / 185f)
+                    val ink = Color(0xFF181B20)
+                    val red = Color(0xFFD9231B)
 
-            // Pushing Sisyphus silhouette tucked onto slope
-            drawCircle(ink, radius = px(3.2f), center = Offset(px(75f), py(64f)))
-            drawPath(Path().apply {
-                moveTo(px(64f), py(85f)); lineTo(px(71f), py(69f)); lineTo(px(77f), py(72f)); lineTo(px(70f), py(88f)); close()
-            }, ink)
-            drawPath(Path().apply {
-                moveTo(px(65f), py(85f)); lineTo(px(53f), py(109f)); lineTo(px(58f), py(109f)); lineTo(px(68f), py(87f)); close()
-            }, ink)
-            drawPath(Path().apply {
-                moveTo(px(68f), py(85f)); lineTo(px(77f), py(81f)); lineTo(px(74f), py(96f)); lineTo(px(70f), py(96f)); lineTo(px(72f), py(85f)); lineTo(px(66f), py(88f)); close()
-            }, ink)
-            drawLine(ink, Offset(px(73f), py(70f)), Offset(px(83f), py(61f)), strokeWidth = 3f, cap = StrokeCap.Round)
-            drawLine(ink, Offset(px(75f), py(73f)), Offset(px(83f), py(67f)), strokeWidth = 3f, cap = StrokeCap.Round)
+                    val headCenter = Offset(px(75f), py(64f))
+                    val headR = px(3.2f)
+                    val torsoPath = Path().apply {
+                        moveTo(px(64f), py(85f)); lineTo(px(71f), py(69f)); lineTo(px(77f), py(72f)); lineTo(px(70f), py(88f)); close()
+                    }
+                    val backLegPath = Path().apply {
+                        moveTo(px(65f), py(85f)); lineTo(px(53f), py(109f)); lineTo(px(58f), py(109f)); lineTo(px(68f), py(87f)); close()
+                    }
+                    val frontLegPath = Path().apply {
+                        moveTo(px(68f), py(85f)); lineTo(px(77f), py(81f)); lineTo(px(74f), py(96f)); lineTo(px(70f), py(96f)); lineTo(px(72f), py(85f)); lineTo(px(66f), py(88f)); close()
+                    }
+                    val arm1Start = Offset(px(73f), py(70f))
+                    val arm1End = Offset(px(83f), py(61f))
+                    val arm2Start = Offset(px(75f), py(73f))
+                    val arm2End = Offset(px(83f), py(67f))
+                    val boulderCenter = Offset(px(94f), py(53f))
+                    val boulderR = px(19f)
+                    val leftSlopePath = Path().apply {
+                        moveTo(0f, py(148f))
+                        lineTo(px(166f), py(18f))
+                        lineTo(px(210f), h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    val rightSlopePath = Path().apply {
+                        moveTo(px(166f), py(18f))
+                        lineTo(w, py(126f))
+                        lineTo(w, h)
+                        lineTo(px(206f), h)
+                        close()
+                    }
+                    val ridgeShadowPath = Path().apply {
+                        moveTo(px(166f), py(18f))
+                        lineTo(px(184f), py(74f))
+                        lineTo(px(172f), py(96f))
+                        lineTo(px(204f), py(132f))
+                        lineTo(px(206f), h)
+                        lineTo(px(182f), h)
+                        close()
+                    }
+                    val crack1Start = Offset(px(126f), py(56f))
+                    val crack1End = Offset(px(106f), py(82f))
+                    val crack2Start = Offset(px(100f), py(118f))
+                    val crack2End = Offset(px(76f), py(158f))
 
-            // Red boulder
-            drawCircle(red, radius = px(19f), center = Offset(px(94f), py(53f)))
+                    onDrawBehind {
+                        // Pushing Sisyphus silhouette tucked onto slope
+                        drawCircle(ink, radius = headR, center = headCenter)
+                        drawPath(torsoPath, ink)
+                        drawPath(backLegPath, ink)
+                        drawPath(frontLegPath, ink)
+                        drawLine(ink, arm1Start, arm1End, strokeWidth = 3f, cap = StrokeCap.Round)
+                        drawLine(ink, arm2Start, arm2End, strokeWidth = 3f, cap = StrokeCap.Round)
 
-            // Mountain slopes
-            drawPath(Path().apply {
-                moveTo(0f, py(148f))
-                lineTo(px(166f), py(18f))
-                lineTo(px(210f), h)
-                lineTo(0f, h)
-                close()
-            }, red)
-            drawPath(Path().apply {
-                moveTo(px(166f), py(18f))
-                lineTo(w, py(126f))
-                lineTo(w, h)
-                lineTo(px(206f), h)
-                close()
-            }, ink)
-            drawPath(Path().apply {
-                moveTo(px(166f), py(18f))
-                lineTo(px(184f), py(74f))
-                lineTo(px(172f), py(96f))
-                lineTo(px(204f), py(132f))
-                lineTo(px(206f), h)
-                lineTo(px(182f), h)
-                close()
-            }, ink)
-            drawLine(ink, Offset(px(126f), py(56f)), Offset(px(106f), py(82f)), strokeWidth = 3.5f, cap = StrokeCap.Round)
-            drawLine(ink, Offset(px(100f), py(118f)), Offset(px(76f), py(158f)), strokeWidth = 3.5f, cap = StrokeCap.Round)
-        }
+                        // Red boulder
+                        drawCircle(red, radius = boulderR, center = boulderCenter)
+
+                        // Mountain slopes
+                        drawPath(leftSlopePath, red)
+                        drawPath(rightSlopePath, ink)
+                        drawPath(ridgeShadowPath, ink)
+                        drawLine(ink, crack1Start, crack1End, strokeWidth = 3.5f, cap = StrokeCap.Round)
+                        drawLine(ink, crack2Start, crack2End, strokeWidth = 3.5f, cap = StrokeCap.Round)
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier
@@ -1023,36 +1096,44 @@ private fun SisyphusCoverBody(title: String, subtitle: String, owner: String) {
 @Composable
 private fun QuillCoverBody(title: String, subtitle: String, owner: String) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            fun px(x: Float) = w * (x / 260f)
-            fun py(y: Float) = h * (y / 390f)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    fun px(x: Float) = w * (x / 260f)
+                    fun py(y: Float) = h * (y / 390f)
 
-            val inkWave = Path().apply {
-                moveTo(0f, py(268f))
-                cubicTo(px(52f), py(266f), px(106f), py(252f), px(132f), py(224f))
-                cubicTo(px(144f), py(210f), px(132f), py(202f), px(108f), py(198f))
-                cubicTo(px(86f), py(194f), px(88f), py(184f), px(118f), py(178f))
-                cubicTo(px(148f), py(172f), px(158f), py(156f), px(168f), py(130f))
-                cubicTo(px(186f), py(80f), px(216f), py(38f), px(232f), py(42f))
-                cubicTo(px(244f), py(46f), px(232f), py(94f), px(206f), py(132f))
-                cubicTo(px(190f), py(156f), px(168f), py(164f), px(166f), py(178f))
-                cubicTo(px(164f), py(198f), px(172f), py(234f), px(206f), py(240f))
-                cubicTo(px(230f), py(244f), px(248f), py(238f), w, py(236f))
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-            drawPath(inkWave, Color(0xFFF7F7F5))
-            drawLine(
-                color = Color(0xFF15161B),
-                start = Offset(px(166f), py(134f)),
-                end = Offset(px(208f), py(74f)),
-                strokeWidth = 2.6f,
-                cap = StrokeCap.Round
-            )
-        }
+                    val inkWave = Path().apply {
+                        moveTo(0f, py(268f))
+                        cubicTo(px(52f), py(266f), px(106f), py(252f), px(132f), py(224f))
+                        cubicTo(px(144f), py(210f), px(132f), py(202f), px(108f), py(198f))
+                        cubicTo(px(86f), py(194f), px(88f), py(184f), px(118f), py(178f))
+                        cubicTo(px(148f), py(172f), px(158f), py(156f), px(168f), py(130f))
+                        cubicTo(px(186f), py(80f), px(216f), py(38f), px(232f), py(42f))
+                        cubicTo(px(244f), py(46f), px(232f), py(94f), px(206f), py(132f))
+                        cubicTo(px(190f), py(156f), px(168f), py(164f), px(166f), py(178f))
+                        cubicTo(px(164f), py(198f), px(172f), py(234f), px(206f), py(240f))
+                        cubicTo(px(230f), py(244f), px(248f), py(238f), w, py(236f))
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    val nibStart = Offset(px(166f), py(134f))
+                    val nibEnd = Offset(px(208f), py(74f))
+                    onDrawBehind {
+                        drawPath(inkWave, Color(0xFFF7F7F5))
+                        drawLine(
+                            color = Color(0xFF15161B),
+                            start = nibStart,
+                            end = nibEnd,
+                            strokeWidth = 2.6f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+        )
 
         // Top crimson bookmark ribbon tab
         Box(
@@ -1191,64 +1272,93 @@ private fun BauhausCoverBody(title: String, subtitle: String, owner: String, foo
     val amber = Color(0xFFF2BE42)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            fun px(x: Float) = w * (x / 260f)
-            fun py(y: Float) = h * (y / 380f)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    fun px(x: Float) = w * (x / 260f)
+                    fun py(y: Float) = h * (y / 380f)
 
-            // Top-right arcs
-            drawArc(
-                color = purple,
-                startAngle = 0f,
-                sweepAngle = 180f,
-                useCenter = false,
-                topLeft = Offset(px(184f), -py(40f)),
-                size = Size(px(80f), py(80f)),
-                style = Stroke(width = 7f)
-            )
-            drawArc(
-                color = amber,
-                startAngle = 0f,
-                sweepAngle = 180f,
-                useCenter = false,
-                topLeft = Offset(px(200f), -py(24f)),
-                size = Size(px(48f), py(48f)),
-                style = Stroke(width = 7f)
-            )
-            drawCircle(purple, radius = px(13f), center = Offset(px(248f), py(46f)))
-            drawCircle(amber, radius = px(5f), center = Offset(px(212f), py(52f)))
+                    val thinStroke = Stroke(width = 7f)
+                    val thickStroke = Stroke(width = 8f)
+                    val arc1TopLeft = Offset(px(184f), -py(40f))
+                    val arc1Size = Size(px(80f), py(80f))
+                    val arc2TopLeft = Offset(px(200f), -py(24f))
+                    val arc2Size = Size(px(48f), py(48f))
+                    val dot1Center = Offset(px(248f), py(46f))
+                    val dot1R = px(13f)
+                    val dot2Center = Offset(px(212f), py(52f))
+                    val dot2R = px(5f)
+                    val arc3TopLeft = Offset(-px(55f), py(190f))
+                    val arc3Size = Size(px(110f), py(110f))
+                    val arc4TopLeft = Offset(-px(82f), py(162f))
+                    val arc4Size = Size(px(164f), py(164f))
+                    val dot3Center = Offset(px(96f), py(208f))
+                    val dot3R = px(7f)
+                    val arc5TopLeft = Offset(px(74f), py(222f))
+                    val arc5Size = Size(px(112f), py(112f))
+                    val ringCenter = Offset(px(48f), py(314f))
+                    val ringR = px(23f)
+                    val dot4Center = Offset(px(102f), py(356f))
+                    val dot4R = px(15f)
 
-            // Bottom-left Bauhaus pattern
-            drawArc(
-                color = amber,
-                startAngle = 270f,
-                sweepAngle = 90f,
-                useCenter = true,
-                topLeft = Offset(-px(55f), py(190f)),
-                size = Size(px(110f), py(110f))
-            )
-            drawArc(
-                color = purple,
-                startAngle = 270f,
-                sweepAngle = 90f,
-                useCenter = false,
-                topLeft = Offset(-px(82f), py(162f)),
-                size = Size(px(164f), py(164f)),
-                style = Stroke(width = 8f)
-            )
-            drawCircle(purple, radius = px(7f), center = Offset(px(96f), py(208f)))
-            drawArc(
-                color = purple,
-                startAngle = 90f,
-                sweepAngle = 90f,
-                useCenter = true,
-                topLeft = Offset(px(74f), py(222f)),
-                size = Size(px(112f), py(112f))
-            )
-            drawCircle(amber, radius = px(23f), center = Offset(px(48f), py(314f)), style = Stroke(width = 8f))
-            drawCircle(amber, radius = px(15f), center = Offset(px(102f), py(356f)))
-        }
+                    onDrawBehind {
+                        // Top-right arcs
+                        drawArc(
+                            color = purple,
+                            startAngle = 0f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = arc1TopLeft,
+                            size = arc1Size,
+                            style = thinStroke
+                        )
+                        drawArc(
+                            color = amber,
+                            startAngle = 0f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = arc2TopLeft,
+                            size = arc2Size,
+                            style = thinStroke
+                        )
+                        drawCircle(purple, radius = dot1R, center = dot1Center)
+                        drawCircle(amber, radius = dot2R, center = dot2Center)
+
+                        // Bottom-left Bauhaus pattern
+                        drawArc(
+                            color = amber,
+                            startAngle = 270f,
+                            sweepAngle = 90f,
+                            useCenter = true,
+                            topLeft = arc3TopLeft,
+                            size = arc3Size
+                        )
+                        drawArc(
+                            color = purple,
+                            startAngle = 270f,
+                            sweepAngle = 90f,
+                            useCenter = false,
+                            topLeft = arc4TopLeft,
+                            size = arc4Size,
+                            style = thickStroke
+                        )
+                        drawCircle(purple, radius = dot3R, center = dot3Center)
+                        drawArc(
+                            color = purple,
+                            startAngle = 90f,
+                            sweepAngle = 90f,
+                            useCenter = true,
+                            topLeft = arc5TopLeft,
+                            size = arc5Size
+                        )
+                        drawCircle(amber, radius = ringR, center = ringCenter, style = thickStroke)
+                        drawCircle(amber, radius = dot4R, center = dot4Center)
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier
@@ -1325,41 +1435,55 @@ private fun HighlighterCoverBody(title: String, subtitle: String, owner: String)
             .padding(start = 20.dp, end = 20.dp, top = 44.dp, bottom = 20.dp)
     ) {
         // Highlighter marker top-right
-        Canvas(
+        Spacer(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset(x = 26.dp, y = (-48).dp)
                 .size(width = 120.dp, height = 74.dp)
-        ) {
-            rotate(degrees = -18f, pivot = Offset(size.width * 0.5f, size.height * 0.5f)) {
-                drawRoundRect(
-                    color = neon,
-                    topLeft = Offset(size.width * 0.45f, size.height * 0.14f),
-                    size = Size(size.width * 0.65f, size.height * 0.44f),
-                    cornerRadius = CornerRadius(6f, 6f)
-                )
-                drawRoundRect(
-                    color = Color(0xFF181A18),
-                    topLeft = Offset(size.width * 0.30f, size.height * 0.16f),
-                    size = Size(size.width * 0.18f, size.height * 0.40f),
-                    cornerRadius = CornerRadius(3f, 3f)
-                )
-                drawPath(Path().apply {
-                    moveTo(size.width * 0.30f, size.height * 0.20f)
-                    lineTo(size.width * 0.15f, size.height * 0.28f)
-                    lineTo(size.width * 0.15f, size.height * 0.44f)
-                    lineTo(size.width * 0.30f, size.height * 0.52f)
-                    close()
-                }, Color(0xFF2B2E2B))
-                drawPath(Path().apply {
-                    moveTo(size.width * 0.15f, size.height * 0.30f)
-                    lineTo(size.width * 0.06f, size.height * 0.34f)
-                    lineTo(size.width * 0.06f, size.height * 0.43f)
-                    lineTo(size.width * 0.15f, size.height * 0.42f)
-                    close()
-                }, neon)
-            }
-        }
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val pivot = Offset(w * 0.5f, h * 0.5f)
+                    val bodyTopLeft = Offset(w * 0.45f, h * 0.14f)
+                    val bodySize = Size(w * 0.65f, h * 0.44f)
+                    val bodyCorner = CornerRadius(6f, 6f)
+                    val gripTopLeft = Offset(w * 0.30f, h * 0.16f)
+                    val gripSize = Size(w * 0.18f, h * 0.40f)
+                    val gripCorner = CornerRadius(3f, 3f)
+                    val collarPath = Path().apply {
+                        moveTo(w * 0.30f, h * 0.20f)
+                        lineTo(w * 0.15f, h * 0.28f)
+                        lineTo(w * 0.15f, h * 0.44f)
+                        lineTo(w * 0.30f, h * 0.52f)
+                        close()
+                    }
+                    val tipPath = Path().apply {
+                        moveTo(w * 0.15f, h * 0.30f)
+                        lineTo(w * 0.06f, h * 0.34f)
+                        lineTo(w * 0.06f, h * 0.43f)
+                        lineTo(w * 0.15f, h * 0.42f)
+                        close()
+                    }
+                    onDrawBehind {
+                        rotate(degrees = -18f, pivot = pivot) {
+                            drawRoundRect(
+                                color = neon,
+                                topLeft = bodyTopLeft,
+                                size = bodySize,
+                                cornerRadius = bodyCorner
+                            )
+                            drawRoundRect(
+                                color = Color(0xFF181A18),
+                                topLeft = gripTopLeft,
+                                size = gripSize,
+                                cornerRadius = gripCorner
+                            )
+                            drawPath(collarPath, Color(0xFF2B2E2B))
+                            drawPath(tipPath, neon)
+                        }
+                    }
+                }
+        )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
@@ -1437,17 +1561,30 @@ private fun MustardCoverBody(title: String, subtitle: String, owner: String, bad
                 .padding(bottom = 14.dp)
         ) {
             // Minimal corner doodles completely clear of typography
-            Canvas(
+            Spacer(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(width = 62.dp, height = 98.dp)
-            ) {
-                val ink = Color(0xFF18191B)
-                drawCircle(ink, radius = 12.dp.toPx(), center = Offset(size.width * 0.52f, 18.dp.toPx()), style = Stroke(width = 2.dp.toPx()))
-                drawCircle(ink, radius = 2.dp.toPx(), center = Offset(size.width * 0.56f, 16.dp.toPx()))
-                drawLine(ink, Offset(size.width * 0.68f, 82.dp.toPx()), Offset(size.width * 0.88f, 76.dp.toPx()), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(ink, Offset(size.width * 0.72f, 90.dp.toPx()), Offset(size.width * 0.94f, 90.dp.toPx()), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
-            }
+                    .drawWithCache {
+                        val ink = Color(0xFF18191B)
+                        val ringRadius = 12.dp.toPx()
+                        val ringCenter = Offset(size.width * 0.52f, 18.dp.toPx())
+                        val ringStroke = Stroke(width = 2.dp.toPx())
+                        val dotRadius = 2.dp.toPx()
+                        val dotCenter = Offset(size.width * 0.56f, 16.dp.toPx())
+                        val lineStrokeWidth = 1.8.dp.toPx()
+                        val line1Start = Offset(size.width * 0.68f, 82.dp.toPx())
+                        val line1End = Offset(size.width * 0.88f, 76.dp.toPx())
+                        val line2Start = Offset(size.width * 0.72f, 90.dp.toPx())
+                        val line2End = Offset(size.width * 0.94f, 90.dp.toPx())
+                        onDrawBehind {
+                            drawCircle(ink, radius = ringRadius, center = ringCenter, style = ringStroke)
+                            drawCircle(ink, radius = dotRadius, center = dotCenter)
+                            drawLine(ink, line1Start, line1End, strokeWidth = lineStrokeWidth, cap = StrokeCap.Round)
+                            drawLine(ink, line2Start, line2End, strokeWidth = lineStrokeWidth, cap = StrokeCap.Round)
+                        }
+                    }
+            )
 
             Column(modifier = Modifier.fillMaxWidth(0.84f)) {
                 Text(
@@ -1524,35 +1661,50 @@ private fun MustardCoverBody(title: String, subtitle: String, owner: String, bad
 @Composable
 private fun HorizonCoverBody(title: String, owner: String) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val topY = h * 0.56f
-            fun px(x: Float) = w * (x / 260f)
-            fun py(y: Float) = topY + (h - topY) * (y / 170f)
-            val yellow = Color(0xFFF2DC24)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val topY = h * 0.56f
+                    fun px(x: Float) = w * (x / 260f)
+                    fun py(y: Float) = topY + (h - topY) * (y / 170f)
+                    val yellow = Color(0xFFF2DC24)
 
-            // Yellow explorer planted behind snow crest
-            drawCircle(yellow, radius = px(3.4f), center = Offset(px(118f), py(41f)))
-            drawPath(Path().apply {
-                moveTo(px(113f), py(56f)); lineTo(px(115f), py(46f)); lineTo(px(122f), py(46f)); lineTo(px(124f), py(56f))
-                lineTo(px(122f), py(68f)); lineTo(px(119f), py(68f)); lineTo(px(118f), py(59f)); lineTo(px(116f), py(68f)); lineTo(px(113f), py(68f)); close()
-            }, yellow)
-            drawPath(Path().apply {
-                moveTo(px(111f), py(48f)); lineTo(px(114f), py(47f)); lineTo(px(114f), py(55f)); lineTo(px(111f), py(54f)); close()
-            }, yellow)
-            drawLine(yellow, Offset(px(127f), py(39f)), Offset(px(125f), py(68f)), strokeWidth = 2.2f, cap = StrokeCap.Round)
+                    val headCenter = Offset(px(118f), py(41f))
+                    val headR = px(3.4f)
+                    val bodyPath = Path().apply {
+                        moveTo(px(113f), py(56f)); lineTo(px(115f), py(46f)); lineTo(px(122f), py(46f)); lineTo(px(124f), py(56f))
+                        lineTo(px(122f), py(68f)); lineTo(px(119f), py(68f)); lineTo(px(118f), py(59f)); lineTo(px(116f), py(68f)); lineTo(px(113f), py(68f)); close()
+                    }
+                    val packPath = Path().apply {
+                        moveTo(px(111f), py(48f)); lineTo(px(114f), py(47f)); lineTo(px(114f), py(55f)); lineTo(px(111f), py(54f)); close()
+                    }
+                    val poleStart = Offset(px(127f), py(39f))
+                    val poleEnd = Offset(px(125f), py(68f))
+                    val peakPath = Path().apply {
+                        moveTo(0f, py(104f))
+                        lineTo(px(18f), py(90f)); lineTo(px(30f), py(96f)); lineTo(px(48f), py(78f))
+                        lineTo(px(66f), py(84f)); lineTo(px(88f), py(68f)); lineTo(px(108f), py(65f))
+                        lineTo(px(134f), py(54f)); lineTo(px(156f), py(60f)); lineTo(px(176f), py(56f))
+                        lineTo(px(198f), py(74f)); lineTo(px(220f), py(78f)); lineTo(px(240f), py(94f))
+                        lineTo(w, py(106f)); lineTo(w, h); lineTo(0f, h); close()
+                    }
+                    val snowColor = Color(0xFFF7F6F2)
 
-            // Jagged white snow peak
-            drawPath(Path().apply {
-                moveTo(0f, py(104f))
-                lineTo(px(18f), py(90f)); lineTo(px(30f), py(96f)); lineTo(px(48f), py(78f))
-                lineTo(px(66f), py(84f)); lineTo(px(88f), py(68f)); lineTo(px(108f), py(65f))
-                lineTo(px(134f), py(54f)); lineTo(px(156f), py(60f)); lineTo(px(176f), py(56f))
-                lineTo(px(198f), py(74f)); lineTo(px(220f), py(78f)); lineTo(px(240f), py(94f))
-                lineTo(w, py(106f)); lineTo(w, h); lineTo(0f, h); close()
-            }, Color(0xFFF7F6F2))
-        }
+                    onDrawBehind {
+                        // Yellow explorer planted behind snow crest
+                        drawCircle(yellow, radius = headR, center = headCenter)
+                        drawPath(bodyPath, yellow)
+                        drawPath(packPath, yellow)
+                        drawLine(yellow, poleStart, poleEnd, strokeWidth = 2.2f, cap = StrokeCap.Round)
+
+                        // Jagged white snow peak
+                        drawPath(peakPath, snowColor)
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier
@@ -1604,59 +1756,75 @@ private fun HorizonCoverBody(title: String, owner: String) {
 @Composable
 private fun DuneCoverBody(title: String, subtitle: String, owner: String) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            fun px(x: Float) = w * (x / 260f)
-            fun py(y: Float) = h * (y / 390f)
-            val dark = Color(0xFF222426)
-            val orange = Color(0xFFDC540F)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    fun px(x: Float) = w * (x / 260f)
+                    fun py(y: Float) = h * (y / 390f)
+                    val dark = Color(0xFF222426)
+                    val orange = Color(0xFFDC540F)
 
-            // Birds
-            listOf(Triple(116f, 44f, 4f), Triple(62f, 140f, 4.5f), Triple(214f, 152f, 4.5f)).forEach { (bx, by, bw) ->
-                drawPath(Path().apply {
-                    moveTo(px(bx), py(by))
-                    quadraticTo(px(bx + bw), py(by + 5f), px(bx + bw * 2f), py(by))
-                    quadraticTo(px(bx + bw), py(by + 2f), px(bx), py(by))
-                    close()
-                }, dark)
-            }
+                    val birdPaths = listOf(Triple(116f, 44f, 4f), Triple(62f, 140f, 4.5f), Triple(214f, 152f, 4.5f)).map { (bx, by, bw) ->
+                        Path().apply {
+                            moveTo(px(bx), py(by))
+                            quadraticTo(px(bx + bw), py(by + 5f), px(bx + bw * 2f), py(by))
+                            quadraticTo(px(bx + bw), py(by + 2f), px(bx), py(by))
+                            close()
+                        }
+                    }
+                    val sunCenter = Offset(px(176f), py(96f))
+                    val sunR = px(24f)
+                    val orangeSlopePath = Path().apply {
+                        moveTo(0f, py(294f))
+                        cubicTo(px(36f), py(246f), px(78f), py(184f), px(114f), py(164f))
+                        cubicTo(px(126f), py(158f), px(142f), py(164f), px(168f), py(180f))
+                        lineTo(px(168f), py(355f))
+                        lineTo(0f, py(355f))
+                        close()
+                    }
+                    val headCenter = Offset(px(62f), py(291f))
+                    val headR = px(3.2f)
+                    val packPath = Path().apply {
+                        moveTo(px(56f), py(297f)); lineTo(px(60f), py(296f)); lineTo(px(60f), py(308f)); lineTo(px(55f), py(308f)); close()
+                    }
+                    val travelerPath = Path().apply {
+                        moveTo(px(59f), py(296f)); lineTo(px(65f), py(296f)); lineTo(px(67f), py(311f)); lineTo(px(65f), py(332f))
+                        lineTo(px(61f), py(332f)); lineTo(px(61f), py(313f)); lineTo(px(57f), py(332f)); lineTo(px(53f), py(332f)); lineTo(px(58f), py(311f)); close()
+                    }
+                    val darkDunePath = Path().apply {
+                        moveTo(0f, py(334f))
+                        cubicTo(px(34f), py(328f), px(84f), py(326f), px(108f), py(320f))
+                        cubicTo(px(114f), py(274f), px(102f), py(196f), px(114f), py(164f))
+                        cubicTo(px(128f), py(156f), px(150f), py(164f), px(186f), py(184f))
+                        cubicTo(px(216f), py(202f), px(238f), py(216f), w, py(224f))
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
 
-            // Terracotta sun
-            drawCircle(orange, radius = px(24f), center = Offset(px(176f), py(96f)))
+                    onDrawBehind {
+                        // Birds
+                        birdPaths.forEach { drawPath(it, dark) }
 
-            // Sunlit orange slope overlapping behind dark foreground dune (no seam gap)
-            drawPath(Path().apply {
-                moveTo(0f, py(294f))
-                cubicTo(px(36f), py(246f), px(78f), py(184f), px(114f), py(164f))
-                cubicTo(px(126f), py(158f), px(142f), py(164f), px(168f), py(180f))
-                lineTo(px(168f), py(355f))
-                lineTo(0f, py(355f))
-                close()
-            }, orange)
+                        // Terracotta sun
+                        drawCircle(orange, radius = sunR, center = sunCenter)
 
-            // Traveler silhouette planted on dune ridge
-            drawCircle(dark, radius = px(3.2f), center = Offset(px(62f), py(291f)))
-            drawPath(Path().apply {
-                moveTo(px(56f), py(297f)); lineTo(px(60f), py(296f)); lineTo(px(60f), py(308f)); lineTo(px(55f), py(308f)); close()
-            }, dark)
-            drawPath(Path().apply {
-                moveTo(px(59f), py(296f)); lineTo(px(65f), py(296f)); lineTo(px(67f), py(311f)); lineTo(px(65f), py(332f))
-                lineTo(px(61f), py(332f)); lineTo(px(61f), py(313f)); lineTo(px(57f), py(332f)); lineTo(px(53f), py(332f)); lineTo(px(58f), py(311f)); close()
-            }, dark)
+                        // Sunlit orange slope overlapping behind dark foreground dune (no seam gap)
+                        drawPath(orangeSlopePath, orange)
 
-            // Dark foreground dune
-            drawPath(Path().apply {
-                moveTo(0f, py(334f))
-                cubicTo(px(34f), py(328f), px(84f), py(326f), px(108f), py(320f))
-                cubicTo(px(114f), py(274f), px(102f), py(196f), px(114f), py(164f))
-                cubicTo(px(128f), py(156f), px(150f), py(164f), px(186f), py(184f))
-                cubicTo(px(216f), py(202f), px(238f), py(216f), w, py(224f))
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }, dark)
-        }
+                        // Traveler silhouette planted on dune ridge
+                        drawCircle(dark, radius = headR, center = headCenter)
+                        drawPath(packPath, dark)
+                        drawPath(travelerPath, dark)
+
+                        // Dark foreground dune
+                        drawPath(darkDunePath, dark)
+                    }
+                }
+        )
 
         Text(
             text = owner.uppercase(),
@@ -1704,22 +1872,28 @@ private fun KronikCoverStarRow(color: Color, starSize: Dp, spacing: Dp) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(3) {
-            Canvas(modifier = Modifier.size(starSize)) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val rx = size.width / 2f
-                val ry = size.height / 2f
-                val pinch = 0.22f
-                val p = Path().apply {
-                    moveTo(cx, 0f)
-                    quadraticTo(cx + rx * pinch, cy - ry * pinch, size.width, cy)
-                    quadraticTo(cx + rx * pinch, cy + ry * pinch, cx, size.height)
-                    quadraticTo(cx - rx * pinch, cy + ry * pinch, 0f, cy)
-                    quadraticTo(cx - rx * pinch, cy - ry * pinch, cx, 0f)
-                    close()
-                }
-                drawPath(p, color = color)
-            }
+            Spacer(
+                modifier = Modifier
+                    .size(starSize)
+                    .drawWithCache {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val rx = size.width / 2f
+                        val ry = size.height / 2f
+                        val pinch = 0.22f
+                        val p = Path().apply {
+                            moveTo(cx, 0f)
+                            quadraticTo(cx + rx * pinch, cy - ry * pinch, size.width, cy)
+                            quadraticTo(cx + rx * pinch, cy + ry * pinch, cx, size.height)
+                            quadraticTo(cx - rx * pinch, cy + ry * pinch, 0f, cy)
+                            quadraticTo(cx - rx * pinch, cy - ry * pinch, cx, 0f)
+                            close()
+                        }
+                        onDrawBehind {
+                            drawPath(p, color = color)
+                        }
+                    }
+            )
         }
     }
 }

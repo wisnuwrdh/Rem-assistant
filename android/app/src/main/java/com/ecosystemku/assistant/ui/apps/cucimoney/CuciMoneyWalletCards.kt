@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -425,20 +426,27 @@ private fun DanaTicketCard(
                     )
                 )
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val wave = Path().apply {
-                    moveTo(w * 0.50f, h * 0.22f)
-                    cubicTo(w * 0.62f, h * 0.03f, w * 0.74f, h * 0.40f, w * 0.88f, h * 0.17f)
-                    cubicTo(w * 0.94f, h * 0.08f, w * 0.99f, h * 0.10f, w * 1.05f, h * 0.17f)
-                    lineTo(w * 1.05f, h * 1.05f)
-                    cubicTo(w * 0.99f, h * 0.98f, w * 0.94f, h * 0.97f, w * 0.88f, h * 1.05f)
-                    cubicTo(w * 0.74f, h * 1.24f, w * 0.62f, h * 0.88f, w * 0.50f, h * 1.08f)
-                    close()
-                }
-                drawPath(wave, Color.White.copy(alpha = 0.09f))
-            }
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        val wave = Path().apply {
+                            moveTo(w * 0.50f, h * 0.22f)
+                            cubicTo(w * 0.62f, h * 0.03f, w * 0.74f, h * 0.40f, w * 0.88f, h * 0.17f)
+                            cubicTo(w * 0.94f, h * 0.08f, w * 0.99f, h * 0.10f, w * 1.05f, h * 0.17f)
+                            lineTo(w * 1.05f, h * 1.05f)
+                            cubicTo(w * 0.99f, h * 0.98f, w * 0.94f, h * 0.97f, w * 0.88f, h * 1.05f)
+                            cubicTo(w * 0.74f, h * 1.24f, w * 0.62f, h * 0.88f, w * 0.50f, h * 1.08f)
+                            close()
+                        }
+                        val waveColor = Color.White.copy(alpha = 0.09f)
+                        onDrawBehind {
+                            drawPath(wave, waveColor)
+                        }
+                    }
+            )
 
             Column(
                 modifier = Modifier
@@ -457,23 +465,31 @@ private fun DanaTicketCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         // DANA white squircle + blue wave ribbon
-                        Canvas(modifier = Modifier.size(24.dp)) {
-                            val s = size.minDimension / 32f
-                            drawRoundRect(
-                                color = Color.White,
-                                cornerRadius = CornerRadius(9f * s, 9f * s)
-                            )
-                            val ribbon = Path().apply {
-                                moveTo(7f * s, 13f * s)
-                                cubicTo(11f * s, 10f * s, 15f * s, 15f * s, 19f * s, 12f * s)
-                                cubicTo(21f * s, 10.5f * s, 23f * s, 10.5f * s, 25f * s, 11.5f * s)
-                                lineTo(25f * s, 19.5f * s)
-                                cubicTo(23f * s, 18.5f * s, 21f * s, 18.5f * s, 19f * s, 20f * s)
-                                cubicTo(15f * s, 23f * s, 11f * s, 18f * s, 7f * s, 21f * s)
-                                close()
-                            }
-                            drawPath(ribbon, Color(0xFF0B6FCB))
-                        }
+                        Spacer(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .drawWithCache {
+                                    val s = size.minDimension / 32f
+                                    val cornerRadius = CornerRadius(9f * s, 9f * s)
+                                    val ribbon = Path().apply {
+                                        moveTo(7f * s, 13f * s)
+                                        cubicTo(11f * s, 10f * s, 15f * s, 15f * s, 19f * s, 12f * s)
+                                        cubicTo(21f * s, 10.5f * s, 23f * s, 10.5f * s, 25f * s, 11.5f * s)
+                                        lineTo(25f * s, 19.5f * s)
+                                        cubicTo(23f * s, 18.5f * s, 21f * s, 18.5f * s, 19f * s, 20f * s)
+                                        cubicTo(15f * s, 23f * s, 11f * s, 18f * s, 7f * s, 21f * s)
+                                        close()
+                                    }
+                                    val ribbonColor = Color(0xFF0B6FCB)
+                                    onDrawBehind {
+                                        drawRoundRect(
+                                            color = Color.White,
+                                            cornerRadius = cornerRadius
+                                        )
+                                        drawPath(ribbon, ribbonColor)
+                                    }
+                                }
+                        )
                         Text(
                             text = account.name,
                             color = Color.White,
@@ -543,19 +559,26 @@ private fun DanaTicketCard(
             }
 
             // Dashed vertical divider
-            Canvas(
+            Spacer(
                 modifier = Modifier
                     .width(1.dp)
                     .fillMaxHeight(0.60f)
-            ) {
-                drawLine(
-                    color = Color(0xFFC7D7E8),
-                    start = Offset(0f, 0f),
-                    end = Offset(0f, size.height),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                )
-            }
+                    .drawWithCache {
+                        val strokeWidth = 1.dp.toPx()
+                        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        val lineColor = Color(0xFFC7D7E8)
+                        val endOffset = Offset(0f, size.height)
+                        onDrawBehind {
+                            drawLine(
+                                color = lineColor,
+                                start = Offset.Zero,
+                                end = endOffset,
+                                strokeWidth = strokeWidth,
+                                pathEffect = dashEffect
+                            )
+                        }
+                    }
+            )
 
             Column(
                 modifier = Modifier
@@ -614,27 +637,38 @@ private fun DanaCashBanknoteCard(
             .clickable(onClick = onClick)
     ) {
         // Guilloche rings & security lines
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val cx = w * 0.83f
-            val cy = h * 0.415f
-            listOf(0.12f, 0.21f, 0.30f).forEach { mult ->
-                drawCircle(
-                    color = goldColor.copy(alpha = 0.16f),
-                    radius = h * mult,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-            }
-            listOf(0.62f, 0.67f).forEach { yf ->
-                val p = Path().apply {
-                    moveTo(0f, h * yf)
-                    cubicTo(w * 0.25f, h * (yf - 0.06f), w * 0.5f, h * (yf + 0.06f), w, h * yf)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val ringCenter = Offset(w * 0.83f, h * 0.415f)
+                    val ringRadii = floatArrayOf(h * 0.12f, h * 0.21f, h * 0.30f)
+                    val stroke = Stroke(width = 1.dp.toPx())
+                    val ringColor = goldColor.copy(alpha = 0.16f)
+                    val lineColor = Color.White.copy(alpha = 0.08f)
+                    val securityLines = listOf(0.62f, 0.67f).map { yf ->
+                        Path().apply {
+                            moveTo(0f, h * yf)
+                            cubicTo(w * 0.25f, h * (yf - 0.06f), w * 0.5f, h * (yf + 0.06f), w, h * yf)
+                        }
+                    }
+                    onDrawBehind {
+                        ringRadii.forEach { radius ->
+                            drawCircle(
+                                color = ringColor,
+                                radius = radius,
+                                center = ringCenter,
+                                style = stroke
+                            )
+                        }
+                        securityLines.forEach { p ->
+                            drawPath(p, lineColor, style = stroke)
+                        }
+                    }
                 }
-                drawPath(p, Color.White.copy(alpha = 0.08f), style = Stroke(width = 1.dp.toPx()))
-            }
-        }
+        )
 
         // Inner gold banknote hairline frame
         Box(
@@ -813,25 +847,34 @@ private fun WaveBrandCard(
             .clickable(onClick = onClick)
     ) {
         // Wave SVG decoration
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val fillPath = Path().apply {
-                moveTo(-0.05f * w, 0.51f * h)
-                cubicTo(0.22f * w, 0.28f * h, 0.46f * w, 0.62f * h, 0.75f * w, 0.415f * h)
-                cubicTo(0.87f * w, 0.33f * h, 0.95f * w, 0.27f * h, 1.06f * w, 0.32f * h)
-                lineTo(1.06f * w, 1.06f * h)
-                lineTo(-0.05f * w, 1.06f * h)
-                close()
-            }
-            val linePath = Path().apply {
-                moveTo(-0.05f * w, 0.445f * h)
-                cubicTo(0.22f * w, 0.225f * h, 0.46f * w, 0.56f * h, 0.75f * w, 0.347f * h)
-                cubicTo(0.87f * w, 0.264f * h, 0.96f * w, 0.218f * h, 1.06f * w, 0.27f * h)
-            }
-            drawPath(fillPath, Color.White.copy(alpha = 0.10f))
-            drawPath(linePath, Color.White.copy(alpha = 0.20f), style = Stroke(width = 1.dp.toPx()))
-        }
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val fillPath = Path().apply {
+                        moveTo(-0.05f * w, 0.51f * h)
+                        cubicTo(0.22f * w, 0.28f * h, 0.46f * w, 0.62f * h, 0.75f * w, 0.415f * h)
+                        cubicTo(0.87f * w, 0.33f * h, 0.95f * w, 0.27f * h, 1.06f * w, 0.32f * h)
+                        lineTo(1.06f * w, 1.06f * h)
+                        lineTo(-0.05f * w, 1.06f * h)
+                        close()
+                    }
+                    val linePath = Path().apply {
+                        moveTo(-0.05f * w, 0.445f * h)
+                        cubicTo(0.22f * w, 0.225f * h, 0.46f * w, 0.56f * h, 0.75f * w, 0.347f * h)
+                        cubicTo(0.87f * w, 0.264f * h, 0.96f * w, 0.218f * h, 1.06f * w, 0.27f * h)
+                    }
+                    val fillColor = Color.White.copy(alpha = 0.10f)
+                    val lineColor = Color.White.copy(alpha = 0.20f)
+                    val lineStroke = Stroke(width = 1.dp.toPx())
+                    onDrawBehind {
+                        drawPath(fillPath, fillColor)
+                        drawPath(linePath, lineColor, style = lineStroke)
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier
@@ -1177,27 +1220,32 @@ private fun BniBrandCard(
             .clickable(onClick = onClick)
     ) {
         // Subtle diagonal BNI 46 orange-and-teal ribbon accent on the right
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val ribbon = Path().apply {
-                moveTo(w * 0.72f, 0f)
-                lineTo(w, 0f)
-                lineTo(w, h * 0.62f)
-                cubicTo(w * 0.84f, h * 0.56f, w * 0.74f, h * 0.30f, w * 0.72f, 0f)
-                close()
-            }
-            drawPath(ribbon, bniOrange.copy(alpha = 0.16f))
-            val arcStroke = Path().apply {
-                moveTo(w * 0.65f, 0f)
-                cubicTo(w * 0.69f, h * 0.34f, w * 0.82f, h * 0.62f, w * 1.02f, h * 0.70f)
-            }
-            drawPath(
-                arcStroke,
-                Color.White.copy(alpha = 0.10f),
-                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val ribbon = Path().apply {
+                        moveTo(w * 0.72f, 0f)
+                        lineTo(w, 0f)
+                        lineTo(w, h * 0.62f)
+                        cubicTo(w * 0.84f, h * 0.56f, w * 0.74f, h * 0.30f, w * 0.72f, 0f)
+                        close()
+                    }
+                    val arcStroke = Path().apply {
+                        moveTo(w * 0.65f, 0f)
+                        cubicTo(w * 0.69f, h * 0.34f, w * 0.82f, h * 0.62f, w * 1.02f, h * 0.70f)
+                    }
+                    val ribbonColor = bniOrange.copy(alpha = 0.16f)
+                    val arcColor = Color.White.copy(alpha = 0.10f)
+                    val arcStyle = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+                    onDrawBehind {
+                        drawPath(ribbon, ribbonColor)
+                        drawPath(arcStroke, arcColor, style = arcStyle)
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier
@@ -1277,46 +1325,52 @@ private fun BniBrandCard(
 
 @Composable
 private fun BniSquareEmblem(orangeColor: Color) {
-    Canvas(
+    Spacer(
         modifier = Modifier
             .size(27.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(orangeColor)
             .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(6.dp))
-    ) {
-        val s = size.minDimension / 32f
-        val stroke = Stroke(width = 3.1f * s, cap = StrokeCap.Butt, join = StrokeJoin.Round)
-        // Diagonal '4' stem from left edge down to bottom edge
-        drawLine(
-            color = Color.White,
-            start = Offset(-1f * s, 10.5f * s),
-            end = Offset(20.5f * s, 33.5f * s),
-            strokeWidth = 3.2f * s
-        )
-        // Diagonal '4' crossbar from bottom-left up-right
-        drawLine(
-            color = Color.White,
-            start = Offset(3.5f * s, 33.5f * s),
-            end = Offset(16.5f * s, 19.5f * s),
-            strokeWidth = 3.0f * s
-        )
-        // Outer sweeping '6' curve from top edge to right edge
-        val outerSix = Path().apply {
-            moveTo(14.5f * s, -1f * s)
-            cubicTo(11.5f * s, 12f * s, 20f * s, 24.5f * s, 33.5f * s, 21.5f * s)
-        }
-        drawPath(outerSix, Color.White, style = stroke)
-        // Inner curved bowl of '6'
-        val innerSix = Path().apply {
-            moveTo(20.5f * s, 18.5f * s)
-            cubicTo(17.5f * s, 10.5f * s, 24f * s, 5.5f * s, 33.5f * s, 9.5f * s)
-        }
-        drawPath(
-            innerSix,
-            Color.White,
-            style = Stroke(width = 2.7f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
+            .drawWithCache {
+                val s = size.minDimension / 32f
+                val stroke = Stroke(width = 3.1f * s, cap = StrokeCap.Butt, join = StrokeJoin.Round)
+                val innerStroke = Stroke(width = 2.7f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val stemStart = Offset(-1f * s, 10.5f * s)
+                val stemEnd = Offset(20.5f * s, 33.5f * s)
+                val stemWidth = 3.2f * s
+                val crossStart = Offset(3.5f * s, 33.5f * s)
+                val crossEnd = Offset(16.5f * s, 19.5f * s)
+                val crossWidth = 3.0f * s
+                // Outer sweeping '6' curve from top edge to right edge
+                val outerSix = Path().apply {
+                    moveTo(14.5f * s, -1f * s)
+                    cubicTo(11.5f * s, 12f * s, 20f * s, 24.5f * s, 33.5f * s, 21.5f * s)
+                }
+                // Inner curved bowl of '6'
+                val innerSix = Path().apply {
+                    moveTo(20.5f * s, 18.5f * s)
+                    cubicTo(17.5f * s, 10.5f * s, 24f * s, 5.5f * s, 33.5f * s, 9.5f * s)
+                }
+                onDrawBehind {
+                    // Diagonal '4' stem from left edge down to bottom edge
+                    drawLine(
+                        color = Color.White,
+                        start = stemStart,
+                        end = stemEnd,
+                        strokeWidth = stemWidth
+                    )
+                    // Diagonal '4' crossbar from bottom-left up-right
+                    drawLine(
+                        color = Color.White,
+                        start = crossStart,
+                        end = crossEnd,
+                        strokeWidth = crossWidth
+                    )
+                    drawPath(outerSix, Color.White, style = stroke)
+                    drawPath(innerSix, Color.White, style = innerStroke)
+                }
+            }
+    )
 }
 
 @Composable
@@ -1453,25 +1507,31 @@ private fun PeriodPillBadge(
 
 @Composable
 private fun NfcWaveIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(16.dp)) {
-        val s = size.minDimension / 24f
-        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val p1 = Path().apply {
-            moveTo(6.5f * s, 9.5f * s)
-            cubicTo(7.6f * s, 11.1f * s, 7.6f * s, 12.9f * s, 6.5f * s, 14.5f * s)
-        }
-        val p2 = Path().apply {
-            moveTo(10f * s, 7.5f * s)
-            cubicTo(11.8f * s, 10.2f * s, 11.8f * s, 13.8f * s, 10f * s, 16.5f * s)
-        }
-        val p3 = Path().apply {
-            moveTo(13.5f * s, 5.5f * s)
-            cubicTo(16.1f * s, 9.4f * s, 16.1f * s, 14.6f * s, 13.5f * s, 18.5f * s)
-        }
-        drawPath(p1, tint, style = stroke)
-        drawPath(p2, tint, style = stroke)
-        drawPath(p3, tint, style = stroke)
-    }
+    Spacer(
+        modifier = Modifier
+            .size(16.dp)
+            .drawWithCache {
+                val s = size.minDimension / 24f
+                val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val p1 = Path().apply {
+                    moveTo(6.5f * s, 9.5f * s)
+                    cubicTo(7.6f * s, 11.1f * s, 7.6f * s, 12.9f * s, 6.5f * s, 14.5f * s)
+                }
+                val p2 = Path().apply {
+                    moveTo(10f * s, 7.5f * s)
+                    cubicTo(11.8f * s, 10.2f * s, 11.8f * s, 13.8f * s, 10f * s, 16.5f * s)
+                }
+                val p3 = Path().apply {
+                    moveTo(13.5f * s, 5.5f * s)
+                    cubicTo(16.1f * s, 9.4f * s, 16.1f * s, 14.6f * s, 13.5f * s, 18.5f * s)
+                }
+                onDrawBehind {
+                    drawPath(p1, tint, style = stroke)
+                    drawPath(p2, tint, style = stroke)
+                    drawPath(p3, tint, style = stroke)
+                }
+            }
+    )
 }
 
 @Composable

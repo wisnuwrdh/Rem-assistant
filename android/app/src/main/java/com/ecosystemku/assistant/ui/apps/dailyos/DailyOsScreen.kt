@@ -5,7 +5,6 @@ import com.ecosystemku.assistant.ui.components.LocalRemToast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1753,72 +1753,87 @@ private fun ConsistencyTrendCanvas(
                 .height(145.dp)
                 .padding(top = 6.dp)
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val leftPad = 6.dp.toPx()
-                val rightPad = 6.dp.toPx()
-                val topPad = 8.dp.toPx()
-                val bottomPad = 8.dp.toPx()
-                val w = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-                val h = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val leftPad = 6.dp.toPx()
+                        val rightPad = 6.dp.toPx()
+                        val topPad = 8.dp.toPx()
+                        val bottomPad = 8.dp.toPx()
+                        val w = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                        val h = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                        val gridStrokeWidth = 1.dp.toPx()
+                        val gridEndX = leftPad + w
+                        val gridYs = listOf(0f, 0.5f, 1f).map { frac -> topPad + h * (1f - frac) }
 
-                // Horizontal grid lines (0%, 50%, 100%)
-                listOf(0f, 0.5f, 1f).forEach { frac ->
-                    val y = topPad + h * (1f - frac)
-                    drawLine(
-                        color = pal.border,
-                        start = Offset(leftPad, y),
-                        end = Offset(leftPad + w, y),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                }
+                        val hasTrend = points.size >= 2
+                        val dotCoords: List<Offset>
+                        val linePath: Path?
+                        val fillPath: Path?
+                        val fillBrush: Brush?
+                        val lineStroke: Stroke?
+                        val dotRadius: Float
+                        if (hasTrend) {
+                            val stepX = w / (points.size - 1).coerceAtLeast(1)
+                            val coords = points.mapIndexed { idx, (_, pct) ->
+                                val x = leftPad + stepX * idx
+                                val y = topPad + h * (1f - (pct.coerceIn(0, 100) / 100f))
+                                Offset(x, y)
+                            }
+                            linePath = Path().apply {
+                                moveTo(coords.first().x, coords.first().y)
+                                for (i in 1 until coords.size) {
+                                    val p0 = coords[i - 1]
+                                    val p1 = coords[i]
+                                    val cx = (p0.x + p1.x) / 2f
+                                    cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
+                                }
+                            }
+                            fillPath = Path().apply {
+                                addPath(linePath)
+                                lineTo(coords.last().x, topPad + h)
+                                lineTo(coords.first().x, topPad + h)
+                                close()
+                            }
+                            fillBrush = Brush.verticalGradient(
+                                colors = listOf(pal.accent.copy(alpha = 0.14f), pal.accent.copy(alpha = 0.0f)),
+                                startY = topPad,
+                                endY = topPad + h
+                            )
+                            lineStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            dotRadius = 3.dp.toPx()
+                            dotCoords = if (points.size <= 14) coords else emptyList()
+                        } else {
+                            dotCoords = emptyList()
+                            linePath = null
+                            fillPath = null
+                            fillBrush = null
+                            lineStroke = null
+                            dotRadius = 0f
+                        }
 
-                if (points.size >= 2) {
-                    val stepX = w / (points.size - 1).coerceAtLeast(1)
-                    val coords = points.mapIndexed { idx, (_, pct) ->
-                        val x = leftPad + stepX * idx
-                        val y = topPad + h * (1f - (pct.coerceIn(0, 100) / 100f))
-                        Offset(x, y)
-                    }
+                        onDrawBehind {
+                            // Horizontal grid lines (0%, 50%, 100%)
+                            gridYs.forEach { y ->
+                                drawLine(
+                                    color = pal.border,
+                                    start = Offset(leftPad, y),
+                                    end = Offset(gridEndX, y),
+                                    strokeWidth = gridStrokeWidth
+                                )
+                            }
 
-                    val linePath = Path().apply {
-                        moveTo(coords.first().x, coords.first().y)
-                        for (i in 1 until coords.size) {
-                            val p0 = coords[i - 1]
-                            val p1 = coords[i]
-                            val cx = (p0.x + p1.x) / 2f
-                            cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
+                            if (linePath != null && fillPath != null && fillBrush != null && lineStroke != null) {
+                                drawPath(path = fillPath, brush = fillBrush)
+                                drawPath(path = linePath, color = pal.accent, style = lineStroke)
+                                dotCoords.forEach { c ->
+                                    drawCircle(color = pal.accent, radius = dotRadius, center = c)
+                                }
+                            }
                         }
                     }
-
-                    val fillPath = Path().apply {
-                        addPath(linePath)
-                        lineTo(coords.last().x, topPad + h)
-                        lineTo(coords.first().x, topPad + h)
-                        close()
-                    }
-
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(pal.accent.copy(alpha = 0.14f), pal.accent.copy(alpha = 0.0f)),
-                            startY = topPad,
-                            endY = topPad + h
-                        )
-                    )
-
-                    drawPath(
-                        path = linePath,
-                        color = pal.accent,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-
-                    if (points.size <= 14) {
-                        coords.forEach { c ->
-                            drawCircle(color = pal.accent, radius = 3.dp.toPx(), center = c)
-                        }
-                    }
-                }
-            }
+            )
         }
         if (points.isNotEmpty()) {
             Row(

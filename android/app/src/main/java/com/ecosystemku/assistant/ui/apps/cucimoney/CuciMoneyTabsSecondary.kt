@@ -51,10 +51,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -917,105 +919,133 @@ private fun DualSplineCashflowChart(
                     }
                 }
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                if (points.size < 2) return@Canvas
-                val w = size.width
-                val h = size.height
-                val padX = 24.dp.toPx()
-                val padTop = 36.dp.toPx()
-                val padBottom = 14.dp.toPx()
-                val gW = w - padX * 2f
-                val gH = (h - padTop - padBottom).coerceAtLeast(20f)
+            val currentSelectedIdx = rememberUpdatedState(safeIdx)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        if (points.size < 2) {
+                            return@drawWithCache onDrawBehind {}
+                        }
+                        val w = size.width
+                        val h = size.height
+                        val padX = 24.dp.toPx()
+                        val padTop = 36.dp.toPx()
+                        val padBottom = 14.dp.toPx()
+                        val gW = w - padX * 2f
+                        val gH = (h - padTop - padBottom).coerceAtLeast(20f)
+                        val bottomY = padTop + gH
 
-                fun ptX(i: Int) = padX + (i.toFloat() / (points.size - 1)) * gW
-                fun ptY(v: Long) = padTop + gH * (1f - (v.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f))
+                        fun ptX(i: Int) = padX + (i.toFloat() / (points.size - 1)) * gW
+                        fun ptY(v: Long) = padTop + gH * (1f - (v.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f))
 
-                val inPts = points.mapIndexed { i, p -> Offset(ptX(i), ptY(p.income)) }
-                val outPts = points.mapIndexed { i, p -> Offset(ptX(i), ptY(p.expense)) }
+                        val inPts = points.mapIndexed { i, p -> Offset(ptX(i), ptY(p.income)) }
+                        val outPts = points.mapIndexed { i, p -> Offset(ptX(i), ptY(p.expense)) }
 
-                fun buildSmoothPath(pts: List<Offset>): Path = Path().apply {
-                    moveTo(pts[0].x, pts[0].y)
-                    for (i in 1 until pts.size) {
-                        val prev = pts[i - 1]
-                        val cur = pts[i]
-                        val cx = (prev.x + cur.x) / 2f
-                        cubicTo(cx, prev.y, cx, cur.y, cur.x, cur.y)
-                    }
-                }
+                        fun buildSmoothPath(pts: List<Offset>): Path = Path().apply {
+                            moveTo(pts[0].x, pts[0].y)
+                            for (i in 1 until pts.size) {
+                                val prev = pts[i - 1]
+                                val cur = pts[i]
+                                val cx = (prev.x + cur.x) / 2f
+                                cubicTo(cx, prev.y, cx, cur.y, cur.x, cur.y)
+                            }
+                        }
 
-                fun drawAreaFill(pts: List<Offset>, path: Path, color: Color, topAlpha: Float) {
-                    val area = Path().apply {
-                        addPath(path)
-                        lineTo(pts.last().x, padTop + gH)
-                        lineTo(pts.first().x, padTop + gH)
-                        close()
-                    }
-                    drawPath(
-                        path = area,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(color.copy(alpha = topAlpha), Color.Transparent),
+                        val inPath = buildSmoothPath(inPts)
+                        val outPath = buildSmoothPath(outPts)
+
+                        val isExpenseTab = activeTab == CuciAnalysisTab.EXPENSE
+                        val areaPts = if (isExpenseTab) outPts else inPts
+                        val areaSourcePath = if (isExpenseTab) outPath else inPath
+                        val areaColor = if (isExpenseTab) expenseColor else incomeColor
+                        val areaTopAlpha = if (activeTab == CuciAnalysisTab.EXPENSE || activeTab == CuciAnalysisTab.INCOME) 0.22f else 0.16f
+                        val areaPath = Path().apply {
+                            addPath(areaSourcePath)
+                            lineTo(areaPts.last().x, bottomY)
+                            lineTo(areaPts.first().x, bottomY)
+                            close()
+                        }
+                        val areaBrush = Brush.verticalGradient(
+                            colors = listOf(areaColor.copy(alpha = areaTopAlpha), Color.Transparent),
                             startY = padTop,
-                            endY = padTop + gH
+                            endY = bottomY
                         )
-                    )
-                }
 
-                fun drawPointMarker(center: Offset, color: Color) {
-                    drawCircle(color = color.copy(alpha = 0.25f), radius = 9.dp.toPx(), center = center)
-                    drawCircle(color = color, radius = 5.dp.toPx(), center = center)
-                    drawCircle(color = CuciMoneyColors.BgObsidian, radius = 2.2.dp.toPx(), center = center)
-                }
+                        val beamHalfW = 16.dp.toPx()
+                        val beamW = 32.dp.toPx()
+                        val beamCornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                        val beamTopColor = activeAccentColor.copy(alpha = 0.24f)
+                        val beamTopYs = points.indices.map { i ->
+                            when (activeTab) {
+                                CuciAnalysisTab.EXPENSE -> outPts[i].y
+                                CuciAnalysisTab.INCOME -> inPts[i].y
+                                else -> minOf(inPts[i].y, outPts[i].y)
+                            }
+                        }
+                        val beamBrushes = beamTopYs.map { topY ->
+                            Brush.verticalGradient(
+                                colors = listOf(beamTopColor, Color.Transparent),
+                                startY = topY,
+                                endY = bottomY
+                            )
+                        }
+                        val beamTopLefts = points.indices.map { i ->
+                            Offset(inPts[i].x - beamHalfW, beamTopYs[i])
+                        }
+                        val beamSizes = beamTopYs.map { topY ->
+                            Size(beamW, (bottomY - topY).coerceAtLeast(0f))
+                        }
 
-                val inPath = buildSmoothPath(inPts)
-                val outPath = buildSmoothPath(outPts)
-
-                // Area fill under primary visible curve
-                when (activeTab) {
-                    CuciAnalysisTab.EXPENSE -> drawAreaFill(outPts, outPath, expenseColor, 0.22f)
-                    CuciAnalysisTab.INCOME -> drawAreaFill(inPts, inPath, incomeColor, 0.22f)
-                    else -> drawAreaFill(inPts, inPath, incomeColor, 0.16f)
-                }
-
-                // Vertical beam highlight on selected point
-                val beamTopY = when (activeTab) {
-                    CuciAnalysisTab.EXPENSE -> outPts[safeIdx].y
-                    CuciAnalysisTab.INCOME -> inPts[safeIdx].y
-                    else -> minOf(inPts[safeIdx].y, outPts[safeIdx].y)
-                }
-                val beamX = inPts[safeIdx].x
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(activeAccentColor.copy(alpha = 0.24f), Color.Transparent),
-                        startY = beamTopY,
-                        endY = padTop + gH
-                    ),
-                    topLeft = Offset(beamX - 16.dp.toPx(), beamTopY),
-                    size = Size(32.dp.toPx(), (padTop + gH - beamTopY).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                )
-
-                if (showExpense) {
-                    drawPath(
-                        path = outPath,
-                        color = if (activeTab == CuciAnalysisTab.EXPENSE) expenseColor else expenseColor.copy(alpha = 0.88f),
-                        style = Stroke(
-                            width = (if (activeTab == CuciAnalysisTab.EXPENSE) 2.5f else 2f).dp.toPx(),
+                        val expenseStrokeColor = if (isExpenseTab) expenseColor else expenseColor.copy(alpha = 0.88f)
+                        val expenseStroke = Stroke(
+                            width = (if (isExpenseTab) 2.5f else 2f).dp.toPx(),
                             cap = StrokeCap.Round
                         )
-                    )
-                }
+                        val incomeStroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                        val haloRadius = 9.dp.toPx()
+                        val dotRadius = 5.dp.toPx()
+                        val coreRadius = 2.2.dp.toPx()
+                        val expenseHaloColor = expenseColor.copy(alpha = 0.25f)
+                        val incomeHaloColor = incomeColor.copy(alpha = 0.25f)
 
-                if (showIncome) {
-                    drawPath(
-                        path = inPath,
-                        color = incomeColor,
-                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
+                        onDrawBehind {
+                            val idx = currentSelectedIdx.value.coerceIn(0, inPts.lastIndex)
 
-                if (showExpense) drawPointMarker(outPts[safeIdx], expenseColor)
-                if (showIncome) drawPointMarker(inPts[safeIdx], incomeColor)
-            }
+                            // Area fill under primary visible curve
+                            drawPath(path = areaPath, brush = areaBrush)
+
+                            // Vertical beam highlight on selected point
+                            drawRoundRect(
+                                brush = beamBrushes[idx],
+                                topLeft = beamTopLefts[idx],
+                                size = beamSizes[idx],
+                                cornerRadius = beamCornerRadius
+                            )
+
+                            if (showExpense) {
+                                drawPath(path = outPath, color = expenseStrokeColor, style = expenseStroke)
+                            }
+
+                            if (showIncome) {
+                                drawPath(path = inPath, color = incomeColor, style = incomeStroke)
+                            }
+
+                            if (showExpense) {
+                                val markerCenter = outPts[idx]
+                                drawCircle(color = expenseHaloColor, radius = haloRadius, center = markerCenter)
+                                drawCircle(color = expenseColor, radius = dotRadius, center = markerCenter)
+                                drawCircle(color = CuciMoneyColors.BgObsidian, radius = coreRadius, center = markerCenter)
+                            }
+                            if (showIncome) {
+                                val markerCenter = inPts[idx]
+                                drawCircle(color = incomeHaloColor, radius = haloRadius, center = markerCenter)
+                                drawCircle(color = incomeColor, radius = dotRadius, center = markerCenter)
+                                drawCircle(color = CuciMoneyColors.BgObsidian, radius = coreRadius, center = markerCenter)
+                            }
+                        }
+                    }
+            )
 
             // Floating Pill Tooltip
             if (activePoint != null) {
@@ -1729,143 +1759,197 @@ private data class LainnyaTileItem(
 
 @Composable
 private fun CuciLainnyaSvgIcon(icon: CuciLainnyaIcon, tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val s = size.minDimension / 24f
-        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val c = tint
-        when (icon) {
-            CuciLainnyaIcon.BUKU -> {
-                val spine = Path().apply {
-                    moveTo(4f * s, 19.5f * s)
-                    cubicTo(4f * s, 18.1f * s, 5.1f * s, 17f * s, 6.5f * s, 17f * s)
-                    lineTo(20f * s, 17f * s)
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val s = size.minDimension / 24f
+            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val c = tint
+            when (icon) {
+                CuciLainnyaIcon.BUKU -> {
+                    val spine = Path().apply {
+                        moveTo(4f * s, 19.5f * s)
+                        cubicTo(4f * s, 18.1f * s, 5.1f * s, 17f * s, 6.5f * s, 17f * s)
+                        lineTo(20f * s, 17f * s)
+                    }
+                    val cover = Path().apply {
+                        moveTo(6.5f * s, 2f * s)
+                        lineTo(20f * s, 2f * s)
+                        lineTo(20f * s, 22f * s)
+                        lineTo(6.5f * s, 22f * s)
+                        cubicTo(5.1f * s, 22f * s, 4f * s, 20.9f * s, 4f * s, 19.5f * s)
+                        lineTo(4f * s, 4.5f * s)
+                        cubicTo(4f * s, 3.1f * s, 5.1f * s, 2f * s, 6.5f * s, 2f * s)
+                        close()
+                    }
+                    onDrawBehind {
+                        drawPath(cover, c, style = stroke)
+                        drawPath(spine, c, style = stroke)
+                    }
                 }
-                val cover = Path().apply {
-                    moveTo(6.5f * s, 2f * s)
-                    lineTo(20f * s, 2f * s)
-                    lineTo(20f * s, 22f * s)
-                    lineTo(6.5f * s, 22f * s)
-                    cubicTo(5.1f * s, 22f * s, 4f * s, 20.9f * s, 4f * s, 19.5f * s)
-                    lineTo(4f * s, 4.5f * s)
-                    cubicTo(4f * s, 3.1f * s, 5.1f * s, 2f * s, 6.5f * s, 2f * s)
-                    close()
+                CuciLainnyaIcon.AKUN -> {
+                    val stemStart = Offset(12f * s, 2f * s)
+                    val stemEnd = Offset(12f * s, 22f * s)
+                    val dollar = Path().apply {
+                        moveTo(16.5f * s, 5.5f * s)
+                        lineTo(9.5f * s, 5.5f * s)
+                        cubicTo(7.6f * s, 5.5f * s, 6f * s, 7f * s, 6f * s, 8.75f * s)
+                        cubicTo(6f * s, 10.5f * s, 7.6f * s, 12f * s, 9.5f * s, 12f * s)
+                        lineTo(14.5f * s, 12f * s)
+                        cubicTo(16.4f * s, 12f * s, 18f * s, 13.5f * s, 18f * s, 15.25f * s)
+                        cubicTo(18f * s, 17f * s, 16.4f * s, 18.5f * s, 14.5f * s, 18.5f * s)
+                        lineTo(6.5f * s, 18.5f * s)
+                    }
+                    onDrawBehind {
+                        drawLine(c, stemStart, stemEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                        drawPath(dollar, c, style = stroke)
+                    }
                 }
-                drawPath(cover, c, style = stroke)
-                drawPath(spine, c, style = stroke)
-            }
-            CuciLainnyaIcon.AKUN -> {
-                drawLine(c, Offset(12f * s, 2f * s), Offset(12f * s, 22f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                val dollar = Path().apply {
-                    moveTo(16.5f * s, 5.5f * s)
-                    lineTo(9.5f * s, 5.5f * s)
-                    cubicTo(7.6f * s, 5.5f * s, 6f * s, 7f * s, 6f * s, 8.75f * s)
-                    cubicTo(6f * s, 10.5f * s, 7.6f * s, 12f * s, 9.5f * s, 12f * s)
-                    lineTo(14.5f * s, 12f * s)
-                    cubicTo(16.4f * s, 12f * s, 18f * s, 13.5f * s, 18f * s, 15.25f * s)
-                    cubicTo(18f * s, 17f * s, 16.4f * s, 18.5f * s, 14.5f * s, 18.5f * s)
-                    lineTo(6.5f * s, 18.5f * s)
+                CuciLainnyaIcon.TRANSAKSI -> {
+                    val p1 = Path().apply {
+                        moveTo(16f * s, 3f * s); lineTo(20f * s, 7f * s); lineTo(16f * s, 11f * s)
+                    }
+                    val p2 = Path().apply {
+                        moveTo(8f * s, 21f * s); lineTo(4f * s, 17f * s); lineTo(8f * s, 13f * s)
+                    }
+                    val topStart = Offset(20f * s, 7f * s)
+                    val topEnd = Offset(4f * s, 7f * s)
+                    val botStart = Offset(4f * s, 17f * s)
+                    val botEnd = Offset(20f * s, 17f * s)
+                    onDrawBehind {
+                        drawPath(p1, c, style = stroke)
+                        drawLine(c, topStart, topEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                        drawPath(p2, c, style = stroke)
+                        drawLine(c, botStart, botEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                    }
                 }
-                drawPath(dollar, c, style = stroke)
-            }
-            CuciLainnyaIcon.TRANSAKSI -> {
-                val p1 = Path().apply {
-                    moveTo(16f * s, 3f * s); lineTo(20f * s, 7f * s); lineTo(16f * s, 11f * s)
+                CuciLainnyaIcon.CARI -> {
+                    val lensCenter = Offset(11f * s, 11f * s)
+                    val lensRadius = 7.5f * s
+                    val handleStart = Offset(16.65f * s, 16.65f * s)
+                    val handleEnd = Offset(21f * s, 21f * s)
+                    onDrawBehind {
+                        drawCircle(c, radius = lensRadius, center = lensCenter, style = stroke)
+                        drawLine(c, handleStart, handleEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                    }
                 }
-                val p2 = Path().apply {
-                    moveTo(8f * s, 21f * s); lineTo(4f * s, 17f * s); lineTo(8f * s, 13f * s)
+                CuciLainnyaIcon.BUDGET -> {
+                    val bolt = Path().apply {
+                        moveTo(13f * s, 2f * s)
+                        lineTo(3f * s, 14f * s)
+                        lineTo(12f * s, 14f * s)
+                        lineTo(11f * s, 22f * s)
+                        lineTo(21f * s, 10f * s)
+                        lineTo(12f * s, 10f * s)
+                        close()
+                    }
+                    onDrawBehind {
+                        drawPath(bolt, c, style = stroke)
+                    }
                 }
-                drawPath(p1, c, style = stroke)
-                drawLine(c, Offset(20f * s, 7f * s), Offset(4f * s, 7f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawPath(p2, c, style = stroke)
-                drawLine(c, Offset(4f * s, 17f * s), Offset(20f * s, 17f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-            }
-            CuciLainnyaIcon.CARI -> {
-                drawCircle(c, radius = 7.5f * s, center = Offset(11f * s, 11f * s), style = stroke)
-                drawLine(c, Offset(16.65f * s, 16.65f * s), Offset(21f * s, 21f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-            }
-            CuciLainnyaIcon.BUDGET -> {
-                val bolt = Path().apply {
-                    moveTo(13f * s, 2f * s)
-                    lineTo(3f * s, 14f * s)
-                    lineTo(12f * s, 14f * s)
-                    lineTo(11f * s, 22f * s)
-                    lineTo(21f * s, 10f * s)
-                    lineTo(12f * s, 10f * s)
-                    close()
+                CuciLainnyaIcon.TABUNGAN -> {
+                    val targetCenter = Offset(12f * s, 12f * s)
+                    val rOuter = 9f * s
+                    val rMid = 5f * s
+                    val rInner = 1.4f * s
+                    onDrawBehind {
+                        drawCircle(c, radius = rOuter, center = targetCenter, style = stroke)
+                        drawCircle(c, radius = rMid, center = targetCenter, style = stroke)
+                        drawCircle(c, radius = rInner, center = targetCenter)
+                    }
                 }
-                drawPath(bolt, c, style = stroke)
-            }
-            CuciLainnyaIcon.TABUNGAN -> {
-                drawCircle(c, radius = 9f * s, center = Offset(12f * s, 12f * s), style = stroke)
-                drawCircle(c, radius = 5f * s, center = Offset(12f * s, 12f * s), style = stroke)
-                drawCircle(c, radius = 1.4f * s, center = Offset(12f * s, 12f * s))
-            }
-            CuciLainnyaIcon.KATEGORI -> {
-                val box = Size(7f * s, 7f * s)
-                val r = CornerRadius(1.5f * s, 1.5f * s)
-                drawRoundRect(c, Offset(3f * s, 3f * s), box, r, style = stroke)
-                drawRoundRect(c, Offset(14f * s, 3f * s), box, r, style = stroke)
-                drawRoundRect(c, Offset(3f * s, 14f * s), box, r, style = stroke)
-                drawRoundRect(c, Offset(14f * s, 14f * s), box, r, style = stroke)
-            }
-            CuciLainnyaIcon.ANGGOTA -> {
-                drawCircle(c, radius = 4f * s, center = Offset(12f * s, 7f * s), style = stroke)
-                val body = Path().apply {
-                    moveTo(19f * s, 21f * s)
-                    lineTo(19f * s, 19f * s)
-                    cubicTo(19f * s, 16.8f * s, 17.2f * s, 15f * s, 15f * s, 15f * s)
-                    lineTo(9f * s, 15f * s)
-                    cubicTo(6.8f * s, 15f * s, 5f * s, 16.8f * s, 5f * s, 19f * s)
-                    lineTo(5f * s, 21f * s)
+                CuciLainnyaIcon.KATEGORI -> {
+                    val box = Size(7f * s, 7f * s)
+                    val r = CornerRadius(1.5f * s, 1.5f * s)
+                    val tl = Offset(3f * s, 3f * s)
+                    val tr = Offset(14f * s, 3f * s)
+                    val bl = Offset(3f * s, 14f * s)
+                    val br = Offset(14f * s, 14f * s)
+                    onDrawBehind {
+                        drawRoundRect(c, tl, box, r, style = stroke)
+                        drawRoundRect(c, tr, box, r, style = stroke)
+                        drawRoundRect(c, bl, box, r, style = stroke)
+                        drawRoundRect(c, br, box, r, style = stroke)
+                    }
                 }
-                drawPath(body, c, style = stroke)
-            }
-            CuciLainnyaIcon.EXPORT_CSV -> {
-                drawLine(c, Offset(7f * s, 17f * s), Offset(17f * s, 7f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(7f * s, 7f * s)
-                    lineTo(17f * s, 7f * s)
-                    lineTo(17f * s, 17f * s)
+                CuciLainnyaIcon.ANGGOTA -> {
+                    val headCenter = Offset(12f * s, 7f * s)
+                    val headRadius = 4f * s
+                    val body = Path().apply {
+                        moveTo(19f * s, 21f * s)
+                        lineTo(19f * s, 19f * s)
+                        cubicTo(19f * s, 16.8f * s, 17.2f * s, 15f * s, 15f * s, 15f * s)
+                        lineTo(9f * s, 15f * s)
+                        cubicTo(6.8f * s, 15f * s, 5f * s, 16.8f * s, 5f * s, 19f * s)
+                        lineTo(5f * s, 21f * s)
+                    }
+                    onDrawBehind {
+                        drawCircle(c, radius = headRadius, center = headCenter, style = stroke)
+                        drawPath(body, c, style = stroke)
+                    }
                 }
-                drawPath(arrow, c, style = stroke)
-            }
-            CuciLainnyaIcon.BACKUP -> {
-                drawLine(c, Offset(12f * s, 19f * s), Offset(12f * s, 5f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(5f * s, 12f * s); lineTo(12f * s, 5f * s); lineTo(19f * s, 12f * s)
+                CuciLainnyaIcon.EXPORT_CSV -> {
+                    val shaftStart = Offset(7f * s, 17f * s)
+                    val shaftEnd = Offset(17f * s, 7f * s)
+                    val arrow = Path().apply {
+                        moveTo(7f * s, 7f * s)
+                        lineTo(17f * s, 7f * s)
+                        lineTo(17f * s, 17f * s)
+                    }
+                    onDrawBehind {
+                        drawLine(c, shaftStart, shaftEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                        drawPath(arrow, c, style = stroke)
+                    }
                 }
-                drawPath(arrow, c, style = stroke)
-            }
-            CuciLainnyaIcon.RESTORE -> {
-                drawLine(c, Offset(12f * s, 5f * s), Offset(12f * s, 19f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(19f * s, 12f * s); lineTo(12f * s, 19f * s); lineTo(5f * s, 12f * s)
+                CuciLainnyaIcon.BACKUP -> {
+                    val shaftStart = Offset(12f * s, 19f * s)
+                    val shaftEnd = Offset(12f * s, 5f * s)
+                    val arrow = Path().apply {
+                        moveTo(5f * s, 12f * s); lineTo(12f * s, 5f * s); lineTo(19f * s, 12f * s)
+                    }
+                    onDrawBehind {
+                        drawLine(c, shaftStart, shaftEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                        drawPath(arrow, c, style = stroke)
+                    }
                 }
-                drawPath(arrow, c, style = stroke)
-            }
-            CuciLainnyaIcon.RESET -> {
-                drawLine(c, Offset(3f * s, 6f * s), Offset(21f * s, 6f * s), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                val lid = Path().apply {
-                    moveTo(8f * s, 6f * s)
-                    lineTo(8f * s, 4f * s)
-                    cubicTo(8f * s, 3.4f * s, 8.4f * s, 3f * s, 9f * s, 3f * s)
-                    lineTo(15f * s, 3f * s)
-                    cubicTo(15.6f * s, 3f * s, 16f * s, 3.4f * s, 16f * s, 4f * s)
-                    lineTo(16f * s, 6f * s)
+                CuciLainnyaIcon.RESTORE -> {
+                    val shaftStart = Offset(12f * s, 5f * s)
+                    val shaftEnd = Offset(12f * s, 19f * s)
+                    val arrow = Path().apply {
+                        moveTo(19f * s, 12f * s); lineTo(12f * s, 19f * s); lineTo(5f * s, 12f * s)
+                    }
+                    onDrawBehind {
+                        drawLine(c, shaftStart, shaftEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                        drawPath(arrow, c, style = stroke)
+                    }
                 }
-                val bin = Path().apply {
-                    moveTo(5f * s, 6f * s)
-                    lineTo(6f * s, 19.5f * s)
-                    cubicTo(6f * s, 20.3f * s, 6.7f * s, 21f * s, 7.5f * s, 21f * s)
-                    lineTo(16.5f * s, 21f * s)
-                    cubicTo(17.3f * s, 21f * s, 18f * s, 20.3f * s, 18f * s, 19.5f * s)
-                    lineTo(19f * s, 6f * s)
+                CuciLainnyaIcon.RESET -> {
+                    val rimStart = Offset(3f * s, 6f * s)
+                    val rimEnd = Offset(21f * s, 6f * s)
+                    val lid = Path().apply {
+                        moveTo(8f * s, 6f * s)
+                        lineTo(8f * s, 4f * s)
+                        cubicTo(8f * s, 3.4f * s, 8.4f * s, 3f * s, 9f * s, 3f * s)
+                        lineTo(15f * s, 3f * s)
+                        cubicTo(15.6f * s, 3f * s, 16f * s, 3.4f * s, 16f * s, 4f * s)
+                        lineTo(16f * s, 6f * s)
+                    }
+                    val bin = Path().apply {
+                        moveTo(5f * s, 6f * s)
+                        lineTo(6f * s, 19.5f * s)
+                        cubicTo(6f * s, 20.3f * s, 6.7f * s, 21f * s, 7.5f * s, 21f * s)
+                        lineTo(16.5f * s, 21f * s)
+                        cubicTo(17.3f * s, 21f * s, 18f * s, 20.3f * s, 18f * s, 19.5f * s)
+                        lineTo(19f * s, 6f * s)
+                    }
+                    onDrawBehind {
+                        drawLine(c, rimStart, rimEnd, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                        drawPath(lid, c, style = stroke)
+                        drawPath(bin, c, style = stroke)
+                    }
                 }
-                drawPath(lid, c, style = stroke)
-                drawPath(bin, c, style = stroke)
             }
         }
-    }
+    )
 }
 
 @Composable
