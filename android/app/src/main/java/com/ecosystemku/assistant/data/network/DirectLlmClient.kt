@@ -70,9 +70,10 @@ object DirectLlmClient {
         httpClient: OkHttpClient,
         messages: List<ChatTurnDto>,
         temperature: Double = 0.6,
-        maxTokens: Int = 700
+        maxTokens: Int = 700,
+        forVision: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
-        val config = resolveConfig() ?: return@withContext Result.failure(
+        val config = resolveActiveConfig(forVision) ?: return@withContext Result.failure(
             IllegalStateException(LLM_MISSING_MESSAGE)
         )
 
@@ -99,6 +100,8 @@ object DirectLlmClient {
                     }
                     val upstreamMsg = extractErrorMessage(raw)
                     val msg = when {
+                        forVision && VisionPayloadHelper.isVisionUnsupportedError(raw, upstreamMsg) ->
+                            "Model AI aktif tidak mendukung input gambar (vision). Atur Model Vision di Setelan atau isi deskripsi manual."
                         resp.code == 401 || resp.code == 403 ->
                             upstreamMsg ?: "API Key LLM ditolak (${resp.code})"
                         resp.code == 404 ->
