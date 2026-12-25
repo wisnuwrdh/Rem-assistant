@@ -1,10 +1,14 @@
 package com.ecosystemku.assistant.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
-@Entity(tableName = "ideku_ideas")
+@Entity(
+    tableName = "ideku_ideas",
+    indices = [Index(value = ["type", "status"])]
+)
 data class IdekuIdeaEntity(
     @PrimaryKey val id: Long,
     val title: String,

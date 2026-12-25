@@ -3702,7 +3702,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             )
             showBannerMessage("Daily OS: Jadwal konten diperbarui ($cleanDate)")
         } else {
-            val nextSort = (dailyOsDao.getAllTodos().maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val nextSort = dailyOsDao.getMaxTodoSortOrder() + 1
             val newTodoId = "todo_konten_${persisted.id}_${System.currentTimeMillis()}"
             dailyOsDao.upsertTodo(
                 DailyOsTodoEntity(

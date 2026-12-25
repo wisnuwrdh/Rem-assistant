@@ -1,6 +1,7 @@
 package com.ecosystemku.assistant.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "content_profiles")
@@ -16,7 +17,13 @@ data class ContentProfileEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "content_items")
+@Entity(
+    tableName = "content_items",
+    indices = [
+        Index(value = ["scheduledDate", "status"]),
+        Index(value = ["updatedAt"])
+    ]
+)
 data class ContentItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val title: String = "",

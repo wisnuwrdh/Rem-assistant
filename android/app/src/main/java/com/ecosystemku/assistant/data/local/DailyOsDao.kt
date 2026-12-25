@@ -27,6 +27,9 @@ interface DailyOsDao {
     @Query("SELECT * FROM dailyos_todos WHERE id = :id LIMIT 1")
     suspend fun getTodoById(id: String): DailyOsTodoEntity?
 
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM dailyos_todos")
+    suspend fun getMaxTodoSortOrder(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHabit(habit: DailyOsHabitEntity)
 

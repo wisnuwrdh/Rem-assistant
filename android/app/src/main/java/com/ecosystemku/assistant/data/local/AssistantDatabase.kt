@@ -45,7 +45,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ContentHookEntity::class,
         ContentItemFtsEntity::class
     ],
-    version = 22,
+    version = 23,
     exportSchema = true
 )
 abstract class AssistantDatabase : RoomDatabase() {
@@ -739,6 +739,28 @@ abstract class AssistantDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_22_23_INDEX_SQL: List<String> = listOf(
+            "CREATE INDEX IF NOT EXISTS `index_cuci_transactions_bookId_date_createdAt` ON `cuci_transactions` (`bookId`, `date`, `createdAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_cuci_transactions_bookId_accountId_date` ON `cuci_transactions` (`bookId`, `accountId`, `date`)",
+            "CREATE INDEX IF NOT EXISTS `index_cuci_transactions_bookId_categoryId` ON `cuci_transactions` (`bookId`, `categoryId`)",
+            "CREATE INDEX IF NOT EXISTS `index_cuci_transactions_transferPair` ON `cuci_transactions` (`transferPair`)",
+            "CREATE INDEX IF NOT EXISTS `index_cuci_transactions_accountId` ON `cuci_transactions` (`accountId`)",
+            "CREATE INDEX IF NOT EXISTS `index_cuci_master_budgets_bookId_year_month` ON `cuci_master_budgets` (`bookId`, `year`, `month`)",
+            "CREATE INDEX IF NOT EXISTS `index_dailyos_todos_done_deadline_sortOrder` ON `dailyos_todos` (`done`, `deadline`, `sortOrder`)",
+            "CREATE INDEX IF NOT EXISTS `index_kronik_entries_isArchived_date` ON `kronik_entries` (`isArchived`, `date`)",
+            "CREATE INDEX IF NOT EXISTS `index_kronik_entries_isArchived_pinned_date` ON `kronik_entries` (`isArchived`, `pinned`, `date`)",
+            "CREATE INDEX IF NOT EXISTS `index_linkku_links_isPrivate_ts` ON `linkku_links` (`isPrivate`, `ts`)",
+            "CREATE INDEX IF NOT EXISTS `index_ideku_ideas_type_status` ON `ideku_ideas` (`type`, `status`)",
+            "CREATE INDEX IF NOT EXISTS `index_content_items_scheduledDate_status` ON `content_items` (`scheduledDate`, `status`)",
+            "CREATE INDEX IF NOT EXISTS `index_content_items_updatedAt` ON `content_items` (`updatedAt`)"
+        )
+
+        private val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_22_23_INDEX_SQL.forEach(db::execSQL)
+            }
+        }
+
         internal val ALL_MIGRATIONS: Array<Migration> by lazy {
             arrayOf(
                 MIGRATION_1_2,
@@ -761,7 +783,8 @@ abstract class AssistantDatabase : RoomDatabase() {
                 MIGRATION_18_19,
                 MIGRATION_19_20,
                 MIGRATION_20_21,
-                MIGRATION_21_22
+                MIGRATION_21_22,
+                MIGRATION_22_23
             )
         }
 

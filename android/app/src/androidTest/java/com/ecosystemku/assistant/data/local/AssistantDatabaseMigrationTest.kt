@@ -20,6 +20,30 @@ class AssistantDatabaseMigrationTest {
 
     private companion object {
         const val TEST_DB = "assistant_migration_test.db"
+        val EXPECTED_V23_INDEXES = listOf(
+            "index_cuci_transactions_bookId_date_createdAt",
+            "index_cuci_transactions_bookId_accountId_date",
+            "index_cuci_transactions_bookId_categoryId",
+            "index_cuci_transactions_transferPair",
+            "index_cuci_transactions_accountId",
+            "index_cuci_master_budgets_bookId_year_month",
+            "index_dailyos_todos_done_deadline_sortOrder",
+            "index_kronik_entries_isArchived_date",
+            "index_kronik_entries_isArchived_pinned_date",
+            "index_linkku_links_isPrivate_ts",
+            "index_ideku_ideas_type_status",
+            "index_content_items_scheduledDate_status",
+            "index_content_items_updatedAt"
+        )
+        val EXPECTED_FTS4_TABLES = listOf(
+            "kronik_fts",
+            "ideku_fts",
+            "chat_messages_fts",
+            "kg_nodes_fts",
+            "user_memories_fts",
+            "skill_reference_fts",
+            "content_items_fts"
+        )
     }
 
     @get:Rule
@@ -28,10 +52,52 @@ class AssistantDatabaseMigrationTest {
         AssistantDatabase::class.java
     )
 
+    private fun createLegacyV1OpenHelper(dbName: String): SupportSQLiteOpenHelper {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(dbName)
+        val callback = object : SupportSQLiteOpenHelper.Callback(1) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chat_messages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `expressionTag` TEXT,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "INSERT INTO `chat_messages` (`role`, `content`, `createdAt`) VALUES ('user', 'Halo Rem v1', 1700000000000)"
+                )
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+
+        return FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(callback)
+                .build()
+        )
+    }
+
+    private fun querySqliteMasterNames(db: SupportSQLiteDatabase, type: String): Set<String> {
+        val names = mutableSetOf<String>()
+        db.query("SELECT `name` FROM `sqlite_master` WHERE `type` = '$type'").use { c ->
+            while (c.moveToNext()) {
+                names.add(c.getString(0))
+            }
+        }
+        return names
+    }
+
     @Test
     @Throws(IOException::class)
-    fun createV22AndVerifyFts4Triggers() = runBlocking {
-        helper.createDatabase(TEST_DB, 22).close()
+    fun createV23AndVerifyFts4TriggersAndMaxTodoSortOrder() = runBlocking {
+        helper.createDatabase(TEST_DB, 23).close()
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.databaseBuilder(context, AssistantDatabase::class.java, TEST_DB)
@@ -79,6 +145,11 @@ class AssistantDatabaseMigrationTest {
             assertEquals(1, db.kronikDao().searchFtsVisible("optimasi").size)
             assertEquals(1, db.idekuDao().searchFts("Piper").size)
             assertEquals(1, db.kontenKuDao().searchItemsFts("impulsif").size)
+
+            assertEquals(-1, db.dailyOsDao().getMaxTodoSortOrder())
+            db.dailyOsDao().upsertTodo(DailyOsTodoEntity(id = "todo_1", title = "Pertama", sortOrder = 5))
+            db.dailyOsDao().upsertTodo(DailyOsTodoEntity(id = "todo_2", title = "Kedua", sortOrder = 2))
+            assertEquals(5, db.dailyOsDao().getMaxTodoSortOrder())
         } finally {
             db.close()
             context.deleteDatabase(TEST_DB)
@@ -86,38 +157,42 @@ class AssistantDatabaseMigrationTest {
     }
 
     @Test
-    fun runAllMigrationsFromV1ToV22PreservesLegacyChatData() {
+    fun migrateV22ToV23CreatesAll13SecondaryIndexes() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val legacyDbName = "assistant_v1_to_v22_test.db"
-        context.deleteDatabase(legacyDbName)
+        val dbName = "assistant_v22_to_v23_test.db"
+        val openHelper = createLegacyV1OpenHelper(dbName)
 
-        val callback = object : SupportSQLiteOpenHelper.Callback(1) {
-            override fun onCreate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `chat_messages` (
-                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        `role` TEXT NOT NULL,
-                        `content` TEXT NOT NULL,
-                        `expressionTag` TEXT,
-                        `createdAt` INTEGER NOT NULL
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL(
-                    "INSERT INTO `chat_messages` (`role`, `content`, `createdAt`) VALUES ('user', 'Halo Rem v1', 1700000000000)"
-                )
+        try {
+            val rawDb = openHelper.writableDatabase
+            AssistantDatabase.ALL_MIGRATIONS
+                .filter { it.endVersion <= 22 }
+                .forEach { migration -> migration.migrate(rawDb) }
+
+            val indexesBefore = querySqliteMasterNames(rawDb, "index")
+            EXPECTED_V23_INDEXES.forEach { indexName ->
+                assertTrue("Unexpected index before v22->v23: $indexName", indexName !in indexesBefore)
             }
 
-            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-        }
+            val migration22To23 = AssistantDatabase.ALL_MIGRATIONS.first {
+                it.startVersion == 22 && it.endVersion == 23
+            }
+            migration22To23.migrate(rawDb)
 
-        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(context)
-                .name(legacyDbName)
-                .callback(callback)
-                .build()
-        )
+            val indexesAfter = querySqliteMasterNames(rawDb, "index")
+            EXPECTED_V23_INDEXES.forEach { indexName ->
+                assertTrue("Missing index after v22->v23: $indexName", indexName in indexesAfter)
+            }
+        } finally {
+            openHelper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun runAllMigrationsFromV1ToV23PreservesLegacyChatDataAndFts4Triggers() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val legacyDbName = "assistant_v1_to_v23_test.db"
+        val openHelper = createLegacyV1OpenHelper(legacyDbName)
 
         try {
             val rawDb = openHelper.writableDatabase
@@ -128,8 +203,22 @@ class AssistantDatabaseMigrationTest {
                 assertTrue(c.moveToFirst())
                 assertEquals(1, c.getInt(0))
             }
-            rawDb.query("SELECT `name` FROM `sqlite_master` WHERE `type` = 'table' AND `name` = 'content_items_fts'").use { c ->
-                assertTrue("Expected FTS4 content_items_fts after v1..v22 migrations", c.moveToFirst())
+
+            val tables = querySqliteMasterNames(rawDb, "table")
+            EXPECTED_FTS4_TABLES.forEach { ftsTable ->
+                assertTrue("Expected FTS4 table $ftsTable after v1..v23 migrations", ftsTable in tables)
+            }
+
+            rawDb.query(
+                "SELECT COUNT(*) FROM `sqlite_master` WHERE `type` = 'trigger' AND `name` LIKE 'room_fts_content_sync_%'"
+            ).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(28, c.getInt(0))
+            }
+
+            val indexes = querySqliteMasterNames(rawDb, "index")
+            EXPECTED_V23_INDEXES.forEach { indexName ->
+                assertTrue("Expected index $indexName after v1..v23 migrations", indexName in indexes)
             }
         } finally {
             openHelper.close()

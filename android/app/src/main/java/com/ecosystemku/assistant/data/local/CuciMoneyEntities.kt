@@ -1,6 +1,7 @@
 package com.ecosystemku.assistant.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -42,7 +43,16 @@ data class CuciMemberEntity(
     val sortOrder: Int = 0
 )
 
-@Entity(tableName = "cuci_transactions")
+@Entity(
+    tableName = "cuci_transactions",
+    indices = [
+        Index(value = ["bookId", "date", "createdAt"]),
+        Index(value = ["bookId", "accountId", "date"]),
+        Index(value = ["bookId", "categoryId"]),
+        Index(value = ["transferPair"]),
+        Index(value = ["accountId"])
+    ]
+)
 data class CuciTransactionEntity(
     @PrimaryKey val id: Long,
     val bookId: Long,
@@ -58,7 +68,10 @@ data class CuciTransactionEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "cuci_master_budgets")
+@Entity(
+    tableName = "cuci_master_budgets",
+    indices = [Index(value = ["bookId", "year", "month"])]
+)
 data class CuciMasterBudgetEntity(
     @PrimaryKey val id: Long,
     val bookId: Long,

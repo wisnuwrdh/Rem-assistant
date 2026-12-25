@@ -1,10 +1,17 @@
 package com.ecosystemku.assistant.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
-@Entity(tableName = "kronik_entries")
+@Entity(
+    tableName = "kronik_entries",
+    indices = [
+        Index(value = ["isArchived", "date"]),
+        Index(value = ["isArchived", "pinned", "date"])
+    ]
+)
 data class KronikEntryEntity(
     @PrimaryKey val id: String,
     val date: String,

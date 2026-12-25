@@ -1,6 +1,7 @@
 package com.ecosystemku.assistant.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "dailyos_habits")
@@ -20,7 +21,10 @@ data class DailyOsHabitEntity(
     val sortOrder: Int = 0
 )
 
-@Entity(tableName = "dailyos_todos")
+@Entity(
+    tableName = "dailyos_todos",
+    indices = [Index(value = ["done", "deadline", "sortOrder"])]
+)
 data class DailyOsTodoEntity(
     @PrimaryKey
     val id: String,

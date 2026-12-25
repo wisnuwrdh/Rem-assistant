@@ -1,10 +1,14 @@
 package com.ecosystemku.assistant.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
-@Entity(tableName = "linkku_links")
+@Entity(
+    tableName = "linkku_links",
+    indices = [Index(value = ["isPrivate", "ts"])]
+)
 data class LinkkuLinkEntity(
     @PrimaryKey val id: String,
     val url: String,
