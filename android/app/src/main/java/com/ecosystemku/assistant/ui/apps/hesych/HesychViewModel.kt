@@ -93,7 +93,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                 val dek = activeDek
                 val decrypted = if (dek != null) {
                     withContext(Dispatchers.Default) {
-                        decryptCache.reconcile(rows) { row ->
+                        decryptCache.reconcile(rows, shouldCommit = { activeDek === dek }) { row ->
                             runCatching { repo.decryptRow(dek, row) }.getOrNull()
                         }
                     }
@@ -141,6 +141,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                 val dek = withContext(Dispatchers.Default) {
                     repo.setupMasterPassword(password)
                 }
+                activeDek = null
                 decryptCache.clear()
                 activeDek = dek
                 val items = repo.loadDecryptedItems(dek)
@@ -189,6 +190,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                         .putInt(PREF_FAILED_ATTEMPTS, 0)
                         .putLong(PREF_LOCKOUT_UNTIL, 0L)
                         .apply()
+                    activeDek = null
                     decryptCache.clear()
                     activeDek = result.dek
                     val items = repo.loadDecryptedItems(result.dek)
@@ -486,6 +488,7 @@ class HesychViewModel(application: Application) : AndroidViewModel(application) 
                         .putInt(PREF_FAILED_ATTEMPTS, 0)
                         .putLong(PREF_LOCKOUT_UNTIL, 0L)
                         .apply()
+                    activeDek = null
                     decryptCache.clear()
                     activeDek = dek
                     val items = repo.loadDecryptedItems(dek)

@@ -25,17 +25,25 @@ class HesychDecryptCache {
 
     private val lock = Any()
     private val cache = HashMap<Long, CachedEntry>()
+    @Volatile
     private var clearEpoch: Long = 0L
     private var commitVersion: Long = 0L
 
     fun reconcile(
         rows: List<HesychItemEntity>,
         decrypt: (HesychItemEntity) -> HesychVaultItem?
+    ): List<HesychVaultItem> = reconcile(rows = rows, shouldCommit = { true }, decrypt = decrypt)
+
+    fun reconcile(
+        rows: List<HesychItemEntity>,
+        shouldCommit: () -> Boolean,
+        decrypt: (HesychItemEntity) -> HesychVaultItem?
     ): List<HesychVaultItem> {
         val snapshotClearEpoch: Long
         val snapshotCommitVersion: Long
         val snapshot: Map<Long, CachedEntry>
         synchronized(lock) {
+            if (!shouldCommit()) return emptyList()
             snapshotClearEpoch = clearEpoch
             snapshotCommitVersion = commitVersion
             snapshot = HashMap(cache)
@@ -44,18 +52,22 @@ class HesychDecryptCache {
         val result = ArrayList<HesychVaultItem>(rows.size)
         val nextCache = HashMap<Long, CachedEntry>(rows.size)
         for (row in rows) {
+            if (!shouldCommit() || clearEpoch != snapshotClearEpoch) {
+                return emptyList()
+            }
             val cached = snapshot[row.id]
-            val item = if (cached != null && cached.entity == row) {
-                cached.item
+            val entry = if (cached != null && cached.entity == row) {
+                cached
             } else {
-                decrypt(row)
-            } ?: continue
-            nextCache[row.id] = CachedEntry(entity = row, item = item)
-            result.add(item)
+                val item = decrypt(row) ?: continue
+                CachedEntry(entity = row, item = item)
+            }
+            nextCache[row.id] = entry
+            result.add(entry.item)
         }
 
         synchronized(lock) {
-            if (clearEpoch != snapshotClearEpoch) {
+            if (clearEpoch != snapshotClearEpoch || !shouldCommit()) {
                 return emptyList()
             }
             if (commitVersion == snapshotCommitVersion) {

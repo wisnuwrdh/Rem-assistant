@@ -178,4 +178,51 @@ class HesychDecryptCacheTest {
         assertEquals(emptyList<HesychVaultItem>(), workerResult.get())
         assertEquals(0, cache.size())
     }
+
+    @Test
+    fun reconcile_shouldCommitFalseInitially_skipsDecryptAndLeavesCacheEmpty() {
+        val cache = HesychDecryptCache()
+        var decryptCalls = 0
+        val r1 = HesychItemEntity(id = 1L, title = "enc1", username = "u1", password = "p1")
+
+        val out = cache.reconcile(listOf(r1), shouldCommit = { false }) { row ->
+            decryptCalls++
+            HesychVaultItem(id = row.id, title = row.title, username = row.username, password = row.password)
+        }
+
+        assertTrue(out.isEmpty())
+        assertEquals(0, decryptCalls)
+        assertEquals(0, cache.size())
+    }
+
+    @Test
+    fun reconcile_shouldCommitFlipsFalseDuringDecrypt_doesNotCommitOrContinueLoop() {
+        val cache = HesychDecryptCache()
+        var allowCommit = true
+        var decryptCalls = 0
+        val r1 = HesychItemEntity(id = 1L, title = "enc1", username = "u1", password = "p1")
+        val r2 = HesychItemEntity(id = 2L, title = "enc2", username = "u2", password = "p2")
+
+        // Multi-row: flips false on r1 so r2 is skipped and cache stays empty
+        val multiOut = cache.reconcile(listOf(r1, r2), shouldCommit = { allowCommit }) { row ->
+            decryptCalls++
+            allowCommit = false
+            HesychVaultItem(id = row.id, title = row.title, username = row.username, password = row.password)
+        }
+        assertTrue(multiOut.isEmpty())
+        assertEquals(1, decryptCalls)
+        assertEquals(0, cache.size())
+
+        // Single-row: flips false during the last row so final commit guard blocks repopulation
+        allowCommit = true
+        decryptCalls = 0
+        val singleOut = cache.reconcile(listOf(r1), shouldCommit = { allowCommit }) { row ->
+            decryptCalls++
+            allowCommit = false
+            HesychVaultItem(id = row.id, title = row.title, username = row.username, password = row.password)
+        }
+        assertTrue(singleOut.isEmpty())
+        assertEquals(1, decryptCalls)
+        assertEquals(0, cache.size())
+    }
 }
