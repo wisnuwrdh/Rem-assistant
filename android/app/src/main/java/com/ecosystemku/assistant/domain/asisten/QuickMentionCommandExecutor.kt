@@ -377,8 +377,9 @@ object QuickMentionCommandExecutor {
         val savedBookId = cuciPrefs.getLong("cm_book_id", 1L)
         val targetBook = books.firstOrNull { it.id == savedBookId } ?: books.firstOrNull()
         val targetBookId = targetBook?.id ?: 1L
-        val bookAccounts = accounts.filter { it.bookId == targetBookId && !it.isSavings }
+        val targetBookAccIds = targetBook?.let { CuciMoneyHelpers.parseAccountIds(it.accountIdsJson).toSet() } ?: emptySet()
         val allNonSavings = accounts.filter { !it.isSavings }
+        val bookAccounts = allNonSavings.filter { it.id in targetBookAccIds }
 
         val lastAccMap = runCatching {
             val raw = cuciPrefs.getString("cm_last_acc", "{}").orEmpty()
