@@ -4,9 +4,12 @@ import com.ecosystemku.assistant.data.local.CuciCategoryEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.DailyOsHabitEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
+import com.ecosystemku.assistant.data.local.KgEdgeEntity
+import com.ecosystemku.assistant.data.local.KgNodeEntity
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuCategoryEntity
 import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,5 +76,39 @@ class BehavioralSignalSyncTest {
         assertTrue(triples.any { it.relation == "ALOKASI_UTAMA" && it.toLabel == "Pengeluaran Makan" })
         assertTrue(triples.any { it.relation == "MENGUTAMAKAN" && it.toLabel == "AI & Robotik" })
         assertFalse(triples.any { it.toLabel.contains("Rahasia Privat") })
+    }
+
+    @Test
+    fun findStaleBehavioralEdgeIdsReturnsOnlyUnconfirmedObsoleteBehavioralEdges() {
+        val self = KgNodeEntity(id = 1L, nodeKey = "self", nodeType = "SELF", label = "Wisnu", status = "active", lastConfirmedAt = 0L)
+        val activeHabit = KgNodeEntity(id = 2L, nodeKey = "kebiasaan:olahraga_pagi", nodeType = "KEBIASAAN", label = "Olahraga Pagi", status = "active", lastConfirmedAt = 0L)
+        val brokenHabit = KgNodeEntity(id = 3L, nodeKey = "kebiasaan:membaca_malam", nodeType = "KEBIASAAN", label = "Membaca Malam", status = "active", lastConfirmedAt = 0L)
+        val confirmedIdea = KgNodeEntity(id = 4L, nodeKey = "tujuan:buku_pertama", nodeType = "TUJUAN", label = "Buku Pertama", status = "active", lastConfirmedAt = 100L)
+
+        val edges = listOf(
+            KgEdgeEntity(id = 10L, fromNodeId = 1L, toNodeId = 2L, relation = "KONSISTEN_PADA", sourceType = "behavioral_sync", status = "active", lastConfirmedAt = 0L),
+            KgEdgeEntity(id = 11L, fromNodeId = 1L, toNodeId = 3L, relation = "KONSISTEN_PADA", sourceType = "behavioral_sync", status = "active", lastConfirmedAt = 0L),
+            KgEdgeEntity(id = 12L, fromNodeId = 1L, toNodeId = 4L, relation = "SEDANG_MEMBANGUN", sourceType = "behavioral_sync", status = "active", lastConfirmedAt = 500L),
+            KgEdgeEntity(id = 13L, fromNodeId = 1L, toNodeId = 3L, relation = "MENGUTAMAKAN", sourceType = "chat", status = "active", lastConfirmedAt = 0L),
+            KgEdgeEntity(id = 14L, fromNodeId = 1L, toNodeId = 3L, relation = "SEDANG_MEMBANGUN", sourceType = "behavioral_sync", status = "historical", weight = 0.2f, lastConfirmedAt = 0L)
+        )
+
+        val freshTriples = listOf(
+            ExtractedTripleDto(
+                fromType = "SELF",
+                fromLabel = "Wisnu",
+                relation = "KONSISTEN_PADA",
+                toType = "KEBIASAAN",
+                toLabel = "Olahraga Pagi"
+            )
+        )
+
+        val staleIds = BehavioralSignalExtractor.findStaleBehavioralEdgeIds(
+            nodes = listOf(self, activeHabit, brokenHabit, confirmedIdea),
+            edges = edges,
+            freshTriples = freshTriples
+        )
+
+        assertEquals(listOf(11L), staleIds)
     }
 }

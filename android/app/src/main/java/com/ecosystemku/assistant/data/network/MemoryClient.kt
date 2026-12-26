@@ -256,12 +256,16 @@ Aturan ketat:
             return Result.success(MemoryProfileData(sections = emptyList(), updatedAt = 0L))
         }
 
-        val factsText = if (memories.isNotEmpty()) {
-            memories.take(60).joinToString("\n") { "- [${it.category}] ${it.factKey}: ${it.factValue}" }
+        val selectedMemories = selectMemoriesForProfile(memories, MAX_PROFILE_SOURCE_FACTS)
+        val factsText = if (selectedMemories.isNotEmpty()) {
+            selectedMemories.joinToString("\n") { "- [${it.category}] ${it.factKey}: ${it.factValue}" }
         } else "(belum ada fakta)"
 
-        val sumText = if (summaries.isNotEmpty()) {
-            summaries.take(10).joinToString("\n") { "- ${it.summaryText}" }
+        val selectedSummaries = summaries
+            .sortedWith(compareByDescending<ConversationSummaryEntity> { it.createdAt }.thenByDescending { it.id })
+            .take(MAX_PROFILE_SOURCE_SUMMARIES)
+        val sumText = if (selectedSummaries.isNotEmpty()) {
+            selectedSummaries.joinToString("\n") { "- ${it.summaryText}" }
         } else "(tidak ada)"
 
         val systemPrompt = """
@@ -309,8 +313,8 @@ Aturan ketat:
 
         val sections = rawSections
             .mapNotNull { s ->
-                val title = sanitizePlainText(s.title).take(60)
-                val body = sanitizePlainText(s.body).take(1200)
+                val title = sanitizePlainText(s.title).take(MAX_PROFILE_SECTION_TITLE_CHARS)
+                val body = sanitizePlainText(s.body).take(MAX_PROFILE_SECTION_BODY_CHARS)
                 if (title.isBlank() || body.isBlank()) null
                 else MemoryProfileSectionDto(title = title, body = body)
             }
@@ -506,7 +510,22 @@ Aturan ketat:
     }
 
     companion object {
+        const val MAX_PROFILE_SECTION_TITLE_CHARS = 60
+        const val MAX_PROFILE_SECTION_BODY_CHARS = 1200
+        const val MAX_PROFILE_SOURCE_FACTS = 60
+        const val MAX_PROFILE_SOURCE_SUMMARIES = 10
         private val VALID_CATEGORIES = setOf("identitas", "preferensi", "kebiasaan", "tujuan", "catatan")
+
+        internal fun selectMemoriesForProfile(
+            memories: List<UserMemoryEntity>,
+            limit: Int = MAX_PROFILE_SOURCE_FACTS
+        ): List<UserMemoryEntity> = memories
+            .sortedWith(
+                compareByDescending<UserMemoryEntity> { it.updatedAt }
+                    .thenByDescending { it.confidence }
+                    .thenByDescending { it.id }
+            )
+            .take(limit.coerceAtLeast(0))
     }
 }
 

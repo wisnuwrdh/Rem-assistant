@@ -35,4 +35,39 @@ class RemRichTextParserTest {
         assertEquals(partial, segments.joinToString("") { it.text })
         assertTrue(segments.none { it.bold })
     }
+
+    @Test
+    fun parseBlocksSeparatesProseAndCodeBlocksIncludingUnclosedStreamingFence() {
+        val input = """
+            Ini draf captionnya:
+            ```draft
+            Hook kuat baris 1
+            Isi singkat baris 2
+            ```
+            Mau langsung simpan?
+        """.trimIndent()
+        val blocks = RemRichTextParser.parseBlocks(input)
+        assertEquals(3, blocks.size)
+        assertEquals(RemRichBlock.Prose("Ini draf captionnya:"), blocks[0])
+        assertEquals(RemRichBlock.Code(language = "draft", code = "Hook kuat baris 1\nIsi singkat baris 2"), blocks[1])
+        assertEquals(RemRichBlock.Prose("Mau langsung simpan?"), blocks[2])
+
+        val streaming = "Contoh:\n```kotlin\nval x = 1"
+        val streamingBlocks = RemRichTextParser.parseBlocks(streaming)
+        assertEquals(2, streamingBlocks.size)
+        assertEquals(RemRichBlock.Code(language = "kotlin", code = "val x = 1"), streamingBlocks[1])
+    }
+
+    @Test
+    fun parseSegmentsExtractsSafeMarkdownAndBareHttpLinks() {
+        val input = "Cek [Dokumentasi](https://example.com/docs) atau https://openai.com/api."
+        val segments = RemRichTextParser.parseSegments(input)
+        val links = segments.filter { it.linkUrl != null }
+        assertEquals(2, links.size)
+        assertEquals("Dokumentasi", links[0].text)
+        assertEquals("https://example.com/docs", links[0].linkUrl)
+        assertEquals("https://openai.com/api", links[1].text)
+        assertEquals("https://openai.com/api", links[1].linkUrl)
+        assertTrue(segments.any { it.linkUrl == null && it.text.endsWith(".") })
+    }
 }

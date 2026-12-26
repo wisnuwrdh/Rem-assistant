@@ -5,6 +5,8 @@ import com.ecosystemku.assistant.data.local.CuciCategoryEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.DailyOsHabitEntity
 import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
+import com.ecosystemku.assistant.data.local.KgEdgeEntity
+import com.ecosystemku.assistant.data.local.KgNodeEntity
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuCategoryEntity
 import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
@@ -230,6 +232,40 @@ object BehavioralSignalExtractor {
 
         return result
     }
+
+    fun findStaleBehavioralEdgeIds(
+        nodes: List<KgNodeEntity>,
+        edges: List<KgEdgeEntity>,
+        freshTriples: List<ExtractedTripleDto>
+    ): List<Long> {
+        val activeTripleKeys = freshTriples.mapNotNull { t ->
+            val fromLabelRaw = t.fromLabel.trim()
+            val toLabelRaw = t.toLabel.trim()
+            if (fromLabelRaw.isBlank() || toLabelRaw.isBlank()) return@mapNotNull null
+
+            val fromType = KnowledgeGraphHelpers.normalizeNodeType(t.fromType)
+            val toType = KnowledgeGraphHelpers.normalizeNodeType(t.toType)
+            val rawFromKey = KnowledgeGraphHelpers.canonicalNodeKey(fromType, fromLabelRaw)
+            val rawToKey = KnowledgeGraphHelpers.canonicalNodeKey(toType, toLabelRaw)
+            val simFrom = if (rawFromKey == "self") null else KnowledgeGraphHelpers.findSimilarActiveNode(nodes, fromType, fromLabelRaw)
+            val simTo = if (rawToKey == "self") null else KnowledgeGraphHelpers.findSimilarActiveNode(nodes, toType, toLabelRaw)
+            val fromKey = simFrom?.nodeKey ?: rawFromKey
+            val toKey = simTo?.nodeKey ?: rawToKey
+            if (fromKey == toKey) return@mapNotNull null
+
+            Triple(fromKey, toKey, KnowledgeGraphHelpers.normalizeRelation(t.relation))
+        }.toSet()
+
+        val nodeKeyById = nodes.associate { it.id to it.nodeKey }
+        return edges.filter { edge ->
+            if (edge.sourceType != "behavioral_sync") return@filter false
+            if (KnowledgeGraphHelpers.isHistoricalEdge(edge)) return@filter false
+            if (edge.lastConfirmedAt > 0L) return@filter false
+            val fromKey = nodeKeyById[edge.fromNodeId] ?: return@filter false
+            val toKey = nodeKeyById[edge.toNodeId] ?: return@filter false
+            Triple(fromKey, toKey, edge.relation) !in activeTripleKeys
+        }.map { it.id }
+    }
 }
 
 class BehavioralSignalSync(
@@ -247,12 +283,9 @@ class BehavioralSignalSync(
             links = db.linkkuDao().getAllLinks(),
             linkkuCategories = db.linkkuDao().getAllCategories()
         )
-        // weightBoost = 0f agar sinkronisasi berulang tidak menggandakan bobot secara artifisial
-        kgRepository.recordTriples(
+        kgRepository.syncBehavioralTriples(
             profileName = profileName,
             triples = triples,
-            sourceType = "behavioral_sync",
-            weightBoost = 0f,
             sourceRef = "behavioral_sync:modules"
         )
     }

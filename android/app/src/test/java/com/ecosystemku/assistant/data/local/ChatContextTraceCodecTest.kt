@@ -58,5 +58,49 @@ class ChatContextTraceCodecTest {
         assertNull(ChatContextTraceCodec.moduleRoute("skill"))
         assertNull(ChatContextTraceCodec.moduleRoute("url"))
         assertEquals("Referensi", ChatContextTraceCodec.kindLabel("ref"))
+        assertEquals("Memori", ChatContextTraceCodec.kindLabel("memory"))
+    }
+
+    @Test
+    fun actionReceiptsRoundTripWithoutItemsAndSupportUndoFlags() {
+        val actions = listOf(
+            ChatActionReceiptItem(
+                kind = "CUCI",
+                action = "ADD",
+                label = "Kopi (-Rp 25.000)",
+                detail = "SeaBank · Makan",
+                targetId = "101"
+            ),
+            ChatActionReceiptItem(
+                kind = "cuci",
+                action = "add",
+                label = "Kopi (-Rp 25.000)",
+                detail = "Duplicate",
+                targetId = "101"
+            ),
+            ChatActionReceiptItem(
+                kind = "dailyos",
+                action = "del_todo",
+                label = "Hapus lama",
+                targetId = "todo_1"
+            )
+        )
+
+        val encoded = ChatContextTraceCodec.encode(ChatContextTraceData(items = emptyList(), actions = actions))
+        assertTrue(!encoded.isNullOrBlank())
+
+        val decoded = ChatContextTraceCodec.decode(encoded)
+        assertEquals(0, decoded?.items?.size)
+        assertEquals(2, decoded?.actions?.size)
+
+        val first = decoded!!.actions[0]
+        val second = decoded.actions[1]
+        assertTrue(ChatContextTraceCodec.canUndo(first))
+        assertTrue(!ChatContextTraceCodec.canUndo(second))
+
+        val undoneJson = ChatContextTraceCodec.markActionUndone(encoded, first.id)
+        val undoneDecoded = ChatContextTraceCodec.decode(undoneJson)
+        assertTrue(undoneDecoded!!.actions[0].undone)
+        assertTrue(!ChatContextTraceCodec.canUndo(undoneDecoded.actions[0]))
     }
 }

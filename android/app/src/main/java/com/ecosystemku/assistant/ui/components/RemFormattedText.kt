@@ -1,33 +1,123 @@
 package com.ecosystemku.assistant.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ecosystemku.assistant.ui.theme.AccentBlue
+import com.ecosystemku.assistant.ui.theme.BorderSubtle
 import com.ecosystemku.assistant.ui.theme.SecondarySurface
+import com.ecosystemku.assistant.ui.theme.SemanticSuccess
+import com.ecosystemku.assistant.ui.theme.TextMuted
 import com.ecosystemku.assistant.ui.theme.TextPrimary
 import com.ecosystemku.assistant.ui.theme.UiSans
+import kotlinx.coroutines.delay
+
+internal sealed class RemRichBlock {
+    data class Prose(val text: String) : RemRichBlock()
+    data class Code(val language: String, val code: String) : RemRichBlock()
+}
 
 internal data class RemFormattedSegment(
     val text: String,
     val bold: Boolean = false,
     val italic: Boolean = false,
     val code: Boolean = false,
-    val heading: Boolean = false
+    val heading: Boolean = false,
+    val linkUrl: String? = null
 )
 
 internal object RemRichTextParser {
     private val HEADING_LINE_REGEX = Regex("""^\s{0,3}#{1,4}\s+(.+?)\s*$""")
     private val BULLET_LINE_REGEX = Regex("""^(\s*)[-*]\s+(.+)$""")
+    private val FENCE_OPEN_REGEX = Regex("""^\s*```([A-Za-z0-9_+#-]*)\s*$""")
+    private val FENCE_CLOSE_REGEX = Regex("""^\s*```\s*$""")
+    private val MD_LINK_REGEX = Regex("""\[([^\]\n]+)\]\((https?://[^\s)]+)\)""")
+    private val BARE_URL_REGEX = Regex("""https?://[^\s<>\]]+""")
+
+    fun parseBlocks(raw: String): List<RemRichBlock> {
+        if (raw.isEmpty()) return emptyList()
+        val lines = raw.split('\n')
+        val out = mutableListOf<RemRichBlock>()
+        val proseBuf = mutableListOf<String>()
+        val codeBuf = mutableListOf<String>()
+        var inCode = false
+        var codeLang = ""
+
+        fun flushProse() {
+            while (proseBuf.isNotEmpty() && proseBuf.first().isBlank()) proseBuf.removeAt(0)
+            while (proseBuf.isNotEmpty() && proseBuf.last().isBlank()) proseBuf.removeAt(proseBuf.lastIndex)
+            if (proseBuf.isNotEmpty()) {
+                out.add(RemRichBlock.Prose(proseBuf.joinToString("\n")))
+            }
+            proseBuf.clear()
+        }
+
+        fun flushCode() {
+            out.add(RemRichBlock.Code(language = codeLang, code = codeBuf.joinToString("\n")))
+            codeBuf.clear()
+            codeLang = ""
+        }
+
+        for (line in lines) {
+            if (!inCode) {
+                val open = FENCE_OPEN_REGEX.matchEntire(line)
+                if (open != null) {
+                    flushProse()
+                    inCode = true
+                    codeLang = open.groupValues[1].trim()
+                } else {
+                    proseBuf.add(line)
+                }
+            } else {
+                if (FENCE_CLOSE_REGEX.matches(line)) {
+                    flushCode()
+                    inCode = false
+                } else {
+                    codeBuf.add(line)
+                }
+            }
+        }
+        if (inCode) {
+            flushCode()
+        } else {
+            flushProse()
+        }
+        return out
+    }
 
     fun parseSegments(raw: String): List<RemFormattedSegment> {
         if (raw.isEmpty()) return emptyList()
@@ -97,6 +187,52 @@ internal object RemRichTextParser {
                     )
                     i = close + 1
                     continue
+                }
+            }
+
+            if (line[i] == '[') {
+                val mdMatch = MD_LINK_REGEX.matchAt(line, i)
+                if (mdMatch != null) {
+                    val label = mdMatch.groupValues[1]
+                    val url = mdMatch.groupValues[2]
+                    flushPlain()
+                    appendMergedSegment(
+                        out,
+                        RemFormattedSegment(
+                            text = label,
+                            bold = isHeading,
+                            heading = isHeading,
+                            linkUrl = url
+                        )
+                    )
+                    i = mdMatch.range.last + 1
+                    continue
+                }
+            }
+
+            if (line[i] == 'h' && (line.startsWith("https://", i) || line.startsWith("http://", i))) {
+                val urlMatch = BARE_URL_REGEX.matchAt(line, i)
+                if (urlMatch != null) {
+                    val rawUrl = urlMatch.value
+                    val cleanUrl = rawUrl.trimEnd('.', ',', ')', ';', ':', '!', '?')
+                    val trailing = rawUrl.substring(cleanUrl.length)
+                    if (cleanUrl.length > 8) {
+                        flushPlain()
+                        appendMergedSegment(
+                            out,
+                            RemFormattedSegment(
+                                text = cleanUrl,
+                                bold = isHeading,
+                                heading = isHeading,
+                                linkUrl = cleanUrl
+                            )
+                        )
+                        if (trailing.isNotEmpty()) {
+                            plainBuf.append(trailing)
+                        }
+                        i = urlMatch.range.last + 1
+                        continue
+                    }
                 }
             }
 
@@ -194,7 +330,8 @@ internal object RemRichTextParser {
             prev.bold == seg.bold &&
             prev.italic == seg.italic &&
             prev.code == seg.code &&
-            prev.heading == seg.heading
+            prev.heading == seg.heading &&
+            prev.linkUrl == seg.linkUrl
         ) {
             out[out.lastIndex] = prev.copy(text = prev.text + seg.text)
         } else {
@@ -206,7 +343,8 @@ internal object RemRichTextParser {
 fun buildRemRichAnnotatedString(
     text: String,
     baseFontSize: TextUnit,
-    codeBgColor: Color
+    codeBgColor: Color,
+    linkColor: Color = AccentBlue
 ): AnnotatedString {
     val segments = RemRichTextParser.parseSegments(text)
     if (segments.isEmpty()) return AnnotatedString(text)
@@ -224,7 +362,24 @@ fun buildRemRichAnnotatedString(
                     )
                 )
             }
-            append(seg.text)
+            val url = seg.linkUrl
+            if (url != null) {
+                val linkIdx = pushLink(
+                    LinkAnnotation.Url(
+                        url = url,
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = linkColor,
+                                textDecoration = TextDecoration.Underline
+                            )
+                        )
+                    )
+                )
+                append(seg.text)
+                pop(linkIdx)
+            } else {
+                append(seg.text)
+            }
             if (hasStyle) {
                 pop()
             }
@@ -240,21 +395,141 @@ fun RemFormattedText(
     lineHeight: TextUnit = 20.sp,
     color: Color = TextPrimary,
     fontFamily: FontFamily = UiSans,
-    codeBgColor: Color = SecondarySurface.copy(alpha = 0.85f)
+    codeBgColor: Color = SecondarySurface.copy(alpha = 0.85f),
+    linkColor: Color = AccentBlue,
+    selectable: Boolean = true
 ) {
-    val annotated = remember(text, fontSize, codeBgColor) {
-        buildRemRichAnnotatedString(
-            text = text,
-            baseFontSize = fontSize,
-            codeBgColor = codeBgColor
+    val blocks = remember(text) { RemRichTextParser.parseBlocks(text) }
+
+    val content: @Composable () -> Unit = {
+        if (blocks.size == 1 && blocks.first() is RemRichBlock.Prose) {
+            val proseText = (blocks.first() as RemRichBlock.Prose).text
+            val annotated = remember(proseText, fontSize, codeBgColor, linkColor) {
+                buildRemRichAnnotatedString(
+                    text = proseText,
+                    baseFontSize = fontSize,
+                    codeBgColor = codeBgColor,
+                    linkColor = linkColor
+                )
+            }
+            Text(
+                text = annotated,
+                fontFamily = fontFamily,
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                color = color,
+                modifier = modifier
+            )
+        } else {
+            Column(
+                modifier = modifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                blocks.forEach { block ->
+                    when (block) {
+                        is RemRichBlock.Prose -> {
+                            val annotated = remember(block.text, fontSize, codeBgColor, linkColor) {
+                                buildRemRichAnnotatedString(
+                                    text = block.text,
+                                    baseFontSize = fontSize,
+                                    codeBgColor = codeBgColor,
+                                    linkColor = linkColor
+                                )
+                            }
+                            Text(
+                                text = annotated,
+                                fontFamily = fontFamily,
+                                fontSize = fontSize,
+                                lineHeight = lineHeight,
+                                color = color
+                            )
+                        }
+                        is RemRichBlock.Code -> {
+                            RemCodeBlockCard(
+                                language = block.language,
+                                code = block.code,
+                                codeBgColor = codeBgColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectable) {
+        SelectionContainer(content = content)
+    } else {
+        content()
+    }
+}
+
+@Composable
+private fun RemCodeBlockCard(
+    language: String,
+    code: String,
+    codeBgColor: Color
+) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(code) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800L)
+            copied = false
+        }
+    }
+
+    val headerLabel = language.trim().ifBlank { "draf" }.uppercase()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(codeBgColor)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+    ) {
+        DisableSelection {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SecondarySurface.copy(alpha = 0.95f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = headerLabel,
+                    fontFamily = UiSans,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMuted
+                )
+                Text(
+                    text = if (copied) "Tersalin" else "Salin",
+                    fontFamily = UiSans,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (copied) SemanticSuccess else AccentBlue,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            clipboard.setText(AnnotatedString(code))
+                            copied = true
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Text(
+            text = code,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = TextPrimary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp)
         )
     }
-    Text(
-        text = annotated,
-        fontFamily = fontFamily,
-        fontSize = fontSize,
-        lineHeight = lineHeight,
-        color = color,
-        modifier = modifier
-    )
 }

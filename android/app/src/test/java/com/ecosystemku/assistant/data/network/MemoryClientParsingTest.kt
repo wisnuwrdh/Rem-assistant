@@ -1,5 +1,6 @@
 package com.ecosystemku.assistant.data.network
 
+import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -75,5 +76,25 @@ class MemoryClientParsingTest {
     fun parseProfileSectionsRejectsPlainErrorOrRefusalText() {
         assertNull(client.parseProfileSections("Maaf, saya tidak dapat memproses permintaan ini."))
         assertNull(client.parseProfileSections(""))
+    }
+
+    @Test
+    fun selectMemoriesForProfileKeepsNewestFactsWhenExceedingLimit() {
+        assertEquals(1200, MemoryClient.MAX_PROFILE_SECTION_BODY_CHARS)
+        val ascending = (1..75).map { idx ->
+            UserMemoryEntity(
+                id = idx.toLong(),
+                category = "catatan",
+                factKey = "fakta_$idx",
+                factValue = "Nilai $idx",
+                confidence = 0.8f,
+                updatedAt = idx * 1000L
+            )
+        }
+        val selected = MemoryClient.selectMemoriesForProfile(ascending, limit = 60)
+        assertEquals(60, selected.size)
+        assertEquals("fakta_75", selected.first().factKey)
+        assertEquals("fakta_16", selected.last().factKey)
+        assertTrue(selected.none { it.factKey == "fakta_1" })
     }
 }

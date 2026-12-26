@@ -300,6 +300,8 @@ fun SetelanScreen(
     onSetCallTwsMicMode: (TwsMicMode) -> Unit = {},
     onSetCallSttMode: (CallSttMode) -> Unit = {},
     onAddManualMemory: (category: String, label: String, value: String) -> Unit = { _, _, _ -> },
+    onEditMemory: (id: Long, category: String, value: String) -> Unit = { _, _, _ -> },
+    onSetMemoryDeprecated: (id: Long, deprecated: Boolean) -> Unit = { _, _ -> },
     onDeleteMemory: (Long) -> Unit = {},
     onDeleteSummary: (Long) -> Unit = {},
     onCleanupNoisyMemories: () -> Unit = {},
@@ -838,6 +840,8 @@ fun SetelanScreen(
         MemoryManagerDialog(
             memories = memories,
             summaries = summaries,
+            onEditMemory = onEditMemory,
+            onSetMemoryDeprecated = onSetMemoryDeprecated,
             onDeleteMemory = onDeleteMemory,
             onDeleteSummary = onDeleteSummary,
             onCleanupNoisy = onCleanupNoisyMemories,

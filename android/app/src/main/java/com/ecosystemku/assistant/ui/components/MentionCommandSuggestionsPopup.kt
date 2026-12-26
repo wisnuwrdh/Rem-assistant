@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -24,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
+import com.ecosystemku.assistant.domain.asisten.MentionCommandKind
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.ElevatedSurface
 import com.ecosystemku.assistant.ui.theme.TextMuted
@@ -62,10 +67,13 @@ fun MentionCommandSuggestionsPopup(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = if (suggestion.isMusic) {
-                        Icons.Outlined.MusicNote
-                    } else {
-                        Icons.AutoMirrored.Outlined.MenuBook
+                    imageVector = when (suggestion.kind) {
+                        MentionCommandKind.LISTENING_BOOK -> Icons.AutoMirrored.Outlined.MenuBook
+                        MentionCommandKind.PLAY_MUSIC -> Icons.Outlined.MusicNote
+                        MentionCommandKind.AMBIENT -> Icons.Outlined.GraphicEq
+                        MentionCommandKind.TODO -> Icons.Outlined.CheckCircle
+                        MentionCommandKind.HABIT -> Icons.Outlined.LocalFireDepartment
+                        MentionCommandKind.CUCI -> Icons.Outlined.AccountBalanceWallet
                     },
                     contentDescription = null,
                     tint = AccentBlue,

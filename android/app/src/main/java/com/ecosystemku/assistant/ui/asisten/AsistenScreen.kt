@@ -149,6 +149,7 @@ import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesData
 import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
 import com.ecosystemku.assistant.data.local.ChatContextTraceData
+import com.ecosystemku.assistant.data.local.ChatActionReceiptItem
 import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatDocumentProcessor
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
@@ -163,6 +164,7 @@ import com.ecosystemku.assistant.ui.components.MentionCommandSuggestionsPopup
 import com.ecosystemku.assistant.ui.components.reasoningPresetSubtitle
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
+import com.ecosystemku.assistant.ui.components.ChatActionReceiptsCard
 import com.ecosystemku.assistant.ui.components.RemFormattedText
 import com.ecosystemku.assistant.ui.components.RemInputDialog
 import com.ecosystemku.assistant.ui.theme.AccentBlue
@@ -227,6 +229,7 @@ fun AsistenScreen(
     onTogglePinSkill: (String) -> Unit = {},
     onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
+    onUndoActionReceipt: (Long, ChatActionReceiptItem) -> Unit = { _, _ -> },
     listeningState: ListeningPlayerState = ListeningPlayerState(),
     onOpenListeningPlayer: () -> Unit = {},
     onToggleListeningPlayPause: () -> Unit = {},
@@ -980,6 +983,7 @@ fun AsistenScreen(
                     onPreviewDocument = { previewDocumentFilename = it },
                     onListenDocument = onListenDocument,
                     onOpenModule = onOpenModule,
+                    onUndoActionReceipt = onUndoActionReceipt,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -1505,7 +1509,8 @@ private fun ChatBubbleRow(
     onPreviewImage: (String) -> Unit = {},
     onPreviewDocument: (String) -> Unit = {},
     onListenDocument: (String) -> Unit = {},
-    onOpenModule: (String) -> Unit = {}
+    onOpenModule: (String) -> Unit = {},
+    onUndoActionReceipt: (ChatActionReceiptItem) -> Unit = {}
 ) {
     var bubbleMenuExpanded by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
@@ -1713,10 +1718,19 @@ private fun ChatBubbleRow(
                             fontFamily = UiSans,
                             fontSize = 13.5.sp,
                             lineHeight = 20.sp,
-                            color = TextPrimary
+                            color = TextPrimary,
+                            selectable = allowActions
                         )
                     }
                     bubbleActionMenu()
+                }
+
+                if (contextTrace != null && contextTrace.actions.isNotEmpty()) {
+                    ChatActionReceiptsCard(
+                        receipts = contextTrace.actions,
+                        onOpenModule = onOpenModule,
+                        onUndoReceipt = onUndoActionReceipt
+                    )
                 }
 
                 if (contextTrace != null && contextTrace.items.isNotEmpty()) {
@@ -2065,6 +2079,7 @@ private fun ChatMessageList(
     onPreviewDocument: (String) -> Unit = {},
     onListenDocument: (String) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
+    onUndoActionReceipt: (Long, ChatActionReceiptItem) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val streamingText by streamingTextFlow.collectAsStateWithLifecycle()
@@ -2127,7 +2142,8 @@ private fun ChatMessageList(
                 onPreviewImage = onPreviewImage,
                 onPreviewDocument = onPreviewDocument,
                 onListenDocument = onListenDocument,
-                onOpenModule = onOpenModule
+                onOpenModule = onOpenModule,
+                onUndoActionReceipt = { receipt -> onUndoActionReceipt(msg.id, receipt) }
             )
         }
 

@@ -1010,7 +1010,12 @@ class RemChatOrchestrator(
                 expressionTag = expr,
                 createdAt = replyTs,
                 choicesJson = choicesJson,
-                contextTraceJson = ChatContextTraceCodec.encodeItems(traceItems)
+                contextTraceJson = ChatContextTraceCodec.encode(
+                    com.ecosystemku.assistant.data.local.ChatContextTraceData(
+                        items = traceItems,
+                        actions = roundDispatch.receipts
+                    )
+                )
             )
             if (isTemporaryChat) {
                 callbacks.onTemporaryAssistantMessage(assistantMsg)

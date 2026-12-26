@@ -19,20 +19,37 @@ class ListeningCommandHelperTest {
         assertTrue(ListeningCommandHelper.isPlayMusicCommand("@PlayMusic night rain"))
         assertEquals("night rain", ListeningCommandHelper.extractPlayMusicQuery("@playmusic night rain"))
         assertEquals("", ListeningCommandHelper.extractPlayMusicQuery("  @playmusic  "))
+
+        assertTrue(ListeningCommandHelper.isAmbientCommand("@ambient hujan 30m"))
+        assertTrue(ListeningCommandHelper.isAmbientCommand("@AMBIENT stop"))
+        assertTrue(ListeningCommandHelper.isTodoCommand("@todo Beli galon"))
+        assertTrue(ListeningCommandHelper.isHabitCommand("@habit Olahraga"))
+        assertTrue(ListeningCommandHelper.isCuciCommand("@cuci 25k kopi"))
+        assertTrue(ListeningCommandHelper.isQuickActionMentionCommand("@cuci 25k kopi"))
+        assertFalse(ListeningCommandHelper.isQuickActionMentionCommand("@playmusic acak"))
+        assertFalse(ListeningCommandHelper.isCuciCommand("bayar @cucimoney"))
     }
 
     @Test
-    fun mentionSuggestionsAndCompletionWorkForBothCommands() {
+    fun mentionSuggestionsAndCompletionWorkForAllCommands() {
         val atRoot = ListeningCommandHelper.getMentionSuggestions("@")
-        assertEquals(2, atRoot.size)
+        assertEquals(6, atRoot.size)
 
         val playOnly = ListeningCommandHelper.getMentionSuggestions("@pl")
         assertEquals(1, playOnly.size)
         assertEquals(ListeningCommandHelper.COMMAND_PLAY_MUSIC, playOnly.first().command)
 
+        val cuciOnly = ListeningCommandHelper.getMentionSuggestions("@cu")
+        assertEquals(1, cuciOnly.size)
+        assertEquals(ListeningCommandHelper.COMMAND_CUCI, cuciOnly.first().command)
+        assertEquals(MentionCommandKind.CUCI, cuciOnly.first().kind)
+
         assertTrue(ListeningCommandHelper.shouldShowMentionSuggestion("@list"))
+        assertTrue(ListeningCommandHelper.shouldShowMentionSuggestion("@am"))
         assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("@listeningbook"))
         assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("@playmusic"))
+        assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("@cuci 25k kopi @"))
+        assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("@cuci 25k kopi @seabank"))
         assertFalse(ListeningCommandHelper.shouldShowMentionSuggestion("halo"))
 
         assertEquals(

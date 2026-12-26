@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Asisten Rem</string>
+    <string name="widget_planner_label">Rem · Planner Harian</string>
+    <string name="widget_planner_desc">Sapaan harian, progres &amp; checklist habit, serta pintasan cepat @.</string>
+    <string name="widget_clock_label">Rem · Jam &amp; Suasana</string>
+    <string name="widget_clock_desc">Jam langsung dengan blok biru Rem dan ringkasan progres habit.</string>
+    <string name="widget_dock_label">Rem · Pintas &amp; Ambient</string>
+    <string name="widget_dock_desc">Tombol putar/jeda suara alam dan pintasan @cuci, @todo, serta Chat.</string>
+    <string name="widget_balance_label">Rem · Saldo Ringkas</string>
+    <string name="widget_balance_desc">Saldo buku aktif CuciMoney+ dengan tombol sembunyi angka dan catat cepat.</string>
+    <string name="widget_rhythm_label">Rem · Ritme 7 Hari</string>
+    <string name="widget_rhythm_desc">Progres habit 7 hari terakhir dan catatan terbaru Kronik.</string>
+    <string name="widget_focus_label">Rem · Fokus Hari Ini</string>
+    <string name="widget_focus_desc">Checklist tugas aktif Daily OS berdampingan dengan kontrol suara fokus.</string>
 </resources>

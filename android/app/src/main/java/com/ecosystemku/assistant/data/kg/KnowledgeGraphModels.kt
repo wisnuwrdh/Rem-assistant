@@ -145,6 +145,9 @@ data class KgBackupWrapperDto(
 )
 
 object KnowledgeGraphHelpers {
+    const val BEHAVIORAL_STALE_NOTE = "sinyal berubah / tidak lagi aktif"
+    const val BEHAVIORAL_STALE_PREFIX = "[Historis → $BEHAVIORAL_STALE_NOTE]"
+
     val VALID_NODE_TYPES = setOf(
         "SELF",
         "NILAI",
@@ -501,5 +504,65 @@ object KnowledgeGraphHelpers {
                 )
             }
         )
+    }
+
+    /**
+     * Menggabungkan riwayat simpul terpadatkan sambil menjaga entri terbaru tetap utuh
+     * dan membuang duplikat agar tidak terpotong di tengah kata saat melampaui maxChars.
+     */
+    fun mergeCompactedSummary(
+        existingSummary: String,
+        nodeType: String,
+        newItems: List<String>,
+        maxChars: Int = 1200
+    ): String {
+        val header = "Riwayat $nodeType lama: "
+        val droppedPrefixRegex = Regex("""^\+(\d+)\s+lama;\s*""")
+
+        var priorDropped = 0
+        var body = existingSummary.trim()
+        if (body.startsWith(header, ignoreCase = true)) {
+            body = body.substring(header.length).trim()
+        }
+        droppedPrefixRegex.find(body)?.let { match ->
+            priorDropped = match.groupValues[1].toIntOrNull() ?: 0
+            body = body.substring(match.range.last + 1).trim()
+        }
+
+        val existingItems = if (body.isBlank()) {
+            emptyList()
+        } else {
+            body.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+        }
+        val mergedItems = (existingItems + newItems.map { it.trim() }.filter { it.isNotEmpty() }).distinct()
+        if (mergedItems.isEmpty()) return ""
+
+        val safeMax = maxChars.coerceAtLeast(80)
+        val kept = ArrayDeque<String>()
+        var keptLen = 0
+        var droppedFromMerged = 0
+
+        for (i in mergedItems.indices.reversed()) {
+            val item = mergedItems[i]
+            val addedLen = if (kept.isEmpty()) item.length else item.length + 2
+            val totalDropped = priorDropped + droppedFromMerged + i
+            val reservePrefix = if (totalDropped > 0) "+${totalDropped} lama; ".length else 0
+            val budget = safeMax - header.length - reservePrefix
+            if (keptLen + addedLen <= budget) {
+                kept.addFirst(item)
+                keptLen += addedLen
+            } else {
+                droppedFromMerged = i + 1
+                break
+            }
+        }
+
+        val totalDropped = priorDropped + droppedFromMerged
+        if (kept.isEmpty()) {
+            val fallback = mergedItems.last()
+            return (header + fallback).take(safeMax)
+        }
+        val prefix = if (totalDropped > 0) "+$totalDropped lama; " else ""
+        return (header + prefix + kept.joinToString("; ")).take(safeMax)
     }
 }

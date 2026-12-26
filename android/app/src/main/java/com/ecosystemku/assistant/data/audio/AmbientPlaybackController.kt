@@ -462,6 +462,7 @@ class AmbientPlaybackController private constructor(
                 isServiceActive = false
                 AmbientPlaybackService.stop(appContext)
             }
+            com.ecosystemku.assistant.widgets.RemWidgetUpdater.refreshAmbient(appContext)
             return
         }
 
@@ -470,6 +471,9 @@ class AmbientPlaybackController private constructor(
             AmbientPlaybackService.start(appContext)
         } else if (updateNotification) {
             AmbientPlaybackService.updateNotification(appContext, ambient)
+        }
+        if (updateNotification) {
+            com.ecosystemku.assistant.widgets.RemWidgetUpdater.refreshAmbient(appContext)
         }
 
         if (!audible) {

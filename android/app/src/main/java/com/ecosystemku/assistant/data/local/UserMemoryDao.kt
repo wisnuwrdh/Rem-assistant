@@ -15,7 +15,7 @@ interface UserMemoryDao {
     @Query("SELECT * FROM user_memories WHERE status = 'active' ORDER BY confidence DESC, updatedAt DESC LIMIT :limit")
     suspend fun getTopMemories(limit: Int = 24): List<UserMemoryEntity>
 
-    @Query("SELECT * FROM user_memories WHERE status = 'active' ORDER BY updatedAt ASC, id ASC")
+    @Query("SELECT * FROM user_memories WHERE status = 'active' ORDER BY updatedAt DESC, id DESC")
     suspend fun getActiveMemories(): List<UserMemoryEntity>
 
     @Query(
@@ -95,6 +95,18 @@ interface UserMemoryDao {
 
     @Query("UPDATE user_memories SET status = 'deprecated', deprecatedAt = :deprecatedAt, supersededBy = :supersededBy, updatedAt = :deprecatedAt WHERE id = :id")
     suspend fun deprecateById(id: Long, deprecatedAt: Long = System.currentTimeMillis(), supersededBy: String? = null)
+
+    @Query("UPDATE user_memories SET category = :category, factValue = :factValue, confidence = :confidence, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateMemoryContent(
+        id: Long,
+        category: String,
+        factValue: String,
+        confidence: Float = 1.0f,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE user_memories SET status = 'active', deprecatedAt = NULL, supersededBy = NULL, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun restoreById(id: Long, updatedAt: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM user_memories WHERE id = :id")
     suspend fun deleteById(id: Long)

@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rhythm_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_card_dark"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/rhythm_eyebrow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif"
+                android:text="Habit &amp; Kronik"
+                android:textColor="#A8A7A1"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/rhythm_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="serif"
+                android:text="Ritme 7 hari terakhir"
+                android:textColor="#F0EFE9"
+                android:textSize="17sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/rhythm_avg"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_widget_pill_dark"
+            android:fontFamily="sans-serif-medium"
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
+            android:text="0%"
+            android:textColor="#F0EFE9"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 7 day tiles -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/rhythm_tile_0"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_day_none_dark"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="2dp">
+            <TextView android:id="@+id/rhythm_lbl_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:text="Sen" android:textSize="10sp" />
+            <TextView android:id="@+id/rhythm_scr_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="sans-serif-medium" android:text="0/0" android:textSize="10.5sp" />
+            <ImageView android:id="@+id/rhythm_ico_0" android:layout_width="11dp" android:layout_height="11dp" android:layout_marginTop="2dp" android:contentDescription="@null" android:src="@drawable/ic_widget_day_none" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rhythm_tile_1"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_day_none_dark"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="2dp">
+            <TextView android:id="@+id/rhythm_lbl_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:text="Sel" android:textSize="10sp" />
+            <TextView android:id="@+id/rhythm_scr_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="sans-serif-medium" android:text="0/0" android:textSize="10.5sp" />
+            <ImageView android:id="@+id/rhythm_ico_1" android:layout_width="11dp" android:layout_height="11dp" android:layout_marginTop="2dp" android:contentDescription="@null" android:src="@drawable/ic_widget_day_none" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rhythm_tile_2"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_day_none_dark"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="2dp">
+            <TextView android:id="@+id/rhythm_lbl_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:text="Rab" android:textSize="10sp" />
+            <TextView android:id="@+id/rhythm_scr_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="sans-serif-medium" android:text="0/0" android:textSize="10.5sp" />
+            <ImageView android:id="@+id/rhythm_ico_2" android:layout_width="11dp" android:layout_height="11dp" android:layout_marginTop="2dp" android:contentDescription="@null" android:src="@drawable/ic_widget_day_none" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rhythm_tile_3"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_day_none_dark"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="2dp">
+            <TextView android:id="@+id/rhythm_lbl_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:text="Kam" android:textSize="10sp" />
+            <TextView android:id="@+id/rhythm_scr_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="sans-serif-medium" android:text="0/0" android:textSize="10.5sp" />
+            <ImageView android:id="@+id/rhythm_ico_3" android:layout_width="11dp" android:layout_height="11dp" android:layout_marginTop="2dp" android:contentDescription="@null" android:src="@drawable/ic_widget_day_none" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rhythm_tile_4"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_day_none_dark"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="2dp">
+            <TextView android:id="@+id/rhythm_lbl_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:text="Jum" android:textSize="10sp" />
+            <TextView android:id="@+id/rhythm_scr_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="sans-serif-medium" android:text="0/0" android:textSize="10.5sp" />
+            <ImageView android:id="@+id/rhythm_ico_4" android:layout_width="11dp" android:layout_height="11dp" android:layout_marginTop="2dp" android:contentDescription="@null" android:src="@drawable/ic_widget_day_none" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rhythm_tile_5"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_day_none_dark"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="2dp">
+            <TextView android:id="@+id/rhythm_lbl_5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:text="Sab" android:textSize="10sp" />
+            <TextView android:id="@+id/rhythm_scr_5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="sans-serif-medium" android:text="0/0" android:textSize="10.5sp" />
+            <ImageView android:id="@+id/rhythm_ico_5" android:layout_width="11dp" android:layout_height="11dp" android:layout_marginTop="2dp" android:contentDescription="@null" android:src="@drawable/ic_widget_day_none" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rhythm_tile_6"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_day_none_dark"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="2dp">
+            <TextView android:id="@+id/rhythm_lbl_6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:text="Min" android:textSize="10sp" />
+            <TextView android:id="@+id/rhythm_scr_6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="sans-serif-medium" android:text="0/0" android:textSize="10.5sp" />
+            <ImageView android:id="@+id/rhythm_ico_6" android:layout_width="11dp" android:layout_height="11dp" android:layout_marginTop="2dp" android:contentDescription="@null" android:src="@drawable/ic_widget_day_none" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <View
+        android:id="@+id/rhythm_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:background="#3B3A36" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/rhythm_kronik"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif"
+            android:maxLines="2"
+            android:text="Belum ada catatan Kronik."
+            android:textColor="#A8A7A1"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/rhythm_btn_kronik"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_widget_btn_dark"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="Tulis"
+            android:textColor="#F0EFE9"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+</LinearLayout>

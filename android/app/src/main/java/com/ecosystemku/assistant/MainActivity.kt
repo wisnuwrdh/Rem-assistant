@@ -312,6 +312,24 @@ fun EcosystemKuShell(
                     closeAllModuleOverlays()
                     selectedTab = AppTab.ASISTEN
                 }
+                DailyOsNotificationHelper.ACTION_PREFILL_CUCI -> {
+                    onConsumeLaunchAction()
+                    closeAllModuleOverlays()
+                    selectedTab = AppTab.ASISTEN
+                    asistenViewModel.openChatWithPrefill("@cuci ")
+                }
+                DailyOsNotificationHelper.ACTION_PREFILL_TODO -> {
+                    onConsumeLaunchAction()
+                    closeAllModuleOverlays()
+                    selectedTab = AppTab.ASISTEN
+                    asistenViewModel.openChatWithPrefill("@todo ")
+                }
+                DailyOsNotificationHelper.ACTION_PREFILL_HABIT -> {
+                    onConsumeLaunchAction()
+                    closeAllModuleOverlays()
+                    selectedTab = AppTab.ASISTEN
+                    asistenViewModel.openChatWithPrefill("@habit ")
+                }
                 RemMediaPlaybackService.EXTRA_OPEN_LISTENING_PLAYER -> {
                     onConsumeLaunchAction()
                     closeAllModuleOverlays()
@@ -776,6 +794,7 @@ fun EcosystemKuShell(
                     onValidateNodeCorrect = asistenViewModel::validateKgNodeCorrect,
                     onValidateNodeWrong = asistenViewModel::validateKgNodeWrong,
                     onReplaceNodeEvolution = asistenViewModel::replaceKgNodeEvolution,
+                    onMergeNodes = asistenViewModel::mergeKgNodes,
                     onCompactOldNodes = asistenViewModel::compactOldKgNodes,
                     onRunOfflineSimilarity = asistenViewModel::runOfflineSimilarityBenchmark,
                     onRunLiveSimilarity = asistenViewModel::runLiveSimilarityBenchmark,
@@ -884,6 +903,7 @@ private fun AsistenTabHost(
         onTogglePinSkill = asistenViewModel::togglePinSkillInSession,
         onSetReasoningEffortPreset = asistenViewModel::setReasoningEffortPreset,
         onOpenModule = onOpenModule,
+        onUndoActionReceipt = asistenViewModel::undoActionReceipt,
         listeningState = listeningState,
         onOpenListeningPlayer = asistenViewModel::openListeningPlayer,
         onToggleListeningPlayPause = asistenViewModel::toggleListeningPlayPause,
@@ -1066,6 +1086,8 @@ private fun SetelanTabHost(
         onSetCallTwsMicMode = asistenViewModel::setCallTwsMicMode,
         onSetCallSttMode = asistenViewModel::setCallSttMode,
         onAddManualMemory = asistenViewModel::addManualMemory,
+        onEditMemory = asistenViewModel::editMemory,
+        onSetMemoryDeprecated = asistenViewModel::setMemoryDeprecated,
         onDeleteMemory = asistenViewModel::deleteMemory,
         onDeleteSummary = asistenViewModel::deleteSummary,
         onCleanupNoisyMemories = asistenViewModel::cleanupNoisyMemories,

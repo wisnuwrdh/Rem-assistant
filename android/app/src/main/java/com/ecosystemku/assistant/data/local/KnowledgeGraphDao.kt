@@ -171,10 +171,23 @@ interface KnowledgeGraphDao {
     ): Long {
         val existing = getEdgeByTriple(fromNodeId, toNodeId, relation)
         return if (existing != null) {
-            val nextWeight = (existing.weight + weightBoost).coerceIn(0.3f, 5.0f)
+            val isAutoStaleReactivation = sourceType == "behavioral_sync" &&
+                status == "active" &&
+                existing.status == "historical" &&
+                existing.sourceType == "behavioral_sync" &&
+                existing.evidence.startsWith(com.ecosystemku.assistant.data.kg.KnowledgeGraphHelpers.BEHAVIORAL_STALE_PREFIX)
+            val nextWeight = if (isAutoStaleReactivation) {
+                maxOf(0.7f, weightBoost).coerceIn(0.5f, 5.0f)
+            } else {
+                (existing.weight + weightBoost).coerceIn(0.3f, 5.0f)
+            }
             val nextConf = maxOf(existing.confidence, confidence).coerceIn(0.3f, 1.0f)
             val nextEvidence = evidence.ifBlank { existing.evidence }
-            val nextStatus = if (status == "historical") "historical" else if (confirmEdge) "active" else existing.status
+            val nextStatus = when {
+                status == "historical" -> "historical"
+                confirmEdge || isAutoStaleReactivation -> "active"
+                else -> existing.status
+            }
             val nextCreatedAt = if (existing.createdAt > 0L) existing.createdAt else nowMs
             val nextConfirmedAt = if (confirmEdge) nowMs else if (existing.lastConfirmedAt > 0L) existing.lastConfirmedAt else 0L
             val nextSourceRef = existing.sourceRef.ifBlank { sourceRef }

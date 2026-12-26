@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +57,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
+import com.ecosystemku.assistant.data.network.MemoryClient
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
 import com.ecosystemku.assistant.ui.components.RemAlertTone
@@ -354,7 +356,7 @@ internal fun MemoryProfileSummaryDialog(
                     ) {
                         BasicTextField(
                             value = editTitle,
-                            onValueChange = { editTitle = it },
+                            onValueChange = { editTitle = it.take(MemoryClient.MAX_PROFILE_SECTION_TITLE_CHARS) },
                             singleLine = true,
                             textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp, fontFamily = UiSans),
                             cursorBrush = SolidColor(AccentBlue),
@@ -367,7 +369,19 @@ internal fun MemoryProfileSummaryDialog(
                             }
                         )
                     }
-                    Text("Isi Ringkasan", color = TextMuted, fontSize = 11.sp, fontFamily = UiSans)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Isi Ringkasan", color = TextMuted, fontSize = 11.sp, fontFamily = UiSans)
+                        Text(
+                            text = "${editBody.length}/${MemoryClient.MAX_PROFILE_SECTION_BODY_CHARS}",
+                            color = if (editBody.length >= MemoryClient.MAX_PROFILE_SECTION_BODY_CHARS) SemanticWarning else TextSubtle,
+                            fontSize = 10.5.sp,
+                            fontFamily = UiSans
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -378,7 +392,7 @@ internal fun MemoryProfileSummaryDialog(
                     ) {
                         BasicTextField(
                             value = editBody,
-                            onValueChange = { editBody = it },
+                            onValueChange = { editBody = it.take(MemoryClient.MAX_PROFILE_SECTION_BODY_CHARS) },
                             singleLine = false,
                             textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = UiSans),
                             cursorBrush = SolidColor(AccentBlue),
@@ -432,6 +446,8 @@ internal fun MemoryProfileSummaryDialog(
 internal fun MemoryManagerDialog(
     memories: List<UserMemoryEntity>,
     summaries: List<ConversationSummaryEntity>,
+    onEditMemory: (id: Long, category: String, value: String) -> Unit = { _, _, _ -> },
+    onSetMemoryDeprecated: (id: Long, deprecated: Boolean) -> Unit = { _, _ -> },
     onDeleteMemory: (Long) -> Unit,
     onDeleteSummary: (Long) -> Unit,
     onCleanupNoisy: () -> Unit = {},
@@ -441,28 +457,81 @@ internal fun MemoryManagerDialog(
     var selectedTab by remember { mutableStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("semua") }
+    var selectedStatus by remember { mutableStateOf("semua") }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
     var confirmCleanupNoisy by remember { mutableStateOf(false) }
+    var editingMemory by remember { mutableStateOf<UserMemoryEntity?>(null) }
+    var pendingDeleteMemory by remember { mutableStateOf<UserMemoryEntity?>(null) }
+    var pendingDeleteSummary by remember { mutableStateOf<ConversationSummaryEntity?>(null) }
 
     val dateFormatter = remember { SimpleDateFormat("dd MMM, HH:mm", Locale("in", "ID")) }
     val categories = remember { listOf("semua", "identitas", "preferensi", "kebiasaan", "tujuan", "catatan") }
+    val statusFilters = remember { listOf("semua" to "Semua", "aktif" to "Aktif", "usang" to "Usang") }
+    val activeCount = remember(memories) { memories.count { it.status == "active" } }
+    val deprecatedCount = memories.size - activeCount
 
     val query = searchQuery.trim()
-    val filteredMemories = remember(memories, selectedCategory, query) {
+    val filteredMemories = remember(memories, selectedCategory, selectedStatus, query) {
         memories.filter { item ->
             val catOk = selectedCategory == "semua" || item.category.equals(selectedCategory, ignoreCase = true)
+            val statusOk = when (selectedStatus) {
+                "aktif" -> item.status == "active"
+                "usang" -> item.status != "active"
+                else -> true
+            }
             val queryOk = query.isEmpty() ||
                 item.factKey.contains(query, ignoreCase = true) ||
                 item.factValue.contains(query, ignoreCase = true) ||
                 item.category.contains(query, ignoreCase = true)
-            catOk && queryOk
+            catOk && statusOk && queryOk
         }
     }
     val filteredSummaries = remember(summaries, query) {
         summaries.filter { item ->
             query.isEmpty() || item.summaryText.contains(query, ignoreCase = true)
         }
+    }
+
+    editingMemory?.let { target ->
+        EditMemoryFactDialog(
+            item = target,
+            onSave = { newCategory, newValue ->
+                onEditMemory(target.id, newCategory, newValue)
+                editingMemory = null
+            },
+            onDismiss = { editingMemory = null }
+        )
+    }
+
+    pendingDeleteMemory?.let { target ->
+        RemAlertDialog(
+            title = "Hapus Fakta Permanen?",
+            description = "Fakta \"${target.factKey}\" (${target.factValue}) akan dihapus permanen dari SQLite.",
+            confirmText = "Hapus",
+            dismissText = "Batal",
+            tone = RemAlertTone.DANGER,
+            onConfirm = {
+                onDeleteMemory(target.id)
+                pendingDeleteMemory = null
+            },
+            onDismiss = { pendingDeleteMemory = null }
+        )
+    }
+
+    pendingDeleteSummary?.let { target ->
+        RemAlertDialog(
+            title = "Hapus Rangkuman Sesi?",
+            description = "Rangkuman ini akan dihapus permanen dari SQLite.",
+            confirmText = "Hapus",
+            dismissText = "Batal",
+            tone = RemAlertTone.DANGER,
+            onConfirm = {
+                onDeleteSummary(target.id)
+                pendingDeleteSummary = null
+            },
+            onDismiss = { pendingDeleteSummary = null }
+        )
     }
 
     if (confirmCleanupNoisy) {
@@ -728,6 +797,42 @@ internal fun MemoryManagerDialog(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        statusFilters.forEach { (key, baseLabel) ->
+                            val count = when (key) {
+                                "aktif" -> activeCount
+                                "usang" -> deprecatedCount
+                                else -> memories.size
+                            }
+                            val active = key == selectedStatus
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
+                                    .border(
+                                        1.dp,
+                                        if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { selectedStatus = key }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "$baseLabel ($count)",
+                                    fontFamily = UiSans,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) AccentBlue else TextMuted
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         categories.forEach { cat ->
                             val active = cat == selectedCategory
                             Box(
@@ -785,7 +890,11 @@ internal fun MemoryManagerDialog(
                             MemoryFactCard(
                                 item = item,
                                 dateFormatter = dateFormatter,
-                                onDelete = { onDeleteMemory(item.id) }
+                                onEdit = { editingMemory = item },
+                                onToggleDeprecated = {
+                                    onSetMemoryDeprecated(item.id, item.status == "active")
+                                },
+                                onDelete = { pendingDeleteMemory = item }
                             )
                         }
                     }
@@ -810,7 +919,7 @@ internal fun MemoryManagerDialog(
                             MemorySummaryCard(
                                 summary = summary,
                                 dateFormatter = dateFormatter,
-                                onDelete = { onDeleteSummary(summary.id) }
+                                onDelete = { pendingDeleteSummary = summary }
                             )
                         }
                     }
@@ -824,9 +933,13 @@ internal fun MemoryManagerDialog(
 private fun MemoryFactCard(
     item: UserMemoryEntity,
     dateFormatter: SimpleDateFormat,
+    onEdit: () -> Unit,
+    onToggleDeprecated: () -> Unit,
     onDelete: () -> Unit
 ) {
     val isDeprecated = item.status != "active"
+    var menuOpen by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -892,16 +1005,191 @@ private fun MemoryFactCard(
                 color = if (isDeprecated) TextMuted else TextPrimary
             )
         }
-        Icon(
-            imageVector = Icons.Outlined.Close,
-            contentDescription = "Hapus Memori",
-            tint = TextMuted,
-            modifier = Modifier
-                .padding(start = 10.dp)
-                .size(17.dp)
-                .clickable(onClick = onDelete)
+        Box {
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = "Aksi Fakta",
+                tint = TextMuted,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .size(20.dp)
+                    .clickable { menuOpen = true }
+            )
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                modifier = Modifier.background(SecondarySurface)
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text("Edit Fakta", fontFamily = UiSans, fontSize = 13.sp, color = TextPrimary)
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onEdit()
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (isDeprecated) "Pulihkan (Aktif)" else "Tandai Usang",
+                            fontFamily = UiSans,
+                            fontSize = 13.sp,
+                            color = TextPrimary
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isDeprecated) Icons.Outlined.Refresh else Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = if (isDeprecated) AccentBlue else SemanticWarning,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onToggleDeprecated()
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text("Hapus Permanen", fontFamily = UiSans, fontSize = 13.sp, color = SemanticDanger)
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = SemanticDanger, modifier = Modifier.size(18.dp))
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditMemoryFactDialog(
+    item: UserMemoryEntity,
+    onSave: (category: String, value: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val categories = remember { listOf("identitas", "preferensi", "kebiasaan", "tujuan", "catatan") }
+    var selectedCategory by remember(item.id) {
+        mutableStateOf(
+            item.category.lowercase().takeIf { it in categories } ?: "catatan"
         )
     }
+    var valueInput by remember(item.id) { mutableStateOf(item.factValue) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SecondarySurface,
+        title = {
+            Text(
+                text = "Edit Fakta Memori",
+                color = TextPrimary,
+                fontFamily = UiSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Key: ${item.factKey}",
+                    color = TextSubtle,
+                    fontSize = 11.sp,
+                    fontFamily = UiSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text("Kategori", color = TextMuted, fontSize = 11.sp, fontFamily = UiSans)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    categories.forEach { cat ->
+                        val active = cat == selectedCategory
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) AccentBlue.copy(alpha = 0.2f) else ElevatedSurface)
+                                .border(
+                                    1.dp,
+                                    if (active) AccentBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { selectedCategory = cat }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = cat.replaceFirstChar { it.uppercase() },
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) AccentBlue else TextMuted
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Nilai Fakta", color = TextMuted, fontSize = 11.sp, fontFamily = UiSans)
+                    Text(
+                        text = "${valueInput.length}/180",
+                        color = if (valueInput.length >= 180) SemanticWarning else TextSubtle,
+                        fontSize = 10.5.sp,
+                        fontFamily = UiSans
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ElevatedSurface)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                ) {
+                    BasicTextField(
+                        value = valueInput,
+                        onValueChange = { valueInput = it.take(180) },
+                        singleLine = false,
+                        textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = UiSans),
+                        cursorBrush = SolidColor(AccentBlue),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (valueInput.isEmpty()) {
+                                Text("Masukkan nilai fakta…", color = TextSubtle, fontSize = 12.5.sp, fontFamily = UiSans)
+                            }
+                            inner()
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valueInput.isNotBlank(),
+                onClick = { onSave(selectedCategory, valueInput) }
+            ) {
+                Text("Simpan", color = AccentBlue, fontFamily = UiSans, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = TextMuted, fontFamily = UiSans)
+            }
+        }
+    )
 }
 
 @Composable

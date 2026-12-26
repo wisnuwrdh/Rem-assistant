@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/focus_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_card_dark"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/focus_eyebrow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif"
+                android:text="Daftar Tugas"
+                android:textColor="#A8A7A1"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/focus_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:maxLines="1"
+                android:text="0 tugas aktif"
+                android:textColor="#F0EFE9"
+                android:textSize="18sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/focus_btn_open"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="@drawable/bg_widget_btn_dark"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="Daily OS"
+            android:textColor="#F0EFE9"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/focus_empty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:text="Semua tugas selesai."
+        android:textColor="#A8A7A1"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/focus_list_container"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/focus_row_0"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="34dp"
+            android:orientation="horizontal"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:visibility="gone">
+            <ImageView android:id="@+id/focus_chk_0" android:layout_width="20dp" android:layout_height="20dp" android:contentDescription="Selesaikan tugas" android:src="@drawable/ic_widget_check_off_dark" />
+            <TextView android:id="@+id/focus_txt_0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="9dp" android:layout_weight="1" android:ellipsize="end" android:fontFamily="sans-serif" android:maxLines="1" android:textColor="#F0EFE9" android:textSize="12.5sp" />
+            <TextView android:id="@+id/focus_pri_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:background="@drawable/bg_widget_pill_dark" android:fontFamily="sans-serif-medium" android:paddingStart="6dp" android:paddingTop="2dp" android:paddingEnd="6dp" android:paddingBottom="2dp" android:text="Sedang" android:textSize="10sp" />
+        </LinearLayout>
+
+        <View android:id="@+id/focus_div_1" android:layout_width="match_parent" android:layout_height="1dp" android:background="#3B3A36" android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/focus_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="34dp"
+            android:orientation="horizontal"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:visibility="gone">
+            <ImageView android:id="@+id/focus_chk_1" android:layout_width="20dp" android:layout_height="20dp" android:contentDescription="Selesaikan tugas" android:src="@drawable/ic_widget_check_off_dark" />
+            <TextView android:id="@+id/focus_txt_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="9dp" android:layout_weight="1" android:ellipsize="end" android:fontFamily="sans-serif" android:maxLines="1" android:textColor="#F0EFE9" android:textSize="12.5sp" />
+            <TextView android:id="@+id/focus_pri_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:background="@drawable/bg_widget_pill_dark" android:fontFamily="sans-serif-medium" android:paddingStart="6dp" android:paddingTop="2dp" android:paddingEnd="6dp" android:paddingBottom="2dp" android:text="Sedang" android:textSize="10sp" />
+        </LinearLayout>
+
+        <View android:id="@+id/focus_div_2" android:layout_width="match_parent" android:layout_height="1dp" android:background="#3B3A36" android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/focus_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="34dp"
+            android:orientation="horizontal"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:visibility="gone">
+            <ImageView android:id="@+id/focus_chk_2" android:layout_width="20dp" android:layout_height="20dp" android:contentDescription="Selesaikan tugas" android:src="@drawable/ic_widget_check_off_dark" />
+            <TextView android:id="@+id/focus_txt_2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="9dp" android:layout_weight="1" android:ellipsize="end" android:fontFamily="sans-serif" android:maxLines="1" android:textColor="#F0EFE9" android:textSize="12.5sp" />
+            <TextView android:id="@+id/focus_pri_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:background="@drawable/bg_widget_pill_dark" android:fontFamily="sans-serif-medium" android:paddingStart="6dp" android:paddingTop="2dp" android:paddingEnd="6dp" android:paddingBottom="2dp" android:text="Sedang" android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <View
+        android:id="@+id/focus_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:background="#3B3A36" />
+
+    <!-- Ambient player bar with optional rem_focus portrait -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/focus_rem_img"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="10dp"
+            android:contentDescription="Ilustrasi Rem fokus"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/focus_track_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:maxLines="1"
+                android:text="Hujan Malam"
+                android:textColor="#F0EFE9"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/focus_track_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif"
+                android:text="Suara Fokus · Dijeda"
+                android:textColor="#A8A7A1"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/focus_btn_prev"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_widget_btn_dark"
+            android:contentDescription="Preset sebelumnya"
+            android:padding="9dp"
+            android:src="@drawable/ic_widget_prev" />
+
+        <ImageView
+            android:id="@+id/focus_btn_play"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_widget_circle_dark"
+            android:contentDescription="Putar atau jeda ambient"
+            android:padding="10dp"
+            android:src="@drawable/ic_widget_play" />
+
+        <ImageView
+            android:id="@+id/focus_btn_next"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_widget_btn_dark"
+            android:contentDescription="Preset berikutnya"
+            android:padding="9dp"
+            android:src="@drawable/ic_widget_next" />
+    </LinearLayout>
+</LinearLayout>

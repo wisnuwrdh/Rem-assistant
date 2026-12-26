@@ -159,6 +159,82 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".widgets.RemWidgetActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widgets.RemPlannerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_planner_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_rem_planner_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.RemClockWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_clock_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_rem_clock_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.RemDockWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_dock_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_rem_dock_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.RemBalanceWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_balance_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_rem_balance_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.RemRhythmWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_rhythm_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_rem_rhythm_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.RemFocusWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_focus_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_rem_focus_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

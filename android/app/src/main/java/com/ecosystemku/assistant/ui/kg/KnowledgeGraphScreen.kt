@@ -142,6 +142,7 @@ fun KnowledgeGraphScreen(
     onValidateNodeCorrect: (nodeId: Long) -> Unit = {},
     onValidateNodeWrong: (nodeId: Long) -> Unit = {},
     onReplaceNodeEvolution: (oldNodeId: Long, newType: String, newLabel: String, relationToSelf: String, evidence: String) -> Unit = { _, _, _, _, _ -> },
+    onMergeNodes: (sourceNodeId: Long, destinationNodeId: Long, reason: String) -> Unit = { _, _, _ -> },
     onCompactOldNodes: () -> Unit = {},
     onRunOfflineSimilarity: suspend () -> SimilarityRunReport? = { null },
     onRunLiveSimilarity: suspend () -> Result<SimilarityRunReport> = { Result.failure(IllegalStateException("Belum tersedia")) },
@@ -165,6 +166,7 @@ fun KnowledgeGraphScreen(
     var showAddEdgeDialog by remember { mutableStateOf(false) }
     var editingNode by remember { mutableStateOf<KgNodeEntity?>(null) }
     var replacingNode by remember { mutableStateOf<KgNodeEntity?>(null) }
+    var mergingNode by remember { mutableStateOf<KgNodeEntity?>(null) }
     var confirmClearGraph by remember { mutableStateOf(false) }
     var showBenchmarkDialog by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
@@ -932,6 +934,13 @@ fun KnowledgeGraphScreen(
                                     accent = AccentBlue,
                                     onClick = { replacingNode = selectedNode }
                                 )
+                                if (KnowledgeGraphHelpers.isActiveNode(selectedNode)) {
+                                    KgValidationPill(
+                                        label = "Gabung",
+                                        accent = AccentBlue,
+                                        onClick = { mergingNode = selectedNode }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1057,6 +1066,20 @@ fun KnowledgeGraphScreen(
                 replacingNode = null
             },
             onDismiss = { replacingNode = null }
+        )
+    }
+
+    mergingNode?.let { srcNode ->
+        MergeKgNodeDialog(
+            sourceNode = srcNode,
+            nodes = nodes,
+            degreeMap = degreeMap,
+            onMerge = { destinationNodeId, reason ->
+                onMergeNodes(srcNode.id, destinationNodeId, reason)
+                selectedNodeId = destinationNodeId
+                mergingNode = null
+            },
+            onDismiss = { mergingNode = null }
         )
     }
 
@@ -1618,6 +1641,155 @@ private fun EditKgNodeDialog(
         confirmButton = {
             TextButton(enabled = label.isNotBlank(), onClick = { onSave(label, summary) }) {
                 Text("Simpan", color = AccentBlue, fontFamily = UiSans, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = TextMuted, fontFamily = UiSans)
+            }
+        }
+    )
+}
+
+@Composable
+private fun MergeKgNodeDialog(
+    sourceNode: KgNodeEntity,
+    nodes: List<KgNodeEntity>,
+    degreeMap: Map<Long, Int>,
+    onMerge: (destinationNodeId: Long, reason: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember(sourceNode.id) { mutableStateOf("") }
+    var selectedDestId by remember(sourceNode.id) { mutableStateOf<Long?>(null) }
+    var reason by remember(sourceNode.id) { mutableStateOf("") }
+
+    val candidates = remember(nodes, sourceNode.id, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        nodes.filter { candidate ->
+            candidate.id != sourceNode.id &&
+                candidate.nodeType != "SELF" &&
+                KnowledgeGraphHelpers.isActiveNode(candidate) &&
+                (q.isEmpty() ||
+                    candidate.label.lowercase().contains(q) ||
+                    candidate.nodeType.lowercase().contains(q) ||
+                    candidate.summary.lowercase().contains(q))
+        }.sortedWith(
+            compareByDescending<KgNodeEntity> { it.nodeType == sourceNode.nodeType }
+                .thenByDescending { degreeMap[it.id] ?: 0 }
+                .thenByDescending { it.salience }
+        ).take(40)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SecondarySurface,
+        title = {
+            Text(
+                text = "Gabung Simpul",
+                color = TextPrimary,
+                fontFamily = UiSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Pindahkan seluruh relasi aktif dari \"${sourceNode.label}\" ke simpul tujuan, lalu tandai simpul sumber sebagai usang (riwayat tetap tersimpan).",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    fontFamily = UiSans
+                )
+                KgDialogField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Cari simpul tujuan…"
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 210.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (candidates.isEmpty()) {
+                        Text(
+                            text = "Tidak ada simpul aktif lain yang cocok.",
+                            color = TextSubtle,
+                            fontSize = 12.sp,
+                            fontFamily = UiSans,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    } else {
+                        candidates.forEach { candidate ->
+                            val selected = candidate.id == selectedDestId
+                            val accent = nodeTypeColor(candidate.nodeType)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) AccentBlue.copy(alpha = 0.18f) else ElevatedSurface)
+                                    .border(
+                                        1.dp,
+                                        if (selected) AccentBlue else BorderSubtle,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { selectedDestId = candidate.id }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = candidate.label,
+                                        color = TextPrimary,
+                                        fontFamily = UiSans,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${formatNodeTypeLabel(candidate.nodeType)} • ${degreeMap[candidate.id] ?: 0} relasi",
+                                        color = accent,
+                                        fontFamily = UiSans,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (selected) {
+                                    Text(
+                                        text = "Dipilih",
+                                        color = AccentBlue,
+                                        fontFamily = UiSans,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                KgDialogField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    placeholder = "Alasan penggabungan (opsional)"
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selectedDestId != null,
+                onClick = {
+                    val destId = selectedDestId ?: return@TextButton
+                    onMerge(destId, reason)
+                }
+            ) {
+                Text("Gabung", color = AccentBlue, fontFamily = UiSans, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

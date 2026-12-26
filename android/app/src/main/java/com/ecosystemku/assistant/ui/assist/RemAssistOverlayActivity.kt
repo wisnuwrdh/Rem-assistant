@@ -636,7 +636,8 @@ private fun AssistOverlaySheet(
                                             fontFamily = UiSans,
                                             fontSize = 14.sp,
                                             lineHeight = 20.sp,
-                                            color = TextPrimary
+                                            color = TextPrimary,
+                                            selectable = false
                                         )
                                     } else if (uiState.isThinking) {
                                         Row(

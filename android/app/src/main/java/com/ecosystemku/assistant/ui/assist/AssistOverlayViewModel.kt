@@ -33,6 +33,7 @@ import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.domain.asisten.AsistenPipelineFactory
 import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
+import com.ecosystemku.assistant.domain.asisten.QuickMentionCommandExecutor
 import com.ecosystemku.assistant.domain.asisten.LocalArchiveSearchEngine
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
@@ -693,6 +694,23 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         }
         if (ListeningCommandHelper.isPlayMusicCommand(text)) {
             handlePlayMusicCommand(text = text, isFromInput = isFromInput)
+            return
+        }
+        if (ListeningCommandHelper.isQuickActionMentionCommand(text)) {
+            viewModelScope.launch {
+                val res = QuickMentionCommandExecutor.execute(
+                    text = text,
+                    db = db,
+                    ambientController = AmbientPlaybackController.getInstance(getApplication()),
+                    subAppSnapshotLoader = pipeline.subAppSnapshotLoader,
+                    cuciPrefs = pipeline.cuciPrefs,
+                    isTemporaryReadOnly = false
+                ) ?: return@launch
+                if (res.ok && isFromInput) {
+                    _inputText.value = ""
+                }
+                showBannerMessage(res.bannerMessage)
+            }
             return
         }
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {

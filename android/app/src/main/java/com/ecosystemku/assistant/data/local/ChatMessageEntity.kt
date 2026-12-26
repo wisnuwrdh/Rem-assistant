@@ -55,13 +55,39 @@ data class ChatContextTraceItem(
 )
 
 @Serializable
+data class ChatActionReceiptItem(
+    val id: String = "",
+    val kind: String,
+    val action: String,
+    val label: String,
+    val detail: String = "",
+    val targetId: String = "",
+    val secondaryId: String = "",
+    val undone: Boolean = false
+)
+
+@Serializable
 data class ChatContextTraceData(
-    val items: List<ChatContextTraceItem> = emptyList()
+    val items: List<ChatContextTraceItem> = emptyList(),
+    val actions: List<ChatActionReceiptItem> = emptyList()
 )
 
 object ChatContextTraceCodec {
     private val json = Json { ignoreUnknownKeys = true }
     const val MAX_ITEMS = 10
+    const val MAX_ACTIONS = 8
+
+    private val REVERSIBLE_ACTIONS = setOf(
+        "cuci" to "add",
+        "cuci" to "transfer",
+        "dailyos" to "add_todo",
+        "dailyos" to "add_habit",
+        "dailyos" to "check",
+        "kronik" to "add",
+        "ideku" to "add",
+        "linkku" to "add",
+        "konten" to "add_draft"
+    )
 
     fun normalizeItems(items: List<ChatContextTraceItem>): List<ChatContextTraceItem> {
         if (items.isEmpty()) return emptyList()
@@ -86,22 +112,76 @@ object ChatContextTraceCodec {
         return result
     }
 
+    fun normalizeActions(actions: List<ChatActionReceiptItem>): List<ChatActionReceiptItem> {
+        if (actions.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val result = ArrayList<ChatActionReceiptItem>(minOf(actions.size, MAX_ACTIONS))
+        for ((idx, raw) in actions.withIndex()) {
+            val cleanKind = raw.kind.trim().lowercase()
+            val cleanAction = raw.action.trim().lowercase()
+            val cleanLabel = raw.label.trim().take(90)
+            if (cleanKind.isEmpty() || cleanAction.isEmpty() || cleanLabel.isEmpty()) continue
+            val cleanTargetId = raw.targetId.trim().take(80)
+            val cleanId = raw.id.trim().ifBlank { "${cleanKind}_${cleanAction}_${cleanTargetId.ifBlank { idx.toString() }}" }.take(96)
+            val dedupeKey = "$cleanKind|$cleanAction|$cleanTargetId|${cleanLabel.lowercase()}"
+            if (seen.add(dedupeKey)) {
+                result.add(
+                    ChatActionReceiptItem(
+                        id = cleanId,
+                        kind = cleanKind,
+                        action = cleanAction,
+                        label = cleanLabel,
+                        detail = raw.detail.trim().take(120),
+                        targetId = cleanTargetId,
+                        secondaryId = raw.secondaryId.trim().take(100),
+                        undone = raw.undone
+                    )
+                )
+                if (result.size >= MAX_ACTIONS) break
+            }
+        }
+        return result
+    }
+
+    fun canUndo(item: ChatActionReceiptItem): Boolean {
+        if (item.undone || item.targetId.isBlank()) return false
+        return (item.kind.trim().lowercase() to item.action.trim().lowercase()) in REVERSIBLE_ACTIONS
+    }
+
+    fun markActionUndone(rawJson: String?, receiptId: String): String? {
+        val decoded = decode(rawJson) ?: return null
+        val updatedActions = decoded.actions.map { item ->
+            if (item.id == receiptId) item.copy(undone = true) else item
+        }
+        return encode(decoded.copy(actions = updatedActions))
+    }
+
     fun encode(data: ChatContextTraceData?): String? {
-        val normalized = normalizeItems(data?.items.orEmpty())
-        if (normalized.isEmpty()) return null
-        return runCatching { json.encodeToString(ChatContextTraceData(normalized)) }.getOrNull()
+        val normalizedItems = normalizeItems(data?.items.orEmpty())
+        val normalizedActions = normalizeActions(data?.actions.orEmpty())
+        if (normalizedItems.isEmpty() && normalizedActions.isEmpty()) return null
+        return runCatching {
+            json.encodeToString(
+                ChatContextTraceData(
+                    items = normalizedItems,
+                    actions = normalizedActions
+                )
+            )
+        }.getOrNull()
     }
 
     fun encodeItems(items: List<ChatContextTraceItem>): String? =
-        encode(ChatContextTraceData(items))
+        encode(ChatContextTraceData(items = items))
 
     fun decode(raw: String?): ChatContextTraceData? {
         if (raw.isNullOrBlank()) return null
         return runCatching { json.decodeFromString<ChatContextTraceData>(raw) }
             .getOrNull()
             ?.let { parsed ->
-                val normalized = normalizeItems(parsed.items)
-                if (normalized.isEmpty()) null else ChatContextTraceData(normalized)
+                val normalizedItems = normalizeItems(parsed.items)
+                val normalizedActions = normalizeActions(parsed.actions)
+                if (normalizedItems.isEmpty() && normalizedActions.isEmpty()) null
+                else ChatContextTraceData(items = normalizedItems, actions = normalizedActions)
             }
     }
 
@@ -115,6 +195,7 @@ object ChatContextTraceCodec {
         "cuci" -> "CuciMoney+"
         "dailyos" -> "Daily OS"
         "kg" -> "Otak Digital"
+        "memory" -> "Memori"
         "url" -> "URL"
         "doc" -> "Dokumen"
         "chat" -> "Riwayat Chat"

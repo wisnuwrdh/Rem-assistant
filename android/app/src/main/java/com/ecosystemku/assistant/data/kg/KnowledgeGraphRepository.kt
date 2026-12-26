@@ -141,6 +141,30 @@ class KnowledgeGraphRepository(
         }
     }
 
+    suspend fun syncBehavioralTriples(
+        profileName: String,
+        triples: List<ExtractedTripleDto>,
+        sourceRef: String = "behavioral_sync:modules"
+    ): Int {
+        // weightBoost = 0f agar sinkronisasi berulang tidak menggandakan bobot secara artifisial
+        recordTriples(
+            profileName = profileName,
+            triples = triples,
+            sourceType = "behavioral_sync",
+            weightBoost = 0f,
+            sourceRef = sourceRef
+        )
+        val staleEdgeIds = BehavioralSignalExtractor.findStaleBehavioralEdgeIds(
+            nodes = kgDao.getAllNodes(),
+            edges = kgDao.getAllEdges(),
+            freshTriples = triples
+        )
+        staleEdgeIds.forEach { edgeId ->
+            markEdgeHistorical(edgeId, KnowledgeGraphHelpers.BEHAVIORAL_STALE_NOTE)
+        }
+        return staleEdgeIds.size
+    }
+
     private suspend fun supersedeMatchingEdges(
         fromId: Long,
         newToId: Long,
@@ -504,18 +528,21 @@ class KnowledgeGraphRepository(
         candidates.groupBy { it.nodeType }.forEach { (type, group) ->
             if (group.size < 2) return@forEach
             val summaryKey = "konteks:riwayat_padat_${type.lowercase()}"
-            val itemsDesc = group.take(15).joinToString("; ") { n ->
-                val d = runCatching {
-                    Instant.ofEpochMilli(n.lastSeenAt).atZone(zone).toLocalDate().format(dateFmt)
-                }.getOrDefault("")
-                if (d.isNotBlank()) "${n.label} ($d)" else n.label
-            }
+            val newItems = group
+                .sortedBy { it.lastSeenAt }
+                .map { n ->
+                    val d = runCatching {
+                        Instant.ofEpochMilli(n.lastSeenAt).atZone(zone).toLocalDate().format(dateFmt)
+                    }.getOrDefault("")
+                    if (d.isNotBlank()) "${n.label} ($d)" else n.label
+                }
             val existingSummary = kgDao.getNodeByKey(summaryKey)
-            val combinedSummary = if (existingSummary != null && existingSummary.summary.isNotBlank()) {
-                "${existingSummary.summary}; $itemsDesc"
-            } else {
-                "Riwayat $type lama: $itemsDesc"
-            }.take(300)
+            val combinedSummary = KnowledgeGraphHelpers.mergeCompactedSummary(
+                existingSummary = existingSummary?.summary.orEmpty(),
+                nodeType = type,
+                newItems = newItems,
+                maxChars = 1200
+            )
             kgDao.insertNode(
                 KgNodeEntity(
                     id = existingSummary?.id ?: 0L,

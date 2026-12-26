@@ -64,6 +64,7 @@ import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.SkillReferenceOrigin
 import com.ecosystemku.assistant.data.local.SkillSourceType
 import com.ecosystemku.assistant.data.local.ChatAttachmentStorage
+import com.ecosystemku.assistant.data.local.ChatActionReceiptItem
 import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
@@ -96,6 +97,7 @@ import com.ecosystemku.assistant.data.network.HookVariationOption
 import com.ecosystemku.assistant.data.network.IdekuAiClient
 import com.ecosystemku.assistant.data.network.KontenKuAiClient
 import com.ecosystemku.assistant.data.network.KronikMoodClient
+import com.ecosystemku.assistant.data.network.MemoryClient
 import com.ecosystemku.assistant.data.network.MemoryNoiseFilter
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.network.MemoryProfileSectionDto
@@ -108,6 +110,7 @@ import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.domain.asisten.AmbientMood
 import com.ecosystemku.assistant.domain.asisten.AsistenPipelineFactory
 import com.ecosystemku.assistant.domain.asisten.ListeningCommandHelper
+import com.ecosystemku.assistant.domain.asisten.QuickMentionCommandExecutor
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemEmotionalState
@@ -1615,6 +1618,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _inputText.value = value
     }
 
+    fun openChatWithPrefill(prefill: String) {
+        _uiState.update { it.copy(isChatOpen = true) }
+        _inputText.value = prefill
+    }
+
     fun onStageDragDelta(deltaFraction: Float) {
         if (!_uiState.value.isChatOpen || _uiState.value.isStageHidden) return
         when (val outcome = AsistenSessionModeHelpers.computeStageDragOutcome(_uiState.value.stageFraction, deltaFraction)) {
@@ -2077,6 +2085,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val isDark = valid != "light"
         dailyOsPrefs.edit().putBoolean("do_dark_theme", isDark).apply()
         refreshDailyOsPrefsIntoState()
+        com.ecosystemku.assistant.widgets.RemWidgetUpdater.refreshAll(getApplication())
     }
 
     fun refreshCostumes(reloadStageIfChanged: Boolean = false) {
@@ -3524,21 +3533,50 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 confidence = 1.0f,
                 sourceMessageId = null
             )
-            refreshMemoryProfile(force = true)
+            refreshMemoryProfile(force = false)
+        }
+    }
+
+    fun editMemory(id: Long, category: String, factValue: String) {
+        val cleanVal = factValue.trim().take(180)
+        if (cleanVal.isEmpty()) return
+        val cleanCat = category.trim().lowercase().ifBlank { "catatan" }
+        viewModelScope.launch {
+            userMemoryDao.updateMemoryContent(
+                id = id,
+                category = cleanCat,
+                factValue = cleanVal,
+                confidence = 1.0f
+            )
+            showBannerMessage("Fakta memori diperbarui")
+            refreshMemoryProfile(force = false)
+        }
+    }
+
+    fun setMemoryDeprecated(id: Long, deprecated: Boolean) {
+        viewModelScope.launch {
+            if (deprecated) {
+                userMemoryDao.deprecateById(id)
+                showBannerMessage("Fakta ditandai usang")
+            } else {
+                userMemoryDao.restoreById(id)
+                showBannerMessage("Fakta dipulihkan menjadi aktif")
+            }
+            refreshMemoryProfile(force = false)
         }
     }
 
     fun deleteMemory(id: Long) {
         viewModelScope.launch {
             userMemoryDao.deleteById(id)
-            refreshMemoryProfile(force = true)
+            refreshMemoryProfile(force = false)
         }
     }
 
     fun deleteSummary(id: Long) {
         viewModelScope.launch {
             userMemoryDao.deleteSummaryById(id)
-            refreshMemoryProfile(force = true)
+            refreshMemoryProfile(force = false)
         }
     }
 
@@ -3613,8 +3651,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveMemoryProfileSection(index: Int?, title: String, body: String) {
-        val cleanTitle = title.trim().take(60)
-        val cleanBody = body.trim().take(800)
+        val cleanTitle = title.trim().take(MemoryClient.MAX_PROFILE_SECTION_TITLE_CHARS)
+        val cleanBody = body.trim().take(MemoryClient.MAX_PROFILE_SECTION_BODY_CHARS)
         if (cleanTitle.isBlank() || cleanBody.isBlank()) return
         val current = _uiState.value.memoryProfile
         val updatedSections = current.sections.toMutableList()
@@ -4056,6 +4094,35 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 showBannerMessage("Evolusi simpul dicatat (simpul lama diarsipkan)")
             } else {
                 showBannerMessage("Gagal mengganti simpul: label baru tidak boleh sama dengan yang lama")
+            }
+        }
+    }
+
+    fun mergeKgNodes(sourceNodeId: Long, destinationNodeId: Long, reason: String = "") {
+        if (sourceNodeId == destinationNodeId) {
+            showBannerMessage("Simpul sumber dan tujuan tidak boleh sama")
+            return
+        }
+        viewModelScope.launch {
+            val src = kgDao.getNodeById(sourceNodeId)
+            val dst = kgDao.getNodeById(destinationNodeId)
+            if (src == null || dst == null) {
+                showBannerMessage("Simpul tidak ditemukan")
+                return@launch
+            }
+            if (src.nodeType == "SELF") {
+                showBannerMessage("Simpul pusat SELF tidak dapat digabung ke simpul lain")
+                return@launch
+            }
+            val ok = kgRepository.mergeNodes(
+                sourceTarget = src.nodeKey,
+                destinationTarget = dst.nodeKey,
+                reason = reason.trim()
+            )
+            if (ok) {
+                showBannerMessage("Simpul '${src.label}' digabung ke '${dst.label}'")
+            } else {
+                showBannerMessage("Gagal menggabung simpul")
             }
         }
     }
@@ -4795,6 +4862,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (!inCall) {
                 audioManager.stop()
             }
+            com.ecosystemku.assistant.widgets.RemWidgetUpdater.refreshAll(getApplication())
         } else {
             evaluateStageSchedule()
             if (isAsistenTabActive && !inCall && !_uiState.value.isStageHidden) {
@@ -5440,6 +5508,25 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun undoActionReceipt(messageId: Long, receipt: ChatActionReceiptItem) {
+        viewModelScope.launch {
+            val res = actionDispatcher.undoActionReceipt(receipt)
+            res.onSuccess { summary ->
+                val msg = chatDao.getMessageById(messageId)
+                val updatedJson = com.ecosystemku.assistant.data.local.ChatContextTraceCodec.markActionUndone(
+                    rawJson = msg?.contextTraceJson,
+                    receiptId = receipt.id
+                )
+                if (updatedJson != null) {
+                    chatDao.updateContextTraceJson(messageId, updatedJson)
+                }
+                showBannerMessage("Dibatalkan: $summary")
+            }.onFailure { err ->
+                showBannerMessage(err.message?.ifBlank { "Gagal membatalkan aksi" } ?: "Gagal membatalkan aksi")
+            }
+        }
+    }
+
     fun selectMessageChoices(messageId: Long, selectedItems: List<String>) {
         val cleaned = selectedItems.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (cleaned.isEmpty() || _uiState.value.isThinking) return
@@ -5471,6 +5558,24 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         if (!isCallMode && ListeningCommandHelper.isPlayMusicCommand(text)) {
             handlePlayMusicCommand(text = text, isFromInput = isFromInput)
+            return
+        }
+        if (!isCallMode && ListeningCommandHelper.isQuickActionMentionCommand(text)) {
+            viewModelScope.launch {
+                val res = QuickMentionCommandExecutor.execute(
+                    text = text,
+                    db = db,
+                    ambientController = ambientController,
+                    subAppSnapshotLoader = subAppSnapshotLoader,
+                    cuciPrefs = cuciPrefs,
+                    isTemporaryReadOnly = _uiState.value.isTemporaryChat,
+                    onLastCuciAccSaved = ::refreshCuciPrefsIntoState
+                ) ?: return@launch
+                if (res.ok && isFromInput) {
+                    _inputText.value = ""
+                }
+                showBannerMessage(res.bannerMessage)
+            }
             return
         }
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {

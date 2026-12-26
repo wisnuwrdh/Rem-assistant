@@ -53,6 +53,9 @@ object DailyOsNotificationHelper {
     const val ACTION_OPEN_KONTENKU = "open_kontenku"
     const val ACTION_START_CALL = "start_call"
     const val ACTION_OPEN_ASISTEN = "open_asisten"
+    const val ACTION_PREFILL_CUCI = "prefill_cuci"
+    const val ACTION_PREFILL_TODO = "prefill_todo"
+    const val ACTION_PREFILL_HABIT = "prefill_habit"
 
     internal const val ACTION_SNOOZE_15M = "com.ecosystemku.assistant.ACTION_NOTIF_SNOOZE_15M"
     internal const val ACTION_MARK_DONE = "com.ecosystemku.assistant.ACTION_NOTIF_MARK_DONE"

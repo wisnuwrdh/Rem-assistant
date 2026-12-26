@@ -261,4 +261,38 @@ class KnowledgeGraphModelsTest {
         )
         assertEquals(12L, matched?.id)
     }
+
+    @Test
+    fun mergeCompactedSummaryDeduplicatesAndKeepsNewestEntriesBeyond300Chars() {
+        val batch1 = (1..20).map { idx -> "Kebiasaan Lama Nomor $idx (2026-01-${"%02d".format(idx)})" }
+        val firstPass = KnowledgeGraphHelpers.mergeCompactedSummary(
+            existingSummary = "",
+            nodeType = "KEBIASAAN",
+            newItems = batch1,
+            maxChars = 1200
+        )
+        assertTrue(firstPass.startsWith("Riwayat KEBIASAAN lama: "))
+        assertTrue(firstPass.length > 300)
+        assertTrue(firstPass.contains("Kebiasaan Lama Nomor 20"))
+
+        val merged = KnowledgeGraphHelpers.mergeCompactedSummary(
+            existingSummary = firstPass,
+            nodeType = "KEBIASAAN",
+            newItems = listOf("Kebiasaan Lama Nomor 20 (2026-01-20)", "Kebiasaan Baru Nomor 21 (2026-02-01)"),
+            maxChars = 1200
+        )
+        val occurrences20 = Regex("""Kebiasaan Lama Nomor 20""").findAll(merged).count()
+        assertEquals(1, occurrences20)
+        assertTrue(merged.contains("Kebiasaan Baru Nomor 21"))
+
+        val capped = KnowledgeGraphHelpers.mergeCompactedSummary(
+            existingSummary = merged,
+            nodeType = "KEBIASAAN",
+            newItems = (22..30).map { "Entri Sangat Panjang Sekali #$it untuk Pengujian Batas Ringkasan (2026-03-${"%02d".format(it)})" },
+            maxChars = 260
+        )
+        assertTrue(capped.length <= 260)
+        assertTrue(capped.contains("#30"))
+        assertTrue(capped.contains("lama;"))
+    }
 }

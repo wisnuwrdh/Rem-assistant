@@ -2,6 +2,7 @@ package com.ecosystemku.assistant.domain.asisten
 
 import android.content.Context
 import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
+import com.ecosystemku.assistant.data.local.ChatActionReceiptItem
 import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.ContentHookEntity
 import com.ecosystemku.assistant.data.local.ContentItemEntity
@@ -66,7 +67,8 @@ data class ActionDispatchResult(
     val bannerMessage: String? = null,
     val executedSummaries: List<String> = emptyList(),
     val ambiguousHints: List<String> = emptyList(),
-    val externalLaunchEvents: List<DeviceActionEvent> = emptyList()
+    val externalLaunchEvents: List<DeviceActionEvent> = emptyList(),
+    val receipts: List<ChatActionReceiptItem> = emptyList()
 )
 
 interface ActionWishlistCallbacks {
@@ -128,6 +130,7 @@ class RemActionDispatcher(
         val executedSummaries = mutableListOf<String>()
         val ambiguousHints = mutableListOf<String>()
         val deferredExternalEvents = mutableListOf<DeviceActionEvent>()
+        val receipts = mutableListOf<ChatActionReceiptItem>()
 
         if (parsed.memoryActions.isNotEmpty()) {
             var memChanged = false
@@ -235,6 +238,15 @@ class RemActionDispatcher(
                         )
                         kronikDao.upsert(entry)
                         savedLabels.add("Tersimpan \"${entry.title}\"")
+                        receipts.add(
+                            ChatActionReceiptItem(
+                                kind = "kronik",
+                                action = "add",
+                                label = entry.title,
+                                detail = listOfNotNull(entry.date.takeIf { it.isNotBlank() }, entry.moodStatus).joinToString(" · "),
+                                targetId = entry.id
+                            )
+                        )
                     }
                     is SseTagParser.KronikChatAction.EditEntry -> {
                         when (val res = resolveKronikTarget(act.target, kronikDao.getAllEntries())) {
@@ -350,6 +362,15 @@ class RemActionDispatcher(
                         )
                         linkkuDao.upsertLink(entity)
                         savedLabels.add("Tersimpan \"${entity.title}\"")
+                        receipts.add(
+                            ChatActionReceiptItem(
+                                kind = "linkku",
+                                action = "add",
+                                label = entity.title,
+                                detail = domain,
+                                targetId = entity.id
+                            )
+                        )
                         backgroundScope.launch {
                             val meta = linkkuMetaClient.fetchMetadata(act.url)
                             val cur = linkkuDao.getById(id) ?: return@launch
@@ -499,6 +520,17 @@ class RemActionDispatcher(
                         cuciMoneyDao.adjustAccountBalance(matchedAccId, if (dir == "in") act.amount else -act.amount)
                         wishlistCallbacks.saveLastAccForBook(targetBookId, matchedAccId)
                         savedLabels.add("${act.title} (${CuciMoneyHelpers.formatRp(act.amount)})")
+                        val accName = (targetBookAccs + cuciState.accounts).firstOrNull { it.id == matchedAccId }?.name.orEmpty()
+                        val sign = if (dir == "in") "+" else "-"
+                        receipts.add(
+                            ChatActionReceiptItem(
+                                kind = "cuci",
+                                action = "add",
+                                label = "${act.title} ($sign${CuciMoneyHelpers.formatRp(act.amount)})",
+                                detail = listOfNotNull(accName.takeIf { it.isNotBlank() }, matchedCat?.name).joinToString(" · "),
+                                targetId = trx.id.toString()
+                            )
+                        )
                     }
                     is SseTagParser.CuciChatAction.Transfer -> {
                         val (targetBookId, targetBookAccs) = resolveBook(act.bookName)
@@ -534,6 +566,15 @@ class RemActionDispatcher(
                                     cuciMoneyDao.executeTransferPair(pair.outTrx, pair.inTrx)
                                     wishlistCallbacks.saveLastAccForBook(targetBookId, fromAcc.id)
                                     savedLabels.add("Transfer ${fromAcc.name} → ${toAcc.name} (${CuciMoneyHelpers.formatRp(act.amount)})")
+                                    receipts.add(
+                                        ChatActionReceiptItem(
+                                            kind = "cuci",
+                                            action = "transfer",
+                                            label = "Transfer ${fromAcc.name} → ${toAcc.name}",
+                                            detail = CuciMoneyHelpers.formatRp(act.amount),
+                                            targetId = pair.outTrx.transferPair?.toString().orEmpty()
+                                        )
+                                    )
                                 }
                             }
                             else -> Unit
@@ -746,6 +787,16 @@ class RemActionDispatcher(
                             wishlistCallbacks.syncIdekuWishlistToCuciMoney(entity)
                         }
                         savedTitles.add("Tersimpan \"${entity.title}\"")
+                        receipts.add(
+                            ChatActionReceiptItem(
+                                kind = "ideku",
+                                action = "add",
+                                label = entity.title,
+                                detail = "${entity.type} · ${entity.category}",
+                                targetId = entity.id.toString(),
+                                secondaryId = entity.type
+                            )
+                        )
                     }
                     is SseTagParser.IdekuChatAction.SetStatus -> {
                         when (val res = resolveIdekuTarget(act.target, idekuDao.getAll())) {
@@ -890,6 +941,15 @@ class RemActionDispatcher(
                         )
                         dailyOsDao.upsertHabit(entity)
                         savedMsgs.add("Habit \"${act.name}\"")
+                        receipts.add(
+                            ChatActionReceiptItem(
+                                kind = "dailyos",
+                                action = "add_habit",
+                                label = "Habit: ${act.name}",
+                                detail = entity.category,
+                                targetId = entity.id
+                            )
+                        )
                     }
                     is SseTagParser.DailyOsChatAction.AddTodo -> {
                         val entity = DailyOsTodoEntity(
@@ -904,6 +964,15 @@ class RemActionDispatcher(
                         )
                         dailyOsDao.upsertTodo(entity)
                         savedMsgs.add("To-Do \"${act.title}\"")
+                        receipts.add(
+                            ChatActionReceiptItem(
+                                kind = "dailyos",
+                                action = "add_todo",
+                                label = act.title,
+                                detail = listOf(act.priority, act.deadline).filter { it.isNotBlank() }.joinToString(" · "),
+                                targetId = entity.id
+                            )
+                        )
                     }
                     is SseTagParser.DailyOsChatAction.CheckItem -> {
                         val q = act.query.trim()
@@ -923,9 +992,20 @@ class RemActionDispatcher(
                                     list.add(DailyOsHistoryLog(id = subId, text = labelTxt, completedAt = Instant.now().toString()))
                                     hist[today] = list
                                     dailyOsDao.upsertHabit(matchedHabit.copy(historyJson = DailyOsHelpers.encodeHistory(hist)))
+                                    val receiptLabel = if (targetSub != null) "${matchedHabit.name} › ${targetSub.text}" else matchedHabit.name
                                     savedMsgs.add(
                                         if (targetSub != null) "Checklist \"${matchedHabit.name}\" › \"${targetSub.text}\""
                                         else "Checklist \"${matchedHabit.name}\""
+                                    )
+                                    receipts.add(
+                                        ChatActionReceiptItem(
+                                            kind = "dailyos",
+                                            action = "check",
+                                            label = "Selesai: $receiptLabel",
+                                            detail = "Habit · $today",
+                                            targetId = matchedHabit.id,
+                                            secondaryId = "$today|$subId"
+                                        )
                                     )
                                 }
                             }
@@ -942,6 +1022,16 @@ class RemActionDispatcher(
                                         val updatedSubs = subs.map { if (it.id == targetSub.id) it.copy(done = true) else it }
                                         dailyOsDao.upsertTodo(matchedTodo.copy(subtasksJson = DailyOsHelpers.encodeTodoSubtasks(updatedSubs)))
                                         savedMsgs.add("Checklist \"${matchedTodo.title}\" › \"${targetSub.text}\"")
+                                        receipts.add(
+                                            ChatActionReceiptItem(
+                                                kind = "dailyos",
+                                                action = "check",
+                                                label = "Selesai: ${matchedTodo.title} › ${targetSub.text}",
+                                                detail = "Sub-task To-Do",
+                                                targetId = matchedTodo.id,
+                                                secondaryId = "todo_sub|${targetSub.id}"
+                                            )
+                                        )
                                     }
                                 }
                             } else {
@@ -951,6 +1041,16 @@ class RemActionDispatcher(
                                 if (matchedTodo != null) {
                                     dailyOsDao.upsertTodo(matchedTodo.copy(done = true, completedAt = Instant.now().toString()))
                                     savedMsgs.add("Selesai \"${matchedTodo.title}\"")
+                                    receipts.add(
+                                        ChatActionReceiptItem(
+                                            kind = "dailyos",
+                                            action = "check",
+                                            label = "Selesai: ${matchedTodo.title}",
+                                            detail = "To-Do",
+                                            targetId = matchedTodo.id,
+                                            secondaryId = "todo"
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -1103,7 +1203,8 @@ class RemActionDispatcher(
                 actions = parsed.kontenActions,
                 kontenKuDao = kontenKuDao,
                 executedSummaries = executedSummaries,
-                ambiguousHints = ambiguousHints
+                ambiguousHints = ambiguousHints,
+                receipts = receipts
             )
             if (kontenBanner != null) {
                 didMutateModuleAction = true
@@ -1352,8 +1453,111 @@ class RemActionDispatcher(
             bannerMessage = lastBanner,
             executedSummaries = executedSummaries,
             ambiguousHints = ambiguousHints,
-            externalLaunchEvents = deferredExternalEvents
+            externalLaunchEvents = deferredExternalEvents,
+            receipts = receipts
         )
+    }
+
+    suspend fun undoActionReceipt(receipt: ChatActionReceiptItem): Result<String> {
+        if (receipt.undone) {
+            return Result.failure(IllegalStateException("Aksi ini sudah dibatalkan"))
+        }
+        val targetId = receipt.targetId.trim()
+        if (targetId.isEmpty()) {
+            return Result.failure(IllegalStateException("Aksi ini tidak dapat dibatalkan otomatis"))
+        }
+        return when (receipt.kind.lowercase() to receipt.action.lowercase()) {
+            "cuci" to "add" -> {
+                val id = targetId.toLongOrNull() ?: return Result.failure(IllegalStateException("ID transaksi tidak valid"))
+                val trx = cuciMoneyDao.getTransactionById(id)
+                    ?: return Result.failure(IllegalStateException("Transaksi sudah tidak ditemukan"))
+                if (trx.savingsPot != null || trx.transferPair != null) {
+                    return Result.failure(IllegalStateException("Transaksi khusus ini tidak dapat dibatalkan dari chat"))
+                }
+                cuciMoneyDao.deleteTransactionById(id)
+                cuciMoneyDao.adjustAccountBalance(
+                    trx.accountId,
+                    if (trx.direction == "in") -trx.amount else trx.amount
+                )
+                Result.success(receipt.label)
+            }
+            "cuci" to "transfer" -> {
+                val pairId = targetId.toLongOrNull() ?: return Result.failure(IllegalStateException("ID transfer tidak valid"))
+                val pairTrxs = cuciMoneyDao.getTransactionsByPair(pairId)
+                if (pairTrxs.isEmpty()) {
+                    return Result.failure(IllegalStateException("Data transfer sudah tidak ditemukan"))
+                }
+                pairTrxs.forEach { trx ->
+                    cuciMoneyDao.adjustAccountBalance(
+                        trx.accountId,
+                        if (trx.direction == "in") -trx.amount else trx.amount
+                    )
+                }
+                cuciMoneyDao.deleteTransactionsByPair(pairId)
+                Result.success(receipt.label)
+            }
+            "dailyos" to "add_todo" -> {
+                dailyOsDao.deleteTodoById(targetId)
+                Result.success(receipt.label)
+            }
+            "dailyos" to "add_habit" -> {
+                dailyOsDao.deleteHabitById(targetId)
+                Result.success(receipt.label)
+            }
+            "dailyos" to "check" -> {
+                val sec = receipt.secondaryId
+                when {
+                    sec.startsWith("todo_sub|") -> {
+                        val subId = sec.removePrefix("todo_sub|")
+                        val todo = dailyOsDao.getTodoById(targetId)
+                            ?: return Result.failure(IllegalStateException("To-do sudah tidak ditemukan"))
+                        val updatedSubs = DailyOsHelpers.parseTodoSubtasks(todo.subtasksJson)
+                            .map { if (it.id == subId) it.copy(done = false) else it }
+                        dailyOsDao.upsertTodo(todo.copy(subtasksJson = DailyOsHelpers.encodeTodoSubtasks(updatedSubs)))
+                        Result.success(receipt.label)
+                    }
+                    sec == "todo" -> {
+                        val todo = dailyOsDao.getTodoById(targetId)
+                            ?: return Result.failure(IllegalStateException("To-do sudah tidak ditemukan"))
+                        dailyOsDao.upsertTodo(todo.copy(done = false, completedAt = null))
+                        Result.success(receipt.label)
+                    }
+                    sec.contains("|") -> {
+                        val dateKey = sec.substringBefore("|")
+                        val subId = sec.substringAfter("|")
+                        val habit = dailyOsDao.getHabitById(targetId)
+                            ?: return Result.failure(IllegalStateException("Habit sudah tidak ditemukan"))
+                        val hist = DailyOsHelpers.parseHistory(habit.historyJson).toMutableMap()
+                        val updatedLogs = hist[dateKey].orEmpty().filterNot { it.id == subId }
+                        hist[dateKey] = updatedLogs
+                        dailyOsDao.upsertHabit(habit.copy(historyJson = DailyOsHelpers.encodeHistory(hist)))
+                        Result.success(receipt.label)
+                    }
+                    else -> Result.failure(IllegalStateException("Metadata centang tidak lengkap"))
+                }
+            }
+            "kronik" to "add" -> {
+                kronikDao.deleteByIds(listOf(targetId))
+                Result.success(receipt.label)
+            }
+            "ideku" to "add" -> {
+                val id = targetId.toLongOrNull() ?: return Result.failure(IllegalStateException("ID item IdeKu tidak valid"))
+                idekuDao.deleteById(id)
+                val suffix = if (receipt.secondaryId == "Wishlist") " (salinan wishlist di CuciMoney+ tidak dihapus otomatis)" else ""
+                Result.success("${receipt.label}$suffix")
+            }
+            "linkku" to "add" -> {
+                linkkuDao.deleteLinkById(targetId)
+                Result.success(receipt.label)
+            }
+            "konten" to "add_draft" -> {
+                val dao = kontenKuDao ?: return Result.failure(IllegalStateException("Modul KontenKu tidak tersedia"))
+                val id = targetId.toLongOrNull() ?: return Result.failure(IllegalStateException("ID draf KontenKu tidak valid"))
+                dao.deleteItemById(id)
+                Result.success(receipt.label)
+            }
+            else -> Result.failure(IllegalStateException("Aksi ini belum mendukung pembatalan otomatis"))
+        }
     }
 
     fun resolveCuciTransactionTarget(
@@ -1539,7 +1743,8 @@ class RemActionDispatcher(
             actions: List<SseTagParser.KontenChatAction>,
             kontenKuDao: KontenKuDao,
             executedSummaries: MutableList<String>,
-            ambiguousHints: MutableList<String>
+            ambiguousHints: MutableList<String>,
+            receipts: MutableList<ChatActionReceiptItem> = mutableListOf()
         ): String? {
             if (actions.isEmpty()) return null
             val savedLabels = mutableListOf<String>()
@@ -1581,8 +1786,17 @@ class RemActionDispatcher(
                             createdAt = now,
                             updatedAt = now
                         )
-                        kontenKuDao.insertItem(entity)
+                        val insertedId = kontenKuDao.insertItem(entity)
                         savedLabels.add("Draf \"${entity.title}\"")
+                        receipts.add(
+                            ChatActionReceiptItem(
+                                kind = "konten",
+                                action = "add_draft",
+                                label = "Draf: ${entity.title}",
+                                detail = "${entity.platform} · ${entity.format}",
+                                targetId = insertedId.toString()
+                            )
+                        )
                     }
                     is SseTagParser.KontenChatAction.EditDraft -> {
                         updateResolvedItem(act.target) { existing ->
