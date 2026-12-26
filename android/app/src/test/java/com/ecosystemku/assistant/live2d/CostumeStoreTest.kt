@@ -325,7 +325,7 @@ class CostumeStoreTest {
         val root = tempFolder.newFolder("costumes_desc")
         val store = CostumeStore(root, fakeProvider())
         val zip = buildZip(
-            mapOf(
+            listOf(
                 "Character.moc3" to fakeMocBytes,
                 "Character.model3.json" to rawStudioModel3Json.toByteArray(),
                 "textures/texture_00.png" to swimsuitTexBytes,

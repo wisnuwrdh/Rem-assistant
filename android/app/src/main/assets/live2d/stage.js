@@ -1181,6 +1181,8 @@
       } catch (_) {}
     };
 
+    let src = null;
+    let out = null;
     try {
       const gl = app.renderer?.gl;
       if (!model || isLoadingModel || !gl || (gl.isContextLost && gl.isContextLost())) {
@@ -1196,8 +1198,11 @@
         reply('');
         return;
       }
+      if (typeof model.update === 'function') {
+        try { model.update(16); } catch (_) {}
+      }
       app.render();
-      const src = extract.canvas(model);
+      src = extract.canvas(model);
       if (!src || !src.width || !src.height) {
         reply('');
         return;
@@ -1206,13 +1211,11 @@
       const scale = Math.min(1, maxEdge / Math.max(src.width, src.height));
       const outW = Math.max(1, Math.round(src.width * scale));
       const outH = Math.max(1, Math.round(src.height * scale));
-      const out = document.createElement('canvas');
+      out = document.createElement('canvas');
       out.width = outW;
       out.height = outH;
       const ctx = out.getContext('2d');
       if (!ctx) {
-        src.width = 0;
-        src.height = 0;
         reply('');
         return;
       }
@@ -1220,13 +1223,18 @@
       ctx.fillRect(0, 0, outW, outH);
       ctx.drawImage(src, 0, 0, outW, outH);
       const dataUrl = out.toDataURL('image/jpeg', 0.85);
-      src.width = 0;
-      src.height = 0;
-      out.width = 0;
-      out.height = 0;
       reply(dataUrl);
     } catch (_) {
       reply('');
+    } finally {
+      if (src) {
+        src.width = 0;
+        src.height = 0;
+      }
+      if (out) {
+        out.width = 0;
+        out.height = 0;
+      }
     }
   };
 

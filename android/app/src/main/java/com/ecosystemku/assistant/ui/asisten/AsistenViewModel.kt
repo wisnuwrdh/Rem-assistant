@@ -923,6 +923,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     @Volatile
     private var pendingDescribeIsAuto: Boolean = false
     private val costumeSnapshotWaiters = ConcurrentHashMap<String, CompletableDeferred<Pair<String, String>>>()
+    private var describeCostumeJob: Job? = null
     @Volatile
     private var displayedStageWallpaperFile: String? = null
     @Volatile
@@ -2124,6 +2125,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             if (reloadStageIfChanged && changed && !deferSwitch) {
                 pendingScheduledCostumeSlotKey = null
+                if (pendingDescribeCostumeId != resolved.id) {
+                    pendingDescribeCostumeId = null
+                    pendingDescribeIsAuto = false
+                }
                 stageController.setCostume(
                     costume = resolved.id,
                     modelUrl = if (resolved.isBuiltIn) null else resolved.versionedModelUrl()
@@ -2159,10 +2164,15 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     }
                     editor.apply()
                     pendingScheduledCostumeSlotKey = null
-                    val willAutoDescribe = DirectLlmClient.resolveVisionConfig() != null
+                    val willAutoDescribe = DirectLlmClient.resolveVisionConfig() != null &&
+                        _uiState.value.describingCostumeId == null &&
+                        !_uiState.value.isStageHidden
                     if (willAutoDescribe) {
                         pendingDescribeCostumeId = record.id
                         pendingDescribeIsAuto = true
+                    } else if (pendingDescribeCostumeId != null) {
+                        pendingDescribeCostumeId = null
+                        pendingDescribeIsAuto = false
                     }
                     _uiState.update {
                         it.copy(
@@ -2234,6 +2244,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             showBannerMessage(DirectLlmClient.LLM_MISSING_MESSAGE)
             return
         }
+        if (_uiState.value.isStageHidden) {
+            showBannerMessage("Tampilkan panggung Rem terlebih dahulu lalu coba analisis lagi.")
+            return
+        }
         val target = _uiState.value.availableCostumes.firstOrNull { it.id == id }
         if (target == null) {
             showBannerMessage("Kostum tidak ditemukan.")
@@ -2261,12 +2275,23 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         waitRenderMs: Long
     ) {
         if (costumeId in CostumePrefsKeys.RESERVED_IDS) return
-        if (_uiState.value.describingCostumeId != null) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(describingCostumeId = costumeId) }
+        val targetOption = _uiState.value.availableCostumes.firstOrNull { it.id == costumeId } ?: return
+        var claimed = false
+        _uiState.update { st ->
+            if (st.describingCostumeId != null) {
+                st
+            } else {
+                claimed = true
+                st.copy(describingCostumeId = costumeId)
+            }
+        }
+        if (!claimed) return
+
+        val expectedImportedAtMs = targetOption.importedAtMs
+        describeCostumeJob = viewModelScope.launch {
             try {
                 if (waitRenderMs > 0L) delay(waitRenderMs)
-                if (_uiState.value.remCostume != costumeId) return@launch
+                if (_uiState.value.remCostume != costumeId || _uiState.value.isStageHidden) return@launch
 
                 val requestId = UUID.randomUUID().toString()
                 val deferred = CompletableDeferred<Pair<String, String>>()
@@ -2293,8 +2318,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 val visionResult = CostumeVisionDescriber.describe(sseClient.httpClient, snapshot.second)
                 visionResult.onSuccess { desc ->
                     val saveResult = withContext(Dispatchers.IO) {
+                        val stillSameCostume = costumeStore.listCostumeRecords().any {
+                            it.id == costumeId && it.importedAtMs == expectedImportedAtMs
+                        }
+                        if (!stillSameCostume) {
+                            return@withContext null
+                        }
                         costumeStore.updateCostumeDescription(costumeId, desc)
-                    }
+                    } ?: return@onSuccess
                     saveResult.onSuccess { updated ->
                         val options = withContext(Dispatchers.IO) { costumeStore.listCostumeOptions() }
                         _uiState.update { it.copy(availableCostumes = options) }
@@ -2312,7 +2343,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 }
             } finally {
                 _uiState.update { st ->
-                    if (st.describingCostumeId == costumeId) st.copy(describingCostumeId = null) else st
+                    if (st.describingCostumeId == costumeId) {
+                        describeCostumeJob = null
+                        st.copy(describingCostumeId = null)
+                    } else st
                 }
             }
         }
@@ -2323,6 +2357,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             if (pendingDescribeCostumeId == id) {
                 pendingDescribeCostumeId = null
                 pendingDescribeIsAuto = false
+            }
+            if (_uiState.value.describingCostumeId == id) {
+                describeCostumeJob?.cancel()
+                describeCostumeJob = null
             }
             val result = withContext(Dispatchers.IO) { costumeStore.deleteCostume(id) }
             result.onSuccess {
@@ -2396,6 +2434,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         editor.apply()
         pendingScheduledCostumeSlotKey = null
+        if (pendingDescribeCostumeId != target.id) {
+            pendingDescribeCostumeId = null
+            pendingDescribeIsAuto = false
+        }
         if (_uiState.value.remCostume == target.id) {
             _uiState.update { it.copy(activeScheduleSlotId = occurrence.slotEnum.id) }
             return
@@ -2781,6 +2823,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         if (available.isEmpty()) return
         val target = available.firstOrNull { it.id == costumeId } ?: available.first()
         if (_uiState.value.remCostume == target.id) return
+        if (pendingDescribeCostumeId != target.id) {
+            pendingDescribeCostumeId = null
+            pendingDescribeIsAuto = false
+        }
         _uiState.update {
             it.copy(
                 remCostume = target.id,
@@ -5657,6 +5703,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         pendingDescribeCostumeId = null
         pendingDescribeIsAuto = false
+        describeCostumeJob?.cancel()
+        describeCostumeJob = null
         costumeSnapshotWaiters.values.forEach { it.cancel() }
         costumeSnapshotWaiters.clear()
         RemCallServiceHost.onEndCallRequested = null

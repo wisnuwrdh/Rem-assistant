@@ -30,5 +30,10 @@ class CostumeVisionDescriberTest {
             CostumeVisionDescriber.cleanDescriptionOutput(raw)
         )
         assertEquals("", CostumeVisionDescriber.cleanDescriptionOutput("<think>only thought</think>"))
+        assertEquals("", CostumeVisionDescriber.cleanDescriptionOutput("<think>truncated reasoning without closing tag"))
+        assertEquals(
+            "Gaun biru tua.",
+            CostumeVisionDescriber.cleanDescriptionOutput("Gaun biru tua. <think>partial")
+        )
     }
 }

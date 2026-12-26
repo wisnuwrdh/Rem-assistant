@@ -3,6 +3,7 @@ package com.ecosystemku.assistant.data.network
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -11,10 +12,15 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
 
 data class LlmConfig(
     val url: String,
@@ -77,7 +83,7 @@ object DirectLlmClient {
             IllegalStateException(LLM_MISSING_MESSAGE)
         )
 
-        runCatching {
+        val req = runCatching {
             val payload = VisionPayloadHelper.buildChatRequestJson(
                 model = config.model,
                 messages = messages,
@@ -86,37 +92,54 @@ object DirectLlmClient {
                 stream = false,
                 json = json
             )
-            val req = Request.Builder()
+            Request.Builder()
                 .url(config.url)
                 .header("Authorization", "Bearer ${config.key}")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
+        }.getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
 
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    if (resp.code == 429) {
-                        error("quota")
-                    }
-                    val upstreamMsg = extractErrorMessage(raw)
-                    val msg = when {
-                        forVision && VisionPayloadHelper.isVisionUnsupportedError(raw, upstreamMsg) ->
-                            "Model AI aktif tidak mendukung input gambar (vision). Atur Model Vision di Setelan atau isi deskripsi manual."
-                        resp.code == 401 || resp.code == 403 ->
-                            upstreamMsg ?: "API Key LLM ditolak (${resp.code})"
-                        resp.code == 404 ->
-                            upstreamMsg ?: "Base URL / Model tidak ditemukan (404)"
-                        else -> upstreamMsg ?: "AI provider error (${resp.code})"
-                    }
-                    error(msg)
+        val call = httpClient.newCall(req)
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(Result.failure(e))
                 }
 
-                val content = extractCompletionContent(raw)
-                if (content.isBlank()) {
-                    error("Respons AI kosong")
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use { resp ->
+                            val raw = resp.body?.string().orEmpty()
+                            if (!resp.isSuccessful) {
+                                if (resp.code == 429) {
+                                    error("quota")
+                                }
+                                val upstreamMsg = extractErrorMessage(raw)
+                                val msg = when {
+                                    resp.code == 401 || resp.code == 403 ->
+                                        upstreamMsg ?: "API Key LLM ditolak (${resp.code})"
+                                    resp.code == 404 ->
+                                        upstreamMsg ?: "Base URL / Model tidak ditemukan (404)"
+                                    forVision && VisionPayloadHelper.isVisionUnsupportedError(raw, upstreamMsg) ->
+                                        "Model AI aktif tidak mendukung input gambar (vision). Atur Model Vision di Setelan atau isi deskripsi manual."
+                                    else -> upstreamMsg ?: "AI provider error (${resp.code})"
+                                }
+                                error(msg)
+                            }
+
+                            val content = extractCompletionContent(raw)
+                            if (content.isBlank()) {
+                                error("Respons AI kosong")
+                            }
+                            content
+                        }
+                    }
+                    if (cont.isActive) cont.resume(result)
                 }
-                content
-            }
+            })
         }
     }
 

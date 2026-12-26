@@ -26,9 +26,14 @@ object CostumeVisionDescriber {
 
     fun cleanDescriptionOutput(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
-        val withoutThink = DirectLlmClient.unwrapThinkAndCodeFence(raw)
-        return CostumeStore.normalizeDescription(withoutThink)
+        val withoutClosedThink = DirectLlmClient.unwrapThinkAndCodeFence(raw)
+        val withoutOpenThink = withoutClosedThink
+            .replace(UNCLOSED_THINK_REGEX, "")
+            .trim()
+        return CostumeStore.normalizeDescription(withoutOpenThink)
     }
+
+    private val UNCLOSED_THINK_REGEX = Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE)
 
     suspend fun describe(
         httpClient: OkHttpClient,
@@ -47,7 +52,7 @@ object CostumeVisionDescriber {
                 )
             ),
             temperature = 0.2,
-            maxTokens = 180,
+            maxTokens = 400,
             forVision = true
         ).mapCatching { raw ->
             val cleaned = cleanDescriptionOutput(raw)
