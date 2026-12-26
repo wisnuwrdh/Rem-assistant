@@ -30,7 +30,8 @@ data class RetrievedSkillMatch(
 
 data class SkillSearchBundle(
     val skills: List<RetrievedSkillMatch> = emptyList(),
-    val chunks: List<RetrievedReferenceChunk> = emptyList()
+    val chunks: List<RetrievedReferenceChunk> = emptyList(),
+    val blockedByNegativeTrigger: List<String> = emptyList()
 )
 
 class SkillReferenceRetriever(
@@ -39,8 +40,8 @@ class SkillReferenceRetriever(
     suspend fun retrieveTopChunks(
         query: String,
         activeSkills: List<ActiveRemSkill>,
-        maxChunks: Int = 3,
-        maxTotalChars: Int = 1800
+        maxChunks: Int = 5,
+        maxTotalChars: Int = 3200
     ): List<RetrievedReferenceChunk> {
         if (activeSkills.isEmpty() || maxChunks <= 0 || maxTotalChars <= 0) return emptyList()
         val skillIds = activeSkills.map { it.id }.distinct()
@@ -48,18 +49,18 @@ class SkillReferenceRetriever(
 
         val ftsQuery = IndonesianQueryExpander.buildFts4MatchQuery(query)
         val ftsHits = if (ftsQuery.isNotBlank()) {
-            runCatching { skillDao.searchReferenceChunksFts(ftsQuery, limit = 40) }
+            runCatching { skillDao.searchReferenceChunksFts(ftsQuery, limit = 80) }
                 .getOrDefault(emptyList())
                 .filter { it.skillId in skillIds }
         } else emptyList()
 
         val pool = if (skillIds.size <= 3) {
-            val allForActive = skillDao.getChunksForSkills(skillIds).take(200)
+            val allForActive = skillDao.getChunksForSkills(skillIds).take(400)
             (ftsHits + allForActive).distinctBy { it.id }
-        } else if (ftsHits.size >= maxChunks * 3) {
+        } else if (ftsHits.size >= maxChunks * 4) {
             ftsHits
         } else {
-            val fallback = skillDao.getChunksForSkills(skillIds).take(120)
+            val fallback = skillDao.getChunksForSkills(skillIds).take(200)
             (ftsHits + fallback).distinctBy { it.id }
         }
 
@@ -77,7 +78,7 @@ class SkillReferenceRetriever(
         query: String,
         targetSkillId: String? = null,
         maxChunks: Int = 6,
-        maxTotalChars: Int = 2600
+        maxTotalChars: Int = 3600
     ): List<RetrievedReferenceChunk> {
         val enabledSkills = skillDao.getEnabledSkills().filter { !it.isExclusive }
         val targetSkills = filterTargetSkills(enabledSkills, targetSkillId)
@@ -103,19 +104,30 @@ class SkillReferenceRetriever(
         targetSkillId: String? = null,
         maxSkills: Int = 6,
         maxChunks: Int = 6,
-        maxTotalChars: Int = 2600
+        maxTotalChars: Int = 3800,
+        userContextText: String = ""
     ): SkillSearchBundle {
         val enabledSkills = skillDao.getEnabledSkills().filter { !it.isExclusive }
-        val candidateSkills = filterTargetSkills(enabledSkills, targetSkillId)
-        if (candidateSkills.isEmpty()) return SkillSearchBundle()
+        val rawCandidates = filterTargetSkills(enabledSkills, targetSkillId)
+        if (rawCandidates.isEmpty()) return SkillSearchBundle()
+
+        val qTrim = query.trim()
+        val isListAllQuery = isListAllQuery(qTrim)
+        val isSpecificLookup = !targetSkillId.isNullOrBlank() || !isListAllQuery
+        val negFilterText = listOf(userContextText, qTrim).filter { it.isNotBlank() }.joinToString(" ")
+        val (candidateSkills, blockedByNeg) = if (isSpecificLookup && negFilterText.isNotBlank()) {
+            filterByNegativeTriggers(rawCandidates, negFilterText)
+        } else {
+            rawCandidates to emptyList()
+        }
+        if (candidateSkills.isEmpty()) {
+            return SkillSearchBundle(blockedByNegativeTrigger = blockedByNeg.map { it.id })
+        }
 
         val candidateIds = candidateSkills.map { it.id }
         val activeAllChunks = resolveActiveChunksWithoutShadowed(skillDao.getChunksForSkills(candidateIds))
         val refFilesBySkill = activeAllChunks.groupBy { it.skillId }
             .mapValues { (_, list) -> list.map { it.fileName }.distinct().sorted() }
-
-        val qTrim = query.trim()
-        val isListAllQuery = isListAllQuery(qTrim)
 
         val matchedSkills = if (isListAllQuery || !targetSkillId.isNullOrBlank()) {
             candidateSkills
@@ -142,9 +154,15 @@ class SkillReferenceRetriever(
                 .map { it.first }
         }
 
+        val bodyCap = when {
+            !targetSkillId.isNullOrBlank() && matchedSkills.size <= 1 -> 2600
+            matchedSkills.size <= 1 -> 1400
+            else -> 320
+        }
         val chunkTargets = (if (matchedSkills.isNotEmpty() && !isListAllQuery) matchedSkills else candidateSkills)
             .map { ActiveRemSkill(id = it.id, title = it.title, body = it.body) }
-        val chunkBudget = if (matchedSkills.isNotEmpty()) (maxTotalChars - 700).coerceAtLeast(1000) else maxTotalChars
+        val reservedForSkills = if (matchedSkills.isNotEmpty()) bodyCap.coerceAtMost(900) else 0
+        val chunkBudget = (maxTotalChars - reservedForSkills).coerceAtLeast(1800)
         val chunks = if (!targetSkillId.isNullOrBlank() && qTrim.isBlank()) {
             emptyList()
         } else {
@@ -156,11 +174,6 @@ class SkillReferenceRetriever(
             )
         }
 
-        val bodyCap = when {
-            !targetSkillId.isNullOrBlank() && matchedSkills.size <= 1 -> 2600
-            matchedSkills.size <= 1 -> 1400
-            else -> 320
-        }
         val skillMatches = matchedSkills.map { s ->
             val cleanBody = s.body.trim()
             val snippet = if (cleanBody.length <= bodyCap) {
@@ -180,7 +193,11 @@ class SkillReferenceRetriever(
             )
         }
 
-        return SkillSearchBundle(skills = skillMatches, chunks = chunks)
+        return SkillSearchBundle(
+            skills = skillMatches,
+            chunks = chunks,
+            blockedByNegativeTrigger = blockedByNeg.map { it.id }
+        )
     }
 
     private fun filterTargetSkills(
@@ -203,6 +220,23 @@ class SkillReferenceRetriever(
             val qLower = qTrim.lowercase(Locale.ROOT)
             return qTrim.isBlank() ||
                 qLower in setOf("all", "semua", "daftar", "list", "skill", "skills", "keahlian", "terpasang", "referensi")
+        }
+
+        fun filterByNegativeTriggers(
+            candidates: List<SkillEntity>,
+            contextText: String
+        ): Pair<List<SkillEntity>, List<SkillEntity>> {
+            if (candidates.isEmpty() || contextText.isBlank()) return candidates to emptyList()
+            val allowed = mutableListOf<SkillEntity>()
+            val blocked = mutableListOf<SkillEntity>()
+            candidates.forEach { skill ->
+                if (RemSkillSelector.matchesNegativeTrigger(contextText, skill)) {
+                    blocked.add(skill)
+                } else {
+                    allowed.add(skill)
+                }
+            }
+            return allowed to blocked
         }
 
         fun resolveActiveChunksWithoutShadowed(

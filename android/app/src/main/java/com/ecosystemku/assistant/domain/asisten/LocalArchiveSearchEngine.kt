@@ -87,7 +87,8 @@ class LocalArchiveSearchEngine(
         dailyOsState: DailyOsUiState,
         deviceLocationOptIn: Boolean,
         onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit,
-        kontenKuState: KontenKuUiState = KontenKuUiState()
+        kontenKuState: KontenKuUiState = KontenKuUiState(),
+        userMessageContext: String = ""
     ): ArchiveSearchResult {
         if (scope == "stress_test") {
             val scenario = com.ecosystemku.assistant.domain.stresstest.FutureStressTestEngine.parseScenarioQuery(rawQuery)
@@ -661,7 +662,8 @@ class LocalArchiveSearchEngine(
                     targetSkillId = targetSkill,
                     maxSkills = if (scope == "skills") 8 else 3,
                     maxChunks = if (scope == "skills") 6 else 3,
-                    maxTotalChars = if (scope == "skills") 2400 else 1000
+                    maxTotalChars = if (scope == "skills") 3600 else 1200,
+                    userContextText = userMessageContext
                 )
                 val isSpecificLookup = !targetSkill.isNullOrBlank() || !SkillReferenceRetriever.isListAllQuery(effectiveQuery)
                 if (isSpecificLookup && scope == "skills") {
@@ -669,6 +671,11 @@ class LocalArchiveSearchEngine(
                     activatedSkillIds.addAll(targetedIds.take(2))
                 } else if (isSpecificLookup && scope == "all" && bundle.skills.size == 1) {
                     activatedSkillIds.add(bundle.skills.first().id)
+                }
+                if (bundle.skills.isEmpty() && bundle.blockedByNegativeTrigger.isNotEmpty()) {
+                    out.append(
+                        "Catatan: Skill ${bundle.blockedByNegativeTrigger.joinToString(", ")} tidak dimuat karena cocok dengan negative_triggers konteks pesan pengguna.\n"
+                    )
                 }
                 if (bundle.skills.isNotEmpty()) {
                     bundle.skills.take(2).forEach { sk ->

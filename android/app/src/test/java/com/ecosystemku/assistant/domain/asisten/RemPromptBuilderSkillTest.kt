@@ -186,6 +186,37 @@ class RemPromptBuilderSkillTest {
         assertTrue(rule.contains("PENCERMINAN BAHASA OTOMATIS"))
         assertTrue(rule.contains("JANGAN membungkus kata serapan"))
     }
+
+    @Test
+    fun compactSkillCatalogRanksByUserQueryAndReportsOmittedSkills() {
+        val fillers = (1..26).map { idx ->
+            com.ecosystemku.assistant.data.skills.SkillCatalogEntry(
+                id = "filler-skill-$idx",
+                title = "Filler Skill $idx",
+                description = "Panduan umum nomor $idx untuk kebutuhan lain yang tidak terkait dengan diskusi saat ini.",
+                triggers = listOf("umum-$idx"),
+                modules = emptyList(),
+                referenceFiles = emptyList()
+            )
+        }
+        val marketing = com.ecosystemku.assistant.data.skills.SkillCatalogEntry(
+            id = "marketing-specialist",
+            title = "Marketing Specialist",
+            description = "Strategi marketing, sales, psikologi, persuasi, negosiasi, dan bisnis.",
+            triggers = listOf("negosiasi harga", "strategi marketing"),
+            modules = listOf("kontenku"),
+            referenceFiles = listOf("05-negosiasi-pricing.md")
+        )
+        val rendered = RemPromptBuilder.assembleInstalledSkillCatalogSection(
+            catalog = fillers + marketing,
+            compact = true,
+            useNativeTools = true,
+            userQuery = "klien nawar harga kemahalan nih"
+        )
+        val mktIdx = rendered.indexOf("[id=marketing-specialist]")
+        val filler1Idx = rendered.indexOf("[id=filler-skill-1]")
+        assertTrue(mktIdx >= 0)
+        assertTrue(filler1Idx < 0 || mktIdx < filler1Idx)
+        assertTrue(rendered.contains("keahlian lain tersedia"))
+    }
 }
-
-

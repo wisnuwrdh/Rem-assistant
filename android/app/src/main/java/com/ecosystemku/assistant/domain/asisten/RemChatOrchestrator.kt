@@ -348,6 +348,7 @@ class RemChatOrchestrator(
 
         var hasPersistedInitialSkills = false
         var loadedSkillViaTool = false
+        var skillTurnMatchedTopic = false
         val idleTurnsPrefKey = if (!isTemporaryChat && sessionId > 0L) {
             "asisten_skill_idle_turns_$sessionId"
         } else null
@@ -404,6 +405,7 @@ class RemChatOrchestrator(
                 )
             )
             if (step == 0) {
+                skillTurnMatchedTopic = builtPrompt.hasTopicRelevantSkillTurn
                 sessionSkillIds.clear()
                 sessionSkillIds.addAll(builtPrompt.resolvedSkillIds)
                 if (explicitSkillDismissal && builtPrompt.resolvedSkillIds.isEmpty()) {
@@ -719,13 +721,14 @@ class RemChatOrchestrator(
                                 dailyOsState = subCtx.dailyOsState,
                                 deviceLocationOptIn = snap.deviceLocationOptIn,
                                 onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded,
-                                kontenKuState = subCtx.kontenKuState
+                                kontenKuState = subCtx.kontenKuState,
+                                userMessageContext = lastUserText.orEmpty()
                             )
                         }
-                        val outputLimit = if (searchAct.scope == "doc") {
-                            com.ecosystemku.assistant.data.local.ChatDocumentProcessor.MAX_READ_OUTPUT_CHARS
-                        } else {
-                            2800
+                        val outputLimit = when (searchAct.scope) {
+                            "doc" -> com.ecosystemku.assistant.data.local.ChatDocumentProcessor.MAX_READ_OUTPUT_CHARS
+                            "skills" -> 5800
+                            else -> 2800
                         }
                         val searchOutput = searchResult.output.take(outputLimit)
                         roundTraces.addAll(searchResult.traceItems)
@@ -1036,7 +1039,7 @@ class RemChatOrchestrator(
                     it != com.ecosystemku.assistant.data.skills.RemSkillSelector.SKILL_DIGITAL_TWIN
             }
             val nextIdleTurns = when {
-                loadedSkillViaTool || explicitSkillDismissal || !hasAutoSticky -> 0
+                loadedSkillViaTool || explicitSkillDismissal || !hasAutoSticky || skillTurnMatchedTopic -> 0
                 else -> initialSkillIdleTurns + 1
             }
             asistenPrefs.edit().putInt(idleTurnsPrefKey, nextIdleTurns).apply()

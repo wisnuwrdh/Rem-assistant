@@ -568,6 +568,177 @@ class RemSkillRegistryTest {
         )
         assertEquals("future-stress-test", id)
     }
+
+    @Test
+    fun selectSkillsProgressiveHybridAutoTriggersHighConfidenceWithoutFalsePositives() {
+        val financial = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_FINANCIAL_ADVISOR,
+            title = "CuciMoney Financial Advisor",
+            description = "Audit keuangan dan keputusan wishlist.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["audit keuangan","cashflow","cek keuangan"]""",
+            modulesJson = """["cuci","ideku"]""",
+            rawMarkdown = """
+                ---
+                name: cucimoney-financial-advisor
+                triggers: [audit keuangan, cashflow, cek keuangan]
+                negative_triggers: [stress test, mampu beli]
+                modules: [cuci, ideku]
+                ---
+                # Financial Advisor
+            """.trimIndent()
+        )
+        val stress = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_STRESS_TEST,
+            title = "Future-Self Stress Test",
+            description = "Simulasi dampak 30-90 hari.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["stress test","mampu beli","uji dampak"]""",
+            modulesJson = """["cuci","ideku","dailyos","kontenku","kronik","kg"]"""
+        )
+        val marketing = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "marketing-specialist",
+            title = "Marketing Specialist",
+            description = "Strategi marketing, sales, psikologi, persuasi, negosiasi, dan bisnis.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.EXTERNAL_SAF,
+            enabled = true,
+            triggersJson = """["strategi marketing","negosiasi harga","closing klien"]""",
+            modulesJson = """["kontenku","ideku"]"""
+        )
+        val candidates = listOf(financial, stress, marketing)
+
+        val autoTriggered = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Cek cashflow bulan ini dong",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_FINANCIAL_ADVISOR), autoTriggered.map { it.id })
+
+        val blockedByNeg = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Cek cashflow dan stress test mampu beli laptop",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_STRESS_TEST), blockedByNeg.map { it.id })
+
+        val quickLog = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Catat beli kopi 25rb pakai BCA",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertTrue(quickLog.isEmpty())
+
+        val casual = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Halo Rem, selamat malam",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertTrue(casual.isEmpty())
+
+        // Weak description overlap stays quiet (LLM decides via load_skill)
+        val weakOverlap = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Menurutmu strategi bisnis online gimana ya?",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertTrue(weakOverlap.isEmpty())
+
+        // Fresh high-confidence trigger takes slot before sticky skill
+        val switched = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Bantu negosiasi harga sama klien",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_FINANCIAL_ADVISOR),
+            candidates = candidates,
+            maxSkills = 1,
+            enableHybridAutoTrigger = true
+        )
+        assertEquals(listOf("marketing-specialist"), switched.map { it.id })
+    }
+
+    @Test
+    fun isMessageRelevantToSkillsKeepsTopicAliveAndFlagsNeutralFollowUps() {
+        val marketing = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "marketing-specialist",
+            title = "Marketing Specialist",
+            description = "Strategi marketing, sales, psikologi, persuasi, negosiasi, dan bisnis.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.EXTERNAL_SAF,
+            enabled = true,
+            triggersJson = """["strategi marketing","negosiasi harga"]""",
+            modulesJson = """["kontenku"]"""
+        )
+
+        assertTrue(
+            RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Kalau klien nawar harga kemahalan gimana?",
+                skills = listOf(marketing)
+            )
+        )
+        assertTrue(
+            !RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Terus menurutmu gimana?",
+                skills = listOf(marketing)
+            )
+        )
+        assertTrue(
+            !RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Selamat malam Rem",
+                skills = listOf(marketing)
+            )
+        )
+        assertTrue(
+            !RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Jangan pakai skill dulu ya",
+                skills = listOf(marketing)
+            )
+        )
+    }
+
+    @Test
+    fun matchesNegativeTriggerDetectsAndUpdatesCacheWhenContentChanges() {
+        val v1 = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "cached-skill-test",
+            title = "Cached Skill",
+            contentHash = "hash-v1",
+            rawMarkdown = """
+                ---
+                name: Cached Skill
+                negative_triggers: [politik]
+                ---
+                Body
+            """.trimIndent()
+        )
+        assertTrue(RemSkillSelector.matchesNegativeTrigger("bahas politik sekarang", v1))
+        assertTrue(!RemSkillSelector.matchesNegativeTrigger("bahas judi online", v1))
+
+        val v2 = v1.copy(
+            contentHash = "hash-v2",
+            rawMarkdown = """
+                ---
+                name: Cached Skill
+                negative_triggers: [judi]
+                ---
+                Body
+            """.trimIndent()
+        )
+        assertTrue(!RemSkillSelector.matchesNegativeTrigger("bahas politik sekarang", v2))
+        assertTrue(RemSkillSelector.matchesNegativeTrigger("bahas judi online", v2))
+    }
 }
-
-

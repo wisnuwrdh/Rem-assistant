@@ -36,7 +36,19 @@ object IndonesianQueryExpander {
         listOf("olahraga", "gym", "lari", "jogging", "workout", "fitness", "sehat"),
         listOf("belajar", "studi", "riset", "baca", "kursus", "latihan", "skill"),
         listOf("ide", "gagasan", "konsep", "rencana", "inovasi", "fitur"),
-        listOf("jurnal", "kronik", "catatan", "diary", "refleksi", "curhat")
+        listOf("jurnal", "kronik", "catatan", "diary", "refleksi", "curhat"),
+        listOf("marketing", "pemasaran", "promosi", "kampanye", "campaign", "iklan", "ads", "branding", "awareness"),
+        listOf("funnel", "corong", "konversi", "conversion", "tofu", "mofu", "bofu", "traffic", "trafik", "leads", "prospek"),
+        listOf("sales", "penjualan", "closing", "deal", "jualan", "jual", "pipeline", "followup", "ghosting"),
+        listOf("harga", "pricing", "diskon", "tarif", "bundling", "mahal", "murah"),
+        listOf("negosiasi", "negotiation", "tawar", "nawar", "batna", "konsesi", "sepakat"),
+        listOf("keberatan", "objection", "penolakan", "ragu", "bimbang"),
+        listOf("persuasi", "persuasion", "psikologi", "anchoring", "bias", "scarcity", "urgency", "framing"),
+        listOf("copywriting", "headline", "hook", "offer", "penawaran", "cta", "naskah", "landing", "caption"),
+        listOf("pelanggan", "customer", "klien", "audiens", "client", "audience", "konsumen", "pembeli", "buyer", "pasar", "market"),
+        listOf("bisnis", "business", "margin", "profit", "laba", "untung", "modal", "cac", "ltv", "roi", "positioning"),
+        listOf("roas", "ctr", "cpc", "cpa", "cpm", "impresi", "retargeting"),
+        listOf("retensi", "retention", "churn", "loyalitas", "repeat", "langganan")
     )
 
     private val SYNONYM_CANON: Map<String, String> = buildMap {

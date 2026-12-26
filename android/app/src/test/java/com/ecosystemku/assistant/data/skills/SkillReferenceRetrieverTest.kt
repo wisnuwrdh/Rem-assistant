@@ -210,5 +210,80 @@ class SkillReferenceRetrieverTest {
 
         assertTrue(ranked.isEmpty())
     }
-}
 
+    @Test
+    fun rankChunksMatchesMarketingNegotiationSynonymsAcrossIndonesianAndEnglish() {
+        val chunks = listOf(
+            SkillReferenceChunkEntity(
+                id = 1,
+                skillId = "marketing-specialist",
+                fileName = "05-negosiasi-pricing.md",
+                sourceOrigin = SkillReferenceOrigin.EXTERNAL_SAF,
+                sectionTitle = "Negotiation & Pricing > Mengatasi Diskon",
+                chunkIndex = 0,
+                content = "Gunakan anchoring dan framing sebelum memberi konsesi atau paket bundling.",
+                charCount = 74,
+                fileHash = "n1",
+                fileModifiedAt = 100L
+            ),
+            SkillReferenceChunkEntity(
+                id = 2,
+                skillId = "marketing-specialist",
+                fileName = "02-funnel.md",
+                sourceOrigin = SkillReferenceOrigin.EXTERNAL_SAF,
+                sectionTitle = "Awareness & Traffic",
+                chunkIndex = 0,
+                content = "Tarik prospek baru lewat konten edukasi ringan di bagian atas corong.",
+                charCount = 69,
+                fileHash = "n2",
+                fileModifiedAt = 100L
+            )
+        )
+
+        val ranked = SkillReferenceRetriever.rankChunks(
+            query = "klien nawar harga kemahalan",
+            candidates = chunks,
+            skillTitles = mapOf("marketing-specialist" to "Marketing Specialist"),
+            maxChunks = 2,
+            maxTotalChars = 3200
+        )
+
+        assertTrue(ranked.isNotEmpty())
+        assertEquals("05-negosiasi-pricing.md", ranked.first().fileName)
+    }
+
+    @Test
+    fun filterByNegativeTriggersBlocksMismatchedSkillsAndKeepsValidOnes() {
+        val financial = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_FINANCIAL_ADVISOR,
+            title = "CuciMoney Financial Advisor",
+            contentHash = "fin-v1",
+            rawMarkdown = """
+                ---
+                name: cucimoney-financial-advisor
+                negative_triggers: [stress test, mampu beli]
+                ---
+                # Financial
+            """.trimIndent()
+        )
+        val stress = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_STRESS_TEST,
+            title = "Future-Self Stress Test",
+            contentHash = "str-v1",
+            rawMarkdown = """
+                ---
+                name: future-stress-test
+                ---
+                # Stress Test
+            """.trimIndent()
+        )
+
+        val (allowed, blocked) = SkillReferenceRetriever.filterByNegativeTriggers(
+            candidates = listOf(financial, stress),
+            contextText = "Rem, stress test mampu beli laptop 15 juta gak?"
+        )
+
+        assertEquals(listOf(RemSkillSelector.SKILL_STRESS_TEST), allowed.map { it.id })
+        assertEquals(listOf(RemSkillSelector.SKILL_FINANCIAL_ADVISOR), blocked.map { it.id })
+    }
+}

@@ -28,6 +28,11 @@ data class SkillCatalogEntry(
     val referenceFiles: List<String>
 )
 
+data class ResolvedSkillsTurn(
+    val activeSkills: List<ActiveRemSkill>,
+    val isTopicRelevant: Boolean
+)
+
 object RemSkillSelector {
     const val SKILL_DIGITAL_TWIN = "digital-twin-interviewer"
     const val SKILL_WEEKLY_REVIEW = "weekly-life-review"
@@ -37,6 +42,9 @@ object RemSkillSelector {
     const val SKILL_KONTENKU_STRATEGIST = "kontenku-strategist"
     const val SKILL_STRESS_TEST = "future-stress-test"
     const val SKILL_ARCHITECT = "rem-skill-architect"
+    const val HYBRID_AUTO_TRIGGER_MIN_SCORE = 64f
+
+    private val negativeTriggersCache = ConcurrentHashMap<String, Pair<String, List<String>>>()
 
     val BUILTIN_IDS = listOf(
         SKILL_DIGITAL_TWIN,
@@ -293,7 +301,8 @@ object RemSkillSelector {
         pinnedSkillIds: Set<String> = emptySet(),
         idleTurns: Int = 0,
         candidates: List<SkillEntity>,
-        maxSkills: Int = 2
+        maxSkills: Int = 2,
+        enableHybridAutoTrigger: Boolean = false
     ): List<SkillEntity> {
         if (maxSkills <= 0 || candidates.isEmpty()) return emptyList()
 
@@ -311,6 +320,9 @@ object RemSkillSelector {
         val queryTokens = IndonesianQueryExpander.extractQueryTokens(text)
         val queryTokenSet = queryTokens.toSet()
         val queryCanon = IndonesianQueryExpander.semanticTokens(text)
+        val mentionsSkillContext = textNorm.contains("skill") ||
+            textNorm.contains("keahlian") ||
+            textNorm.contains("referensi")
 
         val eligiblePool = activePool.filterNot { skill ->
             matchesNegativeTrigger(
@@ -362,6 +374,32 @@ object RemSkillSelector {
             }
         }
 
+        val inArchitectFlow = isGuidedArchitectSession || (hasStickyArchitect && !explicitStrongOverride)
+        if (enableHybridAutoTrigger &&
+            selected.size < maxSkills &&
+            !inArchitectFlow &&
+            rawTrimmed.isNotEmpty() &&
+            text.isNotEmpty() &&
+            !isCasualOrDeviceTurn(text) &&
+            !text.startsWith("catat ")
+        ) {
+            val autoMatched = scoreEligibleSkills(
+                text = text,
+                textNorm = textNorm,
+                queryTokens = queryTokens,
+                queryTokenSet = queryTokenSet,
+                queryCanon = queryCanon,
+                mentionsSkillContext = mentionsSkillContext,
+                sessionTitle = sessionTitle,
+                eligiblePool = eligiblePool
+            ).filter { (skill, score) ->
+                score >= HYBRID_AUTO_TRIGGER_MIN_SCORE && skill !in selected
+            }
+            autoMatched.take(maxSkills - selected.size).forEach { (skill, _) ->
+                selected.add(skill)
+            }
+        }
+
         val nonPinnedSticky = sessionActiveSkillIds
             .filter { it !in pinnedSkillIds && it != SKILL_ARCHITECT }
             .mapNotNull { byId[it] }
@@ -370,6 +408,57 @@ object RemSkillSelector {
         }
 
         return selected.take(maxSkills)
+    }
+
+    fun isMessageRelevantToSkills(
+        userMessage: String,
+        skills: List<SkillEntity>
+    ): Boolean {
+        if (skills.isEmpty()) return false
+        val rawTrimmed = userMessage.trim()
+        val text = stripUrlsForMatching(rawTrimmed).trim().lowercase(Locale.ROOT)
+        if (text.isEmpty() || isExplicitSkillDismissal(text) || isCasualOrDeviceTurn(text)) return false
+        val textNorm = normalizeSpaces(text)
+        val queryTokens = IndonesianQueryExpander.extractQueryTokens(text)
+        val queryTokenSet = queryTokens.toSet()
+        val queryCanon = IndonesianQueryExpander.semanticTokens(text)
+        val eligible = skills.filterNot { skill ->
+            matchesNegativeTrigger(
+                text = text,
+                textNorm = textNorm,
+                queryTokenSet = queryTokenSet,
+                queryCanon = queryCanon,
+                negativeTriggers = extractNegativeTriggers(skill)
+            )
+        }
+        if (eligible.isEmpty()) return false
+
+        val msgModules = detectMessageTargetModules(rawTrimmed)
+        if (msgModules.isNotEmpty()) {
+            val sharesModule = eligible.any { skill ->
+                val skillModules = SkillJsonListCodec.decode(skill.modulesJson)
+                    .map { it.lowercase(Locale.ROOT) }
+                    .filter { it.isNotBlank() && it != "none" }
+                    .toSet()
+                skill.id == SKILL_WEEKLY_REVIEW || skillModules.any { it in msgModules }
+            }
+            if (sharesModule) return true
+        }
+
+        val mentionsSkillContext = textNorm.contains("skill") ||
+            textNorm.contains("keahlian") ||
+            textNorm.contains("referensi")
+        val scored = scoreEligibleSkills(
+            text = text,
+            textNorm = textNorm,
+            queryTokens = queryTokens,
+            queryTokenSet = queryTokenSet,
+            queryCanon = queryCanon,
+            mentionsSkillContext = mentionsSkillContext,
+            sessionTitle = null,
+            eligiblePool = eligible
+        )
+        return scored.any { it.second >= 44f }
     }
 
     private fun isCasualOrDeviceTurn(text: String): Boolean {
@@ -507,7 +596,42 @@ object RemSkillSelector {
             return emptyList()
         }
 
-        val scored = eligiblePool.mapNotNull { skill ->
+        val scored = scoreEligibleSkills(
+            text = text,
+            textNorm = textNorm,
+            queryTokens = queryTokens,
+            queryTokenSet = queryTokenSet,
+            queryCanon = queryCanon,
+            mentionsSkillContext = mentionsSkillContext,
+            sessionTitle = sessionTitle,
+            eligiblePool = eligiblePool
+        )
+
+        if (scored.isNotEmpty()) {
+            return scored.take(maxSkills).map { it.first }
+        }
+
+        // Sticky continuity for brief follow-up turns inside a session
+        if (sessionActiveSkillIds.isNotEmpty() && !isCasualOrDeviceTurn(text)) {
+            val byId = eligiblePool.associateBy { it.id }
+            val sticky = sessionActiveSkillIds.mapNotNull { byId[it] }.take(maxSkills)
+            if (sticky.isNotEmpty()) return sticky
+        }
+
+        return emptyList()
+    }
+
+    private fun scoreEligibleSkills(
+        text: String,
+        textNorm: String,
+        queryTokens: List<String>,
+        queryTokenSet: Set<String>,
+        queryCanon: Set<String>,
+        mentionsSkillContext: Boolean,
+        sessionTitle: String?,
+        eligiblePool: List<SkillEntity>
+    ): List<Pair<SkillEntity, Float>> {
+        return eligiblePool.mapNotNull { skill ->
             var score = 0f
 
             val triggers = SkillJsonListCodec.decode(skill.triggersJson)
@@ -617,24 +741,36 @@ object RemSkillSelector {
 
             if (score > 0f) skill to score else null
         }.sortedWith(compareByDescending<Pair<SkillEntity, Float>> { it.second }.thenBy { it.first.title })
-
-        if (scored.isNotEmpty()) {
-            return scored.take(maxSkills).map { it.first }
-        }
-
-        // Sticky continuity for brief follow-up turns inside a session
-        if (sessionActiveSkillIds.isNotEmpty() && !isCasualOrDeviceTurn(text)) {
-            val byId = eligiblePool.associateBy { it.id }
-            val sticky = sessionActiveSkillIds.mapNotNull { byId[it] }.take(maxSkills)
-            if (sticky.isNotEmpty()) return sticky
-        }
-
-        return emptyList()
     }
 
     fun extractNegativeTriggers(skill: SkillEntity): List<String> {
         if (skill.rawMarkdown.isBlank()) return emptyList()
-        return SkillMarkdownParser.parse(skill.rawMarkdown, fallbackSlug = skill.id).negativeTriggers
+        val cacheKey = if (skill.contentHash.isNotBlank()) {
+            "h:${skill.contentHash}"
+        } else {
+            "r:${skill.rawMarkdown.length}:${skill.rawMarkdown.hashCode()}"
+        }
+        val cached = negativeTriggersCache[skill.id]
+        if (cached != null && cached.first == cacheKey) {
+            return cached.second
+        }
+        val parsed = SkillMarkdownParser.parse(skill.rawMarkdown, fallbackSlug = skill.id).negativeTriggers
+        negativeTriggersCache[skill.id] = cacheKey to parsed
+        return parsed
+    }
+
+    fun matchesNegativeTrigger(rawText: String, skill: SkillEntity): Boolean {
+        val negativeTriggers = extractNegativeTriggers(skill)
+        if (negativeTriggers.isEmpty()) return false
+        val text = stripUrlsForMatching(rawText).trim().lowercase(Locale.ROOT)
+        if (text.isEmpty()) return false
+        return matchesNegativeTrigger(
+            text = text,
+            textNorm = normalizeSpaces(text),
+            queryTokenSet = IndonesianQueryExpander.extractQueryTokens(text).toSet(),
+            queryCanon = IndonesianQueryExpander.semanticTokens(text),
+            negativeTriggers = negativeTriggers
+        )
     }
 
     private fun matchesNegativeTrigger(
@@ -956,8 +1092,35 @@ class RemSkillRegistry(
         idleTurns: Int = 0,
         progressiveMode: Boolean = false,
         maxSkills: Int = 2,
-        maxTotalChars: Int = 2600
+        maxTotalChars: Int = 2600,
+        enableHybridAutoTrigger: Boolean = false
     ): List<ActiveRemSkill> {
+        return resolveSkillsForTurnWithMeta(
+            userMessage = userMessage,
+            sessionTitle = sessionTitle,
+            isKenaliAku = isKenaliAku,
+            sessionActiveSkillIds = sessionActiveSkillIds,
+            pinnedSkillIds = pinnedSkillIds,
+            idleTurns = idleTurns,
+            progressiveMode = progressiveMode,
+            maxSkills = maxSkills,
+            maxTotalChars = maxTotalChars,
+            enableHybridAutoTrigger = enableHybridAutoTrigger
+        ).activeSkills
+    }
+
+    suspend fun resolveSkillsForTurnWithMeta(
+        userMessage: String,
+        sessionTitle: String?,
+        isKenaliAku: Boolean,
+        sessionActiveSkillIds: List<String> = emptyList(),
+        pinnedSkillIds: Set<String> = emptySet(),
+        idleTurns: Int = 0,
+        progressiveMode: Boolean = false,
+        maxSkills: Int = 2,
+        maxTotalChars: Int = 2600,
+        enableHybridAutoTrigger: Boolean = false
+    ): ResolvedSkillsTurn {
         ensureBuiltinsSeeded()
         val allSkills = skillDao.getAllSkills()
         val chosen = if (progressiveMode) {
@@ -969,7 +1132,8 @@ class RemSkillRegistry(
                 pinnedSkillIds = pinnedSkillIds,
                 idleTurns = idleTurns,
                 candidates = allSkills,
-                maxSkills = maxSkills
+                maxSkills = maxSkills,
+                enableHybridAutoTrigger = enableHybridAutoTrigger
             )
         } else {
             RemSkillSelector.selectSkillsDynamic(
@@ -981,9 +1145,14 @@ class RemSkillRegistry(
                 maxSkills = maxSkills
             )
         }
-        if (chosen.isEmpty()) return emptyList()
+        if (chosen.isEmpty()) return ResolvedSkillsTurn(emptyList(), isTopicRelevant = false)
 
-        return RemSkillSelector.allocateSkillBodies(chosen = chosen, maxTotalChars = maxTotalChars)
+        val isTopicRelevant = RemSkillSelector.isMessageRelevantToSkills(userMessage, chosen)
+        val allocated = RemSkillSelector.allocateSkillBodies(chosen = chosen, maxTotalChars = maxTotalChars)
+        return ResolvedSkillsTurn(
+            activeSkills = allocated,
+            isTopicRelevant = isTopicRelevant
+        )
     }
 
     suspend fun getEnabledSkillCatalog(): List<SkillCatalogEntry> {

@@ -20,6 +20,7 @@ import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.UserMemoryDao
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.MemoryProfileData
+import com.ecosystemku.assistant.data.search.HybridSearchScorer
 import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
 import com.ecosystemku.assistant.data.skills.ActiveRemSkill
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
@@ -88,7 +89,8 @@ internal data class CachedSkillSlice(
     val newlyActivatedSkillIds: List<String>,
     val retrievedReferences: List<RetrievedReferenceChunk>,
     val staticSkillSection: String,
-    val ephemeralRefSection: String
+    val ephemeralRefSection: String,
+    val activeSkillsRelevantThisTurn: Boolean = false
 )
 
 internal data class CachedModulesSlice(
@@ -139,7 +141,8 @@ data class BuiltPromptResult(
     val retrievedReferences: List<RetrievedReferenceChunk> = emptyList(),
     val retrievedChunkCount: Int = 0,
     val preMatchedKronikTraces: List<ChatContextTraceItem> = emptyList(),
-    val previousAssistantTraceKeys: Set<String> = emptySet()
+    val previousAssistantTraceKeys: Set<String> = emptySet(),
+    val hasTopicRelevantSkillTurn: Boolean = false
 )
 
 class RemPromptBuilder(
@@ -199,7 +202,8 @@ class RemPromptBuilder(
                     assembleInstalledSkillCatalogSection(
                         catalog = base.skillCatalog,
                         compact = true,
-                        useNativeTools = req.useNativeTools
+                        useNativeTools = req.useNativeTools,
+                        userQuery = base.currentUserText
                     )
                 )
             }
@@ -234,7 +238,8 @@ class RemPromptBuilder(
             retrievedReferences = skillSlice.retrievedReferences,
             retrievedChunkCount = skillSlice.retrievedReferences.size,
             preMatchedKronikTraces = modulesSlice.preMatchedKronikTraces,
-            previousAssistantTraceKeys = base.previousAssistantTraceKeys
+            previousAssistantTraceKeys = base.previousAssistantTraceKeys,
+            hasTopicRelevantSkillTurn = skillSlice.activeSkillsRelevantThisTurn
         )
     }
 
@@ -447,8 +452,8 @@ class RemPromptBuilder(
         sessionActiveSkillIds: List<String>
     ): CachedSkillSlice {
         val previousSessionSkillIdSet = sessionActiveSkillIds.toSet()
-        val activeSkills = if (req.skillsEnabled && skillRegistry != null) {
-            skillRegistry.resolveSkillsForTurn(
+        val turnResolution = if (req.skillsEnabled && skillRegistry != null) {
+            skillRegistry.resolveSkillsForTurnWithMeta(
                 userMessage = base.currentUserText,
                 sessionTitle = base.activeSession?.title,
                 isKenaliAku = base.isKenaliAku,
@@ -457,18 +462,20 @@ class RemPromptBuilder(
                 idleTurns = req.skillIdleTurns,
                 progressiveMode = true,
                 maxSkills = 2,
-                maxTotalChars = 2600
+                maxTotalChars = 3400,
+                enableHybridAutoTrigger = true
             )
         } else {
-            emptyList()
+            com.ecosystemku.assistant.data.skills.ResolvedSkillsTurn(emptyList(), isTopicRelevant = false)
         }
+        val activeSkills = turnResolution.activeSkills
         val newlyActivatedSkillIds = activeSkills.map { it.id }.filter { it !in previousSessionSkillIdSet }
         val preRetrievedChunks = if (req.skillsEnabled && activeSkills.isNotEmpty() && skillReferenceRetriever != null) {
             skillReferenceRetriever.retrieveTopChunks(
                 query = base.currentUserText,
                 activeSkills = activeSkills,
-                maxChunks = 3,
-                maxTotalChars = 1800
+                maxChunks = 5,
+                maxTotalChars = 3200
             )
         } else {
             emptyList()
@@ -482,7 +489,8 @@ class RemPromptBuilder(
             } else "",
             ephemeralRefSection = if (preRetrievedChunks.isNotEmpty()) {
                 formatEphemeralReferencesSection(preRetrievedChunks)
-            } else ""
+            } else "",
+            activeSkillsRelevantThisTurn = turnResolution.isTopicRelevant || newlyActivatedSkillIds.isNotEmpty()
         )
     }
 
@@ -1233,19 +1241,56 @@ class RemPromptBuilder(
         fun assembleInstalledSkillCatalogSection(
             catalog: List<SkillCatalogEntry>,
             compact: Boolean = false,
-            useNativeTools: Boolean = true
+            useNativeTools: Boolean = true,
+            userQuery: String = ""
         ): String {
             if (catalog.isEmpty()) return ""
+            val cleanQuery = userQuery.trim()
+            val orderedCatalog = if (cleanQuery.isBlank() || catalog.size <= 1) {
+                catalog
+            } else {
+                val qLower = cleanQuery.lowercase(Locale.ROOT)
+                val qCanon = IndonesianQueryExpander.semanticTokens(qLower)
+                catalog.withIndex()
+                    .sortedWith(
+                        compareByDescending<IndexedValue<SkillCatalogEntry>> { iv ->
+                            val entry = iv.value
+                            val hitsNegative = entry.negativeTriggers.any { neg ->
+                                val n = neg.trim().lowercase(Locale.ROOT)
+                                if (n.isEmpty()) {
+                                    false
+                                } else {
+                                    qLower.contains(n) ||
+                                        IndonesianQueryExpander.semanticTokens(n).let { nc ->
+                                            nc.isNotEmpty() && nc.all { it in qCanon }
+                                        }
+                                }
+                            }
+                            val negPenalty = if (hitsNegative) -10f else 0f
+                            val relevance = HybridSearchScorer.scoreDocument(
+                                rawQuery = cleanQuery,
+                                title = "${entry.title} ${entry.id.replace('-', ' ')} ${entry.triggers.joinToString(" ")}",
+                                body = entry.description,
+                                timestampMs = 0L,
+                                nowMs = 0L,
+                                avgBodyLenTokens = 30f
+                            )
+                            relevance + negPenalty
+                        }.thenBy { it.index }
+                    )
+                    .map { it.value }
+            }
             return buildString {
                 append("\n\n## Daftar Keahlian Terpasang (Skills)\n")
+                var shown = 0
                 if (compact) {
                     if (useNativeTools) {
                         append("Daftar keahlian yang tersedia. Jika permintaan Tuan cocok dengan deskripsi keahlian di bawah, panggil tool `load_skill` (dengan `skill_id`) sebelum menjawab agar panduan lengkapnya dimuat:\n")
                     } else {
                         append("Daftar keahlian yang tersedia. Jika permintaan Tuan cocok dengan deskripsi keahlian di bawah, keluarkan tag `[SEARCH:skills|skill=id_skill]` sebelum menjawab agar panduan lengkapnya dimuat:\n")
                     }
-                    var budget = 1200
-                    for (entry in catalog.take(25)) {
+                    var budget = 2200
+                    for (entry in orderedCatalog.take(25)) {
                         val descPart = if (entry.description.isNotBlank()) {
                             " — ${entry.description.take(110)}"
                         } else ""
@@ -1253,11 +1298,12 @@ class RemPromptBuilder(
                         if (budget - line.length < 0 && length > 160) break
                         append(line)
                         budget -= line.length
+                        shown++
                     }
                 } else {
                     append("Rem mengingat keahlian berikut yang aktif terpasang. Jika Tuan menyebut topik/pemicu atau menanyakan daftar skill/referensi, gunakan panduan yang sesuai atau panggil [SEARCH:skills|skill=id_skill;q=kata_kunci] (atau `search_archive` scope `skills`) untuk membaca instruksi/referensi lengkapnya:\n")
-                    var budget = 2200
-                    for (entry in catalog.take(25)) {
+                    var budget = 3000
+                    for (entry in orderedCatalog.take(25)) {
                         val trigPart = if (entry.triggers.isNotEmpty()) {
                             " | pemicu: ${entry.triggers.take(5).joinToString(", ")}"
                         } else ""
@@ -1274,6 +1320,15 @@ class RemPromptBuilder(
                         if (budget - line.length < 0 && length > 200) break
                         append(line)
                         budget -= line.length
+                        shown++
+                    }
+                }
+                val omitted = orderedCatalog.size - shown
+                if (omitted > 0) {
+                    if (compact && useNativeTools) {
+                        append("(+ $omitted keahlian lain tersedia; panggil `search_archive` scope `skills` bila perlu)\n")
+                    } else {
+                        append("(+ $omitted keahlian lain tersedia; panggil [SEARCH:skills|daftar] bila perlu)\n")
                     }
                 }
             }
@@ -1289,7 +1344,10 @@ class RemPromptBuilder(
                     append("\n\n## Panduan Keahlian Aktif (${skill.title})\n")
                     val refFiles = referenceFilesBySkill[skill.id].orEmpty()
                     if (refFiles.isNotEmpty()) {
-                        append("File referensi terpasang untuk skill ini: ${refFiles.joinToString(", ")}\n")
+                        val shownRefs = refFiles.take(20)
+                        val extraRefs = refFiles.size - shownRefs.size
+                        val suffix = if (extraRefs > 0) " (+ $extraRefs file lain)" else ""
+                        append("File referensi terpasang untuk skill ini: ${shownRefs.joinToString(", ")}$suffix\n")
                     }
                     append(skill.body)
                     append("\n")
