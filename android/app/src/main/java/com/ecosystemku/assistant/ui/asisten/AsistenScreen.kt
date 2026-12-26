@@ -125,6 +125,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -1514,8 +1515,14 @@ private fun ChatBubbleRow(
 ) {
     var bubbleMenuExpanded by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val remToast = LocalRemToast.current
     val allowActions = messageId != null
+    val clearSelection = {
+        focusManager.clearFocus(force = true)
+        textToolbar.hide()
+    }
 
     val bubbleActionMenu: @Composable () -> Unit = {
         if (allowActions) {
@@ -1543,6 +1550,7 @@ private fun ChatBubbleRow(
                     },
                     onClick = {
                         bubbleMenuExpanded = false
+                        clearSelection()
                         clipboardManager.setText(AnnotatedString(text))
                         remToast?.success("Pesan sudah Rem salin untuk $profileName")
                     }
@@ -1567,6 +1575,7 @@ private fun ChatBubbleRow(
                         },
                         onClick = {
                             bubbleMenuExpanded = false
+                            clearSelection()
                             onRegenerateMessage()
                         }
                     )
@@ -1591,6 +1600,7 @@ private fun ChatBubbleRow(
                         },
                         onClick = {
                             bubbleMenuExpanded = false
+                            clearSelection()
                             onDeleteMessage()
                         }
                     )
@@ -1601,7 +1611,13 @@ private fun ChatBubbleRow(
 
     if (isUser) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = clearSelection
+                ),
             horizontalArrangement = Arrangement.End
         ) {
             Box {
@@ -1616,8 +1632,11 @@ private fun ChatBubbleRow(
                         .then(
                             if (allowActions) {
                                 Modifier.combinedClickable(
-                                    onClick = {},
-                                    onLongClick = { bubbleMenuExpanded = true }
+                                    onClick = clearSelection,
+                                    onLongClick = {
+                                        clearSelection()
+                                        bubbleMenuExpanded = true
+                                    }
                                 )
                             } else Modifier
                         )
@@ -1675,7 +1694,13 @@ private fun ChatBubbleRow(
         }
     } else {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = clearSelection
+                ),
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.Top
         ) {
@@ -1706,8 +1731,11 @@ private fun ChatBubbleRow(
                             .then(
                                 if (allowActions) {
                                     Modifier.combinedClickable(
-                                        onClick = {},
-                                        onLongClick = { bubbleMenuExpanded = true }
+                                        onClick = clearSelection,
+                                        onLongClick = {
+                                            clearSelection()
+                                            bubbleMenuExpanded = true
+                                        }
                                     )
                                 } else Modifier
                             )
@@ -2098,6 +2126,8 @@ private fun ChatMessageList(
     }
 
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val totalItems = messages.size + if (streamingText.isNotEmpty() || isThinking) 1 else 0
 
     // Animasi scroll hanya saat jumlah item bertambah (bukan per-token saat streaming)
@@ -2117,7 +2147,13 @@ private fun ChatMessageList(
 
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = modifier.clickable(
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+            indication = null
+        ) {
+            focusManager.clearFocus(force = true)
+            textToolbar.hide()
+        },
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {

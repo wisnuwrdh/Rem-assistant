@@ -146,7 +146,7 @@
                 android:textSize="12.5sp" />
         </LinearLayout>
 
-        <View
+        <FrameLayout
             android:id="@+id/planner_div_1"
             android:layout_width="match_parent"
             android:layout_height="1dp"
@@ -184,7 +184,7 @@
                 android:textSize="12.5sp" />
         </LinearLayout>
 
-        <View
+        <FrameLayout
             android:id="@+id/planner_div_2"
             android:layout_width="match_parent"
             android:layout_height="1dp"
