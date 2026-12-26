@@ -1172,6 +1172,55 @@
     }
   };
 
+  function countVisibleAlphaPixels(srcCanvas) {
+    const pw = 64;
+    const ph = 64;
+    const p = document.createElement('canvas');
+    p.width = pw;
+    p.height = ph;
+    try {
+      const pctx = p.getContext('2d');
+      if (!pctx) return 0;
+      pctx.drawImage(srcCanvas, 0, 0, pw, ph);
+      const data = pctx.getImageData(0, 0, pw, ph).data;
+      let count = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 16) count++;
+      }
+      return count;
+    } finally {
+      p.width = 0;
+      p.height = 0;
+    }
+  }
+
+  function readWebGlToCanvas(gl) {
+    const glW = gl.drawingBufferWidth || canvas.width || 0;
+    const glH = gl.drawingBufferHeight || canvas.height || 0;
+    if (glW <= 0 || glH <= 0) return null;
+    const pixels = new Uint8Array(glW * glH * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, glW, glH, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    const raw = document.createElement('canvas');
+    raw.width = glW;
+    raw.height = glH;
+    const rctx = raw.getContext('2d');
+    if (!rctx) {
+      raw.width = 0;
+      raw.height = 0;
+      return null;
+    }
+    const imgData = rctx.createImageData(glW, glH);
+    const rowBytes = glW * 4;
+    for (let y = 0; y < glH; y++) {
+      const srcOff = (glH - 1 - y) * rowBytes;
+      const dstOff = y * rowBytes;
+      imgData.data.set(pixels.subarray(srcOff, srcOff + rowBytes), dstOff);
+    }
+    rctx.putImageData(imgData, 0, 0);
+    return raw;
+  }
+
   window.StageAPI.captureCostumeSnapshot = function (requestId, expectedCostumeId) {
     const reqId = String(requestId || '');
     const expectedId = expectedCostumeId ? String(expectedCostumeId) : '';
@@ -1181,8 +1230,9 @@
       } catch (_) {}
     };
 
-    let src = null;
+    let readback = null;
     let out = null;
+    let saved = null;
     try {
       const gl = app.renderer?.gl;
       if (!model || isLoadingModel || !gl || (gl.isContextLost && gl.isContextLost())) {
@@ -1193,24 +1243,51 @@
         reply('');
         return;
       }
-      const extract = app.renderer?.extract;
-      if (!extract || typeof extract.canvas !== 'function') {
+      const w = app.renderer.screen.width || window.innerWidth || 0;
+      const h = app.renderer.screen.height || window.innerHeight || 0;
+      if (w <= 0 || h <= 0 || !canvas.width || !canvas.height) {
         reply('');
         return;
       }
+
+      saved = {
+        x: model.x,
+        y: model.y,
+        sx: model.scale.x,
+        sy: model.scale.y,
+        ax: model.anchor.x,
+        ay: model.anchor.y,
+      };
+      const modelW = model.internalModel?.width || w;
+      const modelH = model.internalModel?.height || h;
+      const fitScale = Math.min((w * 0.90) / modelW, (h * 0.92) / modelH);
+      model.scale.set(fitScale);
+      model.anchor.set(0.5, 0.5);
+      model.x = w * 0.5;
+      model.y = h * 0.5;
+
       if (typeof model.update === 'function') {
         try { model.update(16); } catch (_) {}
       }
       app.render();
-      src = extract.canvas(model);
-      if (!src || !src.width || !src.height) {
-        reply('');
-        return;
+      try { gl.finish(); } catch (_) {}
+
+      let sourceCanvas = canvas;
+      if (countVisibleAlphaPixels(sourceCanvas) < 16) {
+        readback = readWebGlToCanvas(gl);
+        if (!readback || countVisibleAlphaPixels(readback) < 16) {
+          reply('');
+          return;
+        }
+        sourceCanvas = readback;
       }
+
+      const srcW = sourceCanvas.width;
+      const srcH = sourceCanvas.height;
       const maxEdge = 512;
-      const scale = Math.min(1, maxEdge / Math.max(src.width, src.height));
-      const outW = Math.max(1, Math.round(src.width * scale));
-      const outH = Math.max(1, Math.round(src.height * scale));
+      const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+      const outW = Math.max(1, Math.round(srcW * scale));
+      const outH = Math.max(1, Math.round(srcH * scale));
       out = document.createElement('canvas');
       out.width = outW;
       out.height = outH;
@@ -1219,17 +1296,26 @@
         reply('');
         return;
       }
-      ctx.fillStyle = '#E6E8EC';
+      ctx.fillStyle = '#D8DCE4';
       ctx.fillRect(0, 0, outW, outH);
-      ctx.drawImage(src, 0, 0, outW, outH);
+      ctx.drawImage(sourceCanvas, 0, 0, outW, outH);
       const dataUrl = out.toDataURL('image/jpeg', 0.85);
       reply(dataUrl);
     } catch (_) {
       reply('');
     } finally {
-      if (src) {
-        src.width = 0;
-        src.height = 0;
+      if (saved && model) {
+        try {
+          model.scale.set(saved.sx, saved.sy);
+          model.anchor.set(saved.ax, saved.ay);
+          model.x = saved.x;
+          model.y = saved.y;
+          app.render();
+        } catch (_) {}
+      }
+      if (readback) {
+        readback.width = 0;
+        readback.height = 0;
       }
       if (out) {
         out.width = 0;
