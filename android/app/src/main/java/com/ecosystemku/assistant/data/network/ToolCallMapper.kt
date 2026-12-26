@@ -106,6 +106,7 @@ object ToolCallMapper {
 
     private fun JsonObject.str(key: String): String {
         val prim = this[key] as? JsonPrimitive ?: return ""
+        if (prim is kotlinx.serialization.json.JsonNull) return ""
         return prim.content.trim()
     }
 

@@ -399,7 +399,8 @@ class RemPromptBuilder(
                     activeParticleLabel = req.activeParticleLabel,
                     stageWallpaperLabel = req.stageWallpaperLabel,
                     isStageHidden = req.isStageHidden,
-                    availableCostumeNames = req.availableCostumeNames
+                    availableCostumeNames = req.availableCostumeNames,
+                    allowStageControl = !req.isTemporaryReadOnly
                 )
             )
             if (imageAttachments.isNotEmpty()) {
@@ -1119,7 +1120,8 @@ class RemPromptBuilder(
             activeParticleLabel: String?,
             stageWallpaperLabel: String?,
             isStageHidden: Boolean,
-            availableCostumeNames: List<String> = emptyList()
+            availableCostumeNames: List<String> = emptyList(),
+            allowStageControl: Boolean = true
         ): String {
             val costume = activeCostumeName?.trim()?.takeIf { it.isNotEmpty() }
             val particle = activeParticleLabel?.trim()?.takeIf { it.isNotEmpty() }
@@ -1138,10 +1140,15 @@ class RemPromptBuilder(
             } else {
                 ""
             }
+            val controlNote = if (allowStageControl) {
+                " Hanya ubah kostum/partikel/panggung jika Tuan meminta secara eksplisit."
+            } else {
+                ""
+            }
             return "\n\n## Kondisi Panggung Saat Ini\n" +
                 "- ${parts.joinToString(", ")}.\n" +
                 costumeListLine +
-                "- Sebutkan detail panggung hanya jika relevan atau ditanya Tuan (jangan diulang tiap balasan). Hanya ubah kostum/partikel/panggung jika Tuan meminta secara eksplisit."
+                "- Sebutkan detail panggung hanya jika relevan atau ditanya Tuan (jangan diulang tiap balasan).$controlNote"
         }
 
         fun detectFocusedDomains(userMessage: String): Set<FocusDomain> {

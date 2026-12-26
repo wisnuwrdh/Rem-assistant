@@ -921,6 +921,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var stageScheduleTickerJob: Job? = null
     private var pendingScheduledCostumeSlotKey: String? = null
     @Volatile
+    private var pendingChatCostumeId: String? = null
+    @Volatile
     private var pendingDescribeCostumeId: String? = null
     @Volatile
     private var pendingDescribeIsAuto: Boolean = false
@@ -1407,8 +1409,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             audioManager.isSpeaking.collect { speaking ->
                 _uiState.update { it.copy(isSpeaking = speaking) }
-                if (!speaking && pendingScheduledCostumeSlotKey != null) {
-                    evaluateStageSchedule()
+                if (!speaking) {
+                    flushPendingCostumeSwitch()
                 }
                 ambientController.setSpeaking(speaking)
             }
@@ -1428,8 +1430,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             _uiState.map { it.isThinking }.distinctUntilChanged().collect { thinking ->
-                if (!thinking && pendingScheduledCostumeSlotKey != null) {
-                    evaluateStageSchedule()
+                if (!thinking) {
+                    flushPendingCostumeSwitch()
                 }
             }
         }
@@ -2357,6 +2359,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteCostume(id: String) {
         viewModelScope.launch {
+            if (pendingChatCostumeId == id) {
+                pendingChatCostumeId = null
+            }
             if (pendingDescribeCostumeId == id) {
                 pendingDescribeCostumeId = null
                 pendingDescribeIsAuto = false
@@ -2437,6 +2442,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         editor.apply()
         pendingScheduledCostumeSlotKey = null
+        pendingChatCostumeId = null
         if (pendingDescribeCostumeId != target.id) {
             pendingDescribeCostumeId = null
             pendingDescribeIsAuto = false
@@ -2460,14 +2466,31 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         showBannerMessage("Kostum Rem diubah ke ${target.displayName}")
     }
 
-    fun executeStageCostumeCommand(query: String) {
-        if (isCostumeSwitchBlocked()) {
-            showBannerMessage("Kostum tidak dapat diubah saat ini (tunggu proses selesai atau akhiri panggilan).")
+    private fun flushPendingCostumeSwitch() {
+        if (isCostumeSwitchBlocked()) return
+        val pendingChatId = pendingChatCostumeId
+        if (pendingChatId != null) {
+            pendingChatCostumeId = null
+            setRemCostume(pendingChatId)
             return
         }
+        if (pendingScheduledCostumeSlotKey != null) {
+            evaluateStageSchedule()
+        }
+    }
+
+    fun executeStageCostumeCommand(query: String) {
         val options = _uiState.value.availableCostumes.ifEmpty { CostumeStore.builtInOptions() }
         when (val res = StageCommandResolver.resolveCostume(query, options)) {
-            is TargetResolution.Found -> setRemCostume(res.item.id)
+            is TargetResolution.Found -> {
+                if (isCostumeSwitchBlocked()) {
+                    pendingChatCostumeId = res.item.id
+                    pendingScheduledCostumeSlotKey = null
+                    showBannerMessage("Kostum akan diganti ke ${res.item.displayName} setelah Rem selesai bicara.")
+                } else {
+                    setRemCostume(res.item.id)
+                }
+            }
             is TargetResolution.Ambiguous -> {
                 val names = res.candidates.joinToString(", ") { it.displayName }
                 showBannerMessage("Beberapa kostum cocok dengan \"$query\": $names.")
@@ -2486,10 +2509,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             showBannerMessage("Efek partikel \"$effectQuery\" tidak dikenal. Tersedia: $allLabels.")
             return
         }
-        val nextDensity = cmd.density?.id ?: displayedStageParticleDensity
+        val effectiveDensity = if (cmd.effect == StageParticleEffect.NONE) null else cmd.density
+        val nextDensity = effectiveDensity?.id ?: displayedStageParticleDensity
         val nextEffect = cmd.effect?.id ?: displayedStageParticleEffect
         val editor = asistenPrefs.edit()
-        if (cmd.density != null) {
+        if (effectiveDensity != null) {
             editor.putString(StageSchedulePrefsKeys.PREF_PARTICLE_DENSITY, nextDensity)
             displayedStageParticleDensity = nextDensity
         }
@@ -2508,7 +2532,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 stageParticleEffect = if (cmd.effect != null) nextEffect else it.stageParticleEffect,
-                stageParticleDensity = if (cmd.density != null) nextDensity else it.stageParticleDensity,
+                stageParticleDensity = if (effectiveDensity != null) nextDensity else it.stageParticleDensity,
                 activeScheduleSlotId = nextSlotId
             )
         }
@@ -2516,7 +2540,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val effObj = StageParticleEffect.fromIdOrDefault(nextEffect)
         val denObj = StageParticleDensity.fromIdOrDefault(nextDensity)
         val label = if (effObj == StageParticleEffect.NONE) {
-            "Partikel panggung dimatikan"
+            if (cmd.effect == null && cmd.density != null) {
+                "Kepadatan partikel disetel ke ${denObj.label} (partikel saat ini masih mati)"
+            } else {
+                "Partikel panggung dimatikan"
+            }
         } else {
             "Partikel panggung: ${effObj.label} (${denObj.label})"
         }
@@ -4862,9 +4890,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
         syncStageActive()
         resetIdleTimer()
-        if (pendingScheduledCostumeSlotKey != null) {
-            evaluateStageSchedule()
-        }
+        flushPendingCostumeSwitch()
         ambientController.setCallModeActive(false)
     }
 

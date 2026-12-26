@@ -10,9 +10,11 @@ data class StageParticleCommand(
 
 object StageCommandResolver {
 
-    private val COSTUME_PREFIXES = listOf(
-        "ganti ke ", "ubah ke ", "pindah ke ", "pakai ", "ganti ",
-        "kostum ", "baju ", "pakaian ", "outfit ", "costume ", "ke "
+    private val VERB_PREFIXES = listOf(
+        "ganti ke", "ubah ke", "pindah ke", "pakai", "ganti", "ubah"
+    )
+    private val NOUN_PREFIXES = listOf(
+        "kostum", "baju", "pakaian", "outfit", "costume"
     )
     private val MULTI_SPACE = Regex("\\s+")
     private val NON_ALNUM = Regex("[^a-z0-9]+")
@@ -30,7 +32,7 @@ object StageCommandResolver {
 
     private val EFFECT_MATCHERS: List<Pair<StageParticleEffect, List<String>>> = listOf(
         StageParticleEffect.NONE to listOf(
-            "matikan", "mati", "nonaktif", "hilangkan", "hapus", "tanpa", "berhenti", "bersihkan", "stop", "off", "none"
+            "matikan", "mati", "nonaktifkan", "nonaktif", "hilangkan", "hapus", "tanpa", "berhenti", "bersihkan", "stop", "off", "none"
         ),
         StageParticleEffect.AUTUMN to listOf("daun gugur", "musim gugur", "gugur", "autumn", "maple"),
         StageParticleEffect.LEAVES to listOf("daun hijau", "leaves", "leaf", "daun", "hijau"),
@@ -48,7 +50,10 @@ object StageCommandResolver {
         "sembunyikan", "sembunyi", "hilangkan", "nonaktifkan", "nonaktif", "matikan", "tutup", "hide", "hidden", "off"
     )
     private val SHOW_KEYWORDS = listOf(
-        "tampilkan", "tampil", "munculkan", "muncul", "aktifkan", "aktif", "lihatkan", "buka", "show", "visible", "on"
+        "tampilkan", "tampil", "munculkan", "muncul", "aktifkan", "aktif", "lihatkan", "buka", "show", "visible", "unhide", "on"
+    )
+    private val NEGATION_KEYWORDS = listOf(
+        "jangan", "tidak usah", "ga usah", "gak usah", "gk usah", "batal", "batalin"
     )
 
     fun resolveCostume(
@@ -56,42 +61,54 @@ object StageCommandResolver {
         availableCostumes: List<CostumeOption>
     ): TargetResolution<CostumeOption> {
         if (availableCostumes.isEmpty()) return TargetResolution.NotFound
-        val rawNorm = normalizeText(query)
-        if (rawNorm.isEmpty()) return TargetResolution.NotFound
+        val rawClean = normalizeCostumeText(query)
+        if (rawClean.isEmpty()) return TargetResolution.NotFound
 
-        val stripped = stripCostumePrefixes(rawNorm)
-        val slug = stripped.replace(NON_ALNUM, "_").trim('_')
+        val afterVerbs = stripPrefixes(rawClean, VERB_PREFIXES)
+        if (afterVerbs.isEmpty()) return TargetResolution.NotFound
 
-        // 1. Exact id or displayName match
+        // 1. Exact id or displayName match (checks both raw and verb-stripped so "pakai baju tidur" hits "Baju Tidur")
+        val afterVerbsSlug = afterVerbs.replace(' ', '_')
         val exact = availableCostumes.firstOrNull { opt ->
             val optId = opt.id.lowercase(Locale.ROOT)
-            val optName = normalizeText(opt.displayName)
-            optId == rawNorm || optId == stripped || optId == slug || optName == rawNorm || optName == stripped
+            val optName = normalizeCostumeText(opt.displayName)
+            optId == rawClean.replace(' ', '_') ||
+                optId == afterVerbsSlug ||
+                optName == rawClean ||
+                optName == afterVerbs
         }
         if (exact != null) return TargetResolution.Found(exact)
 
-        // 2. Substring match on displayName or id words
+        val stripped = stripPrefixes(afterVerbs, NOUN_PREFIXES)
+        if (stripped.isEmpty()) return TargetResolution.NotFound
+
+        val strippedExact = availableCostumes.firstOrNull { opt ->
+            val optId = opt.id.lowercase(Locale.ROOT)
+            val optName = normalizeCostumeText(opt.displayName)
+            optId == stripped.replace(' ', '_') || optName == stripped
+        }
+        if (strippedExact != null) return TargetResolution.Found(strippedExact)
+
+        // 2. Substring match (require length >= 3 or whole-word match for 2-char queries)
         val subMatches = availableCostumes.filter { opt ->
-            val optName = normalizeText(opt.displayName)
-            val optIdWords = opt.id.lowercase(Locale.ROOT).replace('_', ' ')
-            stripped.isNotEmpty() && (optName.contains(stripped) || optIdWords.contains(stripped))
+            val optName = normalizeCostumeText(opt.displayName)
+            val optIdWords = opt.id.lowercase(Locale.ROOT).replace(NON_ALNUM, " ").trim()
+            if (stripped.length >= 3) {
+                optName.contains(stripped) || optIdWords.contains(stripped)
+            } else if (stripped.length >= 2) {
+                containsTerm(optName, stripped) || containsTerm(optIdWords, stripped)
+            } else {
+                false
+            }
         }
         if (subMatches.size == 1) return TargetResolution.Found(subMatches.first())
         if (subMatches.size > 1) return TargetResolution.Ambiguous(subMatches)
 
-        // 3. Built-in alias match (only if query didn't match any costume name directly)
-        for ((builtInId, aliases) in BUILT_IN_ALIASES) {
-            if (aliases.any { containsTerm(stripped, it) }) {
-                val match = availableCostumes.firstOrNull { it.id == builtInId }
-                if (match != null) return TargetResolution.Found(match)
-            }
-        }
-
-        // 4. Token-subset match
+        // 3. Token-subset match (runs before built-in aliases so custom "Seragam Pelayan Kafe" wins for "kafe pelayan")
         val qTokens = stripped.split(' ').filter { it.length >= 2 }.toSet()
         if (qTokens.isNotEmpty()) {
             val tokenMatches = availableCostumes.filter { opt ->
-                val optTokens = (normalizeText(opt.displayName) + " " + opt.id.replace('_', ' '))
+                val optTokens = (normalizeCostumeText(opt.displayName) + " " + opt.id.lowercase(Locale.ROOT).replace(NON_ALNUM, " "))
                     .split(' ')
                     .filter { it.isNotEmpty() }
                     .toSet()
@@ -101,6 +118,15 @@ object StageCommandResolver {
             if (tokenMatches.size > 1) return TargetResolution.Ambiguous(tokenMatches)
         }
 
+        // 4. Built-in alias match (collect all matching built-in IDs to detect ambiguity)
+        val aliasMatches = BUILT_IN_ALIASES.entries.mapNotNull { (builtInId, aliases) ->
+            if (aliases.any { containsTerm(stripped, it) }) {
+                availableCostumes.firstOrNull { it.id == builtInId }
+            } else null
+        }
+        if (aliasMatches.size == 1) return TargetResolution.Found(aliasMatches.first())
+        if (aliasMatches.size > 1) return TargetResolution.Ambiguous(aliasMatches)
+
         return TargetResolution.NotFound
     }
 
@@ -108,12 +134,16 @@ object StageCommandResolver {
         effectQuery: String,
         densityQuery: String? = null
     ): StageParticleCommand {
-        val normEffect = normalizeText(effectQuery)
+        val normEffect = normalizeCompounds(normalizeText(effectQuery))
         val normDensity = normalizeText(densityQuery.orEmpty())
 
-        val explicitDensity = matchDensity(normDensity)
-        val inferredDensity = explicitDensity ?: matchDensity(normEffect)
         val matchedEffect = matchEffect(normEffect)
+        val explicitDensity = matchDensity(normDensity)
+        val inferredDensity = if (matchedEffect == StageParticleEffect.NONE) {
+            null
+        } else {
+            explicitDensity ?: matchDensity(normEffect)
+        }
 
         return StageParticleCommand(
             effect = matchedEffect,
@@ -123,14 +153,19 @@ object StageCommandResolver {
 
     /**
      * Mengembalikan `true` jika panggung harus disembunyikan, `false` jika ditampilkan,
-     * atau `null` jika perintah tidak dikenali.
+     * atau `null` jika perintah tidak dikenali / ambigu / mengandung negasi.
      */
     fun resolveStageHidden(query: String): Boolean? {
-        val norm = normalizeText(query)
+        val norm = normalizeCompounds(normalizeText(query))
         if (norm.isEmpty()) return null
-        if (HIDE_KEYWORDS.any { containsTerm(norm, it) }) return true
-        if (SHOW_KEYWORDS.any { containsTerm(norm, it) }) return false
-        return null
+        if (NEGATION_KEYWORDS.any { containsTerm(norm, it) }) return null
+        val wantsHide = HIDE_KEYWORDS.any { containsTerm(norm, it) }
+        val wantsShow = SHOW_KEYWORDS.any { containsTerm(norm, it) }
+        return when {
+            wantsHide && !wantsShow -> true
+            wantsShow && !wantsHide -> false
+            else -> null
+        }
     }
 
     private fun matchDensity(norm: String): StageParticleDensity? {
@@ -152,15 +187,25 @@ object StageCommandResolver {
     private fun normalizeText(raw: String): String =
         raw.trim().lowercase(Locale.ROOT).replace(MULTI_SPACE, " ")
 
-    private fun stripCostumePrefixes(input: String): String {
-        var current = input
+    private fun normalizeCostumeText(raw: String): String =
+        raw.trim().lowercase(Locale.ROOT).replace(NON_ALNUM, " ").replace(MULTI_SPACE, " ").trim()
+
+    private fun normalizeCompounds(raw: String): String =
+        raw.replace("non-aktifkan", "nonaktifkan").replace("non-aktif", "nonaktif")
+
+    private fun stripPrefixes(input: String, prefixes: List<String>): String {
+        var current = input.trim()
         var changed = true
-        while (changed) {
+        while (changed && current.isNotEmpty()) {
             changed = false
-            for (prefix in COSTUME_PREFIXES) {
-                if (current.startsWith(prefix)) {
-                    current = current.removePrefix(prefix).trim()
+            for (prefix in prefixes) {
+                if (current == prefix) {
+                    return ""
+                }
+                if (current.startsWith("$prefix ")) {
+                    current = current.removePrefix("$prefix ").trim()
                     changed = true
+                    break
                 }
             }
         }

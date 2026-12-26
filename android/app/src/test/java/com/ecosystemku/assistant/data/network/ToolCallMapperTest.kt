@@ -368,15 +368,30 @@ class ToolCallMapperTest {
                     name = "device_action",
                     arguments = """{"action":"set_costume","target":""}"""
                 )
+            ),
+            LlmToolCallDto(
+                id = "st_null_costume",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"set_costume","target":null}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "st_null_density",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"set_particle","target":"sakura","density":null}"""
+                )
             )
         )
 
         val mapped = ToolCallMapper.mapToolCalls(calls)
-        assertEquals(4, mapped.deviceActions.size)
+        assertEquals(5, mapped.deviceActions.size)
         assertEquals(SseTagParser.DeviceChatAction.SetStageCostume("baju renang"), mapped.deviceActions[0])
         assertEquals(SseTagParser.DeviceChatAction.SetStageParticle("salju", "lebat"), mapped.deviceActions[1])
         assertEquals(SseTagParser.DeviceChatAction.SetStageHidden(true), mapped.deviceActions[2])
         assertEquals(SseTagParser.DeviceChatAction.SetStageHidden(false), mapped.deviceActions[3])
+        assertEquals(SseTagParser.DeviceChatAction.SetStageParticle("sakura", null), mapped.deviceActions[4])
     }
 }
 

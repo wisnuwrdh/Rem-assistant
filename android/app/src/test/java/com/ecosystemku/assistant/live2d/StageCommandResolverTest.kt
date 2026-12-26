@@ -50,6 +50,19 @@ class StageCommandResolverTest {
 
         assertTrue(StageCommandResolver.resolveCostume("armor besi", sampleCostumes) is TargetResolution.NotFound)
         assertTrue(StageCommandResolver.resolveCostume("   ", sampleCostumes) is TargetResolution.NotFound)
+        assertTrue(StageCommandResolver.resolveCostume("ganti ke", sampleCostumes) is TargetResolution.NotFound)
+        assertTrue(StageCommandResolver.resolveCostume("ke", sampleCostumes) is TargetResolution.NotFound)
+
+        val extraCostumes = sampleCostumes + listOf(
+            CostumeOption("seragam_pelayan_kafe", "Seragam Pelayan Kafe", false, "/costumes/x/Character.model3.json"),
+            CostumeOption("gaun_tidur", "Gaun Tidur", false, "/costumes/y/Character.model3.json")
+        )
+        val exactSleep = StageCommandResolver.resolveCostume("pakai baju tidur", extraCostumes)
+        assertEquals("baju_tidur", (exactSleep as TargetResolution.Found).item.id)
+        val tokenFirst = StageCommandResolver.resolveCostume("kafe pelayan", extraCostumes)
+        assertEquals("seragam_pelayan_kafe", (tokenFirst as TargetResolution.Found).item.id)
+        val dualAlias = StageCommandResolver.resolveCostume("dari pelayan ke bikini", sampleCostumes)
+        assertTrue(dualAlias is TargetResolution.Ambiguous)
     }
 
     @Test
@@ -66,8 +79,12 @@ class StageCommandResolverTest {
         assertEquals(StageParticleEffect.FIREFLIES, fireflies.effect)
         assertNull(fireflies.density)
 
-        val off = StageCommandResolver.resolveParticle("matikan partikel")
+        val off = StageCommandResolver.resolveParticle("matikan partikel biasa")
         assertEquals(StageParticleEffect.NONE, off.effect)
+        assertNull(off.density)
+
+        val nonAktif = StageCommandResolver.resolveParticle("non-aktif")
+        assertEquals(StageParticleEffect.NONE, nonAktif.effect)
 
         val densityOnly = StageCommandResolver.resolveParticle("deras")
         assertNull(densityOnly.effect)
@@ -82,8 +99,13 @@ class StageCommandResolverTest {
     fun resolveStageHiddenParsesHideShowAndUnknown() {
         assertEquals(true, StageCommandResolver.resolveStageHidden("sembunyikan"))
         assertEquals(true, StageCommandResolver.resolveStageHidden("hide"))
+        assertEquals(true, StageCommandResolver.resolveStageHidden("non-aktif"))
+        assertEquals(true, StageCommandResolver.resolveStageHidden("non-aktifkan panggung"))
         assertEquals(false, StageCommandResolver.resolveStageHidden("tampilkan panggung"))
         assertEquals(false, StageCommandResolver.resolveStageHidden("show"))
+        assertEquals(false, StageCommandResolver.resolveStageHidden("unhide"))
+        assertNull(StageCommandResolver.resolveStageHidden("jangan sembunyikan"))
+        assertNull(StageCommandResolver.resolveStageHidden("tampilkan atau sembunyikan"))
         assertNull(StageCommandResolver.resolveStageHidden("besok aja"))
         assertNull(StageCommandResolver.resolveStageHidden(""))
     }
