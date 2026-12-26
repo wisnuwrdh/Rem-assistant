@@ -52,8 +52,9 @@ object CostumeVisionDescriber {
                 )
             ),
             temperature = 0.2,
-            maxTokens = 400,
-            forVision = true
+            maxTokens = 2048,
+            forVision = true,
+            reasoningEffort = "low"
         ).mapCatching { raw ->
             val cleaned = cleanDescriptionOutput(raw)
             if (cleaned.isEmpty()) {

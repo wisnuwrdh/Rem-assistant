@@ -77,7 +77,41 @@ object DirectLlmClient {
         messages: List<ChatTurnDto>,
         temperature: Double = 0.6,
         maxTokens: Int = 700,
-        forVision: Boolean = false
+        forVision: Boolean = false,
+        reasoningEffort: String? = null
+    ): Result<String> {
+        val first = executeCompletionCall(
+            httpClient = httpClient,
+            messages = messages,
+            temperature = temperature,
+            maxTokens = maxTokens,
+            forVision = forVision,
+            reasoningEffort = reasoningEffort
+        )
+        if (first.isSuccess || reasoningEffort.isNullOrBlank()) return first
+        val err = first.exceptionOrNull()
+        if (err is ReasoningUnsupportedException) {
+            return executeCompletionCall(
+                httpClient = httpClient,
+                messages = messages,
+                temperature = temperature,
+                maxTokens = maxTokens,
+                forVision = forVision,
+                reasoningEffort = null
+            )
+        }
+        return first
+    }
+
+    private class ReasoningUnsupportedException(message: String) : IllegalStateException(message)
+
+    private suspend fun executeCompletionCall(
+        httpClient: OkHttpClient,
+        messages: List<ChatTurnDto>,
+        temperature: Double,
+        maxTokens: Int,
+        forVision: Boolean,
+        reasoningEffort: String?
     ): Result<String> = withContext(Dispatchers.IO) {
         val config = resolveActiveConfig(forVision) ?: return@withContext Result.failure(
             IllegalStateException(LLM_MISSING_MESSAGE)
@@ -90,6 +124,7 @@ object DirectLlmClient {
                 temperature = temperature,
                 maxTokens = maxTokens,
                 stream = false,
+                reasoningEffort = reasoningEffort,
                 json = json
             )
             Request.Builder()
@@ -118,6 +153,14 @@ object DirectLlmClient {
                                     error("quota")
                                 }
                                 val upstreamMsg = extractErrorMessage(raw)
+                                if (!reasoningEffort.isNullOrBlank() &&
+                                    (resp.code == 400 || resp.code == 422) &&
+                                    ChatSseClient.isReasoningEffortUnsupportedError(raw, upstreamMsg)
+                                ) {
+                                    throw ReasoningUnsupportedException(
+                                        upstreamMsg ?: "reasoning_effort unsupported (${resp.code})"
+                                    )
+                                }
                                 val msg = when {
                                     resp.code == 401 || resp.code == 403 ->
                                         upstreamMsg ?: "API Key LLM ditolak (${resp.code})"
@@ -132,7 +175,7 @@ object DirectLlmClient {
 
                             val content = extractCompletionContent(raw)
                             if (content.isBlank()) {
-                                error("Respons AI kosong")
+                                error(extractEmptyCompletionHint(raw))
                             }
                             content
                         }
@@ -141,6 +184,35 @@ object DirectLlmClient {
                 }
             })
         }
+    }
+
+    internal fun extractEmptyCompletionHint(rawJson: String): String {
+        if (rawJson.isBlank()) return "Respons AI kosong"
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val choices = root["choices"] as? JsonArray ?: return@runCatching "Respons AI kosong"
+            val first = choices.firstOrNull() as? JsonObject ?: return@runCatching "Respons AI kosong"
+            val finishReason = (first["finish_reason"] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+                ?.trim()
+                ?.lowercase()
+                .orEmpty()
+            val message = first["message"] as? JsonObject
+            val refusal = extractContentText(message?.get("refusal"))?.trim().orEmpty()
+            val hasReasoning = !extractContentText(message?.get("reasoning_content")).isNullOrBlank() ||
+                !extractContentText(message?.get("reasoning")).isNullOrBlank()
+
+            when {
+                refusal.isNotEmpty() -> "AI menolak permintaan: ${refusal.take(120)}"
+                finishReason == "content_filter" -> "Respons AI kosong (diblokir filter keamanan model)"
+                finishReason == "length" && hasReasoning -> "Respons AI kosong (batas token habis saat berpikir/reasoning)"
+                finishReason == "length" -> "Respons AI kosong (terpotong batas max_tokens)"
+                hasReasoning -> "Respons AI kosong (model hanya mengirim reasoning tanpa jawaban akhir)"
+                finishReason.isNotEmpty() && finishReason != "stop" -> "Respons AI kosong ($finishReason)"
+                else -> "Respons AI kosong"
+            }
+        }.getOrDefault("Respons AI kosong")
     }
 
     fun extractContentText(element: JsonElement?): String? {

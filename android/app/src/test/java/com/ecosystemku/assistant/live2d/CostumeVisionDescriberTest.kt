@@ -36,4 +36,35 @@ class CostumeVisionDescriberTest {
             CostumeVisionDescriber.cleanDescriptionOutput("Gaun biru tua. <think>partial")
         )
     }
+
+    @Test
+    fun extractEmptyCompletionHintExplainsLengthFilterAndRefusal() {
+        val lengthWithReasoning = """{"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"analyzing lace dress"}}]}"""
+        assertTrue(
+            com.ecosystemku.assistant.data.network.DirectLlmClient
+                .extractEmptyCompletionHint(lengthWithReasoning)
+                .contains("reasoning")
+        )
+
+        val contentFilter = """{"choices":[{"finish_reason":"content_filter","message":{"content":""}}]}"""
+        assertTrue(
+            com.ecosystemku.assistant.data.network.DirectLlmClient
+                .extractEmptyCompletionHint(contentFilter)
+                .contains("keamanan")
+        )
+
+        val refusal = """{"choices":[{"finish_reason":"stop","message":{"content":"","refusal":"Cannot describe image"}}]}"""
+        assertTrue(
+            com.ecosystemku.assistant.data.network.DirectLlmClient
+                .extractEmptyCompletionHint(refusal)
+                .contains("Cannot describe image")
+        )
+
+        val unexpectedReason = """{"choices":[{"finish_reason":"recitation","message":{"content":""}}]}"""
+        assertEquals(
+            "Respons AI kosong (recitation)",
+            com.ecosystemku.assistant.data.network.DirectLlmClient
+                .extractEmptyCompletionHint(unexpectedReason)
+        )
+    }
 }
