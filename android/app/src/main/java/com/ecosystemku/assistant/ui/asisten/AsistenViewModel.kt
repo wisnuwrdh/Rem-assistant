@@ -114,6 +114,7 @@ import com.ecosystemku.assistant.domain.asisten.RemEmotionalState
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.domain.asisten.RemVoiceClipSelector
 import com.ecosystemku.assistant.domain.asisten.SubAppSnapshotLoader
+import com.ecosystemku.assistant.domain.asisten.TargetResolution
 import com.ecosystemku.assistant.live2d.AndroidCostumeBaseAssetsProvider
 import com.ecosystemku.assistant.live2d.CostumeOption
 import com.ecosystemku.assistant.live2d.CostumePrefsKeys
@@ -121,6 +122,7 @@ import com.ecosystemku.assistant.live2d.CostumeStore
 import com.ecosystemku.assistant.live2d.CostumeVisionDescriber
 import com.ecosystemku.assistant.live2d.Live2DStageCallbacks
 import com.ecosystemku.assistant.live2d.ResolvedSlotOccurrence
+import com.ecosystemku.assistant.live2d.StageCommandResolver
 import com.ecosystemku.assistant.live2d.StageParticleDensity
 import com.ecosystemku.assistant.live2d.StageParticleEffect
 import com.ecosystemku.assistant.live2d.StageScheduleCodec
@@ -1049,7 +1051,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             stageWallpaperLabel = StagePromptContextFormatter.resolveWallpaperLabel(
                 displayedStageWallpaperFile,
                 st.stageWallpaperDim
-            )
+            ),
+            availableCostumeNames = st.availableCostumes.map { it.displayName }
         )
     }
 
@@ -2455,6 +2458,69 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             modelUrl = if (target.isBuiltIn) null else target.versionedModelUrl()
         )
         showBannerMessage("Kostum Rem diubah ke ${target.displayName}")
+    }
+
+    fun executeStageCostumeCommand(query: String) {
+        if (isCostumeSwitchBlocked()) {
+            showBannerMessage("Kostum tidak dapat diubah saat ini (tunggu proses selesai atau akhiri panggilan).")
+            return
+        }
+        val options = _uiState.value.availableCostumes.ifEmpty { CostumeStore.builtInOptions() }
+        when (val res = StageCommandResolver.resolveCostume(query, options)) {
+            is TargetResolution.Found -> setRemCostume(res.item.id)
+            is TargetResolution.Ambiguous -> {
+                val names = res.candidates.joinToString(", ") { it.displayName }
+                showBannerMessage("Beberapa kostum cocok dengan \"$query\": $names.")
+            }
+            TargetResolution.NotFound -> {
+                val names = options.joinToString(", ") { it.displayName }
+                showBannerMessage("Kostum \"$query\" tidak ditemukan. Tersedia: $names.")
+            }
+        }
+    }
+
+    fun executeStageParticleCommand(effectQuery: String, densityQuery: String?) {
+        val cmd = StageCommandResolver.resolveParticle(effectQuery, densityQuery)
+        if (cmd.effect == null && cmd.density == null) {
+            val allLabels = StageParticleEffect.entries.joinToString(", ") { it.label }
+            showBannerMessage("Efek partikel \"$effectQuery\" tidak dikenal. Tersedia: $allLabels.")
+            return
+        }
+        val nextDensity = cmd.density?.id ?: displayedStageParticleDensity
+        val nextEffect = cmd.effect?.id ?: displayedStageParticleEffect
+        val editor = asistenPrefs.edit()
+        if (cmd.density != null) {
+            editor.putString(StageSchedulePrefsKeys.PREF_PARTICLE_DENSITY, nextDensity)
+            displayedStageParticleDensity = nextDensity
+        }
+        var nextSlotId = _uiState.value.activeScheduleSlotId
+        if (cmd.effect != null) {
+            val schedule = loadStageSchedule()
+            val occurrence = currentCycleOccurrence(schedule)
+            nextSlotId = occurrence.slotEnum.id
+            editor.putString(StageSchedulePrefsKeys.PREF_PARTICLE_MANUAL, nextEffect)
+            if (schedule.particleScheduleEnabled) {
+                editor.putString(StageSchedulePrefsKeys.PREF_PARTICLE_LAST_KEY, occurrence.cycleKey)
+            }
+            displayedStageParticleEffect = nextEffect
+        }
+        editor.apply()
+        _uiState.update {
+            it.copy(
+                stageParticleEffect = if (cmd.effect != null) nextEffect else it.stageParticleEffect,
+                stageParticleDensity = if (cmd.density != null) nextDensity else it.stageParticleDensity,
+                activeScheduleSlotId = nextSlotId
+            )
+        }
+        stageController.setParticle(nextEffect, nextDensity)
+        val effObj = StageParticleEffect.fromIdOrDefault(nextEffect)
+        val denObj = StageParticleDensity.fromIdOrDefault(nextDensity)
+        val label = if (effObj == StageParticleEffect.NONE) {
+            "Partikel panggung dimatikan"
+        } else {
+            "Partikel panggung: ${effObj.label} (${denObj.label})"
+        }
+        showBannerMessage(label)
     }
 
     fun setIncludeCostumesInManualBackup(enabled: Boolean) {

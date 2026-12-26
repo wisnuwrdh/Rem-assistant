@@ -127,7 +127,8 @@ data class PromptBuildRequest(
     val activeCostumeName: String? = null,
     val activeParticleLabel: String? = null,
     val stageWallpaperLabel: String? = null,
-    val isStageHidden: Boolean = false
+    val isStageHidden: Boolean = false,
+    val availableCostumeNames: List<String> = emptyList()
 )
 
 data class BuiltPromptResult(
@@ -397,7 +398,8 @@ class RemPromptBuilder(
                     activeCostumeName = req.activeCostumeName,
                     activeParticleLabel = req.activeParticleLabel,
                     stageWallpaperLabel = req.stageWallpaperLabel,
-                    isStageHidden = req.isStageHidden
+                    isStageHidden = req.isStageHidden,
+                    availableCostumeNames = req.availableCostumeNames
                 )
             )
             if (imageAttachments.isNotEmpty()) {
@@ -1116,7 +1118,8 @@ class RemPromptBuilder(
             activeCostumeName: String?,
             activeParticleLabel: String?,
             stageWallpaperLabel: String?,
-            isStageHidden: Boolean
+            isStageHidden: Boolean,
+            availableCostumeNames: List<String> = emptyList()
         ): String {
             val costume = activeCostumeName?.trim()?.takeIf { it.isNotEmpty() }
             val particle = activeParticleLabel?.trim()?.takeIf { it.isNotEmpty() }
@@ -1129,9 +1132,16 @@ class RemPromptBuilder(
                 if (wallpaper != null) add("latar $wallpaper")
                 add(if (isStageHidden) "panggung sedang disembunyikan" else "panggung tampil")
             }
+            val cleanNames = availableCostumeNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val costumeListLine = if (cleanNames.isNotEmpty()) {
+                "- Kostum tersedia: ${cleanNames.joinToString(", ")}.\n"
+            } else {
+                ""
+            }
             return "\n\n## Kondisi Panggung Saat Ini\n" +
                 "- ${parts.joinToString(", ")}.\n" +
-                "- Sebutkan detail panggung hanya jika relevan atau ditanya Tuan (jangan diulang tiap balasan)."
+                costumeListLine +
+                "- Sebutkan detail panggung hanya jika relevan atau ditanya Tuan (jangan diulang tiap balasan). Hanya ubah kostum/partikel/panggung jika Tuan meminta secara eksplisit."
         }
 
         fun detectFocusedDomains(userMessage: String): Set<FocusDomain> {
@@ -1392,6 +1402,7 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
   [DEVICE:CAL_ADD|judul|YYYY-MM-DD|HH:mm_mulai|HH:mm_selesai_opsional|lokasi_opsional|catatan_opsional]
   [DEVICE:OPEN_APP|nama_aplikasi] / [DEVICE:OPEN_SETTINGS|bagian_setelan]
   [DEVICE:AMBIENT|nama_preset_atau_kanal|durasi_opsional_seperti_30m_2h_1h30m_atau_0] / [DEVICE:STOP_AMBIENT] (preset: Hujan Malam, Pagi Hutan, Pantai Tenang, Fokus Kafe, Kereta Malam, Tepi Sungai, Perpustakaan Tenang, Musim Panas Jepang, Malam Salju; kanal: hujan, hujan jendela, petir, ombak, sungai, perahu, angin, angin salju, burung, jangkrik, katak, lonceng angin/furin, api unggun, kafe, kota, kereta, ketikan, brown/pink/white noise, kipas angin, detak jam, musik)
+  [DEVICE:COSTUME|nama_kostum] / [DEVICE:PARTICLE|efek_atau_mati|tipis_sedang_lebat_opsional] / [DEVICE:STAGE|tampil_atau_sembunyi] (efek partikel: sakura, daun hijau, daun gugur, hujan, salju, gelembung, kunang-kunang, bara hangat, bintang rem, bokeh, mati)
   [DEVICE:PLAY_MUSIC|judul_artis_folder_atau_acak] / [DEVICE:STOP_MEDIA] / [DEVICE:PAUSE_MEDIA] / [DEVICE:RESUME_MEDIA] / [DEVICE:NEXT_MEDIA] / [DEVICE:PREV_MEDIA]
   [DEVICE:END_CALL] / [DEVICE:OPEN_URL|https://...] / [DEVICE:SHARE|teks]
 - Pencarian Arsip, Simulasi, & URL (HANYA satu baris tanpa kalimat pengisi):

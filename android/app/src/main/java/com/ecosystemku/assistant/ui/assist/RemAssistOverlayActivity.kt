@@ -176,6 +176,11 @@ class RemAssistOverlayActivity : FragmentActivity() {
                         DeviceActionEvent.StopAmbient -> {
                             viewModel.stopAmbientPlayback()
                         }
+                        is DeviceActionEvent.SetStageCostume,
+                        is DeviceActionEvent.SetStageParticle,
+                        is DeviceActionEvent.SetStageHidden -> {
+                            viewModel.showBannerMessage("Kontrol panggung hanya tersedia di layar utama Asisten Rem.")
+                        }
                         is DeviceActionEvent.ControlMedia -> {
                             viewModel.handleMediaControlCommand(event.command)
                         }

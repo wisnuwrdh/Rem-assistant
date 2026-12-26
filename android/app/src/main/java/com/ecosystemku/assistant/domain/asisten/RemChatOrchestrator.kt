@@ -60,7 +60,8 @@ data class OrchestratorSnapshot(
     val pinnedSkillIds: Set<String> = emptySet(),
     val activeCostumeName: String? = null,
     val activeParticleLabel: String? = null,
-    val stageWallpaperLabel: String? = null
+    val stageWallpaperLabel: String? = null,
+    val availableCostumeNames: List<String> = emptyList()
 )
 
 interface OrchestratorUiCallbacks {
@@ -398,7 +399,8 @@ class RemChatOrchestrator(
                     activeCostumeName = snap.activeCostumeName,
                     activeParticleLabel = snap.activeParticleLabel,
                     stageWallpaperLabel = snap.stageWallpaperLabel,
-                    isStageHidden = snap.isStageHidden
+                    isStageHidden = snap.isStageHidden,
+                    availableCostumeNames = snap.availableCostumeNames
                 )
             )
             if (step == 0) {

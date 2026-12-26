@@ -386,6 +386,15 @@ fun EcosystemKuShell(
                     DeviceActionEvent.StopAmbient -> {
                         asistenViewModel.stopAmbientPlayback()
                     }
+                    is DeviceActionEvent.SetStageCostume -> {
+                        asistenViewModel.executeStageCostumeCommand(event.query)
+                    }
+                    is DeviceActionEvent.SetStageParticle -> {
+                        asistenViewModel.executeStageParticleCommand(event.effectQuery, event.densityQuery)
+                    }
+                    is DeviceActionEvent.SetStageHidden -> {
+                        asistenViewModel.setStageHidden(event.hidden)
+                    }
                     is DeviceActionEvent.ControlMedia -> {
                         asistenViewModel.handleMediaControlCommand(event.command)
                     }

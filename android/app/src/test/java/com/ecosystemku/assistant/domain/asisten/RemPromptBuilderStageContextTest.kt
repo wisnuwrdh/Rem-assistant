@@ -121,7 +121,8 @@ class RemPromptBuilderStageContextTest {
                 activeCostumeName = "Swimsuit",
                 activeParticleLabel = "Kunang-kunang (Sedang)",
                 stageWallpaperLabel = "kustom (redup 35%)",
-                isStageHidden = false
+                isStageHidden = false,
+                availableCostumeNames = listOf("Maid", "Swimsuit", "Wedding Dress", "Maid")
             )
         )
 
@@ -135,7 +136,10 @@ class RemPromptBuilderStageContextTest {
             prompt.contains("- kostum Swimsuit, partikel Kunang-kunang (Sedang), latar kustom (redup 35%), panggung tampil.")
         )
         assertTrue(
-            prompt.contains("- Sebutkan detail panggung hanya jika relevan atau ditanya Tuan (jangan diulang tiap balasan).")
+            prompt.contains("- Kostum tersedia: Maid, Swimsuit, Wedding Dress.")
+        )
+        assertTrue(
+            prompt.contains("- Sebutkan detail panggung hanya jika relevan atau ditanya Tuan (jangan diulang tiap balasan). Hanya ubah kostum/partikel/panggung jika Tuan meminta secara eksplisit.")
         )
     }
 
