@@ -693,7 +693,8 @@ private fun AssistOverlaySheet(
             MentionCommandSuggestionsPopup(
                 inputText = inputText,
                 isThinking = uiState.isThinking,
-                onApplyMention = onInputChanged
+                onApplyMention = onInputChanged,
+                modifier = Modifier.weight(1f, fill = false)
             )
 
             // Pending attachment pills

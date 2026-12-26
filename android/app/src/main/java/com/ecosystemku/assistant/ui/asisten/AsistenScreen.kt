@@ -2356,7 +2356,8 @@ private fun ChatInputCapsule(
         MentionCommandSuggestionsPopup(
             inputText = inputText,
             isThinking = isThinking,
-            onApplyMention = onInputChanged
+            onApplyMention = onInputChanged,
+            modifier = Modifier.weight(1f, fill = false)
         )
 
         if (pendingAttachments.isNotEmpty()) {

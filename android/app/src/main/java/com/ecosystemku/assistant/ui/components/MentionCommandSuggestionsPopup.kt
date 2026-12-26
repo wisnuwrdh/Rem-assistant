@@ -69,7 +69,7 @@ fun MentionCommandSuggestionsPopup(
                             ListeningCommandHelper.applyCommandMention(inputText, suggestion.command)
                         )
                     }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
@@ -91,6 +91,7 @@ fun MentionCommandSuggestionsPopup(
                         text = suggestion.command,
                         fontFamily = UiSans,
                         fontSize = 12.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = AccentBlue,
                         maxLines = 1,
@@ -100,6 +101,7 @@ fun MentionCommandSuggestionsPopup(
                         text = suggestion.description,
                         fontFamily = UiSans,
                         fontSize = 10.5.sp,
+                        lineHeight = 13.5.sp,
                         color = TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
