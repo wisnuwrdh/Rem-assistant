@@ -62,16 +62,16 @@ class RemPromptBuilderStageContextTest {
                 else -> null
             }
         }
-        val memoryDao = daoProxy<UserMemoryDao> { emptyList<Any>() }
-        val kgDao = daoProxy<KnowledgeGraphDao> { emptyList<Any>() }
+        val memoryDao = daoProxy<UserMemoryDao> { _, _ -> emptyList<Any>() }
+        val kgDao = daoProxy<KnowledgeGraphDao> { _, _ -> emptyList<Any>() }
         val kronikDao = daoProxy<KronikDao> { name, _ ->
             when (name) {
                 "countVisible" -> 0
                 else -> emptyList<Any>()
             }
         }
-        val linkkuDao = daoProxy<LinkkuDao> { emptyList<Any>() }
-        val reminderDao = daoProxy<RemReminderDao> { emptyList<Any>() }
+        val linkkuDao = daoProxy<LinkkuDao> { _, _ -> emptyList<Any>() }
+        val reminderDao = daoProxy<RemReminderDao> { _, _ -> emptyList<Any>() }
 
         return RemPromptBuilder(
             chatDao = chatDao,
