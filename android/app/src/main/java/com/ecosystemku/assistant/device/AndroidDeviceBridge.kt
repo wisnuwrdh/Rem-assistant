@@ -51,6 +51,9 @@ sealed interface DeviceActionEvent {
     data class PlayLocalMusic(val query: String) : DeviceActionEvent
     data class PlayAmbient(val query: String, val durationMinutes: Int? = null) : DeviceActionEvent
     data object StopAmbient : DeviceActionEvent
+    data class SetStageCostume(val query: String) : DeviceActionEvent
+    data class SetStageParticle(val effectQuery: String, val densityQuery: String? = null) : DeviceActionEvent
+    data class SetStageHidden(val hidden: Boolean) : DeviceActionEvent
     data class ControlMedia(val command: String) : DeviceActionEvent
     data object EndCall : DeviceActionEvent
     data class RequestPermission(val permission: String, val reasonLabel: String) : DeviceActionEvent
@@ -85,6 +88,9 @@ object AndroidDeviceBridge {
         is DeviceActionEvent.PlayLocalMusic,
         is DeviceActionEvent.PlayAmbient,
         DeviceActionEvent.StopAmbient,
+        is DeviceActionEvent.SetStageCostume,
+        is DeviceActionEvent.SetStageParticle,
+        is DeviceActionEvent.SetStageHidden,
         is DeviceActionEvent.ControlMedia,
         DeviceActionEvent.EndCall,
         is DeviceActionEvent.RequestPermission -> false
@@ -109,6 +115,9 @@ object AndroidDeviceBridge {
             is DeviceActionEvent.PlayLocalMusic,
             is DeviceActionEvent.PlayAmbient,
             DeviceActionEvent.StopAmbient,
+            is DeviceActionEvent.SetStageCostume,
+            is DeviceActionEvent.SetStageParticle,
+            is DeviceActionEvent.SetStageHidden,
             is DeviceActionEvent.ControlMedia,
             DeviceActionEvent.EndCall,
             is DeviceActionEvent.RequestPermission -> null

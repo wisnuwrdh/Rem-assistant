@@ -1239,6 +1239,22 @@ class RemActionDispatcher(
                         emitInlineDevice(DeviceActionEvent.StopAmbient)
                         deviceLabels.add("Matikan suara alam")
                     }
+                    is SseTagParser.DeviceChatAction.SetStageCostume -> {
+                        emitInlineDevice(DeviceActionEvent.SetStageCostume(act.query))
+                        deviceLabels.add("Ganti kostum (${act.query})")
+                    }
+                    is SseTagParser.DeviceChatAction.SetStageParticle -> {
+                        emitInlineDevice(DeviceActionEvent.SetStageParticle(act.effectQuery, act.densityQuery))
+                        val desc = listOfNotNull(
+                            act.effectQuery.takeIf { it.isNotBlank() },
+                            act.densityQuery?.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ").ifBlank { "aktif" }
+                        deviceLabels.add("Partikel panggung ($desc)")
+                    }
+                    is SseTagParser.DeviceChatAction.SetStageHidden -> {
+                        emitInlineDevice(DeviceActionEvent.SetStageHidden(act.hidden))
+                        deviceLabels.add(if (act.hidden) "Sembunyikan panggung" else "Tampilkan panggung")
+                    }
                     is SseTagParser.DeviceChatAction.PlayMusic -> {
                         emitExternal(DeviceActionEvent.PlayLocalMusic(act.query))
                         deviceLabels.add("Putar musik (${act.query.ifBlank { "acak" }})")

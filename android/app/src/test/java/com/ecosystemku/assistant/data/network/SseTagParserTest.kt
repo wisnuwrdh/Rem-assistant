@@ -626,4 +626,23 @@ class SseTagParserTest {
         val plainPiper = SseTagParser.extractPlainSpeechText(raw)
         assertEquals(speechStream, plainPiper)
     }
+
+    @Test
+    fun stageControlDeviceTagsAreParsedAndStripped() {
+        val raw = "Baik, Rem ganti sekarang. " +
+            "[DEVICE:COSTUME|Swimsuit] " +
+            "[DEVICE:PARTICLE|sakura|lebat] " +
+            "[DEVICE:STAGE|sembunyi] [EXPR:smile]"
+        val parsed = SseTagParser.parseFinal(raw)
+        assertEquals("Baik, Rem ganti sekarang.", parsed.cleanText)
+        assertEquals(3, parsed.deviceActions.size)
+        assertEquals(SseTagParser.DeviceChatAction.SetStageCostume("Swimsuit"), parsed.deviceActions[0])
+        assertEquals(SseTagParser.DeviceChatAction.SetStageParticle("sakura", "lebat"), parsed.deviceActions[1])
+        assertEquals(SseTagParser.DeviceChatAction.SetStageHidden(true), parsed.deviceActions[2])
+
+        val stopAndShow = SseTagParser.parseFinal("[DEVICE:STOP_PARTICLE] [DEVICE:SHOW_STAGE]")
+        assertEquals(2, stopAndShow.deviceActions.size)
+        assertEquals(SseTagParser.DeviceChatAction.SetStageParticle("none", null), stopAndShow.deviceActions[0])
+        assertEquals(SseTagParser.DeviceChatAction.SetStageHidden(false), stopAndShow.deviceActions[1])
+    }
 }

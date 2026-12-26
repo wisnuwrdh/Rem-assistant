@@ -330,5 +330,53 @@ class ToolCallMapperTest {
         assertEquals(SseTagParser.DeviceChatAction.ControlMedia("next"), mapped.deviceActions[2])
         assertEquals(SseTagParser.DeviceChatAction.EndCall, mapped.deviceActions[3])
     }
+
+    @Test
+    fun mapToolCallsMapsStageControlActions() {
+        val calls = listOf(
+            LlmToolCallDto(
+                id = "st_costume",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"set_costume","target":"baju renang"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "st_particle",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"set_particle","target":"salju","density":"lebat"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "st_hide",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"set_stage","target":"sembunyi"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "st_show",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"show_stage"}"""
+                )
+            ),
+            LlmToolCallDto(
+                id = "st_empty_costume",
+                function = LlmToolCallFunctionDto(
+                    name = "device_action",
+                    arguments = """{"action":"set_costume","target":""}"""
+                )
+            )
+        )
+
+        val mapped = ToolCallMapper.mapToolCalls(calls)
+        assertEquals(4, mapped.deviceActions.size)
+        assertEquals(SseTagParser.DeviceChatAction.SetStageCostume("baju renang"), mapped.deviceActions[0])
+        assertEquals(SseTagParser.DeviceChatAction.SetStageParticle("salju", "lebat"), mapped.deviceActions[1])
+        assertEquals(SseTagParser.DeviceChatAction.SetStageHidden(true), mapped.deviceActions[2])
+        assertEquals(SseTagParser.DeviceChatAction.SetStageHidden(false), mapped.deviceActions[3])
+    }
 }
 

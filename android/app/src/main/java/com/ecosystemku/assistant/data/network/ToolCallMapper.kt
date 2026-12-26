@@ -665,6 +665,43 @@ object ToolCallMapper {
             "stop_ambient", "matikan_suara_alam", "hentikan_suara_alam", "pause_ambient" -> {
                 SseTagParser.DeviceChatAction.StopAmbient
             }
+            "set_costume", "costume", "ganti_kostum", "kostum" -> {
+                val query = args.str("target")
+                    .ifBlank { args.str("title") }
+                    .ifBlank { args.str("text") }
+                    .trim()
+                if (query.isEmpty()) null else SseTagParser.DeviceChatAction.SetStageCostume(query.take(80))
+            }
+            "set_particle", "particle", "partikel", "efek_partikel" -> {
+                val effectQuery = args.str("target")
+                    .ifBlank { args.str("title") }
+                    .ifBlank { args.str("text") }
+                    .trim()
+                val densityQuery = args.str("density").trim().takeIf { it.isNotEmpty() }
+                if (effectQuery.isEmpty() && densityQuery == null) null
+                else SseTagParser.DeviceChatAction.SetStageParticle(
+                    effectQuery = effectQuery.take(80),
+                    densityQuery = densityQuery?.take(40)
+                )
+            }
+            "stop_particle", "matikan_partikel" -> {
+                SseTagParser.DeviceChatAction.SetStageParticle(effectQuery = "none", densityQuery = null)
+            }
+            "set_stage", "stage", "panggung" -> {
+                val query = args.str("target")
+                    .ifBlank { args.str("title") }
+                    .ifBlank { args.str("text") }
+                    .trim()
+                com.ecosystemku.assistant.live2d.StageCommandResolver.resolveStageHidden(query)?.let { hidden ->
+                    SseTagParser.DeviceChatAction.SetStageHidden(hidden)
+                }
+            }
+            "hide_stage", "sembunyikan_panggung" -> {
+                SseTagParser.DeviceChatAction.SetStageHidden(true)
+            }
+            "show_stage", "tampilkan_panggung" -> {
+                SseTagParser.DeviceChatAction.SetStageHidden(false)
+            }
             "play_music", "putar_musik", "play_song", "music" -> {
                 val query = args.str("target")
                     .ifBlank { args.str("title") }

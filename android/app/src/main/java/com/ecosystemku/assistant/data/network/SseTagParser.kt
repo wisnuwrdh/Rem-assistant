@@ -370,6 +370,9 @@ object SseTagParser {
         data class PlayMusic(val query: String) : DeviceChatAction()
         data class PlayAmbient(val query: String, val durationMinutes: Int? = null) : DeviceChatAction()
         data object StopAmbient : DeviceChatAction()
+        data class SetStageCostume(val query: String) : DeviceChatAction()
+        data class SetStageParticle(val effectQuery: String, val densityQuery: String? = null) : DeviceChatAction()
+        data class SetStageHidden(val hidden: Boolean) : DeviceChatAction()
         data class ControlMedia(val command: String) : DeviceChatAction()
         data object EndCall : DeviceChatAction()
     }
@@ -2070,6 +2073,34 @@ object SseTagParser {
             }
             "STOP_AMBIENT", "MATIKAN_SUARA_ALAM", "HENTIKAN_SUARA_ALAM", "PAUSE_AMBIENT" -> {
                 DeviceChatAction.StopAmbient
+            }
+            "COSTUME", "SET_COSTUME", "GANTI_KOSTUM", "KOSTUM" -> {
+                val query = parts.drop(1).joinToString(" ").trim()
+                if (query.isEmpty()) null else DeviceChatAction.SetStageCostume(query.take(80))
+            }
+            "PARTICLE", "SET_PARTICLE", "PARTIKEL", "EFEK", "EFEK_PARTIKEL" -> {
+                val effectQuery = parts.getOrNull(1).orEmpty().trim()
+                val densityQuery = parts.getOrNull(2).orEmpty().trim().takeIf { it.isNotEmpty() }
+                if (effectQuery.isEmpty() && densityQuery == null) null
+                else DeviceChatAction.SetStageParticle(
+                    effectQuery = effectQuery.take(80),
+                    densityQuery = densityQuery?.take(40)
+                )
+            }
+            "STOP_PARTICLE", "MATIKAN_PARTIKEL" -> {
+                DeviceChatAction.SetStageParticle(effectQuery = "none", densityQuery = null)
+            }
+            "STAGE", "SET_STAGE", "PANGGUNG" -> {
+                val query = parts.drop(1).joinToString(" ").trim()
+                com.ecosystemku.assistant.live2d.StageCommandResolver.resolveStageHidden(query)?.let { hidden ->
+                    DeviceChatAction.SetStageHidden(hidden)
+                }
+            }
+            "HIDE_STAGE", "SEMBUNYIKAN_PANGGUNG" -> {
+                DeviceChatAction.SetStageHidden(true)
+            }
+            "SHOW_STAGE", "TAMPILKAN_PANGGUNG" -> {
+                DeviceChatAction.SetStageHidden(false)
             }
             "PLAY_MUSIC", "MUSIC", "PUTAR_MUSIK", "PLAY_SONG" -> {
                 val query = parts.drop(1).joinToString(" ").trim().ifBlank { "acak" }
