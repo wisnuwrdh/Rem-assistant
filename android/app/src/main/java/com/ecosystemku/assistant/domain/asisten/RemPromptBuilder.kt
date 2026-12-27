@@ -24,6 +24,7 @@ import com.ecosystemku.assistant.data.search.HybridSearchScorer
 import com.ecosystemku.assistant.data.search.IndonesianQueryExpander
 import com.ecosystemku.assistant.data.skills.ActiveRemSkill
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
+import com.ecosystemku.assistant.data.skills.RemSkillSelector
 import com.ecosystemku.assistant.data.skills.RetrievedReferenceChunk
 import com.ecosystemku.assistant.data.skills.SkillCatalogEntry
 import com.ecosystemku.assistant.data.skills.SkillReferenceRetriever
@@ -462,7 +463,7 @@ class RemPromptBuilder(
                 idleTurns = req.skillIdleTurns,
                 progressiveMode = true,
                 maxSkills = 2,
-                maxTotalChars = 3400,
+                maxTotalChars = RemSkillSelector.DEFAULT_MAX_TOTAL_CHARS,
                 enableHybridAutoTrigger = true
             )
         } else {

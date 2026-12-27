@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -85,6 +87,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -92,18 +95,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.ecosystemku.assistant.R
 import com.ecosystemku.assistant.data.audio.DocumentBookPlayerHelpers
 import com.ecosystemku.assistant.data.audio.DocumentSpeechPlanner
@@ -1139,109 +1147,174 @@ fun ListeningPlayerSheet(
     }
 }
 
+internal fun computeMiniBarProgress(elapsedMs: Long, totalMs: Long): Float {
+    if (totalMs <= 0L) return 0f
+    return (elapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+}
+
 @Composable
 fun ListeningNowPlayingMiniBar(
     state: ListeningPlayerState,
     onOpenPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onDismissStop: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNextSection: (() -> Unit)? = null,
+    onHideTemporarily: (() -> Unit)? = null
 ) {
     if (!state.isActive) return
-    Row(
+    val density = LocalDensity.current
+    val hideThresholdPx = remember(density) { with(density) { 88.dp.toPx() } }
+    var dragOffsetX by remember(state.activeContentUri, state.storageFilename, state.isActive) {
+        mutableFloatStateOf(0f)
+    }
+    val swipeAlpha = (1f - (abs(dragOffsetX) / (hideThresholdPx * 1.4f))).coerceIn(0.25f, 1f)
+    val progress = computeMiniBarProgress(state.elapsedInSectionMs, state.totalSectionDurationMs)
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(SecondarySurface)
-            .border(1.dp, AccentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpenPlayer)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (state.isMusicMode && state.activeContentUri.isNotBlank()) {
-            MusicTrackCoverThumb(
-                contentUri = state.activeContentUri,
-                size = 32.dp,
-                cornerRadius = 8.dp,
-                fallbackIconSize = 18.dp
+            .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
+            .alpha(swipeAlpha)
+            .then(
+                if (onHideTemporarily != null) {
+                    Modifier.pointerInput(hideThresholdPx, onHideTemporarily) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (abs(dragOffsetX) >= hideThresholdPx) {
+                                    onHideTemporarily()
+                                }
+                                dragOffsetX = 0f
+                            },
+                            onDragCancel = { dragOffsetX = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragOffsetX += dragAmount
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
             )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AccentBlue.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.MenuBook,
-                    contentDescription = null,
-                    tint = AccentBlue,
-                    modifier = Modifier.size(18.dp)
+            .background(SecondarySurface)
+            .clickable(onClick = onOpenPlayer)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 42.dp)
+                .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (state.isMusicMode && state.activeContentUri.isNotBlank()) {
+                MusicTrackCoverThumb(
+                    contentUri = state.activeContentUri,
+                    size = 28.dp,
+                    cornerRadius = 7.dp,
+                    fallbackIconSize = 16.dp
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(AccentBlue.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                        contentDescription = null,
+                        tint = AccentBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
-        }
-        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = state.documentTitle,
+                text = if (state.isMusicMode) {
+                    state.documentTitle
+                } else {
+                    state.documentTitle.ifBlank { state.sectionTitle }
+                },
                 fontFamily = UiSans,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            val miniSubtitle = if (state.isMusicMode) {
-                val artist = state.artistName.ifBlank { "Musik Lokal" }
-                if (state.totalSections > 1) {
-                    "$artist · ${state.currentSectionIndex + 1}/${state.totalSections}"
-                } else {
-                    artist
-                }
-            } else if (state.totalSections > 0) {
-                "Bagian ${state.currentSectionIndex + 1}/${state.totalSections} · ${state.sectionTitle}"
-            } else {
-                state.sectionTitle
+            if (state.totalSections > 1) {
+                Text(
+                    text = "${state.currentSectionIndex + 1}/${state.totalSections}",
+                    fontFamily = UiSans,
+                    fontSize = 10.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
-            Text(
-                text = miniSubtitle,
-                fontFamily = UiSans,
-                fontSize = 10.5.sp,
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(AccentBlue.copy(alpha = 0.18f))
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (state.isPlaying) "Jeda" else "Putar",
+                    tint = AccentBlue,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            if (onNextSection != null && state.totalSections > 1) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onNextSection),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Berikutnya",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismissStop),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Hentikan",
+                    tint = TextMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
         }
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(AccentBlue.copy(alpha = 0.18f))
-                .clickable(onClick = onTogglePlayPause),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(BorderSubtle)
         ) {
-            Icon(
-                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (state.isPlaying) "Jeda" else "Putar",
-                tint = AccentBlue,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onDismissStop),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Close,
-                contentDescription = "Hentikan",
-                tint = TextMuted,
-                modifier = Modifier.size(16.dp)
-            )
+            if (progress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(2.dp)
+                        .background(AccentBlue)
+                )
+            }
         }
     }
 }

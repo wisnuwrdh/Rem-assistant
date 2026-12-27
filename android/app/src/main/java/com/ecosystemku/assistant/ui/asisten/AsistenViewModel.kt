@@ -236,6 +236,12 @@ object AsistenSessionModeHelpers {
             role = "assistant",
             content = "Mode Obrolan Temporary aktif (Read-Only). Riwayat obrolan & memori tidak akan disimpan, Tuan."
         )
+
+    fun shouldPlayStageBubbleClip(
+        isAutoIdle: Boolean,
+        isChatOpen: Boolean,
+        hasInputText: Boolean
+    ): Boolean = !isAutoIdle || (!isChatOpen && !hasInputText)
 }
 
 internal data class CuciMoneyPrimaryDbBundle(
@@ -442,6 +448,7 @@ data class AsistenUiState(
     val callSttMode: CallSttMode = CallSttMode.SYSTEM_SPEECH,
     val pendingOpenApp: String? = null,
     val showListeningPlayer: Boolean = false,
+    val isListeningMiniBarHidden: Boolean = false,
     val requestDocumentPickerForListening: Boolean = false,
     val showMusicPickerSheet: Boolean = false,
     val musicLibraryTracks: List<LocalMusicTrack> = emptyList(),
@@ -1615,7 +1622,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onInputChanged(value: String) {
+        val changed = _inputText.value != value
         _inputText.value = value
+        if (changed) {
+            resetIdleTimer()
+        }
     }
 
     fun openChatWithPrefill(prefill: String) {
@@ -2472,7 +2483,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             costume = target.id,
             modelUrl = if (target.isBuiltIn) null else target.versionedModelUrl()
         )
-        showBannerMessage("Kostum Rem diubah ke ${target.displayName}")
+        showBannerMessage("Kostum · ${target.displayName}")
     }
 
     private fun flushPendingCostumeSwitch() {
@@ -3599,6 +3610,16 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun readStoredMemoryProfile(): MemoryProfileData {
+        val raw = asistenPrefs.getString("asisten_memory_profile_json", null)
+        return if (!raw.isNullOrBlank()) {
+            runCatching { DailyOsHelpers.json.decodeFromString<MemoryProfileData>(raw) }
+                .getOrElse { _uiState.value.memoryProfile }
+        } else {
+            _uiState.value.memoryProfile
+        }
+    }
+
     fun refreshMemoryProfile(force: Boolean = true) {
         if (!force && memoryProfileJob?.isActive == true) return
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {
@@ -3611,24 +3632,22 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         var launchedJob: Job? = null
         launchedJob = viewModelScope.launch {
             val allMemories = userMemoryDao.getActiveMemories()
-            val allSummaries = userMemoryDao.getLatestSummaries(10)
+            val allSummaries = userMemoryDao.getLatestSummaries(MemoryClient.MAX_PROFILE_SOURCE_SUMMARIES)
             if (allMemories.isEmpty() && allSummaries.isEmpty()) {
                 clearMemoryProfile(showBanner = false)
                 return@launch
             }
-            val current = _uiState.value.memoryProfile
-            if (!force && current.manuallyEdited) {
-                return@launch
-            }
-            if (!force && current.sections.isNotEmpty() &&
-                System.currentTimeMillis() - current.updatedAt < 45_000L
-            ) {
+            val current = readStoredMemoryProfile()
+            if (!force && MemoryClient.shouldSkipAutoProfileRefresh(current, System.currentTimeMillis())) {
                 return@launch
             }
             _uiState.update { it.copy(isSynthesizingMemoryProfile = true) }
             try {
                 val res = memoryClient.synthesizeProfileSummaryResult(allMemories, allSummaries)
                 res.onSuccess { synthesized ->
+                    if (!force && readStoredMemoryProfile().manuallyEdited) {
+                        return@onSuccess
+                    }
                     val encoded = DailyOsHelpers.json.encodeToString(synthesized)
                     asistenPrefs.edit().putString("asisten_memory_profile_json", encoded).apply()
                     _uiState.update { it.copy(memoryProfile = synthesized) }
@@ -4885,9 +4904,13 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setAsistenTabActive(active: Boolean) {
+        val wasActive = isAsistenTabActive
         isAsistenTabActive = active
         val inCall = _uiState.value.isCallModeActive
         syncStageActive()
+        if (active && !wasActive && _uiState.value.isListeningMiniBarHidden) {
+            _uiState.update { it.copy(isListeningMiniBarHidden = false) }
+        }
         if (active && !inCall && !_uiState.value.isStageHidden && _uiState.value.modelError == "renderer_gone") {
             retryModel()
         }
@@ -5151,6 +5174,14 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(showListeningPlayer = false) }
     }
 
+    fun hideListeningMiniBarTemporarily() {
+        _uiState.update { it.copy(isListeningMiniBarHidden = true) }
+    }
+
+    fun showListeningMiniBar() {
+        _uiState.update { it.copy(isListeningMiniBarHidden = false) }
+    }
+
     fun toggleListeningPlayPause() = RemMediaControllerHost.togglePlayPause()
 
     fun nextListeningSection() = RemMediaControllerHost.nextSection()
@@ -5176,7 +5207,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     fun stopAndDismissListeningPlayer() {
         RemMediaControllerHost.stopAndClear()
-        _uiState.update { it.copy(showListeningPlayer = false) }
+        _uiState.update { it.copy(showListeningPlayer = false, isListeningMiniBarHidden = false) }
     }
 
     fun openMusicPickerSheet() {
@@ -5750,10 +5781,22 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
 
-    private fun showIdleBubble(line: BubbleLine, durationMs: Long = 3_500L) {
+    private fun showIdleBubble(
+        line: BubbleLine,
+        durationMs: Long = 3_500L,
+        isAutoIdle: Boolean = false
+    ) {
         if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return
         if (_uiState.value.isThinking || _uiState.value.isSpeaking) return
-        audioManager.playBundledAssetClip(line.audio)
+        if (
+            AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
+                isAutoIdle = isAutoIdle,
+                isChatOpen = _uiState.value.isChatOpen,
+                hasInputText = _inputText.value.isNotBlank()
+            )
+        ) {
+            audioManager.playBundledAssetClip(line.audio)
+        }
         idleBubbleJob?.cancel()
         _idleBubbleText.value = line.text
         idleBubbleJob = viewModelScope.launch {
@@ -5775,7 +5818,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             delay(30_000)
             if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return@launch
             syncAmbientMood()
-            showIdleBubble(pickStageBubbleLine(idleLines), 5_000L)
+            showIdleBubble(pickStageBubbleLine(idleLines), 5_000L, isAutoIdle = true)
             val startHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             if (startHour >= 22 || startHour < 5) {
                 applyExpression("sleepy", autoRevert = true, updateAmbientMood = false)
@@ -5786,7 +5829,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 delay((25_000L..40_000L).random())
                 if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) break
                 syncAmbientMood()
-                showIdleBubble(pickStageBubbleLine(idleLines), 5_000L)
+                showIdleBubble(pickStageBubbleLine(idleLines), 5_000L, isAutoIdle = true)
                 val loopHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 if ((loopHour >= 22 || loopHour < 5) && (0..1).random() == 0) {
                     applyExpression("sleepy", autoRevert = true, updateAmbientMood = false)

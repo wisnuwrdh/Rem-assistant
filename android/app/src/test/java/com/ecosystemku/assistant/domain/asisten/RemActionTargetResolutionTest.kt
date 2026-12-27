@@ -125,4 +125,65 @@ class RemActionTargetResolutionTest {
         val defaultDispatch = ActionDispatchResult()
         org.junit.Assert.assertFalse(defaultDispatch.didLaunchExternalIntent)
     }
+
+    @Test
+    fun memoryDeprecationResolutionEnforcesExactKeyAndWordBoundaries() {
+        val memories = listOf(
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 1L,
+                category = "catatan",
+                factKey = "percaya_rem",
+                factValue = "Sangat percaya pada Rem untuk menjaga data pribadi."
+            ),
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 2L,
+                category = "catatan",
+                factKey = "proyek_aplikasi_rem",
+                factValue = "Membangun aplikasi Rem berbasis PixiJS."
+            ),
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 3L,
+                category = "preferensi",
+                factKey = "status_langganan",
+                factValue = "Memakai layanan premium untuk kerja."
+            ),
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 4L,
+                category = "tujuan",
+                factKey = "belajar_bahasa",
+                factValue = "Belajar C++ setiap akhir pekan."
+            ),
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 5L,
+                category = "kebiasaan",
+                factKey = "vitamin_c",
+                factValue = "Minum vitamin C tiap pagi."
+            )
+        )
+
+        // Exact key (including spaces/case normalization) always resolves uniquely
+        val exact = RemActionDispatcher.resolveMemoryTargetForDeprecation("PERCAYA REM", memories, exactKeyOnly = true)
+        assertTrue(exact is TargetResolution.Found)
+        assertEquals(1L, (exact as TargetResolution.Found).item.id)
+
+        // exactKeyOnly blocks partial matches for auto-extractor deleteKeys
+        assertEquals(
+            TargetResolution.NotFound,
+            RemActionDispatcher.resolveMemoryTargetForDeprecation("rem", memories, exactKeyOnly = true)
+        )
+
+        // Word boundary prevents matching "rem" inside "premium" and detects ambiguity across real matches
+        val ambig = RemActionDispatcher.resolveMemoryTargetForDeprecation("rem", memories)
+        assertTrue(ambig is TargetResolution.Ambiguous)
+        assertEquals(2, (ambig as TargetResolution.Ambiguous).candidates.size)
+        assertTrue((ambig as TargetResolution.Ambiguous).candidates.none { it.id == 3L })
+
+        // Queries shorter than 3 chars never match broadly
+        assertEquals(TargetResolution.NotFound, RemActionDispatcher.resolveMemoryTargetForDeprecation("di", memories))
+
+        // Unique word-boundary match with regex metacharacters works safely and does not collapse to key "c"
+        val special = RemActionDispatcher.resolveMemoryTargetForDeprecation("c++", memories)
+        assertTrue(special is TargetResolution.Found)
+        assertEquals(4L, (special as TargetResolution.Found).item.id)
+    }
 }

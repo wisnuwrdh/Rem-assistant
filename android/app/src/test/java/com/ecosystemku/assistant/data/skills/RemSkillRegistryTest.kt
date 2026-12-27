@@ -308,6 +308,7 @@ class RemSkillRegistryTest {
 
         val hugeBody = (1..200).joinToString("\n") { "Aturan baris ke-$it yang cukup panjang." }
         val hugeSkill = mediumSkill.copy(id = "huge-skill", body = hugeBody)
+        assertEquals(3400, RemSkillSelector.DEFAULT_MAX_TOTAL_CHARS)
         val truncated = RemSkillSelector.allocateSkillBodies(
             chosen = listOf(hugeSkill),
             maxTotalChars = 1000

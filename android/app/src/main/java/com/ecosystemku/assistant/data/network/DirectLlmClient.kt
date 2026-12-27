@@ -28,6 +28,14 @@ data class LlmConfig(
     val key: String
 )
 
+data class CompletionPayload(
+    val content: String,
+    val finishReason: String? = null
+) {
+    val isTruncated: Boolean
+        get() = finishReason.equals("length", ignoreCase = true)
+}
+
 object DirectLlmClient {
     const val LLM_MISSING_MESSAGE =
         "LLM belum dikonfigurasi. Isi Base URL, API Key, dan Model di Setelan."
@@ -79,7 +87,23 @@ object DirectLlmClient {
         maxTokens: Int = 700,
         forVision: Boolean = false,
         reasoningEffort: String? = null
-    ): Result<String> {
+    ): Result<String> = completeWithMeta(
+        httpClient = httpClient,
+        messages = messages,
+        temperature = temperature,
+        maxTokens = maxTokens,
+        forVision = forVision,
+        reasoningEffort = reasoningEffort
+    ).map { it.content }
+
+    suspend fun completeWithMeta(
+        httpClient: OkHttpClient,
+        messages: List<ChatTurnDto>,
+        temperature: Double = 0.6,
+        maxTokens: Int = 700,
+        forVision: Boolean = false,
+        reasoningEffort: String? = null
+    ): Result<CompletionPayload> {
         val first = executeCompletionCall(
             httpClient = httpClient,
             messages = messages,
@@ -112,7 +136,7 @@ object DirectLlmClient {
         maxTokens: Int,
         forVision: Boolean,
         reasoningEffort: String?
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<CompletionPayload> = withContext(Dispatchers.IO) {
         val config = resolveActiveConfig(forVision) ?: return@withContext Result.failure(
             IllegalStateException(LLM_MISSING_MESSAGE)
         )
@@ -173,11 +197,11 @@ object DirectLlmClient {
                                 error(msg)
                             }
 
-                            val content = extractCompletionContent(raw)
-                            if (content.isBlank()) {
+                            val payload = extractCompletionPayload(raw)
+                            if (payload.content.isBlank()) {
                                 error(extractEmptyCompletionHint(raw))
                             }
-                            content
+                            payload
                         }
                     }
                     if (cont.isActive) cont.resume(result)
@@ -238,18 +262,30 @@ object DirectLlmClient {
         }
     }
 
-    fun extractCompletionContent(rawJson: String): String {
-        if (rawJson.isBlank()) return ""
+    internal fun extractCompletionPayload(rawJson: String): CompletionPayload {
+        if (rawJson.isBlank()) return CompletionPayload(content = "")
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
-            val choices = root["choices"] as? JsonArray ?: return@runCatching ""
-            val first = choices.firstOrNull() as? JsonObject ?: return@runCatching ""
+            val choices = root["choices"] as? JsonArray ?: return@runCatching CompletionPayload(content = "")
+            val first = choices.firstOrNull() as? JsonObject ?: return@runCatching CompletionPayload(content = "")
             val message = first["message"] as? JsonObject
             val msgText = extractContentText(message?.get("content"))
                 ?: (first["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            msgText?.trim().orEmpty()
-        }.getOrDefault("")
+            val finishReason = (first["finish_reason"] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+            CompletionPayload(
+                content = msgText?.trim().orEmpty(),
+                finishReason = finishReason
+            )
+        }.getOrDefault(CompletionPayload(content = ""))
     }
+
+    fun extractCompletionContent(rawJson: String): String =
+        extractCompletionPayload(rawJson).content
 
     fun extractErrorMessage(rawBody: String): String? {
         if (rawBody.isBlank()) return null

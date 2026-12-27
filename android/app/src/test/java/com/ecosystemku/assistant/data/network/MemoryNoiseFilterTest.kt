@@ -1,5 +1,6 @@
 package com.ecosystemku.assistant.data.network
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,5 +95,111 @@ class MemoryNoiseFilterTest {
                 "Menjaga cadangan sebelum membeli barang baru"
             )
         )
+    }
+
+    @Test
+    fun selectExistingFactsForExtractionIncludesRelevantAndRecentBeforeOlderHighConfidence() {
+        val olderHighConf = (1..50).map { i ->
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = i.toLong(),
+                category = "identitas",
+                factKey = "lama_$i",
+                factValue = "Fakta lama nomor $i",
+                confidence = 1.0f,
+                updatedAt = i * 1000L
+            )
+        }
+        val recentMediumConf = com.ecosystemku.assistant.data.local.UserMemoryEntity(
+            id = 51L,
+            category = "preferensi",
+            factKey = "preferensi_tidak_suka_interogasi",
+            factValue = "Merasa risih jika ditanya berulang-ulang dengan gaya seperti interogasi",
+            confidence = 0.8f,
+            updatedAt = 900_000L
+        )
+        val relevantOld = com.ecosystemku.assistant.data.local.UserMemoryEntity(
+            id = 52L,
+            category = "tujuan",
+            factKey = "latihan_mirroring",
+            factValue = "Sedang mempelajari teknik mirroring untuk negosiasi",
+            confidence = 0.7f,
+            updatedAt = 100L
+        )
+
+        val selected = MemoryClient.selectExistingFactsForExtraction(
+            activeMemories = olderHighConf + recentMediumConf + relevantOld,
+            queryText = "Apakah orang risih kalau mirroring dipakai seperti interogasi?",
+            limit = 40
+        )
+
+        assertEquals(40, selected.size)
+        assertTrue(selected.any { it.factKey == "preferensi_tidak_suka_interogasi" })
+        assertTrue(selected.any { it.factKey == "latihan_mirroring" })
+    }
+
+    @Test
+    fun findNearDuplicateFactCatchesSynonymousDuplicatesAndRespectsPolarityDigitsAndIdentitas() {
+        val existing = listOf(
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 1L,
+                category = "preferensi",
+                factKey = "preferensi_tidak_suka_interogasi",
+                factValue = "Merasa risih jika ditanya berulang-ulang dengan gaya seperti interogasi"
+            ),
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 2L,
+                category = "preferensi",
+                factKey = "kopi_favorit",
+                factValue = "Suka kopi hitam"
+            ),
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 3L,
+                category = "kebiasaan",
+                factKey = "jam_tidur",
+                factValue = "Ingin tidur jam 10 malam"
+            ),
+            com.ecosystemku.assistant.data.local.UserMemoryEntity(
+                id = 4L,
+                category = "identitas",
+                factKey = "nama_awal",
+                factValue = "Nama lengkap Ahmad Budi"
+            )
+        )
+
+        // Synonymous duplicate with different key is caught
+        val dup = ExtractedFactDto(
+            category = "preferensi",
+            factKey = "tidak_suka_ditanya_berulang",
+            factValue = "Tidak suka ditanya berulang-ulang seperti sedang diinterogasi"
+        )
+        assertEquals(1L, MemoryClient.findNearDuplicateFact(dup, existing)?.id)
+
+        // Exact same key returns null so upsertByFactKey updates it normally
+        val sameKey = dup.copy(factKey = "preferensi_tidak_suka_interogasi")
+        org.junit.Assert.assertNull(MemoryClient.findNearDuplicateFact(sameKey, existing))
+
+        // Opposite polarity is never treated as duplicate
+        val opposite = ExtractedFactDto(
+            category = "preferensi",
+            factKey = "benci_kopi",
+            factValue = "Tidak suka kopi hitam"
+        )
+        org.junit.Assert.assertNull(MemoryClient.findNearDuplicateFact(opposite, existing))
+
+        // Different numeric values are treated as updates, not duplicates
+        val diffNum = ExtractedFactDto(
+            category = "kebiasaan",
+            factKey = "tidur_malam",
+            factValue = "Ingin tidur jam 11 malam"
+        )
+        org.junit.Assert.assertNull(MemoryClient.findNearDuplicateFact(diffNum, existing))
+
+        // Identitas facts with different names are never treated as duplicates
+        val diffIdentity = ExtractedFactDto(
+            category = "identitas",
+            factKey = "nama_baru",
+            factValue = "Nama lengkap Ahmad Dani"
+        )
+        org.junit.Assert.assertNull(MemoryClient.findNearDuplicateFact(diffIdentity, existing))
     }
 }

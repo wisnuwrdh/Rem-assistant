@@ -302,16 +302,33 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    private fun readStoredMemoryProfile(): MemoryProfileData {
+        val raw = asistenPrefs.getString("asisten_memory_profile_json", null)
+        return if (!raw.isNullOrBlank()) {
+            runCatching { DailyOsHelpers.json.decodeFromString<MemoryProfileData>(raw) }
+                .getOrElse { _uiState.value.memoryProfile }
+        } else {
+            _uiState.value.memoryProfile
+        }
+    }
+
     private fun refreshMemoryProfile(force: Boolean = false) {
-        memoryProfileJob?.cancel()
+        if (!force && memoryProfileJob?.isActive == true) return
+        if (!ApiKeyStore.isLlmConfigured(getApplication())) return
+        if (force) {
+            memoryProfileJob?.cancel()
+        }
         memoryProfileJob = viewModelScope.launch {
-            if (!force && _uiState.value.memoryProfile.manuallyEdited) return@launch
             val allMemories = userMemoryDao.getActiveMemories()
-            val allSummaries = userMemoryDao.getLatestSummaries(3)
+            val allSummaries = userMemoryDao.getLatestSummaries(MemoryClient.MAX_PROFILE_SOURCE_SUMMARIES)
             if (allMemories.isEmpty() && allSummaries.isEmpty()) return@launch
-            if (!ApiKeyStore.isLlmConfigured(getApplication())) return@launch
+            val current = readStoredMemoryProfile()
+            if (!force && MemoryClient.shouldSkipAutoProfileRefresh(current, System.currentTimeMillis())) {
+                return@launch
+            }
             val res = memoryClient.synthesizeProfileSummaryResult(allMemories, allSummaries)
             res.onSuccess { synthesized ->
+                if (!force && readStoredMemoryProfile().manuallyEdited) return@onSuccess
                 val encoded = DailyOsHelpers.json.encodeToString(synthesized)
                 asistenPrefs.edit().putString("asisten_memory_profile_json", encoded).apply()
                 _uiState.update { it.copy(memoryProfile = synthesized) }

@@ -155,7 +155,7 @@ class SkillReferenceRetriever(
         }
 
         val bodyCap = when {
-            !targetSkillId.isNullOrBlank() && matchedSkills.size <= 1 -> 2600
+            !targetSkillId.isNullOrBlank() && matchedSkills.size <= 1 -> RemSkillSelector.DEFAULT_MAX_TOTAL_CHARS
             matchedSkills.size <= 1 -> 1400
             else -> 320
         }

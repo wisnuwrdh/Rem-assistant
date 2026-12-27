@@ -43,6 +43,7 @@ object RemSkillSelector {
     const val SKILL_STRESS_TEST = "future-stress-test"
     const val SKILL_ARCHITECT = "rem-skill-architect"
     const val HYBRID_AUTO_TRIGGER_MIN_SCORE = 64f
+    const val DEFAULT_MAX_TOTAL_CHARS = 3400
 
     private val negativeTriggersCache = ConcurrentHashMap<String, Pair<String, List<String>>>()
 
@@ -804,7 +805,7 @@ object RemSkillSelector {
 
     fun allocateSkillBodies(
         chosen: List<SkillEntity>,
-        maxTotalChars: Int = 2600
+        maxTotalChars: Int = DEFAULT_MAX_TOTAL_CHARS
     ): List<ActiveRemSkill> {
         val candidates = chosen.mapNotNull { entity ->
             val clean = entity.body.trim().ifBlank { return@mapNotNull null }
@@ -1092,7 +1093,7 @@ class RemSkillRegistry(
         idleTurns: Int = 0,
         progressiveMode: Boolean = false,
         maxSkills: Int = 2,
-        maxTotalChars: Int = 2600,
+        maxTotalChars: Int = RemSkillSelector.DEFAULT_MAX_TOTAL_CHARS,
         enableHybridAutoTrigger: Boolean = false
     ): List<ActiveRemSkill> {
         return resolveSkillsForTurnWithMeta(
@@ -1118,7 +1119,7 @@ class RemSkillRegistry(
         idleTurns: Int = 0,
         progressiveMode: Boolean = false,
         maxSkills: Int = 2,
-        maxTotalChars: Int = 2600,
+        maxTotalChars: Int = RemSkillSelector.DEFAULT_MAX_TOTAL_CHARS,
         enableHybridAutoTrigger: Boolean = false
     ): ResolvedSkillsTurn {
         ensureBuiltinsSeeded()

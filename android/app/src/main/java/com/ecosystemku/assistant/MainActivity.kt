@@ -363,6 +363,7 @@ fun EcosystemKuShell(
                 msg.startsWith("IdeKu:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showIdeku = true })
                 msg.startsWith("Daily OS:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showDailyOs = true })
                 msg.startsWith("KontenKu:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showKontenKu = true })
+                msg.startsWith("Kostum · ") -> toastController.compactSuccess(msg)
                 com.ecosystemku.assistant.data.audio.TtsHttpHelpers.isCloudTtsErrorBanner(msg) -> {
                     toastController.warning(msg)
                 }
@@ -907,6 +908,9 @@ private fun AsistenTabHost(
         listeningState = listeningState,
         onOpenListeningPlayer = asistenViewModel::openListeningPlayer,
         onToggleListeningPlayPause = asistenViewModel::toggleListeningPlayPause,
+        onNextListeningTrack = asistenViewModel::nextListeningSection,
+        onHideListeningMiniBar = asistenViewModel::hideListeningMiniBarTemporarily,
+        onShowListeningMiniBar = asistenViewModel::showListeningMiniBar,
         onStopListeningPlayer = asistenViewModel::stopAndDismissListeningPlayer,
         onListenDocument = asistenViewModel::startListeningBook,
         onConsumeListeningPickerRequest = asistenViewModel::consumeListeningDocumentPickerRequest,

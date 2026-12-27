@@ -1,6 +1,7 @@
 package com.ecosystemku.assistant.ui.asisten
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,5 +36,45 @@ class AsistenUiHelpersTest {
         assertEquals("assistant", msg.role)
         assertTrue(msg.content.contains("Temporary", ignoreCase = true))
         assertTrue(msg.content.contains("Read-Only", ignoreCase = true))
+    }
+
+    @Test
+    fun stageBubbleClipPolicyMutesOnlyAutoIdleDuringChatOrTyping() {
+        assertTrue(
+            AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
+                isAutoIdle = true,
+                isChatOpen = false,
+                hasInputText = false
+            )
+        )
+        assertFalse(
+            AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
+                isAutoIdle = true,
+                isChatOpen = true,
+                hasInputText = false
+            )
+        )
+        assertFalse(
+            AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
+                isAutoIdle = true,
+                isChatOpen = false,
+                hasInputText = true
+            )
+        )
+        assertTrue(
+            AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
+                isAutoIdle = false,
+                isChatOpen = true,
+                hasInputText = true
+            )
+        )
+    }
+
+    @Test
+    fun miniBarProgressClampsAndHandlesZeroDuration() {
+        assertEquals(0f, computeMiniBarProgress(elapsedMs = 5_000L, totalMs = 0L), 0.0001f)
+        assertEquals(0f, computeMiniBarProgress(elapsedMs = -1_000L, totalMs = 10_000L), 0.0001f)
+        assertEquals(0.5f, computeMiniBarProgress(elapsedMs = 5_000L, totalMs = 10_000L), 0.0001f)
+        assertEquals(1f, computeMiniBarProgress(elapsedMs = 15_000L, totalMs = 10_000L), 0.0001f)
     }
 }

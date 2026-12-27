@@ -64,13 +64,13 @@ class MemoryClient(
     private val json = Json { ignoreUnknownKeys = true }
     private val llmRequestMutex = Mutex()
 
-    private suspend fun completeWithRetry(
+    private suspend fun completeWithRetryMeta(
         messages: List<ChatTurnDto>,
         temperature: Double,
         maxTokens: Int
-    ): Result<String> = llmRequestMutex.withLock {
+    ): Result<CompletionPayload> = llmRequestMutex.withLock {
         val backoffs = listOf(1200L, 2500L)
-        var lastResult = DirectLlmClient.complete(
+        var lastResult = DirectLlmClient.completeWithMeta(
             httpClient = httpClient,
             messages = messages,
             temperature = temperature,
@@ -91,7 +91,7 @@ class MemoryClient(
                 errMsg.contains("eof", ignoreCase = true)
             if (!isTransient) break
             delay(waitMs)
-            lastResult = DirectLlmClient.complete(
+            lastResult = DirectLlmClient.completeWithMeta(
                 httpClient = httpClient,
                 messages = messages,
                 temperature = temperature,
@@ -101,20 +101,48 @@ class MemoryClient(
         lastResult
     }
 
+    private suspend fun completeWithRetry(
+        messages: List<ChatTurnDto>,
+        temperature: Double,
+        maxTokens: Int
+    ): Result<String> = completeWithRetryMeta(
+        messages = messages,
+        temperature = temperature,
+        maxTokens = maxTokens
+    ).map { it.content }
+
     suspend fun extractMemories(
         messages: List<ChatTurnDto>,
         existingFacts: List<ExistingFactDto>,
-        existingKgNodes: List<ExistingKgNodeDto> = emptyList()
+        existingKgNodes: List<ExistingKgNodeDto> = emptyList(),
+        newTurnCount: Int = 0
     ): MemoryExtractResponseDto? {
-        val sanitizedTurns = messages
+        val rawLimited = messages
             .filter { it.content.isNotBlank() }
             .takeLast(8)
+        val sanitizedTurns = rawLimited
             .map { "${if (it.role == "assistant") "Rem" else "User"}: ${it.content.trim().take(600)}" }
 
         if (sanitizedTurns.isEmpty()) return MemoryExtractResponseDto()
 
+        val effectiveNewCount = if (newTurnCount > 0) {
+            messages.takeLast(newTurnCount).count { it.content.isNotBlank() }.coerceIn(0, sanitizedTurns.size)
+        } else {
+            0
+        }
+        val conversationBlock = if (effectiveNewCount in 1 until sanitizedTurns.size) {
+            val contextPart = sanitizedTurns.dropLast(effectiveNewCount)
+            val newPart = sanitizedTurns.takeLast(effectiveNewCount)
+            "Konteks sebelumnya (hanya referensi, JANGAN ekstrak ulang fakta dari bagian ini):\n" +
+                contextPart.joinToString("\n") +
+                "\n\nGiliran terbaru yang boleh diekstrak:\n" +
+                newPart.joinToString("\n")
+        } else {
+            "Percakapan terbaru:\n${sanitizedTurns.joinToString("\n")}"
+        }
+
         val knownFactsText = if (existingFacts.isNotEmpty()) {
-            existingFacts.take(35).joinToString("\n") { "- ${it.factKey}: ${it.factValue}" }
+            existingFacts.take(MAX_EXISTING_FACTS_FOR_EXTRACT).joinToString("\n") { "- ${it.factKey}: ${it.factValue}" }
         } else {
             "(belum ada memori tersimpan)"
         }
@@ -127,7 +155,7 @@ class MemoryClient(
 
         val systemPrompt = """
 Kamu adalah modul ekstraksi memori personal & Knowledge Graph untuk asisten virtual bernama Rem.
-Tugasmu: baca potongan percakapan terbaru dan ekstrak HANYA informasi personal JANGKA PANJANG yang EKSPLISIT diungkapkan oleh User (bukan ucapan fiksi/roleplay Rem, bukan asumsi atau tebakan).
+Tugasmu: baca giliran terbaru dan ekstrak HANYA informasi personal JANGKA PANJANG yang EKSPLISIT diungkapkan oleh User tentang DIRINYA SENDIRI (bukan ucapan fiksi/roleplay/framing Rem, bukan asumsi atau tebakan).
 
 Kategori facts valid:
 - identitas (nama, panggilan, pekerjaan, domisili, umur, perangkat)
@@ -148,17 +176,20 @@ Aturan ketat:
    - Status atau perasaan sesaat hari ini (mis. "hari ini uang aman", "pekerjaan hari ini selesai", "barusan capek").
    - Angka saldo akun, aset bersih, atau nominal transaksi sesaat (mis. "Dana Cash Rp526.500", "pemasukan Rp10.000").
    - Log aksi satuan yang sudah tersimpan di modul aplikasi (transaksi CuciMoney+, bookmark/URL LinkKu, entri Kronik, to-do/centang Daily OS, item satuan IdeKu).
+   - Pertanyaan umum, hipotetis, atau diskusi studi kasus tentang orang lain/konsep/teknik (mis. "risih nggak sih orang kalau ditanya begitu terus?", "kalau seseorang pakai teknik X bagaimana?"), kecuali User secara eksplisit menyatakan itu berlaku pada dirinya sendiri.
+   - Asumsi atau proyeksi dari balasan Rem (mis. Rem bilang "Wajar kalau Tuan merasa begitu" padahal User tidak menyatakan perasaannya sendiri).
+   - Fakta yang hanya muncul di bagian "Konteks sebelumnya" dan tidak diperbarui di "Giliran terbaru yang boleh diekstrak".
 4. Isi "summary" dengan null untuk sapaan singkat, obrolan ringan, atau perintah catat/cari/ubah/hapus rutin; isi "summary" HANYA jika ada diskusi reflektif, perencanaan, atau sesi Kenali Aku yang bermakna jangka panjang.
-5. Isi "triples" (maks 4 item) HANYA untuk pola pikir, nilai hidup, keputusan jangka panjang beserta alasannya, pemicu emosi berulang, atau kebiasaan nyata — JANGAN membuat triples dari transaksi/kejadian sesaat. Jika tidak ada, isi "triples": [].
+5. Isi "triples" (maks 4 item) HANYA untuk pola pikir, nilai hidup, keputusan jangka panjang beserta alasannya, pemicu emosi berulang, atau kebiasaan nyata — JANGAN membuat triples dari transaksi/kejadian sesaat atau simulasi hipotetis. Jika tidak ada, isi "triples": [].
 6. Prioritaskan koneksi ANTAR-SIMPUL non-SELF bila ada hubungan nyata (mis. EMOSI_PEMICU -> MENYEBABKAN -> KEPUTUSAN, NILAI -> BERTENTANGAN -> KEBIASAAN, NILAI -> MEMOTIVASI -> TUJUAN, KEPUTUSAN -> CONTOH_DARI -> POLA_PIKIR), jangan semuanya ditarik dari SELF.
-7. PENCEGAHAN DUPLIKAT: Periksa daftar "Memori saat ini" dan "Simpul Otak Digital saat ini". Jika konsep yang disebut User bermakna sama atau hanya memperbarui fakta/simpul yang sudah ada, WAJIB gunakan "factKey" atau "nodeType"+"label" yang PERSIS SAMA (jangan membuat key sinonim baru).
+7. PENCEGAHAN DUPLIKAT: Periksa daftar "Memori saat ini" dan "Simpul Otak Digital saat ini". Jika konsep yang disebut User bermakna sama atau hanya memperbarui fakta/simpul yang sudah ada (walau beda kata/kalimat), WAJIB gunakan "factKey" atau "nodeType"+"label" yang PERSIS SAMA atau jangan ekstrak lagi (jangan membuat key sinonim baru).
 8. Jika User menyatakan perubahan/evolusi dari pola lama ke pola baru (mis. dulu begadang, sekarang tidur jam 10; dulu fokus X, sekarang beralih ke Y), isi "replacesLabel" dengan label pola lama agar node lama ditandai historis.
 9. Jika User secara eksplisit meminta menonaktifkan/melupakan info tertentu atau menyatakan suatu fakta lama tidak lagi berlaku, masukkan factKey yang cocok dari daftar Memori saat ini ke "deleteKeys". Jika tidak ada, isi "deleteKeys": [].
-10. Jika tidak ada info jangka panjang baru yang layak disimpan dari percakapan ini, kembalikan {"facts":[],"deleteKeys":[],"summary":null,"triples":[]}.
-11. Jangan ulangi fakta yang nilainya persis sama dengan memori yang sudah ada.
+10. Jika tidak ada info jangka panjang baru yang layak disimpan dari giliran terbaru ini (termasuk bila hanya diskusi teori, tanya pendapat umum, atau latihan skill), kembalikan {"facts":[],"deleteKeys":[],"summary":null,"triples":[]}.
+11. Jangan ulangi fakta yang nilainya bermakna sama dengan memori yang sudah ada.
         """.trimIndent()
 
-        val userPayload = "Memori saat ini:\n$knownFactsText\n\nSimpul Otak Digital saat ini:\n$knownKgText\n\nPercakapan terbaru:\n${sanitizedTurns.joinToString("\n")}"
+        val userPayload = "Memori saat ini:\n$knownFactsText\n\nSimpul Otak Digital saat ini:\n$knownKgText\n\n$conversationBlock"
 
         val rawContent = completeWithRetry(
             messages = listOf(
@@ -251,6 +282,16 @@ Aturan ketat:
     suspend fun synthesizeProfileSummaryResult(
         memories: List<UserMemoryEntity>,
         summaries: List<ConversationSummaryEntity>
+    ): Result<MemoryProfileData> = synthesizeProfileSummaryWith(
+        memories = memories,
+        summaries = summaries,
+        completeFn = ::completeWithRetryMeta
+    )
+
+    internal suspend fun synthesizeProfileSummaryWith(
+        memories: List<UserMemoryEntity>,
+        summaries: List<ConversationSummaryEntity>,
+        completeFn: suspend (messages: List<ChatTurnDto>, temperature: Double, maxTokens: Int) -> Result<CompletionPayload>
     ): Result<MemoryProfileData> {
         if (memories.isEmpty() && summaries.isEmpty()) {
             return Result.success(MemoryProfileData(sections = emptyList(), updatedAt = 0L))
@@ -287,12 +328,12 @@ Aturan ketat:
             ChatTurnDto("system", systemPrompt),
             ChatTurnDto("user", userPayload)
         )
-        val llmRes = completeWithRetry(
-            messages = requestMessages,
-            temperature = 0.25,
-            maxTokens = 2800
+        val llmRes = completeFn(
+            requestMessages,
+            0.25,
+            2800
         )
-        val rawContent = llmRes.getOrElse { err ->
+        val firstPayload = llmRes.getOrElse { err ->
             val msg = err.message.orEmpty()
             val friendly = when {
                 msg.contains("quota", ignoreCase = true) ->
@@ -302,13 +343,23 @@ Aturan ketat:
             return Result.failure(IllegalStateException(friendly))
         }
 
-        val rawSections = parseProfileSections(rawContent) ?: run {
-            val retryRaw = completeWithRetry(
-                messages = requestMessages,
-                temperature = 0.15,
-                maxTokens = 3400
+        val firstSections = if (!firstPayload.isTruncated) {
+            parseProfileSections(firstPayload.content)
+        } else {
+            null
+        }
+        val rawSections = firstSections ?: run {
+            val retryPayload = completeFn(
+                requestMessages,
+                0.15,
+                4096
             ).getOrNull()
-            retryRaw?.let(::parseProfileSections)
+            if (retryPayload?.isTruncated == true || (firstPayload.isTruncated && retryPayload == null)) {
+                return Result.failure(
+                    IllegalStateException("Respons AI terpotong batas token. Ringkasan lama tetap dipertahankan.")
+                )
+            }
+            retryPayload?.let { parseProfileSections(it.content) }
         } ?: return Result.failure(IllegalStateException("Respons AI bukan format JSON ringkasan yang valid"))
 
         val sections = rawSections
@@ -340,18 +391,22 @@ Aturan ketat:
         runCatching {
             json.decodeFromString<MemoryProfileData>(objectJson)
         }.getOrNull()?.let { obj ->
-            if (obj.sections.isNotEmpty()) return obj.sections
+            if (obj.sections.isNotEmpty() && obj.sections.all { it.title.isNotBlank() && it.body.isNotBlank() }) {
+                return obj.sections
+            }
         }
 
         val genericJson = DirectLlmClient.stripJsonFences(clean)
         runCatching {
             json.decodeFromString<List<MemoryProfileSectionDto>>(genericJson)
         }.getOrNull()?.let { list ->
-            if (list.isNotEmpty()) return list
+            if (list.isNotEmpty() && list.all { it.title.isNotBlank() && it.body.isNotBlank() }) {
+                return list
+            }
         }
 
         DirectLlmClient.extractFirstValidJsonElement(clean, json)?.let { el ->
-            extractSectionsFromJsonElement(el, depth = 0)?.let { return it }
+            extractSectionsFromJsonElement(el, depth = 0, allowSingleObject = false)?.let { return it }
         }
 
         recoverTruncatedJsonSections(clean)?.let { return it }
@@ -359,7 +414,11 @@ Aturan ketat:
         return parseMarkdownHeadingSections(clean)
     }
 
-    private fun extractSectionsFromJsonElement(element: JsonElement, depth: Int): List<MemoryProfileSectionDto>? {
+    private fun extractSectionsFromJsonElement(
+        element: JsonElement,
+        depth: Int,
+        allowSingleObject: Boolean = true
+    ): List<MemoryProfileSectionDto>? {
         if (depth > 2) return null
         return when (element) {
             is JsonArray -> element.mapNotNull { parseSingleSectionElement(it) }.takeIf { it.isNotEmpty() }
@@ -376,10 +435,10 @@ Aturan ketat:
                 for (key in wrapperKeys) {
                     val nested = element.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
                     if (nested is JsonObject) {
-                        extractSectionsFromJsonElement(nested, depth + 1)?.let { return it }
+                        extractSectionsFromJsonElement(nested, depth + 1, allowSingleObject)?.let { return it }
                     }
                 }
-                parseSingleSectionElement(element)?.let { listOf(it) }
+                if (allowSingleObject) parseSingleSectionElement(element)?.let { listOf(it) } else null
             }
             else -> null
         }
@@ -514,7 +573,35 @@ Aturan ketat:
         const val MAX_PROFILE_SECTION_BODY_CHARS = 1200
         const val MAX_PROFILE_SOURCE_FACTS = 60
         const val MAX_PROFILE_SOURCE_SUMMARIES = 10
+        const val MAX_EXISTING_FACTS_FOR_EXTRACT = 60
+        const val PROFILE_AUTO_REFRESH_COOLDOWN_MS = 45_000L
         private val VALID_CATEGORIES = setOf("identitas", "preferensi", "kebiasaan", "tujuan", "catatan")
+
+        private val DEDUPE_STOPWORDS = setOf(
+            "yang", "dan", "di", "ke", "dari", "untuk", "pada", "dengan", "jika", "kalau",
+            "karena", "bila", "saat", "ketika", "akan", "sudah", "telah", "sedang", "masih",
+            "sangat", "lebih", "adalah", "itu", "ini", "juga", "atau", "agar", "supaya",
+            "bisa", "dapat", "user", "tuan", "saya", "aku", "kamu", "merasa", "secara",
+            "terus", "menerus", "gaya", "seperti", "oleh", "dalam", "ada", "jadi", "terasa",
+            "dipakai", "memakai", "pakai", "nya", "hal", "orang", "memang", "terlalu", "sering"
+        )
+        private val NEGATION_TOKENS = setOf(
+            "tidak", "tak", "gk", "ga", "nggak", "gak", "enggak", "bukan",
+            "benci", "anti", "risih", "enggan", "tanpa", "jangan"
+        )
+        private val DI_PREFIX_EXCLUSIONS = setOf(
+            "diskusi", "disiplin", "digital", "diagram", "dimensi", "dinamis", "direktur", "distribusi"
+        )
+        private val DIGIT_GROUP_REGEX = Regex("""\d+""")
+
+        internal fun shouldSkipAutoProfileRefresh(
+            current: MemoryProfileData,
+            nowMs: Long,
+            cooldownMs: Long = PROFILE_AUTO_REFRESH_COOLDOWN_MS
+        ): Boolean {
+            if (current.manuallyEdited) return true
+            return current.sections.isNotEmpty() && (nowMs - current.updatedAt) < cooldownMs
+        }
 
         internal fun selectMemoriesForProfile(
             memories: List<UserMemoryEntity>,
@@ -526,6 +613,114 @@ Aturan ketat:
                     .thenByDescending { it.id }
             )
             .take(limit.coerceAtLeast(0))
+
+        internal fun selectExistingFactsForExtraction(
+            activeMemories: List<UserMemoryEntity>,
+            queryText: String,
+            limit: Int = MAX_EXISTING_FACTS_FOR_EXTRACT
+        ): List<UserMemoryEntity> {
+            val maxItems = limit.coerceAtLeast(0)
+            if (activeMemories.isEmpty() || maxItems == 0) return emptyList()
+
+            val queryTokens = tokenizeForSimilarity(queryText)
+            val chosen = LinkedHashMap<String, UserMemoryEntity>(maxItems)
+
+            if (queryTokens.isNotEmpty()) {
+                val relevantBudget = (maxItems / 3).coerceAtLeast(1)
+                activeMemories
+                    .mapNotNull { mem ->
+                        val memTokens = tokenizeForSimilarity("${mem.factKey} ${mem.factValue}")
+                        val overlap = memTokens.count { it in queryTokens }
+                        if (overlap > 0) mem to overlap else null
+                    }
+                    .sortedWith(
+                        compareByDescending<Pair<UserMemoryEntity, Int>> { it.second }
+                            .thenByDescending { it.first.updatedAt }
+                            .thenByDescending { it.first.id }
+                    )
+                    .take(relevantBudget)
+                    .forEach { (mem, _) -> chosen.putIfAbsent(mem.factKey, mem) }
+            }
+
+            val recentBudget = ((maxItems * 5) / 12).coerceAtLeast(1)
+            activeMemories
+                .sortedWith(compareByDescending<UserMemoryEntity> { it.updatedAt }.thenByDescending { it.id })
+                .take(recentBudget)
+                .forEach { mem ->
+                    if (chosen.size < maxItems) chosen.putIfAbsent(mem.factKey, mem)
+                }
+
+            if (chosen.size < maxItems) {
+                activeMemories
+                    .sortedWith(
+                        compareByDescending<UserMemoryEntity> { it.confidence }
+                            .thenByDescending { it.updatedAt }
+                            .thenByDescending { it.id }
+                    )
+                    .forEach { mem ->
+                        if (chosen.size < maxItems) chosen.putIfAbsent(mem.factKey, mem)
+                    }
+            }
+
+            return chosen.values.toList()
+        }
+
+        internal fun findNearDuplicateFact(
+            candidate: ExtractedFactDto,
+            existingActive: List<UserMemoryEntity>
+        ): UserMemoryEntity? {
+            if (existingActive.any { it.factKey.equals(candidate.factKey, ignoreCase = true) }) {
+                return null
+            }
+            val candCat = candidate.category.trim().lowercase()
+            val candNorm = normalizeComparableText(candidate.factValue)
+            if (candNorm.isEmpty()) return null
+            val candTokens = tokenizeForSimilarity(candidate.factValue)
+            val candNegative = candTokens.any { it in NEGATION_TOKENS }
+            val candDigits = DIGIT_GROUP_REGEX.findAll(candNorm).map { it.value }.toSet()
+
+            return existingActive.firstOrNull { ex ->
+                if (!ex.category.trim().equals(candCat, ignoreCase = true)) return@firstOrNull false
+                val exNorm = normalizeComparableText(ex.factValue)
+                if (exNorm.isEmpty()) return@firstOrNull false
+                if (candNorm == exNorm) return@firstOrNull true
+                if (candCat == "identitas") return@firstOrNull false
+
+                val exTokens = tokenizeForSimilarity(ex.factValue)
+                val exNegative = exTokens.any { it in NEGATION_TOKENS }
+                if (candNegative != exNegative) return@firstOrNull false
+
+                val exDigits = DIGIT_GROUP_REGEX.findAll(exNorm).map { it.value }.toSet()
+                if (candDigits != exDigits) return@firstOrNull false
+
+                if (candTokens.isEmpty() || exTokens.isEmpty()) return@firstOrNull false
+                val overlap = candTokens.count { it in exTokens }
+                val union = candTokens.size + exTokens.size - overlap
+                val minSize = minOf(candTokens.size, exTokens.size)
+                val jaccard = if (union > 0) overlap.toDouble() / union else 0.0
+                val containment = if (minSize > 0) overlap.toDouble() / minSize else 0.0
+                overlap >= 3 && (jaccard >= 0.55 || containment >= 0.80)
+            }
+        }
+
+        private fun normalizeComparableText(text: String): String =
+            text.lowercase()
+                .replace(Regex("[^a-z0-9]+"), " ")
+                .trim()
+
+        private fun tokenizeForSimilarity(text: String): Set<String> =
+            normalizeComparableText(text)
+                .split(' ')
+                .filter { it.length >= 2 && it !in DEDUPE_STOPWORDS }
+                .map { tok ->
+                    if (tok.length >= 7 && tok.startsWith("di") && tok !in DI_PREFIX_EXCLUSIONS) {
+                        tok.removePrefix("di")
+                    } else {
+                        tok
+                    }
+                }
+                .filter { it.length >= 2 && it !in DEDUPE_STOPWORDS }
+                .toSet()
     }
 }
 

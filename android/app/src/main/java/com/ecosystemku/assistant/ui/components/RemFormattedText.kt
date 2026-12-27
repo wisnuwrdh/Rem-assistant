@@ -340,6 +340,11 @@ internal object RemRichTextParser {
     }
 }
 
+private val INLINE_CODE_GLUE_PUNCTUATION = charArrayOf(',', '.', ';', ':', '!', '?', ')', ']')
+
+internal fun shouldGlueCodeToNext(nextText: String?): Boolean =
+    !nextText.isNullOrEmpty() && nextText[0] in INLINE_CODE_GLUE_PUNCTUATION
+
 fun buildRemRichAnnotatedString(
     text: String,
     baseFontSize: TextUnit,
@@ -349,16 +354,21 @@ fun buildRemRichAnnotatedString(
     val segments = RemRichTextParser.parseSegments(text)
     if (segments.isEmpty()) return AnnotatedString(text)
     return buildAnnotatedString {
-        segments.forEach { seg ->
+        segments.forEachIndexed { idx, seg ->
             val hasStyle = seg.bold || seg.italic || seg.code || seg.heading
             if (hasStyle) {
+                val resolvedFontSize = when {
+                    seg.heading -> (baseFontSize.value + 1f).sp
+                    seg.code -> (baseFontSize.value * 0.90f).sp
+                    else -> TextUnit.Unspecified
+                }
                 pushStyle(
                     SpanStyle(
                         fontWeight = if (seg.bold || seg.heading) FontWeight.SemiBold else null,
                         fontStyle = if (seg.italic) FontStyle.Italic else null,
                         fontFamily = if (seg.code) FontFamily.Monospace else null,
                         background = if (seg.code) codeBgColor else Color.Unspecified,
-                        fontSize = if (seg.heading) (baseFontSize.value + 1f).sp else TextUnit.Unspecified
+                        fontSize = resolvedFontSize
                     )
                 )
             }
@@ -382,6 +392,9 @@ fun buildRemRichAnnotatedString(
             }
             if (hasStyle) {
                 pop()
+            }
+            if (seg.code && shouldGlueCodeToNext(segments.getOrNull(idx + 1)?.text)) {
+                append('\u2060')
             }
         }
     }

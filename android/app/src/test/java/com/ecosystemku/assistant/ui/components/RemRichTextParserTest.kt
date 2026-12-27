@@ -70,4 +70,14 @@ class RemRichTextParserTest {
         assertEquals("https://openai.com/api", links[1].linkUrl)
         assertTrue(segments.any { it.linkUrl == null && it.text.endsWith(".") })
     }
+
+    @Test
+    fun shouldGlueCodeToNextGluesOnlyTrailingPunctuation() {
+        assertTrue(shouldGlueCodeToNext(", ada tiga lapis"))
+        assertTrue(shouldGlueCodeToNext("."))
+        assertTrue(shouldGlueCodeToNext(")"))
+        assertFalse(shouldGlueCodeToNext(" dan berikutnya"))
+        assertFalse(shouldGlueCodeToNext(""))
+        assertFalse(shouldGlueCodeToNext(null))
+    }
 }

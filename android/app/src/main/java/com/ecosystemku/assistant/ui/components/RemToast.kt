@@ -3,7 +3,9 @@ package com.ecosystemku.assistant.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,7 +66,8 @@ data class RemToastData(
     val variant: RemToastVariant = RemToastVariant.SUCCESS,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
-    val durationMs: Long = 3800L
+    val durationMs: Long = 3800L,
+    val compactLeft: Boolean = false
 )
 
 class RemToastController {
@@ -77,7 +80,8 @@ class RemToastController {
         variant: RemToastVariant = RemToastVariant.SUCCESS,
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null,
-        durationMs: Long = 3800L
+        durationMs: Long = 3800L,
+        compactLeft: Boolean = false
     ) {
         val clean = message.trim()
         if (clean.isEmpty()) return
@@ -88,12 +92,22 @@ class RemToastController {
             variant = variant,
             actionLabel = actionLabel,
             onAction = onAction,
-            durationMs = durationMs
+            durationMs = durationMs,
+            compactLeft = compactLeft
         )
     }
 
     fun success(message: String, durationMs: Long = 3400L) {
         show(message = message, variant = RemToastVariant.SUCCESS, durationMs = durationMs)
+    }
+
+    fun compactSuccess(message: String, durationMs: Long = 2800L) {
+        show(
+            message = message,
+            variant = RemToastVariant.SUCCESS,
+            durationMs = durationMs,
+            compactLeft = true
+        )
     }
 
     fun action(
@@ -155,17 +169,26 @@ fun RemToastHost(
         }
     }
 
+    val isCompactLeft = toast?.compactLeft == true
     Box(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.TopCenter
+            .padding(horizontal = if (isCompactLeft) 12.dp else 16.dp, vertical = 10.dp),
+        contentAlignment = if (isCompactLeft) Alignment.TopStart else Alignment.TopCenter
     ) {
         AnimatedVisibility(
             visible = toast != null,
-            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut()
+            enter = if (isCompactLeft) {
+                slideInHorizontally(initialOffsetX = { -it }) + fadeIn()
+            } else {
+                slideInVertically(initialOffsetY = { -it }) + fadeIn()
+            },
+            exit = if (isCompactLeft) {
+                slideOutHorizontally(targetOffsetX = { -it }) + fadeOut()
+            } else {
+                slideOutVertically(targetOffsetY = { -it }) + fadeOut()
+            }
         ) {
             if (toast != null) {
                 RemFloatingToastPill(
@@ -227,13 +250,16 @@ fun RemFloatingToastPill(
         )
     )
     val pillShape = RoundedCornerShape(999.dp)
+    val compact = toast.compactLeft
 
     Row(
         modifier = modifier
-            .widthIn(max = 420.dp)
-            .fillMaxWidth()
+            .then(
+                if (compact) Modifier.widthIn(max = 186.dp)
+                else Modifier.widthIn(max = 420.dp).fillMaxWidth()
+            )
             .shadow(
-                elevation = 14.dp,
+                elevation = if (compact) 10.dp else 14.dp,
                 shape = pillShape,
                 ambientColor = accent.copy(alpha = 0.16f),
                 spotColor = Color.Black.copy(alpha = 0.5f)
@@ -242,16 +268,23 @@ fun RemFloatingToastPill(
             .background(ElevatedSurface)
             .border(1.dp, accent.copy(alpha = 0.30f), pillShape)
             .clickable { (onInspect ?: onDismiss).invoke() }
-            .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+            .padding(
+                start = if (compact) 6.dp else 10.dp,
+                end = if (compact) 10.dp else 14.dp,
+                top = if (compact) 6.dp else 10.dp,
+                bottom = if (compact) 6.dp else 10.dp
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 12.dp)
     ) {
         RemCompactAvatar(
-            size = 36.dp,
+            size = if (compact) 24.dp else 36.dp,
             ringBrush = ringBrush,
             ringColor = accent,
             cutoutSurface = ElevatedSurface,
-            badgeContent = when (toast.variant) {
+            badgeContent = if (compact) {
+                null
+            } else when (toast.variant) {
                 RemToastVariant.SUCCESS -> {
                     {
                         Box(
@@ -292,30 +325,34 @@ fun RemFloatingToastPill(
         Text(
             text = toast.message,
             fontFamily = UiSans,
-            fontSize = 13.5.sp,
+            fontSize = if (compact) 12.sp else 13.5.sp,
             fontWeight = FontWeight.Medium,
-            lineHeight = 18.sp,
+            lineHeight = if (compact) 15.sp else 18.sp,
             color = TextPrimary,
-            maxLines = if (toast.variant == RemToastVariant.WARNING) 3 else 2,
+            maxLines = when {
+                compact -> 1
+                toast.variant == RemToastVariant.WARNING -> 3
+                else -> 2
+            },
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = if (compact) Modifier else Modifier.weight(1f)
         )
 
         when (toast.variant) {
             RemToastVariant.SUCCESS -> {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(if (compact) 18.dp else 24.dp)
                         .clip(CircleShape)
-                        .background(SemanticSuccess.copy(alpha = 0.12f))
-                        .border(1.dp, SemanticSuccess.copy(alpha = 0.24f), CircleShape),
+                        .background(SemanticSuccess.copy(alpha = 0.14f))
+                        .border(1.dp, SemanticSuccess.copy(alpha = 0.28f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Check,
                         contentDescription = null,
                         tint = SemanticSuccess,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(if (compact) 11.dp else 13.dp)
                     )
                 }
             }

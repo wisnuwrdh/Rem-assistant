@@ -25,6 +25,7 @@ import com.ecosystemku.assistant.data.local.RemReminderDao
 import com.ecosystemku.assistant.data.local.RemReminderEntity
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.UserMemoryDao
+import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.LinkkuMetaClient
 import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.skills.RemSkillRegistry
@@ -101,19 +102,18 @@ class RemActionDispatcher(
         events.forEach(onDeviceEvent)
     }
 
-    suspend fun deprecateMemoryByKeyOrQuery(query: String): Int {
-        val raw = query.trim().lowercase()
-        if (raw.isEmpty()) return 0
-        val normKey = raw.replace(Regex("[^a-z0-9_]+"), "_").trim('_')
-        val active = userMemoryDao.getActiveMemories()
-        val matched = active.filter { m ->
-            (normKey.isNotEmpty() && m.factKey.equals(normKey, ignoreCase = true)) ||
-                m.factKey.contains(raw, ignoreCase = true) ||
-                m.factValue.contains(raw, ignoreCase = true)
+    suspend fun deprecateMemoryByKeyOrQuery(query: String, exactKeyOnly: Boolean = false): Int {
+        return when (val res = resolveMemoryTargetForDeprecation(query, userMemoryDao.getActiveMemories(), exactKeyOnly)) {
+            is TargetResolution.Found -> {
+                userMemoryDao.deprecateById(
+                    res.item.id,
+                    deprecatedAt = System.currentTimeMillis(),
+                    supersededBy = null
+                )
+                1
+            }
+            is TargetResolution.Ambiguous, TargetResolution.NotFound -> 0
         }
-        val now = System.currentTimeMillis()
-        matched.forEach { userMemoryDao.deprecateById(it.id, deprecatedAt = now, supersededBy = null) }
-        return matched.size
     }
 
     suspend fun dispatch(
@@ -150,10 +150,22 @@ class RemActionDispatcher(
                         executedSummaries.add("Memori diset: ${act.factKey}")
                     }
                     is SseTagParser.MemoryChatAction.DeleteMemory -> {
-                        if (deprecateMemoryByKeyOrQuery(act.query) > 0) {
-                            memChanged = true
-                            lastLabel = "Memori ditandai usang"
-                            executedSummaries.add("Memori dinonaktifkan: ${act.query}")
+                        when (val res = resolveMemoryTargetForDeprecation(act.query, userMemoryDao.getActiveMemories())) {
+                            is TargetResolution.Found -> {
+                                userMemoryDao.deprecateById(
+                                    res.item.id,
+                                    deprecatedAt = System.currentTimeMillis(),
+                                    supersededBy = null
+                                )
+                                memChanged = true
+                                lastLabel = "Memori ditandai usang"
+                                executedSummaries.add("Memori dinonaktifkan: ${res.item.factKey}")
+                            }
+                            is TargetResolution.Ambiguous -> {
+                                val labels = res.candidates.take(4).joinToString(", ") { it.factKey }
+                                ambiguousHints.add("Memori \"${act.query}\" ambigu ($labels)")
+                            }
+                            TargetResolution.NotFound -> Unit
                         }
                     }
                     is SseTagParser.MemoryChatAction.SummarizeProfile -> {
@@ -1216,6 +1228,8 @@ class RemActionDispatcher(
         if (parsed.deviceActions.isNotEmpty()) {
             val zone = ZoneId.systemDefault()
             val deviceLabels = mutableListOf<String>()
+            val stageMusicLabels = mutableListOf<String>()
+            var stageCostumeBanner: String? = null
             fun emitExternal(ev: DeviceActionEvent) {
                 didLaunchExternalIntent = true
                 if (deferExternalLaunches) {
@@ -1342,7 +1356,9 @@ class RemActionDispatcher(
                     }
                     is SseTagParser.DeviceChatAction.SetStageCostume -> {
                         emitInlineDevice(DeviceActionEvent.SetStageCostume(act.query))
-                        deviceLabels.add("Ganti kostum (${act.query})")
+                        val pretty = act.query.trim().replaceFirstChar { it.uppercase() }
+                        stageCostumeBanner = "Kostum · $pretty"
+                        stageMusicLabels.add("Kostum · $pretty")
                     }
                     is SseTagParser.DeviceChatAction.SetStageParticle -> {
                         emitInlineDevice(DeviceActionEvent.SetStageParticle(act.effectQuery, act.densityQuery))
@@ -1350,15 +1366,15 @@ class RemActionDispatcher(
                             act.effectQuery.takeIf { it.isNotBlank() },
                             act.densityQuery?.takeIf { it.isNotBlank() }
                         ).joinToString(" • ").ifBlank { "aktif" }
-                        deviceLabels.add("Partikel panggung ($desc)")
+                        stageMusicLabels.add("Partikel panggung: $desc")
                     }
                     is SseTagParser.DeviceChatAction.SetStageHidden -> {
                         emitInlineDevice(DeviceActionEvent.SetStageHidden(act.hidden))
-                        deviceLabels.add(if (act.hidden) "Sembunyikan panggung" else "Tampilkan panggung")
+                        stageMusicLabels.add(if (act.hidden) "Sembunyikan panggung" else "Tampilkan panggung")
                     }
                     is SseTagParser.DeviceChatAction.PlayMusic -> {
                         emitExternal(DeviceActionEvent.PlayLocalMusic(act.query))
-                        deviceLabels.add("Putar musik (${act.query.ifBlank { "acak" }})")
+                        stageMusicLabels.add("Putar musik: ${act.query.ifBlank { "acak" }}")
                     }
                     is SseTagParser.DeviceChatAction.ControlMedia -> {
                         emitInlineDevice(DeviceActionEvent.ControlMedia(act.command))
@@ -1370,7 +1386,7 @@ class RemActionDispatcher(
                             "previous" -> "Sebelumnya"
                             else -> "Kontrol pemutaran"
                         }
-                        deviceLabels.add(label)
+                        stageMusicLabels.add(label)
                     }
                     SseTagParser.DeviceChatAction.EndCall -> {
                         emitInlineDevice(DeviceActionEvent.EndCall)
@@ -1378,9 +1394,12 @@ class RemActionDispatcher(
                     }
                 }
             }
-            if (deviceLabels.isNotEmpty()) {
+            if (deviceLabels.isNotEmpty() || stageMusicLabels.isNotEmpty()) {
                 didMutateModuleAction = true
-                lastBanner = "Perangkat: ${deviceLabels.first()}"
+                lastBanner = stageCostumeBanner
+                    ?: stageMusicLabels.firstOrNull()
+                    ?: "Perangkat: ${deviceLabels.first()}"
+                executedSummaries.addAll(stageMusicLabels)
                 executedSummaries.addAll(deviceLabels.map { "Perangkat: $it" })
             }
         }
@@ -1653,6 +1672,52 @@ class RemActionDispatcher(
                 if (tier.size > 1) return TargetResolution.Ambiguous(tier)
             }
             return TargetResolution.NotFound
+        }
+
+        fun resolveMemoryTargetForDeprecation(
+            query: String,
+            activeMemories: List<UserMemoryEntity>,
+            exactKeyOnly: Boolean = false
+        ): TargetResolution<UserMemoryEntity> {
+            val raw = query.trim().lowercase()
+            if (raw.isEmpty()) return TargetResolution.NotFound
+            val normKey = raw.replace(Regex("[^a-z0-9_]+"), "_").trim('_')
+            val exactMatches = if (normKey.isNotEmpty()) {
+                activeMemories.filter { it.factKey.equals(normKey, ignoreCase = true) }
+            } else {
+                emptyList()
+            }
+            if (exactMatches.isNotEmpty() || exactKeyOnly) {
+                return resolveByTiers(listOf(exactMatches))
+            }
+            if (raw.length < 3) return TargetResolution.NotFound
+            val valuePattern = raw.split(Regex("""\s+"""))
+                .filter { it.isNotEmpty() }
+                .joinToString("""\s+""") { Regex.escape(it) }
+            val keyPattern = normKey.split('_')
+                .filter { it.isNotEmpty() }
+                .joinToString("""\s+""") { Regex.escape(it) }
+            val valueRegex = if (valuePattern.isNotEmpty()) {
+                Regex("""(?:^|[^a-z0-9])$valuePattern(?:$|[^a-z0-9])""")
+            } else {
+                null
+            }
+            val keyRegex = if (normKey.length >= 3 && keyPattern.isNotEmpty()) {
+                Regex("""(?:^|[^a-z0-9])$keyPattern(?:$|[^a-z0-9])""")
+            } else {
+                null
+            }
+            return resolveByTiers(
+                listOf(
+                    activeMemories.filter { m ->
+                        val spacedKey = m.factKey.lowercase().replace('_', ' ')
+                        keyRegex != null && keyRegex.containsMatchIn(spacedKey)
+                    },
+                    activeMemories.filter { m ->
+                        valueRegex != null && valueRegex.containsMatchIn(m.factValue.lowercase())
+                    }
+                )
+            )
         }
 
         fun resolveCuciTransferAccount(

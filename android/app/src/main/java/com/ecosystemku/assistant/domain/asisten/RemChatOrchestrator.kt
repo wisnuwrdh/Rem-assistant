@@ -17,6 +17,7 @@ import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.UserMemoryDao
+import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.ChatSseClient
 import com.ecosystemku.assistant.data.network.ChatStreamEvent
 import com.ecosystemku.assistant.data.network.ChatTurnDto
@@ -1199,6 +1200,34 @@ class RemChatOrchestrator(
         lastBehavioralKgSyncAt = System.currentTimeMillis()
     }
 
+    private fun readLastExtractedMsgId(sessionId: Long): Long {
+        val raw = asistenPrefs.getString(PREF_MEM_LAST_EXTRACTED_IDS, null).orEmpty()
+        if (raw.isBlank()) return 0L
+        val targetPrefix = "$sessionId:"
+        return raw.split(',')
+            .firstOrNull { it.startsWith(targetPrefix) }
+            ?.substringAfter(':')
+            ?.toLongOrNull()
+            ?: 0L
+    }
+
+    private fun writeLastExtractedMsgId(sessionId: Long, msgId: Long) {
+        if (msgId <= 0L) return
+        val currentMax = readLastExtractedMsgId(sessionId)
+        val nextId = maxOf(currentMax, msgId)
+        val raw = asistenPrefs.getString(PREF_MEM_LAST_EXTRACTED_IDS, null).orEmpty()
+        val entries = raw.split(',')
+            .mapNotNull { part ->
+                val sid = part.substringBefore(':', "").toLongOrNull() ?: return@mapNotNull null
+                val mid = part.substringAfter(':', "").toLongOrNull() ?: return@mapNotNull null
+                if (sid == sessionId) null else sid to mid
+            }
+            .toMutableList()
+        entries.add(sessionId to nextId)
+        val bounded = entries.takeLast(40).joinToString(",") { "${it.first}:${it.second}" }
+        asistenPrefs.edit().putString(PREF_MEM_LAST_EXTRACTED_IDS, bounded).apply()
+    }
+
     private fun extractAndPersistMemories(
         sourceMessageId: Long,
         sessionId: Long,
@@ -1207,21 +1236,57 @@ class RemChatOrchestrator(
         scope.launch {
             callbacks.setLearningMemory(true)
             try {
-                val recentTurns = (if (sessionId > 0L) chatDao.getRecentBySessionDesc(sessionId, 6) else chatDao.getRecentDesc(6))
+                val recentEntities = (if (sessionId > 0L) chatDao.getRecentBySessionDesc(sessionId, 6) else chatDao.getRecentDesc(6))
                     .reversed()
+                if (recentEntities.isEmpty()) return@launch
+
+                val lastExtractedId = readLastExtractedMsgId(sessionId)
+                val (contextEntities, newEntities) = when {
+                    lastExtractedId > 0L ->
+                        recentEntities.filter { it.id <= lastExtractedId }.takeLast(4) to
+                            recentEntities.filter { it.id > lastExtractedId }
+                    sourceMessageId > 0L ->
+                        recentEntities.filter { it.id < sourceMessageId }.takeLast(4) to
+                            recentEntities.filter { it.id >= sourceMessageId }
+                    else ->
+                        recentEntities.dropLast(2).takeLast(4) to
+                            recentEntities.takeLast(2)
+                }
+                if (newEntities.none { it.role == "user" }) return@launch
+
+                val combinedTurns = (contextEntities + newEntities)
                     .map { ChatTurnDto(role = it.role, content = it.content) }
-                val existing = userMemoryDao.getTopMemories(35)
-                    .map { ExistingFactDto(factKey = it.factKey, factValue = it.factValue) }
+                val queryText = newEntities
+                    .filter { it.role == "user" }
+                    .joinToString(" ") { it.content }
+
+                val activeMemories = userMemoryDao.getActiveMemories().toMutableList()
+                val existing = MemoryClient.selectExistingFactsForExtraction(
+                    activeMemories = activeMemories,
+                    queryText = queryText,
+                    limit = MemoryClient.MAX_EXISTING_FACTS_FOR_EXTRACT
+                ).map { ExistingFactDto(factKey = it.factKey, factValue = it.factValue) }
                 val existingKgNodes = kgRepository.getActiveNodeHints(35)
                     .map { ExistingKgNodeDto(nodeKey = it.nodeKey, nodeType = it.nodeType, label = it.label) }
 
-                val result = memoryClient.extractMemories(recentTurns, existing, existingKgNodes) ?: return@launch
+                val result = memoryClient.extractMemories(
+                    messages = combinedTurns,
+                    existingFacts = existing,
+                    existingKgNodes = existingKgNodes,
+                    newTurnCount = newEntities.size
+                ) ?: return@launch
+
+                val maxNewId = newEntities.maxOfOrNull { it.id } ?: 0L
+                writeLastExtractedMsgId(sessionId, maxNewId)
+
                 var memoryChanged = false
                 result.deleteKeys.forEach { delKey ->
-                    if (actionDispatcher.deprecateMemoryByKeyOrQuery(delKey) > 0) memoryChanged = true
+                    if (actionDispatcher.deprecateMemoryByKeyOrQuery(delKey, exactKeyOnly = true) > 0) memoryChanged = true
                 }
                 result.facts.forEach { fact ->
                     if (fact.factKey.isNotBlank() && fact.factValue.isNotBlank()) {
+                        val duplicate = MemoryClient.findNearDuplicateFact(fact, activeMemories)
+                        if (duplicate != null) return@forEach
                         userMemoryDao.upsertByFactKey(
                             category = fact.category,
                             factKey = fact.factKey,
@@ -1229,11 +1294,25 @@ class RemChatOrchestrator(
                             confidence = fact.confidence,
                             sourceMessageId = sourceMessageId
                         )
+                        val existingIdx = activeMemories.indexOfFirst { it.factKey.equals(fact.factKey, ignoreCase = true) }
+                        val updatedEntity = UserMemoryEntity(
+                            id = if (existingIdx >= 0) activeMemories[existingIdx].id else 0L,
+                            category = fact.category,
+                            factKey = fact.factKey,
+                            factValue = fact.factValue,
+                            confidence = fact.confidence,
+                            sourceMessageId = sourceMessageId
+                        )
+                        if (existingIdx >= 0) {
+                            activeMemories[existingIdx] = updatedEntity
+                        } else {
+                            activeMemories.add(updatedEntity)
+                        }
                         memoryChanged = true
                     }
                 }
                 val summary = result.summary?.trim().orEmpty()
-                if (summary.length > 8 && !didMutateModuleAction && recentTurns.size >= 4) {
+                if (summary.length > 8 && !didMutateModuleAction && recentEntities.size >= 4) {
                     val activeSessTitle = if (sessionId > 0L) chatDao.getSessionById(sessionId)?.title.orEmpty() else ""
                     val isKenaliSession = activeSessTitle.contains("Kenali Aku", ignoreCase = true)
                     val lastSummaryEntity = userMemoryDao.getLatestSummaries(1).firstOrNull()
@@ -1244,7 +1323,7 @@ class RemChatOrchestrator(
                         userMemoryDao.insertSummary(
                             ConversationSummaryEntity(
                                 summaryText = summary,
-                                turnCount = recentTurns.size
+                                turnCount = recentEntities.size
                             )
                         )
                     }
@@ -1366,6 +1445,8 @@ class RemChatOrchestrator(
     }
 
     companion object {
+        private const val PREF_MEM_LAST_EXTRACTED_IDS = "asisten_mem_last_extracted_msg_ids"
+
         fun hasWriteActions(parsed: SseTagParser.ParsedFinal): Boolean =
             parsed.hasAnyWriteAction()
 
@@ -1411,7 +1492,44 @@ class RemChatOrchestrator(
 
         fun buildWriteFallbackReply(dispatch: ActionDispatchResult): String? {
             if (dispatch.executedSummaries.isNotEmpty()) {
-                return "Baik Tuan, sudah Rem catat ya: ${dispatch.executedSummaries.joinToString("; ")}."
+                if (dispatch.executedSummaries.size == 1) {
+                    val only = dispatch.executedSummaries.first()
+                    if (only.startsWith("Putar musik: ")) {
+                        val target = only.removePrefix("Putar musik: ").trim()
+                        return if (target.equals("acak", ignoreCase = true) || target.isBlank()) {
+                            "Baik Tuan, Rem putarkan musik secara acak ya."
+                        } else {
+                            "Baik Tuan, langsung Rem putarkan $target ya."
+                        }
+                    }
+                    if (only.startsWith("Kostum · ")) {
+                        val target = only.removePrefix("Kostum · ").trim()
+                        return "Baik Tuan, kostum sudah Rem ganti ke $target."
+                    }
+                }
+                val nonNotePrefixes = listOf(
+                    "Putar musik:",
+                    "Kostum ·",
+                    "Partikel panggung:",
+                    "Sembunyikan panggung",
+                    "Tampilkan panggung",
+                    "Hentikan pemutaran",
+                    "Jeda pemutaran",
+                    "Lanjutkan pemutaran",
+                    "Berikutnya",
+                    "Sebelumnya",
+                    "Suara alam",
+                    "Matikan suara alam",
+                    "Perangkat:"
+                )
+                val allNonNote = dispatch.executedSummaries.all { s ->
+                    nonNotePrefixes.any { s.startsWith(it) }
+                }
+                return if (allNonNote) {
+                    "Baik Tuan, sudah Rem jalankan: ${dispatch.executedSummaries.joinToString("; ")}."
+                } else {
+                    "Baik Tuan, sudah Rem catat ya: ${dispatch.executedSummaries.joinToString("; ")}."
+                }
             }
             if (dispatch.ambiguousHints.isNotEmpty()) {
                 return "Maaf Tuan, Rem menemukan beberapa item yang mirip (${formatAmbiguousHintsForUser(dispatch.ambiguousHints)}). Yang mana yang Tuan maksud?"

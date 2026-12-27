@@ -59,6 +59,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.assistant.data.local.SkillReferenceOrigin
 import com.ecosystemku.assistant.data.local.SkillSourceType
 import com.ecosystemku.assistant.data.skills.MarkdownImportCandidate
+import com.ecosystemku.assistant.data.skills.RemSkillSelector
 import com.ecosystemku.assistant.data.skills.SkillReferenceFileUiItem
 import com.ecosystemku.assistant.data.skills.SkillUiItem
 import com.ecosystemku.assistant.ui.components.RemAlertDialog
@@ -777,17 +778,19 @@ private fun SkillEditorDialog(
                         singleLine = false,
                         minHeightDp = 150
                     )
+                    val maxBodyChars = RemSkillSelector.DEFAULT_MAX_TOTAL_CHARS
+                    val halfBodyChars = maxBodyChars / 2
                     val trimmedBodyLen = bodyInput.trim().length
                     val sizeHint = when {
-                        trimmedBodyLen > 2600 -> "$trimmedBodyLen / 2600 kar • Melebihi batas prompt, bagian bawah akan terpotong. Pindahkan materi detail ke tab Referensi."
-                        trimmedBodyLen > 1300 -> "$trimmedBodyLen / 2600 kar • Ringkas jika aktif sendirian; bisa terpotong bila 2 skill aktif sekaligus. Detail panjang sebaiknya taruh di tab Referensi."
-                        else -> "$trimmedBodyLen / 2600 kar • Ukuran ideal (materi panjang bisa ditaruh di tab Referensi)."
+                        trimmedBodyLen > maxBodyChars -> "$trimmedBodyLen / $maxBodyChars kar • Melebihi batas prompt, bagian bawah akan terpotong. Pindahkan materi detail ke tab Referensi."
+                        trimmedBodyLen > halfBodyChars -> "$trimmedBodyLen / $maxBodyChars kar • Ringkas jika aktif sendirian; bisa terpotong bila 2 skill aktif sekaligus. Detail panjang sebaiknya taruh di tab Referensi."
+                        else -> "$trimmedBodyLen / $maxBodyChars kar • Ukuran ideal (materi panjang bisa ditaruh di tab Referensi)."
                     }
                     Text(
                         text = sizeHint,
                         fontFamily = UiSans,
                         fontSize = 10.5.sp,
-                        color = if (trimmedBodyLen > 2600) SemanticDanger else TextSubtle
+                        color = if (trimmedBodyLen > maxBodyChars) SemanticDanger else TextSubtle
                     )
                 } else {
                     Row(

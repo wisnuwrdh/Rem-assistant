@@ -234,6 +234,9 @@ fun AsistenScreen(
     listeningState: ListeningPlayerState = ListeningPlayerState(),
     onOpenListeningPlayer: () -> Unit = {},
     onToggleListeningPlayPause: () -> Unit = {},
+    onNextListeningTrack: () -> Unit = {},
+    onHideListeningMiniBar: () -> Unit = {},
+    onShowListeningMiniBar: () -> Unit = {},
     onStopListeningPlayer: () -> Unit = {},
     onListenDocument: (String) -> Unit = {},
     onConsumeListeningPickerRequest: () -> Unit = {},
@@ -594,6 +597,27 @@ fun AsistenScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            if (listeningState.isActive && uiState.isListeningMiniBarHidden && !uiState.showListeningPlayer) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(AccentBlue.copy(alpha = 0.14f))
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "Tampilkan Bar Musik",
+                                            onClick = onShowListeningMiniBar
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MusicNote,
+                                        contentDescription = "Tampilkan Bar Musik",
+                                        tint = AccentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
@@ -961,11 +985,23 @@ fun AsistenScreen(
                 var previewImageFilename by remember { mutableStateOf<String?>(null) }
                 var previewDocumentFilename by remember { mutableStateOf<String?>(null) }
 
-                if (listeningState.isActive && !uiState.showListeningPlayer) {
+                LaunchedEffect(listeningState.isActive) {
+                    if (listeningState.isActive) {
+                        onShowListeningMiniBar()
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = listeningState.isActive && !uiState.showListeningPlayer && !uiState.isListeningMiniBarHidden,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
                     ListeningNowPlayingMiniBar(
                         state = listeningState,
                         onOpenPlayer = onOpenListeningPlayer,
                         onTogglePlayPause = onToggleListeningPlayPause,
+                        onNextSection = onNextListeningTrack,
+                        onHideTemporarily = onHideListeningMiniBar,
                         onDismissStop = onStopListeningPlayer
                     )
                 }

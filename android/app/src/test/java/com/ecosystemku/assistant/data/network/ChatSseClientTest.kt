@@ -62,8 +62,18 @@ class ChatSseClientTest {
 
     @Test
     fun directLlmAndVisionPayloadHandleArrayContentAndNullAssistantToolContent() {
-        val raw = """{"choices":[{"message":{"content":[{"type":"text","text":"Hasil akhir."}]}}]}"""
+        val raw = """{"choices":[{"message":{"content":[{"type":"text","text":"Hasil akhir."}]},"finish_reason":"length"}]}"""
         assertEquals("Hasil akhir.", DirectLlmClient.extractCompletionContent(raw))
+        val truncatedPayload = DirectLlmClient.extractCompletionPayload(raw)
+        assertEquals("Hasil akhir.", truncatedPayload.content)
+        assertEquals("length", truncatedPayload.finishReason)
+        assertTrue(truncatedPayload.isTruncated)
+
+        val stoppedPayload = DirectLlmClient.extractCompletionPayload(
+            """{"choices":[{"message":{"content":"Selesai"},"finish_reason":"stop"}]}"""
+        )
+        assertEquals("stop", stoppedPayload.finishReason)
+        org.junit.Assert.assertFalse(stoppedPayload.isTruncated)
 
         val payload = VisionPayloadHelper.buildChatRequestJson(
             model = "gpt-4o-mini",

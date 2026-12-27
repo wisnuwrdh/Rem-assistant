@@ -144,6 +144,34 @@ class RemOrchestratorStatusTest {
         assertTrue(ambiguousReply.contains("Dompet Utama"))
         assertTrue(!ambiguousReply.contains("[id=acc_1]"))
 
+        assertEquals(
+            "Baik Tuan, langsung Rem putarkan Music Phonk ya.",
+            RemChatOrchestrator.buildWriteFallbackReply(
+                ActionDispatchResult(
+                    didMutateModuleAction = true,
+                    executedSummaries = listOf("Putar musik: Music Phonk")
+                )
+            )
+        )
+        assertEquals(
+            "Baik Tuan, kostum sudah Rem ganti ke Maid.",
+            RemChatOrchestrator.buildWriteFallbackReply(
+                ActionDispatchResult(
+                    didMutateModuleAction = true,
+                    executedSummaries = listOf("Kostum · Maid")
+                )
+            )
+        )
+        assertEquals(
+            "Baik Tuan, sudah Rem jalankan: Putar musik: Music Phonk; Partikel panggung: sakura.",
+            RemChatOrchestrator.buildWriteFallbackReply(
+                ActionDispatchResult(
+                    didMutateModuleAction = true,
+                    executedSummaries = listOf("Putar musik: Music Phonk", "Partikel panggung: sakura")
+                )
+            )
+        )
+
         assertEquals(null, RemChatOrchestrator.buildWriteFallbackReply(ActionDispatchResult()))
     }
 
