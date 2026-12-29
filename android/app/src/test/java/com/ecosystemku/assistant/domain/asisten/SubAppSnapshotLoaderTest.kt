@@ -68,7 +68,8 @@ class SubAppSnapshotLoaderTest {
             userTurnsInSession = 1,
             allSessionDocs = emptyList(),
             prefixPostTools = "",
-            timeAndImageSection = ""
+            timeAndImageSection = "",
+            suasanaAndKedekatanSection = ""
         )
         cache.skillKey = true to listOf("s1")
         cache.skillSlice = CachedSkillSlice(
