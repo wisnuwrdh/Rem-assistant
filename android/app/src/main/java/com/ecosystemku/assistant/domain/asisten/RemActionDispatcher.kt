@@ -1203,6 +1203,7 @@ class RemActionDispatcher(
             }
         }
 
+        var didLaunchExternalIntent = false
         if (parsed.deviceActions.isNotEmpty()) {
             val zone = ZoneId.systemDefault()
             val deviceLabels = mutableListOf<String>()
