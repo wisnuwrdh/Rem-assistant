@@ -97,7 +97,6 @@ fun IdekuScreen(
     actions: IdekuActions,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    onPromoteToKontenKu: ((IdekuIdeaEntity) -> Unit)? = null,
     onOpenStressTest: (com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
@@ -930,13 +929,6 @@ fun IdekuScreen(
                 },
                 onPerkaya = { triggerAiModal(detailItem, isBreakdown = false) },
                 onBreakdown = { triggerAiModal(detailItem, isBreakdown = true) },
-                onPromoteToKontenKu = if (detailItem.type == "Idea" && onPromoteToKontenKu != null) {
-                    {
-                        val target = detailItem
-                        detailItemId = null
-                        onPromoteToKontenKu(target)
-                    }
-                } else null,
                 onStressTest = when {
                     detailItem.type == "Idea" && (detailItem.status == "Belum" || detailItem.status == "Parkir") -> {
                         {

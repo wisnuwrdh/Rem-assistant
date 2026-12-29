@@ -41,8 +41,20 @@ class AssistantDatabaseMigrationTest {
             "chat_messages_fts",
             "kg_nodes_fts",
             "user_memories_fts",
-            "skill_reference_fts",
-            "content_items_fts"
+            "skill_reference_fts"
+        )
+        val EXPECTED_V24_INDEXES = listOf(
+            "index_cuci_transactions_bookId_date_createdAt",
+            "index_cuci_transactions_bookId_accountId_date",
+            "index_cuci_transactions_bookId_categoryId",
+            "index_cuci_transactions_transferPair",
+            "index_cuci_transactions_accountId",
+            "index_cuci_master_budgets_bookId_year_month",
+            "index_dailyos_todos_done_deadline_sortOrder",
+            "index_kronik_entries_isArchived_date",
+            "index_kronik_entries_isArchived_pinned_date",
+            "index_linkku_links_isPrivate_ts",
+            "index_ideku_ideas_type_status"
         )
     }
 
@@ -96,8 +108,8 @@ class AssistantDatabaseMigrationTest {
 
     @Test
     @Throws(IOException::class)
-    fun createV23AndVerifyFts4TriggersAndMaxTodoSortOrder() = runBlocking {
-        helper.createDatabase(TEST_DB, 23).close()
+    fun createV24AndVerifyFts4TriggersAndMaxTodoSortOrder() = runBlocking {
+        helper.createDatabase(TEST_DB, 24).close()
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.databaseBuilder(context, AssistantDatabase::class.java, TEST_DB)
@@ -131,20 +143,10 @@ class AssistantDatabaseMigrationTest {
                     notes = "Pakai Piper lokal"
                 )
             )
-            db.kontenKuDao().upsertItem(
-                ContentItemEntity(
-                    title = "Tips Hemat Kopi",
-                    pillar = "Finansial",
-                    hook = "Stop jajan impulsif",
-                    body = "Catat setiap pengeluaran",
-                    learningNote = "Hook pendek lebih menarik"
-                )
-            )
 
             assertEquals(1, db.chatDao().searchFts("tubruk").size)
             assertEquals(1, db.kronikDao().searchFtsVisible("optimasi").size)
             assertEquals(1, db.idekuDao().searchFts("Piper").size)
-            assertEquals(1, db.kontenKuDao().searchItemsFts("impulsif").size)
 
             assertEquals(-1, db.dailyOsDao().getMaxTodoSortOrder())
             db.dailyOsDao().upsertTodo(DailyOsTodoEntity(id = "todo_1", title = "Pertama", sortOrder = 5))
@@ -189,9 +191,9 @@ class AssistantDatabaseMigrationTest {
     }
 
     @Test
-    fun runAllMigrationsFromV1ToV23PreservesLegacyChatDataAndFts4Triggers() {
+    fun runAllMigrationsFromV1ToV24PreservesLegacyChatDataAndDropsKontenKu() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val legacyDbName = "assistant_v1_to_v23_test.db"
+        val legacyDbName = "assistant_v1_to_v24_test.db"
         val openHelper = createLegacyV1OpenHelper(legacyDbName)
 
         try {
@@ -206,20 +208,26 @@ class AssistantDatabaseMigrationTest {
 
             val tables = querySqliteMasterNames(rawDb, "table")
             EXPECTED_FTS4_TABLES.forEach { ftsTable ->
-                assertTrue("Expected FTS4 table $ftsTable after v1..v23 migrations", ftsTable in tables)
+                assertTrue("Expected FTS4 table $ftsTable after v1..v24 migrations", ftsTable in tables)
             }
+            assertTrue("content_items" !in tables)
+            assertTrue("content_hooks" !in tables)
+            assertTrue("content_profiles" !in tables)
+            assertTrue("content_items_fts" !in tables)
 
             rawDb.query(
                 "SELECT COUNT(*) FROM `sqlite_master` WHERE `type` = 'trigger' AND `name` LIKE 'room_fts_content_sync_%'"
             ).use { c ->
                 assertTrue(c.moveToFirst())
-                assertEquals(28, c.getInt(0))
+                assertEquals(24, c.getInt(0))
             }
 
             val indexes = querySqliteMasterNames(rawDb, "index")
-            EXPECTED_V23_INDEXES.forEach { indexName ->
-                assertTrue("Expected index $indexName after v1..v23 migrations", indexName in indexes)
+            EXPECTED_V24_INDEXES.forEach { indexName ->
+                assertTrue("Expected index $indexName after v1..v24 migrations", indexName in indexes)
             }
+            assertTrue("index_content_items_scheduledDate_status" !in indexes)
+            assertTrue("index_content_items_updatedAt" !in indexes)
         } finally {
             openHelper.close()
             context.deleteDatabase(legacyDbName)

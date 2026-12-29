@@ -39,13 +39,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         UserMemoryFtsEntity::class,
         SkillEntity::class,
         SkillReferenceChunkEntity::class,
-        SkillReferenceFtsEntity::class,
-        ContentProfileEntity::class,
-        ContentItemEntity::class,
-        ContentHookEntity::class,
-        ContentItemFtsEntity::class
+        SkillReferenceFtsEntity::class
     ],
-    version = 23,
+    version = 24,
     exportSchema = true
 )
 abstract class AssistantDatabase : RoomDatabase() {
@@ -60,7 +56,6 @@ abstract class AssistantDatabase : RoomDatabase() {
     abstract fun knowledgeGraphDao(): KnowledgeGraphDao
     abstract fun hesychDao(): HesychDao
     abstract fun skillDao(): SkillDao
-    abstract fun kontenKuDao(): KontenKuDao
 
     companion object {
         @Volatile
@@ -761,6 +756,27 @@ abstract class AssistantDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_23_24_DROP_SQL: List<String> = listOf(
+            "DROP TRIGGER IF EXISTS `room_fts_content_sync_content_items_fts_BEFORE_UPDATE`",
+            "DROP TRIGGER IF EXISTS `room_fts_content_sync_content_items_fts_BEFORE_DELETE`",
+            "DROP TRIGGER IF EXISTS `room_fts_content_sync_content_items_fts_AFTER_UPDATE`",
+            "DROP TRIGGER IF EXISTS `room_fts_content_sync_content_items_fts_AFTER_INSERT`",
+            "DROP TABLE IF EXISTS `content_items_fts`",
+            "DROP INDEX IF EXISTS `index_content_items_scheduledDate_status`",
+            "DROP INDEX IF EXISTS `index_content_items_updatedAt`",
+            "DROP TABLE IF EXISTS `content_items`",
+            "DROP TABLE IF EXISTS `content_hooks`",
+            "DROP TABLE IF EXISTS `content_profiles`",
+            "DELETE FROM `skill_reference_chunks` WHERE `skillId` = 'kontenku-strategist'",
+            "DELETE FROM `skills` WHERE `id` = 'kontenku-strategist'"
+        )
+
+        private val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_23_24_DROP_SQL.forEach(db::execSQL)
+            }
+        }
+
         internal val ALL_MIGRATIONS: Array<Migration> by lazy {
             arrayOf(
                 MIGRATION_1_2,
@@ -784,7 +800,8 @@ abstract class AssistantDatabase : RoomDatabase() {
                 MIGRATION_19_20,
                 MIGRATION_20_21,
                 MIGRATION_21_22,
-                MIGRATION_22_23
+                MIGRATION_22_23,
+                MIGRATION_23_24
             )
         }
 

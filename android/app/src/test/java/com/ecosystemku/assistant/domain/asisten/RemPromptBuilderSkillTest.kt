@@ -169,7 +169,6 @@ class RemPromptBuilderSkillTest {
         assertTrue(byName.getValue("manage_kronik").contains("HANYA panggil jika user eksplisit"))
         assertTrue(byName.getValue("manage_ideku").contains("HANYA panggil jika user eksplisit"))
         assertTrue(byName.getValue("manage_linkku").contains("HANYA panggil jika user eksplisit"))
-        assertTrue(byName.getValue("manage_konten").contains("HANYA panggil jika user eksplisit"))
         assertTrue(byName.getValue("manage_memory_kg").contains("HANYA panggil jika user secara eksplisit"))
         assertTrue(byName.getValue("manage_skill").contains("HANYA panggil setelah rancangan disetujui"))
         assertTrue(byName.getValue("device_action").contains("HANYA panggil jika user secara eksplisit"))
@@ -204,7 +203,7 @@ class RemPromptBuilderSkillTest {
             title = "Marketing Specialist",
             description = "Strategi marketing, sales, psikologi, persuasi, negosiasi, dan bisnis.",
             triggers = listOf("negosiasi harga", "strategi marketing"),
-            modules = listOf("kontenku"),
+            modules = listOf("ideku"),
             referenceFiles = listOf("05-negosiasi-pricing.md")
         )
         val rendered = RemPromptBuilder.assembleInstalledSkillCatalogSection(
@@ -218,5 +217,101 @@ class RemPromptBuilderSkillTest {
         assertTrue(mktIdx >= 0)
         assertTrue(filler1Idx < 0 || mktIdx < filler1Idx)
         assertTrue(rendered.contains("keahlian lain tersedia"))
+    }
+
+    @Test
+    fun resolveEffectiveFocusStaysSelectiveForGeneralChatsAndExpandsOnlyForCrossModule() {
+        val (generalSelective, generalDomains) = RemPromptBuilder.resolveEffectiveFocus(
+            userMessage = "Hari ini capek banget rasanya, mau cerita aja",
+            activeSkills = emptyList()
+        )
+        assertTrue(generalSelective)
+        assertTrue(generalDomains.isEmpty())
+
+        val (reviewSelective, reviewDomains) = RemPromptBuilder.resolveEffectiveFocus(
+            userMessage = "Tolong rekap minggu ini dari semua aktivitas",
+            activeSkills = emptyList()
+        )
+        assertFalse(reviewSelective)
+        assertTrue(reviewDomains.isEmpty())
+
+        val weeklySkill = ActiveRemSkill(
+            id = "weekly-life-review",
+            title = "Weekly Life Review",
+            body = "Review lintas modul.",
+            modules = emptyList()
+        )
+        val (skillReviewSelective, _) = RemPromptBuilder.resolveEffectiveFocus(
+            userMessage = "Ayo evaluasi",
+            activeSkills = listOf(weeklySkill)
+        )
+        assertFalse(skillReviewSelective)
+    }
+
+    @Test
+    fun ephemeralReferencesAndBasePromptGuardAgainstFilenameAndPersonaLeaks() {
+        val chunks = listOf(
+            RetrievedReferenceChunk(
+                skillId = "marketing-specialist",
+                skillTitle = "Marketing Specialist",
+                fileName = "05-negosiasi-pricing.md",
+                sectionTitle = "Fondasi Negosiasi",
+                content = "BATNA adalah alternatif terbaik bila kesepakatan batal.",
+                score = 2.0f
+            )
+        )
+        val refSection = RemPromptBuilder.formatEphemeralReferencesSection(chunks)
+        assertTrue(refSection.contains("JANGAN menyebut nama file referensi"))
+        assertTrue(refSection.contains("konsistensi peran"))
+
+        val base = RemPromptBuilder.BASE_SYSTEM_PROMPT
+        assertTrue(base.contains("PENGECUALIAN SUDUT PANDANG (CONTOH, SIMULASI, & PIHAK KETIGA)"))
+        assertTrue(base.contains("jangan langsung menumpahkan daftar panjang seperti buku teks"))
+        assertTrue(base.contains("Baik, Tuan."))
+    }
+
+    @Test
+    fun basePromptAndHelpersSupportNaturalPartnershipAndConditionalFinanceRules() {
+        val base = RemPromptBuilder.BASE_SYSTEM_PROMPT
+        assertTrue(base.contains("## Sikap Partner & Teman Curhat"))
+        assertTrue(base.contains("Dengarkan dulu saat curhat"))
+        assertTrue(base.contains("Jujur & anti-menyanjung"))
+        assertTrue(base.contains("Jangan memunculkan `[CHOICES:...]` saat Tuan sedang curhat emosional murni"))
+        assertFalse(base.contains("Tuan sudah berusaha keras hari ini, jadi wajar kalau lelah."))
+
+        assertTrue(RemPromptBuilder.detectFocusedDomains("Hari ini capek banget, mau curhat bentar").isEmpty())
+        assertTrue(
+            RemPromptBuilder.FocusDomain.KRONIK in RemPromptBuilder.detectFocusedDomains("Cek jurnal kronik minggu lalu")
+        )
+
+        assertFalse(
+            RemPromptBuilder.shouldIncludeFinanceRules(
+                userMessage = "Hari ini capek banget, mau cerita aja",
+                focusedDomains = emptySet(),
+                useSelectiveBudget = true,
+                activeSkillIds = emptyList(),
+                searchContextOverride = null
+            )
+        )
+        assertFalse(RemPromptBuilder.formatClosingModulesRule(false).contains("ATURAN PENTING KEUANGAN"))
+        assertTrue(
+            RemPromptBuilder.shouldIncludeFinanceRules(
+                userMessage = "Cicilan ini aman nggak ya?",
+                focusedDomains = emptySet(),
+                useSelectiveBudget = true,
+                activeSkillIds = emptyList(),
+                searchContextOverride = null
+            )
+        )
+        assertTrue(
+            RemPromptBuilder.shouldIncludeFinanceRules(
+                userMessage = "Lanjut yang tadi",
+                focusedDomains = emptySet(),
+                useSelectiveBudget = true,
+                activeSkillIds = emptyList(),
+                searchContextOverride = "### Pencarian [cuci | \"kopi\"]\n..."
+            )
+        )
+        assertTrue(RemPromptBuilder.formatClosingModulesRule(true).contains("ATURAN PENTING KEUANGAN"))
     }
 }

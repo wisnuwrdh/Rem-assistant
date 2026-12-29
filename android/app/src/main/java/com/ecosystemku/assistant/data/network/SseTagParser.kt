@@ -22,7 +22,7 @@ object SseTagParser {
     private val SKILL_SAVE_COMPLETE_REGEX = Regex("""\[SKILL_SAVE]([\s\S]*?)\[/SKILL_SAVE]""", RegexOption.IGNORE_CASE)
     private val EXPR_REGEX = Regex("""\[EXPR:([a-z]+)]""", RegexOption.IGNORE_CASE)
     private val OPEN_REGEX = Regex("""\[OPEN:([a-z0-9-]+)]""", RegexOption.IGNORE_CASE)
-    private const val ACTION_TAG_BODY = """((?:(?!\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|STRESS|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS|TTS_SEG|JA|SKILL_SAVE|/?TTS_SEG|/?SKILL_SAVE|/?TTS|/?JA)(?::|]))[^\]])+)"""
+    private const val ACTION_TAG_BODY = """((?:(?!\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|STRESS|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|DEVICE|TTS|TTS_SEG|JA|SKILL_SAVE|/?TTS_SEG|/?SKILL_SAVE|/?TTS|/?JA)(?::|]))[^\]])+)"""
     private val CHOICES_REGEX = Regex("""\[(?:CHOICES|OPTIONS):$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val SEARCH_REGEX = Regex("""\[SEARCH:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val STRESS_REGEX = Regex("""\[STRESS:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
@@ -34,9 +34,8 @@ object SseTagParser {
     private val DAILYOS_REGEX = Regex("""\[DAILYOS:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val DEVICE_REGEX = Regex("""\[DEVICE:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val KG_REGEX = Regex("""\[KG:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
-    private val KONTEN_REGEX = Regex("""\[KONTEN:$ACTION_TAG_BODY]""", RegexOption.IGNORE_CASE)
     private val TRAILING_UNCLOSED_SYSTEM_TAG_REGEX = Regex(
-        """\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|STRESS|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|KONTEN|DEVICE|TTS_SEG|SKILL_SAVE)(?::[^\]]*)?$""",
+        """\[(?:EXPR|OPEN|CHOICES|OPTIONS|SEARCH|STRESS|MEMORY|KG|KRONIK|LINKKU|CUCI|IDEKU|DAILYOS|DEVICE|TTS_SEG|SKILL_SAVE)(?::[^\]]*)?$""",
         RegexOption.IGNORE_CASE
     )
     private val DSML_BLOCK_REGEX = Regex("""<\s*[|｜]\s*DSML\s*[|｜]\s*calls>[\s\S]*?(?:</\s*[|｜]\s*DSML\s*[|｜]\s*calls>|$)""", RegexOption.IGNORE_CASE)
@@ -48,7 +47,7 @@ object SseTagParser {
     private val HARMONY_CONTROL_TOKEN_REGEX = Regex("""<\|(?:start\|>[^<\n]*|end\|>|channel\|>[^<\s]*|constrain\|>[^<\s]*|message\|>|call\|>|return\|>)""", RegexOption.IGNORE_CASE)
     private val HARMONY_COMMENTARY_FN_REGEX = Regex("""<\|channel\|>\s*commentary[\s\S]*?to\s*=\s*(?:functions\.)?([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
     private const val KNOWN_DIRECT_XML_TOOLS =
-        "search_archive|read_url|load_skill|read_document|stress_test|manage_cucimoney|manage_dailyos|manage_kronik|manage_ideku|manage_linkku|manage_konten|manage_memory_kg|manage_skill|device_action"
+        "search_archive|read_url|load_skill|read_document|stress_test|manage_cucimoney|manage_dailyos|manage_kronik|manage_ideku|manage_linkku|manage_memory_kg|manage_skill|device_action"
     private val XML_TOOL_CALL_STREAM_REGEX = Regex("""<(?:tool_call|function_calls)>[\s\S]*?(?:</(?:tool_call|function_calls)>|$)""", RegexOption.IGNORE_CASE)
     private val DIRECT_XML_TOOL_STREAM_REGEX = Regex("""<($KNOWN_DIRECT_XML_TOOLS)(?:\s[^>]*)?(?:/>|>[\s\S]*?(?:</\1\s*>|$))""", RegexOption.IGNORE_CASE)
     private val XML_TOOL_CALL_COMPLETE_REGEX = Regex("""<tool_call>([\s\S]*?)</tool_call>""", RegexOption.IGNORE_CASE)
@@ -289,60 +288,6 @@ object SseTagParser {
         ) : DailyOsChatAction()
     }
 
-    sealed class KontenChatAction {
-        data class AddDraft(
-            val title: String,
-            val platform: String = "TikTok",
-            val format: String = "Video",
-            val pillar: String = "",
-            val funnel: String = "TOFU",
-            val hook: String = "",
-            val body: String = "",
-            val cta: String = "",
-            val scheduledDate: String = ""
-        ) : KontenChatAction()
-
-        data class EditDraft(
-            val target: String,
-            val title: String = "",
-            val hook: String = "",
-            val body: String = "",
-            val cta: String = "",
-            val pillar: String = "",
-            val funnel: String = ""
-        ) : KontenChatAction()
-
-        data class SetStatus(
-            val target: String,
-            val status: String
-        ) : KontenChatAction()
-
-        data class Schedule(
-            val target: String,
-            val scheduledDate: String
-        ) : KontenChatAction()
-
-        data class AddHook(
-            val patternType: String = "OTHER",
-            val hookText: String,
-            val sourceUrl: String = "",
-            val notes: String = ""
-        ) : KontenChatAction()
-
-        data class LogLearning(
-            val target: String,
-            val learningNote: String = "",
-            val actualNote: String = ""
-        ) : KontenChatAction()
-
-        data class LogReview(
-            val kept: List<String> = emptyList(),
-            val stopped: List<String> = emptyList(),
-            val iterate: List<String> = emptyList(),
-            val summary: String = ""
-        ) : KontenChatAction()
-    }
-
     sealed class DeviceChatAction {
         data class OpenUrl(val url: String) : DeviceChatAction()
         data class ShareText(val text: String) : DeviceChatAction()
@@ -458,7 +403,6 @@ object SseTagParser {
         .replace(CUCI_REGEX, "")
         .replace(IDEKU_REGEX, "")
         .replace(DAILYOS_REGEX, "")
-        .replace(KONTEN_REGEX, "")
         .replace(DEVICE_REGEX, "")
         .replace(TRAILING_UNCLOSED_SYSTEM_TAG_REGEX, "")
 
@@ -544,7 +488,6 @@ object SseTagParser {
         val cuciActions: List<CuciChatAction> = emptyList(),
         val idekuActions: List<IdekuChatAction> = emptyList(),
         val dailyOsActions: List<DailyOsChatAction> = emptyList(),
-        val kontenActions: List<KontenChatAction> = emptyList(),
         val deviceActions: List<DeviceChatAction> = emptyList(),
         val skillActions: List<SkillChatAction> = emptyList()
     ) {
@@ -556,7 +499,6 @@ object SseTagParser {
                 cuciActions.isNotEmpty() ||
                 idekuActions.isNotEmpty() ||
                 dailyOsActions.isNotEmpty() ||
-                kontenActions.isNotEmpty() ||
                 deviceActions.isNotEmpty() ||
                 skillActions.isNotEmpty()
     }
@@ -597,9 +539,6 @@ object SseTagParser {
         val dailyOsActions = DAILYOS_REGEX.findAll(rawText).mapNotNull { match ->
             parseDailyOsPayload(match.groupValues.getOrNull(1).orEmpty())
         }.toList()
-        val kontenActions = KONTEN_REGEX.findAll(rawText).mapNotNull { match ->
-            parseKontenPayload(match.groupValues.getOrNull(1).orEmpty())
-        }.toList()
         val deviceActions = DEVICE_REGEX.findAll(rawText).mapNotNull { match ->
             parseDevicePayload(match.groupValues.getOrNull(1).orEmpty())
         }.toList()
@@ -630,7 +569,6 @@ object SseTagParser {
             cuciActions = cuciActions,
             idekuActions = idekuActions,
             dailyOsActions = dailyOsActions,
-            kontenActions = kontenActions,
             deviceActions = deviceActions,
             skillActions = skillActions
         )
@@ -826,7 +764,6 @@ object SseTagParser {
             "cuci", "cucimoney", "cucimoney+", "keuangan", "transaksi" -> "cuci"
             "ideku", "ide", "wishlist" -> "ideku"
             "dailyos", "daily", "habit", "todo" -> "dailyos"
-            "konten", "kontenku", "draf", "hook", "skrip" -> "konten"
             "kg", "graph", "knowledge_graph", "otak", "kepribadian", "pola_pikir" -> "kg"
             "skills", "skill", "keahlian", "referensi" -> "skills"
             "device", "perangkat", "hp", "android", "calendar", "kalender", "battery", "baterai", "location", "lokasi", "reminder", "reminders", "pengingat" -> "device"
@@ -1549,156 +1486,6 @@ object SseTagParser {
         }
     }
 
-    private fun parseKontenPayload(payload: String): KontenChatAction? {
-        val parts = payload.split("|").map { it.trim() }
-        if (parts.isEmpty()) return null
-        return when (parts[0].uppercase()) {
-            "ADD_DRAFT", "ADD", "NEW" -> {
-                val title = parts.getOrNull(1).orEmpty().trim()
-                if (title.isBlank()) return null
-                val platform = parts.getOrNull(2).orEmpty().trim().ifBlank { "TikTok" }
-                val format = parts.getOrNull(3).orEmpty().trim().ifBlank { "Video" }
-                val pillar = parts.getOrNull(4).orEmpty().trim()
-                val funnel = normalizeKontenFunnel(parts.getOrNull(5).orEmpty())
-                val hook = parts.getOrNull(6).orEmpty().trim()
-                val body = parts.getOrNull(7).orEmpty().trim()
-                val cta = parts.getOrNull(8).orEmpty().trim()
-                val scheduledDate = normalizeDeviceDate(parts.getOrNull(9).orEmpty())
-                KontenChatAction.AddDraft(
-                    title = title,
-                    platform = platform,
-                    format = format,
-                    pillar = pillar,
-                    funnel = funnel,
-                    hook = hook,
-                    body = body,
-                    cta = cta,
-                    scheduledDate = scheduledDate
-                )
-            }
-            "EDIT_DRAFT", "EDIT", "UPDATE" -> {
-                val target = parts.getOrNull(1).orEmpty().trim()
-                if (target.isBlank()) return null
-                val title = parts.getOrNull(2).orEmpty().trim()
-                val hook = parts.getOrNull(3).orEmpty().trim()
-                val body = parts.getOrNull(4).orEmpty().trim()
-                val cta = parts.getOrNull(5).orEmpty().trim()
-                val pillar = parts.getOrNull(6).orEmpty().trim()
-                val funnelRaw = parts.getOrNull(7).orEmpty().trim()
-                val funnel = if (funnelRaw.isNotBlank()) normalizeKontenFunnel(funnelRaw) else ""
-                if (title.isBlank() && hook.isBlank() && body.isBlank() && cta.isBlank() && pillar.isBlank() && funnel.isBlank()) {
-                    return null
-                }
-                KontenChatAction.EditDraft(
-                    target = target,
-                    title = title,
-                    hook = hook,
-                    body = body,
-                    cta = cta,
-                    pillar = pillar,
-                    funnel = funnel
-                )
-            }
-            "SET_STATUS", "STATUS" -> {
-                val target = parts.getOrNull(1).orEmpty().trim()
-                if (target.isBlank()) return null
-                val status = normalizeKontenStage(parts.getOrNull(2).orEmpty()) ?: return null
-                KontenChatAction.SetStatus(target = target, status = status)
-            }
-            "SCHEDULE", "JADWAL", "JADWALKAN" -> {
-                val target = parts.getOrNull(1).orEmpty().trim()
-                if (target.isBlank()) return null
-                val scheduledDate = normalizeKontenScheduleDate(parts.getOrNull(2).orEmpty()) ?: return null
-                KontenChatAction.Schedule(target = target, scheduledDate = scheduledDate)
-            }
-            "ADD_HOOK", "HOOK" -> {
-                val patternType = normalizeHookPattern(parts.getOrNull(1).orEmpty())
-                val hookText = parts.getOrNull(2).orEmpty().trim()
-                if (hookText.isBlank()) return null
-                val rawUrl = parts.getOrNull(3).orEmpty().trim()
-                val safeUrl = if (rawUrl.isNotBlank()) normalizeHttpUrl(rawUrl).orEmpty() else ""
-                val notes = parts.getOrNull(4).orEmpty().trim()
-                KontenChatAction.AddHook(
-                    patternType = patternType,
-                    hookText = hookText,
-                    sourceUrl = safeUrl,
-                    notes = notes
-                )
-            }
-            "LOG_LEARNING", "LEARNING" -> {
-                val target = parts.getOrNull(1).orEmpty().trim()
-                if (target.isBlank()) return null
-                val learningNote = parts.getOrNull(2).orEmpty().trim()
-                val actualNote = parts.getOrNull(3).orEmpty().trim()
-                if (learningNote.isBlank() && actualNote.isBlank()) return null
-                KontenChatAction.LogLearning(
-                    target = target,
-                    learningNote = learningNote,
-                    actualNote = actualNote
-                )
-            }
-            "LOG_REVIEW", "REVIEW" -> {
-                val kept = parseKontenReviewList(parts.getOrNull(1).orEmpty())
-                val stopped = parseKontenReviewList(parts.getOrNull(2).orEmpty())
-                val iterate = parseKontenReviewList(parts.getOrNull(3).orEmpty())
-                val summary = parts.getOrNull(4).orEmpty().trim()
-                if (kept.isEmpty() && stopped.isEmpty() && iterate.isEmpty() && summary.isBlank()) return null
-                KontenChatAction.LogReview(
-                    kept = kept,
-                    stopped = stopped,
-                    iterate = iterate,
-                    summary = summary
-                )
-            }
-            else -> null
-        }
-    }
-
-    internal fun normalizeKontenStage(raw: String): String? {
-        return when (raw.trim().uppercase().replace(' ', '_')) {
-            "IDEA", "IDE", "MASIH_IDE", "DRAFT" -> "IDEA"
-            "SCRIPTING", "LAGI_DITULIS", "DITULIS", "NULIS", "SCRIPT", "PROSES" -> "SCRIPTING"
-            "READY", "SIAP_POSTING", "SIAP", "FINAL" -> "READY"
-            "PUBLISHED", "SUDAH_TAYANG", "TAYANG", "POSTED", "PUBLISH", "SELESAI" -> "PUBLISHED"
-            else -> null
-        }
-    }
-
-    internal fun normalizeKontenFunnel(raw: String): String {
-        return when (raw.trim().uppercase()) {
-            "MOFU", "EDUKASI", "BERI EDUKASI" -> "MOFU"
-            "BOFU", "JUALAN", "CLOSING", "JUALAN / AJAK BELI" -> "BOFU"
-            else -> "TOFU"
-        }
-    }
-
-    internal fun normalizeHookPattern(raw: String): String {
-        return when (raw.trim().uppercase().replace('-', '_').replace(' ', '_')) {
-            "CURIOSITY" -> "CURIOSITY"
-            "CONTRARIAN" -> "CONTRARIAN"
-            "PAIN_POINT", "PAINPOINT" -> "PAIN_POINT"
-            "STORY", "STORY/RESULT", "STORY_RESULT", "RESULT" -> "STORY"
-            else -> "OTHER"
-        }
-    }
-
-    internal fun normalizeKontenScheduleDate(raw: String): String? {
-        val clean = raw.trim()
-        if (clean.isEmpty()) return null
-        if (clean.lowercase() in CLEAR_TOKENS) return "__CLEAR__"
-        return normalizeDeviceDate(clean).takeIf { it.isNotBlank() }
-    }
-
-    internal fun parseKontenReviewList(raw: String): List<String> {
-        val clean = raw.trim()
-        if (clean.isEmpty()) return emptyList()
-        val delimiter = if (clean.contains(';')) ";" else ","
-        return clean.split(delimiter)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-    }
-
     data class CuciSearchFilter(
         val book: String = "",
         val month: String = "",
@@ -2188,7 +1975,6 @@ object SseTagParser {
             "cucimoney" -> listOf("cucimoney", "cuci money", "cuci", "dompet", "keuangan", "buku kas")
             "ideku" -> listOf("ideku", "ide ku", "wishlist", "daftar ide", "ide")
             "dailyos" -> listOf("dailyos", "daily os", "habit", "todo", "to-do", "daftar tugas")
-            "kontenku" -> listOf("kontenku", "konten ku", "dapur konten", "jadwal konten", "bank hook")
             else -> return false
         }
         return appTerms.any { term ->
@@ -2201,7 +1987,7 @@ object SseTagParser {
     )
 
     private val CLAIMED_ACTION_REGEX = Regex(
-        """\b(?:sudah|udah|telah|berhasil)\s+(?:rem\s+)?(?:catat|catatkan|mencatat|dicatat|tercatat|simpan|simpankan|menyimpan|disimpan|tersimpan|masukkan|memasukkan|dimasukkan|tambahkan|menambahkan|ditambahkan|perbarui|memperbarui|diperbarui|update|diupdate|ubah|mengubah|diubah|edit|diedit|hapus|menghapus|dihapus|centang|mencentang|dicentang|tandai\s+selesai|ditandai\s+selesai|arsipkan|mengarsipkan|diarsipkan|setor|menyetor|disetor|tabung|menabung|ditabung|realisasikan|merealisasikan|direalisasikan|pasang|memasang|dipasang|jadwalkan|menjadwalkan|dijadwalkan|transfer|mentransfer|ditransfer|pindahkan|memindahkan|dipindahkan)\b|\b(?:sudah|udah|telah)\s+masuk\s+ke\s+(?:buku|akun|jurnal|kronik|linkku|ideku|daily\s*os|cucimoney|kontenku|konten|bank\s*hook|wishlist|kalender)\b"""
+        """\b(?:sudah|udah|telah|berhasil)\s+(?:rem\s+)?(?:catat|catatkan|mencatat|dicatat|tercatat|simpan|simpankan|menyimpan|disimpan|tersimpan|masukkan|memasukkan|dimasukkan|tambahkan|menambahkan|ditambahkan|perbarui|memperbarui|diperbarui|update|diupdate|ubah|mengubah|diubah|edit|diedit|hapus|menghapus|dihapus|centang|mencentang|dicentang|tandai\s+selesai|ditandai\s+selesai|arsipkan|mengarsipkan|diarsipkan|setor|menyetor|disetor|tabung|menabung|ditabung|realisasikan|merealisasikan|direalisasikan|pasang|memasang|dipasang|jadwalkan|menjadwalkan|dijadwalkan|transfer|mentransfer|ditransfer|pindahkan|memindahkan|dipindahkan)\b|\b(?:sudah|udah|telah)\s+masuk\s+ke\s+(?:buku|akun|jurnal|kronik|linkku|ideku|daily\s*os|cucimoney|wishlist|kalender)\b"""
     )
 
     /**

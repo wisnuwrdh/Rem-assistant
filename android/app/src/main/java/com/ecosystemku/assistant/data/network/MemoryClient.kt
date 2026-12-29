@@ -34,7 +34,8 @@ data class ExtractedFactDto(
     val category: String = "catatan",
     val factKey: String = "",
     val factValue: String = "",
-    val confidence: Float = 0.8f
+    val confidence: Float = 0.8f,
+    val evidence: String = ""
 )
 
 @Serializable
@@ -115,7 +116,8 @@ class MemoryClient(
         messages: List<ChatTurnDto>,
         existingFacts: List<ExistingFactDto>,
         existingKgNodes: List<ExistingKgNodeDto> = emptyList(),
-        newTurnCount: Int = 0
+        newTurnCount: Int = 0,
+        newUserText: String = ""
     ): MemoryExtractResponseDto? {
         val rawLimited = messages
             .filter { it.content.isNotBlank() }
@@ -155,7 +157,7 @@ class MemoryClient(
 
         val systemPrompt = """
 Kamu adalah modul ekstraksi memori personal & Knowledge Graph untuk asisten virtual bernama Rem.
-Tugasmu: baca giliran terbaru dan ekstrak HANYA informasi personal JANGKA PANJANG yang EKSPLISIT diungkapkan oleh User tentang DIRINYA SENDIRI (bukan ucapan fiksi/roleplay/framing Rem, bukan asumsi atau tebakan).
+Tugasmu: baca giliran terbaru dan ekstrak HANYA informasi personal JANGKA PANJANG yang EKSPLISIT dan NYATA diungkapkan oleh User tentang DIRINYA SENDIRI (bukan ucapan fiksi/roleplay/perumpamaan/framing Rem, bukan asumsi atau tebakan).
 
 Kategori facts valid:
 - identitas (nama, panggilan, pekerjaan, domisili, umur, perangkat)
@@ -171,22 +173,26 @@ MENGUTAMAKAN, MEMICU, MENYEBABKAN, MENURUNKAN, MENDUKUNG, MEMOTIVASI, BERTENTANG
 
 Aturan ketat:
 1. Jawab HANYA dengan objek JSON valid tanpa teks tambahan atau markdown.
-2. Format JSON: {"facts":[{"category":"identitas|preferensi|kebiasaan|tujuan|catatan","factKey":"snake_case_singkat","factValue":"nilai ringkas bahasa Indonesia","confidence":0.85}],"deleteKeys":["fact_key_yang_diminta_dihapus"],"summary":"ringkasan 1 kalimat topik reflektif atau null","triples":[{"fromType":"NILAI|EMOSI_PEMICU|SELF|...","fromLabel":"label singkat","relation":"MENYEBABKAN|BERTENTANGAN|MEMOTIVASI|CONTOH_DARI|MENGUTAMAKAN|ALASANNYA|...","toType":"KEPUTUSAN|KEBIASAAN|POLA_PIKIR|...","toLabel":"label singkat","evidence":"alasan/konteks singkat dari chat","confidence":0.85,"replacesLabel":""}]}
+2. Format JSON: {"facts":[{"category":"identitas|preferensi|kebiasaan|tujuan|catatan","factKey":"snake_case_singkat","factValue":"nilai ringkas bahasa Indonesia","confidence":0.85,"evidence":"kutipan pendek asli dari pesan User terbaru"}],"deleteKeys":["fact_key_yang_diminta_dihapus"],"summary":"ringkasan 1 kalimat topik reflektif atau null","triples":[{"fromType":"NILAI|EMOSI_PEMICU|SELF|...","fromLabel":"label singkat","relation":"MENYEBABKAN|BERTENTANGAN|MEMOTIVASI|CONTOH_DARI|MENGUTAMAKAN|ALASANNYA|...","toType":"KEPUTUSAN|KEBIASAAN|POLA_PIKIR|...","toLabel":"label singkat","evidence":"kutipan/konteks singkat dari User","confidence":0.85,"replacesLabel":""}]}
 3. LARANGAN KERAS (JANGAN PERNAH EKSTRAK ke facts, summary, maupun triples):
    - Status atau perasaan sesaat hari ini (mis. "hari ini uang aman", "pekerjaan hari ini selesai", "barusan capek").
    - Angka saldo akun, aset bersih, atau nominal transaksi sesaat (mis. "Dana Cash Rp526.500", "pemasukan Rp10.000").
    - Log aksi satuan yang sudah tersimpan di modul aplikasi (transaksi CuciMoney+, bookmark/URL LinkKu, entri Kronik, to-do/centang Daily OS, item satuan IdeKu).
-   - Pertanyaan umum, hipotetis, atau diskusi studi kasus tentang orang lain/konsep/teknik (mis. "risih nggak sih orang kalau ditanya begitu terus?", "kalau seseorang pakai teknik X bagaimana?"), kecuali User secara eksplisit menyatakan itu berlaku pada dirinya sendiri.
+   - Perumpamaan, metafora, analogi, kiasan, atau hiperbola (mis. "rasanya kayak tenggelam", "ibarat kapal tanpa nahkoda", "pengen pindah ke Mars aja", "paling mati kelaparan kalau begini").
+   - Cerita fiksi, plot/tokoh anime, film, novel, game, roleplay, atau cerita tentang teman/orang lain (mis. "di anime X karakternya...", "temanku suka begadang").
+   - Candaan, sarkasme, pengandaian diri, atau wacana ragu sementara (mis. "andai aku punya 1M...", "misalnya aku jadi CEO...", "kayaknya seru sih kapan-kapan", "cuma bercanda").
+   - Pertanyaan umum, hipotetis, atau diskusi studi kasus tentang orang lain/konsep/teknik, kecuali User secara eksplisit menyatakan itu berlaku nyata pada dirinya sendiri.
    - Asumsi atau proyeksi dari balasan Rem (mis. Rem bilang "Wajar kalau Tuan merasa begitu" padahal User tidak menyatakan perasaannya sendiri).
    - Fakta yang hanya muncul di bagian "Konteks sebelumnya" dan tidak diperbarui di "Giliran terbaru yang boleh diekstrak".
-4. Isi "summary" dengan null untuk sapaan singkat, obrolan ringan, atau perintah catat/cari/ubah/hapus rutin; isi "summary" HANYA jika ada diskusi reflektif, perencanaan, atau sesi Kenali Aku yang bermakna jangka panjang.
-5. Isi "triples" (maks 4 item) HANYA untuk pola pikir, nilai hidup, keputusan jangka panjang beserta alasannya, pemicu emosi berulang, atau kebiasaan nyata — JANGAN membuat triples dari transaksi/kejadian sesaat atau simulasi hipotetis. Jika tidak ada, isi "triples": [].
-6. Prioritaskan koneksi ANTAR-SIMPUL non-SELF bila ada hubungan nyata (mis. EMOSI_PEMICU -> MENYEBABKAN -> KEPUTUSAN, NILAI -> BERTENTANGAN -> KEBIASAAN, NILAI -> MEMOTIVASI -> TUJUAN, KEPUTUSAN -> CONTOH_DARI -> POLA_PIKIR), jangan semuanya ditarik dari SELF.
-7. PENCEGAHAN DUPLIKAT: Periksa daftar "Memori saat ini" dan "Simpul Otak Digital saat ini". Jika konsep yang disebut User bermakna sama atau hanya memperbarui fakta/simpul yang sudah ada (walau beda kata/kalimat), WAJIB gunakan "factKey" atau "nodeType"+"label" yang PERSIS SAMA atau jangan ekstrak lagi (jangan membuat key sinonim baru).
-8. Jika User menyatakan perubahan/evolusi dari pola lama ke pola baru (mis. dulu begadang, sekarang tidur jam 10; dulu fokus X, sekarang beralih ke Y), isi "replacesLabel" dengan label pola lama agar node lama ditandai historis.
-9. Jika User secara eksplisit meminta menonaktifkan/melupakan info tertentu atau menyatakan suatu fakta lama tidak lagi berlaku, masukkan factKey yang cocok dari daftar Memori saat ini ke "deleteKeys". Jika tidak ada, isi "deleteKeys": [].
-10. Jika tidak ada info jangka panjang baru yang layak disimpan dari giliran terbaru ini (termasuk bila hanya diskusi teori, tanya pendapat umum, atau latihan skill), kembalikan {"facts":[],"deleteKeys":[],"summary":null,"triples":[]}.
-11. Jangan ulangi fakta yang nilainya bermakna sama dengan memori yang sudah ada.
+4. WAJIB BUKTI: setiap item "facts" wajib menyertakan "evidence" berupa kutipan pendek asli dari kalimat User terbaru yang secara harfiah mendukung fakta itu. Berikan "confidence" >= 0.75 HANYA untuk fakta nyata yang jelas; jika masih meragukan, jangan diekstrak.
+5. Isi "summary" dengan null untuk sapaan singkat, obrolan ringan, candaan, cerita fiksi, atau perintah catat/cari/ubah/hapus rutin; isi "summary" HANYA jika ada diskusi reflektif, perencanaan nyata, atau sesi Kenali Aku yang bermakna jangka panjang.
+6. Isi "triples" (maks 4 item) HANYA untuk pola pikir, nilai hidup, keputusan jangka panjang beserta alasannya, pemicu emosi berulang, atau kebiasaan nyata — JANGAN membuat triples dari transaksi/kejadian sesaat, metafora, cerita fiksi, atau simulasi hipotetis. Jika tidak ada, isi "triples": [].
+7. Prioritaskan koneksi ANTAR-SIMPUL non-SELF bila ada hubungan nyata (mis. EMOSI_PEMICU -> MENYEBABKAN -> KEPUTUSAN, NILAI -> BERTENTANGAN -> KEBIASAAN, NILAI -> MEMOTIVASI -> TUJUAN, KEPUTUSAN -> CONTOH_DARI -> POLA_PIKIR), jangan semuanya ditarik dari SELF.
+8. PENCEGAHAN DUPLIKAT: Periksa daftar "Memori saat ini" dan "Simpul Otak Digital saat ini". Jika konsep yang disebut User bermakna sama atau hanya memperbarui fakta/simpul yang sudah ada (walau beda kata/kalimat), WAJIB gunakan "factKey" atau "nodeType"+"label" yang PERSIS SAMA atau jangan ekstrak lagi (jangan membuat key sinonim baru).
+9. Jika User menyatakan perubahan/evolusi dari pola lama ke pola baru (mis. dulu begadang, sekarang tidur jam 10; dulu fokus X, sekarang beralih ke Y), isi "replacesLabel" dengan label pola lama agar node lama ditandai historis.
+10. Jika User secara eksplisit meminta menonaktifkan/melupakan info tertentu atau menyatakan suatu fakta lama tidak lagi berlaku, masukkan factKey yang cocok dari daftar Memori saat ini ke "deleteKeys". Jika tidak ada, isi "deleteKeys": [].
+11. Jika tidak ada info jangka panjang nyata yang layak disimpan dari giliran terbaru ini (termasuk bila hanya diskusi teori, perumpamaan, cerita fiksi, candaan, atau latihan skill), kembalikan {"facts":[],"deleteKeys":[],"summary":null,"triples":[]}.
+12. Jangan ulangi fakta yang nilainya bermakna sama dengan memori yang sudah ada.
         """.trimIndent()
 
         val userPayload = "Memori saat ini:\n$knownFactsText\n\nSimpul Otak Digital saat ini:\n$knownKgText\n\n$conversationBlock"
@@ -196,15 +202,27 @@ Aturan ketat:
                 ChatTurnDto("system", systemPrompt),
                 ChatTurnDto("user", userPayload)
             ),
-            temperature = 0.15,
+            temperature = 0.1,
             maxTokens = 1100
         ).getOrNull() ?: return null
 
+        val effectiveNewUserText = newUserText.ifBlank {
+            val slice = if (effectiveNewCount in 1 until rawLimited.size) rawLimited.takeLast(effectiveNewCount) else rawLimited
+            slice.filter { it.role != "assistant" }.joinToString(" ") { it.content }
+        }
+        return parseAndFilterExtraction(rawContent, effectiveNewUserText)
+    }
+
+    internal fun parseAndFilterExtraction(
+        rawContent: String,
+        newUserText: String = ""
+    ): MemoryExtractResponseDto? {
         val cleaned = DirectLlmClient.stripJsonObjectFences(rawContent)
         val parsed = runCatching {
             json.decodeFromString<MemoryExtractResponseDto>(cleaned)
         }.getOrNull() ?: return null
 
+        val hasUserRef = newUserText.isNotBlank()
         val normalizedFacts = parsed.facts
             .mapNotNull { f ->
                 val normalizedKey = f.factKey
@@ -215,15 +233,26 @@ Aturan ketat:
                     .take(48)
                 val value = f.factValue.trim().take(180)
                 if (normalizedKey.length < 2 || value.isEmpty()) return@mapNotNull null
+                val confidence = f.confidence.coerceIn(0f, 1.0f)
+                if (confidence < MIN_AUTO_SAVE_FACT_CONFIDENCE) return@mapNotNull null
                 val catLower = f.category.trim().lowercase()
                 val category = if (catLower in VALID_CATEGORIES) catLower else "catatan"
+                val evidence = sanitizePlainText(f.evidence).take(160)
                 if (MemoryNoiseFilter.isNoisyFact(category, normalizedKey, value)) return@mapNotNull null
-                val confidence = f.confidence.coerceIn(0.3f, 1.0f)
+                if (evidence.isNotBlank() && MemoryNoiseFilter.hasNonFactualFraming(evidence)) return@mapNotNull null
+                if (hasUserRef) {
+                    if (evidence.isNotBlank()) {
+                        if (!isEvidenceGroundedInUserText(evidence, newUserText)) return@mapNotNull null
+                    } else if (confidence < HIGH_CONFIDENCE_NO_EVIDENCE_THRESHOLD) {
+                        return@mapNotNull null
+                    }
+                }
                 ExtractedFactDto(
                     category = category,
                     factKey = normalizedKey,
                     factValue = value,
-                    confidence = confidence
+                    confidence = confidence,
+                    evidence = evidence
                 )
             }
             .take(6)
@@ -245,7 +274,9 @@ Aturan ketat:
                 val fromLbl = sanitizePlainText(t.fromLabel).take(64)
                 val toLbl = sanitizePlainText(t.toLabel).take(64)
                 val ev = sanitizePlainText(t.evidence).take(200)
+                val confidence = t.confidence.coerceIn(0f, 1.0f)
                 if (fromLbl.length < 2 || toLbl.length < 2) return@mapNotNull null
+                if (confidence < MIN_AUTO_SAVE_TRIPLE_CONFIDENCE) return@mapNotNull null
                 if (MemoryNoiseFilter.isNoisyTriple(fromLbl, toLbl, ev)) return@mapNotNull null
                 ExtractedTripleDto(
                     fromType = KnowledgeGraphHelpers.normalizeNodeType(t.fromType),
@@ -254,7 +285,7 @@ Aturan ketat:
                     toType = KnowledgeGraphHelpers.normalizeNodeType(t.toType),
                     toLabel = toLbl,
                     evidence = ev,
-                    confidence = t.confidence.coerceIn(0.3f, 1.0f),
+                    confidence = confidence,
                     replacesLabel = sanitizePlainText(t.replacesLabel).take(64)
                 )
             }
@@ -276,21 +307,25 @@ Aturan ketat:
 
     suspend fun synthesizeProfileSummary(
         memories: List<UserMemoryEntity>,
-        summaries: List<ConversationSummaryEntity>
-    ): MemoryProfileData? = synthesizeProfileSummaryResult(memories, summaries).getOrNull()
+        summaries: List<ConversationSummaryEntity>,
+        existingProfile: MemoryProfileData? = null
+    ): MemoryProfileData? = synthesizeProfileSummaryResult(memories, summaries, existingProfile).getOrNull()
 
     suspend fun synthesizeProfileSummaryResult(
         memories: List<UserMemoryEntity>,
-        summaries: List<ConversationSummaryEntity>
+        summaries: List<ConversationSummaryEntity>,
+        existingProfile: MemoryProfileData? = null
     ): Result<MemoryProfileData> = synthesizeProfileSummaryWith(
         memories = memories,
         summaries = summaries,
+        existingProfile = existingProfile,
         completeFn = ::completeWithRetryMeta
     )
 
     internal suspend fun synthesizeProfileSummaryWith(
         memories: List<UserMemoryEntity>,
         summaries: List<ConversationSummaryEntity>,
+        existingProfile: MemoryProfileData? = null,
         completeFn: suspend (messages: List<ChatTurnDto>, temperature: Double, maxTokens: Int) -> Result<CompletionPayload>
     ): Result<MemoryProfileData> {
         if (memories.isEmpty() && summaries.isEmpty()) {
@@ -309,20 +344,28 @@ Aturan ketat:
             selectedSummaries.joinToString("\n") { "- ${it.summaryText}" }
         } else "(tidak ada)"
 
+        val existingSections = existingProfile?.sections.orEmpty()
+            .filter { it.title.isNotBlank() && it.body.isNotBlank() }
+        val existingBlock = if (existingSections.isNotEmpty()) {
+            "\n\nRingkasan Memori sebelumnya (pertahankan tonggak perjalanan dan perkembangan penting yang masih relevan, padatkan agar tetap ringkas):\n" +
+                existingSections.joinToString("\n") { "- [${it.title}] ${it.body.take(MAX_PROFILE_SECTION_BODY_CHARS)}" }
+        } else ""
+
         val systemPrompt = """
 Kamu adalah modul penyusun Ringkasan Memori personal untuk asisten virtual bernama Rem.
-Tugasmu: rangkum seluruh fakta personal pengguna menjadi dokumen profil naratif yang rapi, hangat, dan mudah dibaca (mirip halaman Ringkasan Memori).
+Tugasmu: rangkum dan perbarui profil naratif pengguna secara rapi, hangat, dan irit token agar Rem tetap mengingat jati diri sekaligus perjalanan panjang pengguna dari waktu ke waktu.
 
 Aturan ketat:
 1. Jawab HANYA dengan objek JSON valid tanpa teks tambahan atau markdown:
    {"sections":[{"title":"Judul Bagian","body":"Paragraf naratif bahasa Indonesia"}]}
 2. Gunakan sudut pandang orang kedua ("Kamu...", "Fokusmu...", "Saat ini kamu...").
-3. Buat 1 sampai 4 bagian yang paling relevan dengan data nyata (misalnya "Gambaran Umum", "Karier & Tujuan", "Kebiasaan & Preferensi", "Catatan Penting"). Jangan mengarang bagian kalau datanya tidak ada.
-4. Setiap body berupa 1 paragraf padat dan natural (2-5 kalimat), teks biasa tanpa markdown (**tebal**, *miring*, bullet) dan tanpa tanda em dash (—).
-5. Jangan pernah mengarang fakta di luar data yang diberikan.
+3. Buat 1 sampai 5 bagian yang paling relevan dengan data nyata (misalnya "Gambaran Umum", "Karier & Tujuan", "Kebiasaan & Preferensi", "Jejak Perjalanan", "Catatan Penting"). Jangan mengarang bagian kalau datanya tidak ada.
+4. Jika ada "Ringkasan Memori sebelumnya", lakukan pembaruan INKREMENTAL: pertahankan poin penting dan tonggak perjalanan/perjuangan lama yang masih bermakna (kecuali jelas dibatalkan atau digantikan oleh fakta baru), lalu padatkan agar total ringkasan tetap ringkas meski riwayat sudah lama.
+5. Setiap body berupa 1 paragraf padat dan natural (2-5 kalimat), teks biasa tanpa markdown (**tebal**, *miring*, bullet) dan tanpa tanda em dash (—).
+6. Jangan pernah mengarang fakta di luar data yang diberikan.
         """.trimIndent()
 
-        val userPayload = "Fakta personal pengguna:\n$factsText\n\nRangkuman sesi percakapan:\n$sumText"
+        val userPayload = "Fakta personal pengguna:\n$factsText\n\nRangkuman sesi percakapan:\n$sumText$existingBlock"
 
         val requestMessages = listOf(
             ChatTurnDto("system", systemPrompt),
@@ -575,7 +618,49 @@ Aturan ketat:
         const val MAX_PROFILE_SOURCE_SUMMARIES = 10
         const val MAX_EXISTING_FACTS_FOR_EXTRACT = 60
         const val PROFILE_AUTO_REFRESH_COOLDOWN_MS = 45_000L
+        const val MIN_AUTO_SAVE_FACT_CONFIDENCE = 0.72f
+        const val MIN_AUTO_SAVE_TRIPLE_CONFIDENCE = 0.72f
+        const val HIGH_CONFIDENCE_NO_EVIDENCE_THRESHOLD = 0.85f
         private val VALID_CATEGORIES = setOf("identitas", "preferensi", "kebiasaan", "tujuan", "catatan")
+        private val URL_STRIP_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+        private val TRIVIAL_EXTRACTION_TURN_REGEX = Regex(
+            """^(?:(?:hai|halo|hello|hi|p|permisi|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam|tidur)|good\s+(?:morning|afternoon|evening|night)|oyasumi|ok|oke|okay|sip|siap|baik|ya|iya|yup|enggak|engga|gak|ga|nggak|tidak|makasih|terima\s?kasih|thanks|thank\s?you|thx|sama-?sama|lanjut|gas|cukup|haha+|wkwk+|hehe+|heh|hmm+|oh+|ohh+|ooh+|yaudah|capek|lelah|ngantuk|rem|nih|deh|sih|dong|banget|aja)(?:[\s!.,?~]+|$)){1,3}$"""
+        )
+        private val IDENTITY_CUE_REGEX = Regex("""\b(nama|namaku|panggil|umur|usia|tinggal|kerja|kuliah|profesi|hobi)\b""")
+
+        internal fun shouldSkipExtraction(
+            newUserTexts: List<String>,
+            isKenaliSession: Boolean = false
+        ): Boolean {
+            if (isKenaliSession) return false
+            val cleanedMessages = newUserTexts
+                .map { it.replace(URL_STRIP_REGEX, " ").trim().lowercase() }
+                .filter { it.isNotEmpty() }
+            if (cleanedMessages.isEmpty()) return true
+            return cleanedMessages.all { msg ->
+                if (TRIVIAL_EXTRACTION_TURN_REGEX.containsMatchIn(msg)) return@all true
+                if (IDENTITY_CUE_REGEX.containsMatchIn(msg)) return@all false
+                val wordTokens = normalizeComparableText(msg)
+                    .split(' ')
+                    .filter { it.length >= 2 }
+                wordTokens.size < 2 && msg.length < 8
+            }
+        }
+
+        internal fun isEvidenceGroundedInUserText(
+            evidence: String,
+            newUserText: String
+        ): Boolean {
+            val evNorm = normalizeComparableText(evidence)
+            val userNorm = normalizeComparableText(newUserText)
+            if (evNorm.length < 2 || userNorm.isEmpty()) return false
+            if (userNorm.contains(evNorm)) return true
+            val evTokens = tokenizeForSimilarity(evNorm)
+            val userTokens = tokenizeForSimilarity(userNorm)
+            if (evTokens.isEmpty() || userTokens.isEmpty()) return false
+            val overlap = evTokens.count { it in userTokens }
+            return if (evTokens.size == 1) overlap >= 1 else overlap >= 2 || (overlap.toDouble() / evTokens.size) >= 0.5
+        }
 
         private val DEDUPE_STOPWORDS = setOf(
             "yang", "dan", "di", "ke", "dari", "untuk", "pada", "dengan", "jika", "kalau",
@@ -601,6 +686,23 @@ Aturan ketat:
         ): Boolean {
             if (current.manuallyEdited) return true
             return current.sections.isNotEmpty() && (nowMs - current.updatedAt) < cooldownMs
+        }
+
+        internal fun shouldAcceptAutoProfileUpdate(
+            current: MemoryProfileData,
+            synthesized: MemoryProfileData,
+            force: Boolean
+        ): Boolean {
+            if (synthesized.sections.isEmpty()) return false
+            if (force) return true
+            if (current.manuallyEdited) return false
+            if (current.sections.size >= 3 && synthesized.sections.size < 2) return false
+            val currentBodyChars = current.sections.sumOf { it.body.length }
+            val nextBodyChars = synthesized.sections.sumOf { it.body.length }
+            if (currentBodyChars >= 300 && nextBodyChars < (currentBodyChars * 4) / 10) {
+                return false
+            }
+            return true
         }
 
         internal fun selectMemoriesForProfile(
@@ -745,6 +847,15 @@ internal object MemoryNoiseFilter {
     private val ROUTINE_SUMMARY_REGEX = Regex(
         """\b(?:menambahkan\s+pemasukan|mencatat\s+pemasukan|mendapat\s+pemasukan|menambahkan\s+pengeluaran|mencatat\s+pengeluaran|menghapus\s+pengeluaran|membatalkan\s+pengeluaran|menyimpan\s+link|menyimpan\s+bookmark|menyapa\s+(?:pagi|siang|sore|malam)|pekerjaan\s+hari\s+ini\s+sudah\s+selesai|mengonfirmasi\s+pekerjaan\s+hari\s+ini|kondisi\s+keuangannya\s+hari\s+ini)\b"""
     )
+    private val NON_FACTUAL_FRAMING_REGEX = Regex(
+        """\b(?:ibarat|ibaratnya|umpama|perumpamaan|metafora|analogi|pengandaian|seandainya|andai\s+saja|andaikan|misalnya\s+(?:aku|saya|gue|kita|ada)|kalau\s+misal|misal(?:nya)?\s+jadi|anggap\s+saja|bayangkan\s+kalau|di\s+(?:anime|film|drama|novel|komik|game|cerita)|karakter\s+(?:di|anime|film|novel|game)|tokoh\s+(?:di|anime|film|novel|game)|cerita\s+(?:fiksi|teman|orang)|kata\s+(?:temanku|teman)|roleplay|cuma\s+cerita|cuma\s+bercanda|bercanda|candaan|guyonan|sarkas|sarkasme|hiperbola|seolah(?:-olah)?)\b"""
+    )
+
+    fun hasNonFactualFraming(text: String): Boolean {
+        val lower = text.trim().lowercase()
+        if (lower.isEmpty()) return false
+        return NON_FACTUAL_FRAMING_REGEX.containsMatchIn(lower)
+    }
 
     fun isNoisyFact(category: String, factKey: String, factValue: String): Boolean {
         val cat = category.trim().lowercase()
@@ -762,6 +873,9 @@ internal object MemoryNoiseFilter {
             return true
         }
         if (MODULE_ACTION_LOG_REGEX.containsMatchIn(valLower)) {
+            return true
+        }
+        if (hasNonFactualFraming(valLower)) {
             return true
         }
         if (cat == "catatan" &&
@@ -783,6 +897,7 @@ internal object MemoryNoiseFilter {
     fun isNoisyTriple(fromLabel: String, toLabel: String, evidence: String): Boolean {
         val combined = "$fromLabel $toLabel $evidence".lowercase()
         if (combined.contains("http://") || combined.contains("https://")) return true
+        if (hasNonFactualFraming(combined)) return true
         if (RP_AMOUNT_REGEX.containsMatchIn(combined) &&
             Regex("""\b(?:pemasukan|pengeluaran|transaksi|saldo|dana\s+cash|aset\s+bersih|hari\s+ini)\b""").containsMatchIn(combined)
         ) {

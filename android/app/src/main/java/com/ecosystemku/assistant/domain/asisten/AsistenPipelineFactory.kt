@@ -70,7 +70,6 @@ object AsistenPipelineFactory {
         val cuciMoneyDao = db.cuciMoneyDao()
         val idekuDao = db.idekuDao()
         val dailyOsDao = db.dailyOsDao()
-        val kontenKuDao = db.kontenKuDao()
         val remReminderDao = db.remReminderDao()
         val kgDao = db.knowledgeGraphDao()
         val skillDao = db.skillDao()
@@ -103,8 +102,7 @@ object AsistenPipelineFactory {
             remReminderDao = remReminderDao,
             kgRepository = kgRepository,
             linkkuMetaClient = linkkuMetaClient,
-            skillReferenceRetriever = skillReferenceRetriever,
-            kontenKuDao = kontenKuDao
+            skillReferenceRetriever = skillReferenceRetriever
         )
 
         val actionDispatcher = RemActionDispatcher(
@@ -126,8 +124,7 @@ object AsistenPipelineFactory {
             ),
             onDeviceEvent = onDeviceEvent,
             skillRegistry = skillRegistry,
-            chatDao = chatDao,
-            kontenKuDao = kontenKuDao
+            chatDao = chatDao
         )
 
         val orchestrator = RemChatOrchestrator(

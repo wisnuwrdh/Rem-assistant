@@ -49,4 +49,11 @@ class IndonesianQueryExpanderTest {
         assertTrue(typoScore > 0.45f)
         assertTrue(unrelatedScore < 0.15f)
     }
+
+    @Test
+    fun positioningDoesNotCollideWithEverydayUntungSynonym() {
+        val untungCanon = IndonesianQueryExpander.canonicalizeToken("untung")
+        val positioningCanon = IndonesianQueryExpander.canonicalizeToken("positioning")
+        assertFalse(untungCanon == positioningCanon)
+    }
 }

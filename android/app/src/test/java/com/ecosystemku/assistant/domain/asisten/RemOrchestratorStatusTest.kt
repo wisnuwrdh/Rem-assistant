@@ -11,19 +11,19 @@ class RemOrchestratorStatusTest {
     @Test
     fun buildInitialTraceItemsEmitsOnceAndSkipsStickyAndRepeatedSources() {
         val refChunk = RetrievedReferenceChunk(
-            skillId = "kontenku-strategist",
-            skillTitle = "KontenKu Strategist",
-            fileName = "hook-patterns.md",
-            sectionTitle = "Curiosity Gap",
-            content = "Mulai dengan kontras.",
+            skillId = "ideku-execution-strategist",
+            skillTitle = "IdeKu Execution Strategist",
+            fileName = "mvp-scope.md",
+            sectionTitle = "Langkah Pertama",
+            content = "Mulai dari eksperimen kecil.",
             score = 0.8f
         )
         val weakFallbackChunk = RetrievedReferenceChunk(
-            skillId = "kontenku-strategist",
-            skillTitle = "KontenKu Strategist",
-            fileName = "cta.md",
+            skillId = "ideku-execution-strategist",
+            skillTitle = "IdeKu Execution Strategist",
+            fileName = "review.md",
             sectionTitle = "Penutup",
-            content = "Ajakan singkat.",
+            content = "Evaluasi singkat.",
             score = 0.0f
         )
 
@@ -31,9 +31,9 @@ class RemOrchestratorStatusTest {
         val turn1 = RemChatOrchestrator.buildInitialTraceItems(
             BuiltPromptResult(
                 systemPrompt = "",
-                resolvedSkillIds = listOf("kontenku-strategist"),
-                resolvedSkillTitles = listOf("KontenKu Strategist"),
-                newlyActivatedSkillIds = listOf("kontenku-strategist"),
+                resolvedSkillIds = listOf("ideku-execution-strategist"),
+                resolvedSkillTitles = listOf("IdeKu Execution Strategist"),
+                newlyActivatedSkillIds = listOf("ideku-execution-strategist"),
                 retrievedReferences = listOf(refChunk),
                 retrievedChunkCount = 1,
                 preMatchedKronikTraces = listOf(
@@ -49,8 +49,8 @@ class RemOrchestratorStatusTest {
         val turn2 = RemChatOrchestrator.buildInitialTraceItems(
             BuiltPromptResult(
                 systemPrompt = "",
-                resolvedSkillIds = listOf("kontenku-strategist"),
-                resolvedSkillTitles = listOf("KontenKu Strategist"),
+                resolvedSkillIds = listOf("ideku-execution-strategist"),
+                resolvedSkillTitles = listOf("IdeKu Execution Strategist"),
                 newlyActivatedSkillIds = emptyList(),
                 retrievedReferences = listOf(weakFallbackChunk),
                 retrievedChunkCount = 1,
@@ -66,9 +66,9 @@ class RemOrchestratorStatusTest {
     @Test
     fun formatInitialContextStatusReflectsActiveSkillsAndPreMatchedKronik() {
         assertEquals(
-            "Memakai skill KontenKu Strategist (2 ref)...",
+            "Memakai skill IdeKu Execution Strategist (2 ref)...",
             RemChatOrchestrator.formatInitialContextStatus(
-                skillTitles = listOf("KontenKu Strategist"),
+                skillTitles = listOf("IdeKu Execution Strategist"),
                 refCount = 2,
                 kronikTraces = emptyList()
             )
@@ -111,12 +111,12 @@ class RemOrchestratorStatusTest {
 
         val skillRefHit = RemChatOrchestrator.formatSearchFoundStatus(
             listOf(
-                ChatContextTraceItem(kind = "skill", label = "KontenKu Strategist"),
-                ChatContextTraceItem(kind = "ref", label = "hook-patterns.md")
+                ChatContextTraceItem(kind = "skill", label = "IdeKu Execution Strategist"),
+                ChatContextTraceItem(kind = "ref", label = "mvp-scope.md")
             )
         )
-        assertTrue(skillRefHit.contains("KontenKu Strategist"))
-        assertTrue(skillRefHit.contains("hook-patterns.md"))
+        assertTrue(skillRefHit.contains("IdeKu Execution Strategist"))
+        assertTrue(skillRefHit.contains("mvp-scope.md"))
 
         val urlHit = RemChatOrchestrator.formatSearchFoundStatus(
             listOf(ChatContextTraceItem(kind = "url", label = "Panduan Kotlin Compose"))
@@ -266,6 +266,11 @@ class RemOrchestratorStatusTest {
             ),
             0.001
         )
+    }
+
+    @Test
+    fun rawHistoryWindowMatchesSseWindow() {
+        assertEquals(16, RemChatOrchestrator.RAW_HISTORY_WINDOW_SIZE)
     }
 }
 

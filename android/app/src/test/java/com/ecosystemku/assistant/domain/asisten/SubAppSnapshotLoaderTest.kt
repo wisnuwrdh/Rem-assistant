@@ -4,7 +4,6 @@ import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -25,8 +24,7 @@ class SubAppSnapshotLoaderTest {
                     cuciMoneyState = CuciMoneyUiState(currentBookId = calls.toLong()),
                     linkkuState = LinkkuUiState(),
                     idekuState = IdekuUiState(),
-                    dailyOsState = DailyOsUiState(),
-                    kontenKuState = KontenKuUiState()
+                    dailyOsState = DailyOsUiState()
                 )
             }
         }
@@ -51,8 +49,7 @@ class SubAppSnapshotLoaderTest {
             cuciMoneyState = CuciMoneyUiState(),
             linkkuState = LinkkuUiState(),
             idekuState = IdekuUiState(),
-            dailyOsState = DailyOsUiState(),
-            kontenKuState = KontenKuUiState()
+            dailyOsState = DailyOsUiState()
         )
         cache.base = CachedBaseContext(
             topMemories = emptyList(),

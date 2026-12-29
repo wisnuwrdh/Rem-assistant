@@ -1,7 +1,6 @@
 package com.ecosystemku.assistant.domain.stresstest
 
 import com.ecosystemku.assistant.data.kg.KgTripleSummary
-import com.ecosystemku.assistant.data.local.ContentItemEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.local.CuciMasterBudgetEntity
@@ -47,7 +46,6 @@ data class StressTestSnapshot(
     val habits: List<DailyOsHabitEntity> = emptyList(),
     val todos: List<DailyOsTodoEntity> = emptyList(),
     val ideas: List<IdekuIdeaEntity> = emptyList(),
-    val kontenItems: List<ContentItemEntity> = emptyList(),
     val kronikEntries: List<KronikEntryEntity> = emptyList(),
     val kgTriples: List<KgTripleSummary> = emptyList()
 )
@@ -63,8 +61,7 @@ data class StressTestScenario(
     val delayStartMonths: Int = 0,
     val addedActiveProjects: Int = 0,
     val addedWeeklyHours: Float = 0f,
-    val addedWeeklyTodos: Int = 0,
-    val targetWeeklyContent: Int? = null
+    val addedWeeklyTodos: Int = 0
 ) {
     fun hasFinancialDelta(): Boolean =
         oneTimeSpendRupiah != 0L || monthlyCostDeltaRupiah != 0L || monthlyIncomeDeltaRupiah != 0L

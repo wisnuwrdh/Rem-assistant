@@ -2,7 +2,6 @@ package com.ecosystemku.assistant.ui.asisten
 
 import android.content.SharedPreferences
 import com.ecosystemku.assistant.data.local.AssistantDatabase
-import com.ecosystemku.assistant.data.local.ContentItemEntity
 import com.ecosystemku.assistant.data.network.DailyOsAiClient
 import com.ecosystemku.assistant.data.network.IdekuAiClient
 import com.ecosystemku.assistant.data.network.KronikMoodClient
@@ -13,8 +12,6 @@ import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsActions
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuActions
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuActions
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.kronik.KronikActions
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuActions
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
@@ -40,14 +37,11 @@ internal class SubAppActionDeps(
     val currentDailyOsState: () -> DailyOsUiState,
     val currentIdekuState: () -> IdekuUiState,
     val currentLinkkuState: () -> LinkkuUiState,
-    val currentKontenKuState: () -> KontenKuUiState,
     val onRefreshDailyOsPrefs: () -> Unit,
     val onRefreshIdekuPrefs: () -> Unit,
     val onRefreshCuciPrefs: () -> Unit,
     val onRefreshLinkkuPrefs: () -> Unit,
     val onRefreshCoachMemory: () -> Unit,
-    val onSyncKontenToDailyOs: suspend (ContentItemEntity) -> Unit,
-    val onStartKontenHandoff: (item: ContentItemEntity?, evaluateMode: Boolean) -> Unit,
     val onResetCuciMoney: () -> Unit,
     val onResetLinkku: () -> Unit,
     val onResetKronik: () -> Unit
@@ -55,7 +49,7 @@ internal class SubAppActionDeps(
 
 /**
  * Koordinator delegasi pembuat `Actions` untuk seluruh sub-aplikasi
- * (Daily OS, IdeKu, CuciMoney+, LinkKu, Kronik, dan KontenKu).
+ * (Daily OS, IdeKu, CuciMoney+, LinkKu, dan Kronik).
  */
 internal class AsistenSubAppActions(
     private val deps: SubAppActionDeps
@@ -80,5 +74,4 @@ internal class AsistenSubAppActions(
         setSaveJob = { kronikSaveJob = it }
     )
 
-    fun createKontenKuActions(): KontenKuActions = buildKontenKuActions(deps)
 }

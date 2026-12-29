@@ -318,75 +318,6 @@ class RemSkillRegistryTest {
     }
 
     @Test
-    fun selectSkillIdDetectsKontenkuStrategistForHookReelsTiktokRequest() {
-        assertTrue(RemSkillSelector.SKILL_KONTENKU_STRATEGIST in RemSkillSelector.BUILTIN_IDS)
-        assertEquals("KontenKu Strategist", RemSkillSelector.titleFor(RemSkillSelector.SKILL_KONTENKU_STRATEGIST))
-
-        val id = RemSkillSelector.selectSkillId(
-            userMessage = "Rem, buatin hook reels tiktok tentang atur gaji",
-            sessionTitle = "Obrolan Baru",
-            isKenaliAku = false
-        )
-        assertEquals(RemSkillSelector.SKILL_KONTENKU_STRATEGIST, id)
-    }
-
-    @Test
-    fun selectSkillsDynamicSelectsKontenkuStrategistOverUnrelatedBuiltins() {
-        val kontenSkill = com.ecosystemku.assistant.data.local.SkillEntity(
-            id = RemSkillSelector.SKILL_KONTENKU_STRATEGIST,
-            title = "KontenKu Strategist",
-            description = "Strategi konten, Voice-to-Script, bedah insight, dan Brand IQ.",
-            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
-            enabled = true,
-            triggersJson = """["buatin hook","skrip reels","skrip tiktok","kontenku","bedah insight"]""",
-            modulesJson = """["kontenku","ideku","linkku","dailyos"]"""
-        )
-        val financialSkill = com.ecosystemku.assistant.data.local.SkillEntity(
-            id = RemSkillSelector.SKILL_FINANCIAL_ADVISOR,
-            title = "CuciMoney Financial Advisor",
-            description = "Audit keuangan dan wishlist.",
-            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
-            enabled = true,
-            triggersJson = """["audit keuangan","cek keuangan"]""",
-            modulesJson = """["cuci","ideku"]"""
-        )
-
-        val selected = RemSkillSelector.selectSkillsDynamic(
-            userMessage = "Rem, buatin hook reels tiktok tentang atur gaji",
-            sessionTitle = "Obrolan Baru",
-            isKenaliAku = false,
-            sessionActiveSkillIds = emptyList(),
-            candidates = listOf(financialSkill, kontenSkill)
-        )
-        assertEquals(listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST), selected.map { it.id })
-
-        assertNull(
-            RemSkillSelector.selectSkillId(
-                userMessage = "lagi nonton video tiktok",
-                sessionTitle = "Obrolan Baru",
-                isKenaliAku = false
-            )
-        )
-        assertTrue(
-            RemSkillSelector.selectSkillsDynamic(
-                userMessage = "lagi nonton video tiktok",
-                sessionTitle = "Obrolan Baru",
-                isKenaliAku = false,
-                sessionActiveSkillIds = emptyList(),
-                candidates = listOf(financialSkill, kontenSkill)
-            ).isEmpty()
-        )
-        assertEquals(
-            RemSkillSelector.SKILL_KONTENKU_STRATEGIST,
-            RemSkillSelector.selectSkillId(
-                userMessage = "cari ide tiktok minggu depan",
-                sessionTitle = "Obrolan Baru",
-                isKenaliAku = false
-            )
-        )
-    }
-
-    @Test
     fun selectSkillIdAndDynamicIgnoreSkillKeywordsInsideUrls() {
         val saveUrlPrompt = "Simpan link ini\n\nhttps://github.com/coreyhaines31/marketingskills/blob/main/skills/marketing-council/SKILL.md"
         assertNull(
@@ -470,16 +401,16 @@ class RemSkillRegistryTest {
             triggersJson = """["audit keuangan","cashflow"]""",
             modulesJson = """["cuci","ideku"]"""
         )
-        val konten = com.ecosystemku.assistant.data.local.SkillEntity(
-            id = RemSkillSelector.SKILL_KONTENKU_STRATEGIST,
-            title = "KontenKu Strategist",
-            description = "Strategi konten kreator.",
+        val ideku = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_IDEKU_STRATEGIST,
+            title = "IdeKu Execution Strategist",
+            description = "Strategi eksekusi ide proyek.",
             sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
             enabled = true,
-            triggersJson = """["buatin hook"]""",
-            modulesJson = """["kontenku","ideku"]"""
+            triggersJson = """["bedah ide"]""",
+            modulesJson = """["ideku","dailyos"]"""
         )
-        val candidates = listOf(financial, konten)
+        val candidates = listOf(financial, ideku)
 
         // General chat does not auto-inject via keyword guessing (LLM decides via load_skill)
         val autoGuess = RemSkillSelector.selectSkillsProgressive(
@@ -511,29 +442,29 @@ class RemSkillRegistryTest {
             sessionTitle = "Obrolan Baru",
             isKenaliAku = false,
             sessionActiveSkillIds = emptyList(),
-            pinnedSkillIds = setOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            pinnedSkillIds = setOf(RemSkillSelector.SKILL_IDEKU_STRATEGIST),
             idleTurns = 5,
             candidates = candidates
         )
-        assertEquals(listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST), pinned.map { it.id })
+        assertEquals(listOf(RemSkillSelector.SKILL_IDEKU_STRATEGIST), pinned.map { it.id })
 
         // Active auto-loaded skill survives 1 neutral turn, decays at >= 2 or on domain shift
         val activeSticky = RemSkillSelector.selectSkillsProgressive(
             userMessage = "Terus langkah pertamanya menurutmu apa?",
             sessionTitle = "Obrolan Baru",
             isKenaliAku = false,
-            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_IDEKU_STRATEGIST),
             pinnedSkillIds = emptySet(),
             idleTurns = 1,
             candidates = candidates
         )
-        assertEquals(listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST), activeSticky.map { it.id })
+        assertEquals(listOf(RemSkillSelector.SKILL_IDEKU_STRATEGIST), activeSticky.map { it.id })
 
         val decayedByTurns = RemSkillSelector.selectSkillsProgressive(
             userMessage = "Terus langkah pertamanya menurutmu apa?",
             sessionTitle = "Obrolan Baru",
             isKenaliAku = false,
-            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_IDEKU_STRATEGIST),
             pinnedSkillIds = emptySet(),
             idleTurns = 2,
             candidates = candidates
@@ -544,7 +475,7 @@ class RemSkillRegistryTest {
             userMessage = "Catat pengeluaran beli kopi 25rb di cucimoney",
             sessionTitle = "Obrolan Baru",
             isKenaliAku = false,
-            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST),
+            sessionActiveSkillIds = listOf(RemSkillSelector.SKILL_IDEKU_STRATEGIST),
             pinnedSkillIds = emptySet(),
             idleTurns = 0,
             candidates = candidates
@@ -597,7 +528,7 @@ class RemSkillRegistryTest {
             sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
             enabled = true,
             triggersJson = """["stress test","mampu beli","uji dampak"]""",
-            modulesJson = """["cuci","ideku","dailyos","kontenku","kronik","kg"]"""
+            modulesJson = """["cuci","ideku","dailyos","kronik","kg"]"""
         )
         val marketing = com.ecosystemku.assistant.data.local.SkillEntity(
             id = "marketing-specialist",
@@ -606,7 +537,7 @@ class RemSkillRegistryTest {
             sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.EXTERNAL_SAF,
             enabled = true,
             triggersJson = """["strategi marketing","negosiasi harga","closing klien"]""",
-            modulesJson = """["kontenku","ideku"]"""
+            modulesJson = """["ideku"]"""
         )
         val candidates = listOf(financial, stress, marketing)
 
@@ -683,7 +614,7 @@ class RemSkillRegistryTest {
             sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.EXTERNAL_SAF,
             enabled = true,
             triggersJson = """["strategi marketing","negosiasi harga"]""",
-            modulesJson = """["kontenku"]"""
+            modulesJson = """["ideku"]"""
         )
 
         assertTrue(
@@ -741,5 +672,173 @@ class RemSkillRegistryTest {
         )
         assertTrue(!RemSkillSelector.matchesNegativeTrigger("bahas politik sekarang", v2))
         assertTrue(RemSkillSelector.matchesNegativeTrigger("bahas judi online", v2))
+    }
+
+    @Test
+    fun selectSkillsProgressiveIgnoresCasualSynonymCollisionsAndSubstrings() {
+        val marketing = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "marketing-consultant",
+            title = "Marketing Consultant",
+            description = "Konsultan strategi marketing, offer, sales, negosiasi harga, dan bisnis.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.INTERNAL,
+            enabled = true,
+            triggersJson = """["positioning","churn","keberatan harga","negosiasi harga","strategi marketing"]""",
+            modulesJson = """["ideku"]"""
+        )
+        val kronik = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_KRONIK_THERAPIST,
+            title = "Kronik Reflection Therapist",
+            description = "Refleksi CBT dan pola emosi Kronik.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["nyalahin diri","merasa gagal","gagal total","pemicu emosi","refleksi diri","refleksi emosi","cbt"]""",
+            modulesJson = """["kronik","kg"]"""
+        )
+        val candidates = listOf(marketing, kronik)
+
+        // Everyday words ("untung", "langganan", "ragu", "mahal") must not collide with "positioning"/"churn"
+        val casualSub = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Untung aku gak lanjut langganan aplikasi itu, ragu sih soalnya mahal banget",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertTrue(casualSub.isEmpty())
+
+        // Casual venting without reflection/CBT intent must not auto-trigger Kronik therapist
+        val casualVent = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Aku mau curhat dikit, hari ini berat banget, capek, agak panik juga",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertTrue(casualVent.isEmpty())
+
+        // Exact trigger must respect word boundaries (no raw substring hit)
+        val substringSkill = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "stress-only-test",
+            title = "Stress Only",
+            description = "Skill uji substring.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.INTERNAL,
+            enabled = true,
+            triggersJson = """["stres","cemas"]""",
+            modulesJson = "[]"
+        )
+        val substringMiss = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Film tadi stressful banget tentang distress di laut",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(substringSkill),
+            enableHybridAutoTrigger = true
+        )
+        assertTrue(substringMiss.isEmpty())
+
+        // Explicit reflection/self-blame intent still triggers Kronik therapist
+        val realReflection = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Bantu refleksi diri dong, aku terus nyalahin diri sendiri",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = candidates,
+            enableHybridAutoTrigger = true
+        )
+        assertEquals(listOf(RemSkillSelector.SKILL_KRONIK_THERAPIST), realReflection.map { it.id })
+    }
+
+    @Test
+    fun isMessageRelevantToSkillsRejectsSingleWordSynonymCollisionsAndWeakOverlap() {
+        val marketing = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = "marketing-consultant",
+            title = "Marketing Consultant",
+            description = "Konsultan strategi marketing, offer, sales, psikologi persuasi, negosiasi harga, dan bisnis.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.INTERNAL,
+            enabled = true,
+            triggersJson = """["positioning","churn","ab test","negosiasi harga"]""",
+            modulesJson = """["ideku"]"""
+        )
+        assertTrue(
+            !RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Untung tadi gak hujan ya",
+                skills = listOf(marketing)
+            )
+        )
+        assertTrue(
+            !RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Aku mau langganan musik bulanan",
+                skills = listOf(marketing)
+            )
+        )
+        assertTrue(
+            !RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Lagi test fitur baru nih",
+                skills = listOf(marketing)
+            )
+        )
+        assertTrue(
+            !RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Menurutmu strategi bisnis online gimana?",
+                skills = listOf(marketing)
+            )
+        )
+        // Genuine multi-word synonym phrase stays relevant
+        assertTrue(
+            RemSkillSelector.isMessageRelevantToSkills(
+                userMessage = "Kalau klien nawar harga kemahalan gimana?",
+                skills = listOf(marketing)
+            )
+        )
+    }
+
+    @Test
+    fun selectSkillsProgressiveStressTestDoesNotMatchKuatirSubstring() {
+        val stress = com.ecosystemku.assistant.data.local.SkillEntity(
+            id = RemSkillSelector.SKILL_STRESS_TEST,
+            title = "Future-Self Stress Test",
+            description = "Simulasi dampak 30-90 hari.",
+            sourceType = com.ecosystemku.assistant.data.local.SkillSourceType.BUILTIN,
+            enabled = true,
+            triggersJson = """["stress test","mampu beli","uji dampak"]""",
+            modulesJson = """["cuci","ideku","dailyos","kronik","kg"]"""
+        )
+        val falseHit = RemSkillSelector.selectSkillsProgressive(
+            userMessage = "Aku agak kuatir habis beli makanan tadi kurang segar",
+            sessionTitle = "Obrolan Baru",
+            isKenaliAku = false,
+            sessionActiveSkillIds = emptyList(),
+            candidates = listOf(stress),
+            enableHybridAutoTrigger = true
+        )
+        assertTrue(falseHit.isEmpty())
+    }
+
+    @Test
+    fun selectSkillIdDoesNotHijackCasualStressSadnessOrCurhatIntoKronikTherapist() {
+        assertNull(
+            RemSkillSelector.selectSkillId(
+                userMessage = "Lagi stres dan cemas banget hari ini, kepikiran terus",
+                sessionTitle = "Obrolan Baru",
+                isKenaliAku = false
+            )
+        )
+        assertNull(
+            RemSkillSelector.selectSkillId(
+                userMessage = "Aku sedih banget rasanya, mau curhat dikit aja",
+                sessionTitle = "Obrolan Baru",
+                isKenaliAku = false
+            )
+        )
+        assertEquals(
+            RemSkillSelector.SKILL_KRONIK_THERAPIST,
+            RemSkillSelector.selectSkillId(
+                userMessage = "Habis baca jurnal Kronik kemarin aku jadi sedih dan stres",
+                sessionTitle = "Obrolan Baru",
+                isKenaliAku = false
+            )
+        )
     }
 }

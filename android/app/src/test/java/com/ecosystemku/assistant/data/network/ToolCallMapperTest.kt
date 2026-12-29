@@ -266,7 +266,7 @@ class ToolCallMapperTest {
                 id = "load_2",
                 function = LlmToolCallFunctionDto(
                     name = "load_skill",
-                    arguments = """{"skill_id":"kontenku-strategist"}"""
+                    arguments = """{"skill_id":"ideku-execution-strategist"}"""
                 )
             )
         )
@@ -276,7 +276,7 @@ class ToolCallMapperTest {
         assertEquals("skills", mapped.searchActions[0].scope)
         assertEquals("skill=cucimoney-financial-advisor;q=master budget", mapped.searchActions[0].query)
         assertEquals("skills", mapped.searchActions[1].scope)
-        assertEquals("skill=kontenku-strategist", mapped.searchActions[1].query)
+        assertEquals("skill=ideku-execution-strategist", mapped.searchActions[1].query)
 
         val defaultTools = RemToolDefinitions.toolsForContext(isTemporary = false, includeManageSkill = false)
         assertEquals(true, defaultTools.any { it.function.name == "load_skill" })

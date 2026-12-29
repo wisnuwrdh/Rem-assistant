@@ -52,7 +52,8 @@ class ChatContextTraceCodecTest {
         assertEquals("Dipakai · Kronik: Malam yang berat +2", ChatContextTraceCodec.summarizeHeader(multi))
 
         assertEquals("kronik", ChatContextTraceCodec.moduleRoute("kronik"))
-        assertEquals("kontenku", ChatContextTraceCodec.moduleRoute("konten"))
+        assertNull(ChatContextTraceCodec.moduleRoute("konten"))
+        assertEquals("KontenKu", ChatContextTraceCodec.kindLabel("konten"))
         assertEquals("cucimoney", ChatContextTraceCodec.moduleRoute("cuci"))
         assertEquals("kg", ChatContextTraceCodec.moduleRoute("kg"))
         assertNull(ChatContextTraceCodec.moduleRoute("skill"))
@@ -97,6 +98,8 @@ class ChatContextTraceCodecTest {
         val second = decoded.actions[1]
         assertTrue(ChatContextTraceCodec.canUndo(first))
         assertTrue(!ChatContextTraceCodec.canUndo(second))
+        val legacyKonten = ChatActionReceiptItem(kind = "konten", action = "add_draft", label = "Draf lama", targetId = "1")
+        assertTrue(!ChatContextTraceCodec.canUndo(legacyKonten))
 
         val undoneJson = ChatContextTraceCodec.markActionUndone(encoded, first.id)
         val undoneDecoded = ChatContextTraceCodec.decode(undoneJson)

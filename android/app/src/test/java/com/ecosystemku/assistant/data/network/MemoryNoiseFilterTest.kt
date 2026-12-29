@@ -202,4 +202,47 @@ class MemoryNoiseFilterTest {
         )
         org.junit.Assert.assertNull(MemoryClient.findNearDuplicateFact(diffIdentity, existing))
     }
+
+    @Test
+    fun isNoisyFactAndTripleRejectMetaphorsFictionHypotheticalsAndJokes() {
+        assertTrue(
+            MemoryNoiseFilter.isNoisyFact(
+                "catatan",
+                "kondisi_hidup",
+                "Merasa ibarat kapal tanpa nahkoda saat bingung"
+            )
+        )
+        assertTrue(
+            MemoryNoiseFilter.isNoisyFact(
+                "tujuan",
+                "rencana_ceo",
+                "Misalnya aku jadi CEO ingin membuat perusahaan kecil"
+            )
+        )
+        assertTrue(
+            MemoryNoiseFilter.isNoisyFact(
+                "catatan",
+                "pindah_mars",
+                "Cuma bercanda ingin pindah ke planet lain"
+            )
+        )
+        assertTrue(
+            MemoryNoiseFilter.isNoisyTriple(
+                "Tokoh di anime",
+                "Sikap pantang menyerah",
+                "Cerita karakter di anime yang sedang ditonton"
+            )
+        )
+
+        // Genuine hobbies involving anime/games or comparisons like "seperti interogasi" stay valid
+        assertFalse(MemoryNoiseFilter.isNoisyFact("preferensi", "hiburan", "Suka menonton anime slice of life"))
+        assertFalse(MemoryNoiseFilter.isNoisyFact("preferensi", "game", "Hobi main game strategi di akhir pekan"))
+        assertFalse(
+            MemoryNoiseFilter.isNoisyFact(
+                "preferensi",
+                "gaya_komunikasi",
+                "Merasa risih jika ditanya berulang-ulang dengan gaya seperti interogasi"
+            )
+        )
+    }
 }

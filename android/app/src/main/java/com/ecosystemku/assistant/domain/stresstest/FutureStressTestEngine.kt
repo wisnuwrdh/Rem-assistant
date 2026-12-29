@@ -4,10 +4,7 @@ import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuHelpers
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -15,7 +12,7 @@ import kotlin.math.roundToLong
 
 /**
  * Pure-Kotlin deterministic decision simulator across CuciMoney+, Daily OS, IdeKu,
- * KontenKu, Kronik, and Knowledge Graph. Read-only and zero-token.
+ * Kronik, and Knowledge Graph. Read-only and zero-token.
  */
 object FutureStressTestEngine {
 
@@ -56,7 +53,6 @@ object FutureStressTestEngine {
         val resolvedBook = resolveBook(snapshot, scenario.bookNameOrId)
         val finBaseline = computeFinancialBaseline(snapshot, resolvedBook, today, windowStart, windowStartStr)
         val capBaseline = computeCapacityBaseline(snapshot, today, todayStr)
-        val kontenBaseline = computeKontenBaseline(snapshot, today, windowStartStr, todayStr)
         val energyBaseline = computeEnergyBaseline(snapshot, windowStartStr, todayStr)
 
         val kgSignals = snapshot.kgTriples
@@ -79,18 +75,8 @@ object FutureStressTestEngine {
             topOtherWishlistRemaining = otherWishlist?.let { (it.price - it.saved).coerceAtLeast(0L) } ?: 0L
         )
         val financeImpact = evaluateFinanceDomain(finBaselineWithWish, scenario, delayMonths)
-        val kontenImpact = evaluateKontenDomain(kontenBaseline, scenario)
-
-        val effectiveWeeklyTodos = if (scenario.targetWeeklyContent != null) {
-            maxOf(scenario.addedWeeklyTodos, kontenBaseline.netNewSlotsFor(scenario.targetWeeklyContent))
-        } else {
-            scenario.addedWeeklyTodos
-        }
-        val effectiveWeeklyHours = if (scenario.targetWeeklyContent != null) {
-            maxOf(scenario.addedWeeklyHours, kontenBaseline.netNewSlotsFor(scenario.targetWeeklyContent) * 1.5f)
-        } else {
-            scenario.addedWeeklyHours
-        }
+        val effectiveWeeklyTodos = scenario.addedWeeklyTodos
+        val effectiveWeeklyHours = scenario.addedWeeklyHours
 
         val capacityImpact = evaluateCapacityDomain(
             cap = capBaseline,
@@ -106,7 +92,7 @@ object FutureStressTestEngine {
             effectiveWeeklyHours = effectiveWeeklyHours
         )
 
-        val impacts = listOf(financeImpact, capacityImpact, kontenImpact, energyImpact)
+        val impacts = listOf(financeImpact, capacityImpact, energyImpact)
         val impactedList = impacts.filter { it.isImpactedByScenario }
         val overallVerdict = impactedList.maxByOrNull { it.verdict.severity }?.verdict ?: StressVerdict.AMAN
 
@@ -124,12 +110,6 @@ object FutureStressTestEngine {
                 "Kapasitas: ${capBaseline.activeProjects} proyek Proses, ${capBaseline.pendingTodos} to-do aktif " +
                     "(${capBaseline.urgentOrOverdue} urgent/lewat), habit 30h ${capBaseline.habitRatePct}%"
             )
-            if (scenario.targetWeeklyContent != null) {
-                add(
-                    "KontenKu: siap=${kontenBaseline.readyCount}, ditulis=${kontenBaseline.scriptingCount}, " +
-                        "tayang historis=${formatRate(kontenBaseline.historicalWeeklyPub)}/mgg"
-                )
-            }
             if (energyBaseline.entriesCount > 0) {
                 add("Kronik 60h: ${(energyBaseline.lowEnergyRatio * 100).roundToInt()}% mood berat/lelah (${energyBaseline.entriesCount} entri)")
             }
@@ -139,13 +119,10 @@ object FutureStressTestEngine {
         if (scenario.hasFinancialDelta() && finBaseline.observedSpanDays < 14) {
             confidenceNotes.add("Histori transaksi CuciMoney+ masih singkat (<14 hari); proyeksi arus kas bersifat estimasi awal.")
         }
-        if ((scenario.addedActiveProjects > 0 || effectiveWeeklyHours > 0f || effectiveWeeklyTodos > 0 || scenario.targetWeeklyContent != null) &&
+        if ((scenario.addedActiveProjects > 0 || effectiveWeeklyHours > 0f || effectiveWeeklyTodos > 0) &&
             energyBaseline.entriesCount == 0
         ) {
             confidenceNotes.add("Belum ada data mood Kronik 60 hari terakhir untuk membaca pola kelelahan.")
-        }
-        if (scenario.targetWeeklyContent != null && kontenBaseline.historicalPublishedCount == 0) {
-            confidenceNotes.add("Belum ada histori konten PUBLISHED 60 hari terakhir; target konten dinilai dengan baseline awal.")
         }
 
         val dominoEffects = buildDominoEffects(
@@ -159,7 +136,7 @@ object FutureStressTestEngine {
         )
 
         val alternatives = if (includeAlternatives && overallVerdict != StressVerdict.AMAN) {
-            buildAlternatives(snapshot, scenario, financeImpact, capacityImpact, kontenImpact)
+            buildAlternatives(snapshot, scenario, financeImpact, capacityImpact)
         } else {
             emptyList()
         }
@@ -249,9 +226,6 @@ object FutureStressTestEngine {
             }
             return 0f
         }
-        val contentTargetRaw = kv["content_target"] ?: kv["konten_target"] ?: kv["target_konten"]
-        val contentTarget = contentTargetRaw?.replace(Regex("[^0-9]"), "")?.toIntOrNull()
-
         return StressTestScenario(
             title = kv["title"] ?: kv["judul"] ?: bareTitle.ifBlank { "Simulasi Keputusan" },
             horizon = StressHorizon.fromAny(kv["horizon"]),
@@ -263,8 +237,7 @@ object FutureStressTestEngine {
             delayStartMonths = parseIntVal("delay_months", "delay", "tunda").coerceAtLeast(0),
             addedActiveProjects = parseIntVal("projects", "added_projects", "proyek"),
             addedWeeklyHours = parseFloatVal("hours", "weekly_hours", "jam"),
-            addedWeeklyTodos = parseIntVal("todos", "weekly_todos", "tugas"),
-            targetWeeklyContent = contentTarget
+            addedWeeklyTodos = parseIntVal("todos", "weekly_todos", "tugas")
         )
     }
 
@@ -534,8 +507,7 @@ object FutureStressTestEngine {
     ): DomainImpact {
         val impacted = scenario.addedActiveProjects != 0 ||
             effectiveWeeklyHours > 0f ||
-            effectiveWeeklyTodos != 0 ||
-            scenario.targetWeeklyContent != null
+            effectiveWeeklyTodos != 0
 
         if (!impacted) {
             return DomainImpact(
@@ -592,116 +564,6 @@ object FutureStressTestEngine {
         )
     }
 
-    private data class KontenBaseline(
-        val readyCount: Int,
-        val scriptingCount: Int,
-        val ideaCount: Int,
-        val syncedThisWeek: Int,
-        val historicalPublishedCount: Int,
-        val historicalWeeklyPub: Double
-    ) {
-        fun netNewSlotsFor(targetWeekly: Int): Int = (targetWeekly - syncedThisWeek).coerceAtLeast(0)
-    }
-
-    private fun computeKontenBaseline(
-        snapshot: StressTestSnapshot,
-        today: LocalDate,
-        windowStartStr: String,
-        todayStr: String
-    ): KontenBaseline {
-        val ready = snapshot.kontenItems.count { it.status == "READY" }
-        val scripting = snapshot.kontenItems.count { it.status == "SCRIPTING" }
-        val idea = snapshot.kontenItems.count { it.status == "IDEA" }
-
-        val weekStart = KontenKuHelpers.currentWeekStartDate(today)
-        val weekDates = KontenKuHelpers.weekRangeDates(weekStart).toSet()
-        val syncedThisWeek = snapshot.kontenItems.count {
-            it.scheduledDate.trim() in weekDates && !it.dailyOsTodoId.isNullOrBlank()
-        }
-
-        val zone = ZoneId.systemDefault()
-        val pubCount60d = snapshot.kontenItems.count { item ->
-            if (item.status != "PUBLISHED") return@count false
-            val sched = item.scheduledDate.trim()
-            if (sched.isNotEmpty()) {
-                sched in windowStartStr..todayStr
-            } else {
-                val updatedDate = Instant.ofEpochMilli(item.updatedAt).atZone(zone).toLocalDate().toString()
-                updatedDate in windowStartStr..todayStr
-            }
-        }
-        val historicalWeeklyPub = pubCount60d / (60.0 / 7.0)
-
-        return KontenBaseline(
-            readyCount = ready,
-            scriptingCount = scripting,
-            ideaCount = idea,
-            syncedThisWeek = syncedThisWeek,
-            historicalPublishedCount = pubCount60d,
-            historicalWeeklyPub = historicalWeeklyPub
-        )
-    }
-
-    private fun evaluateKontenDomain(
-        kb: KontenBaseline,
-        scenario: StressTestScenario
-    ): DomainImpact {
-        val target = scenario.targetWeeklyContent
-        if (target == null) {
-            return DomainImpact(
-                domain = "KontenKu",
-                verdict = StressVerdict.AMAN,
-                isImpactedByScenario = false,
-                headline = "Target produksi KontenKu tidak diubah.",
-                metrics = listOf("Siap posting: ${kb.readyCount} · Lagi ditulis: ${kb.scriptingCount}")
-            )
-        }
-
-        val readyPlusScripting = kb.readyCount + kb.scriptingCount
-        val stockShort = target > 0 && readyPlusScripting < target
-        val isRed = target > 0 && stockShort && (
-            (kb.historicalWeeklyPub > 0.0 && target > kb.historicalWeeklyPub * 2.0) ||
-                (kb.historicalWeeklyPub == 0.0 && readyPlusScripting == 0 && target >= 3)
-            )
-        val isYellow = !isRed && target > 0 && (
-            (kb.historicalWeeklyPub == 0.0 && target in 1..2) ||
-                (kb.historicalWeeklyPub > 0.0 && target > kb.historicalWeeklyPub * 1.3) ||
-                stockShort
-            )
-        val verdict = when {
-            isRed -> StressVerdict.MERAH
-            isYellow -> StressVerdict.KUNING
-            else -> StressVerdict.AMAN
-        }
-
-        val netNew = kb.netNewSlotsFor(target)
-        val risks = mutableListOf<String>()
-        if (stockShort) {
-            risks.add("Stok Siap+Ditulis ($readyPlusScripting) belum cukup untuk target $target konten minggu ini.")
-        }
-        if (kb.historicalWeeklyPub == 0.0 && target > 0) {
-            risks.add("Belum ada histori konten PUBLISHED 60h; butuh konsistensi baru dari nol.")
-        }
-
-        val headline = when (verdict) {
-            StressVerdict.MERAH -> "Target $target konten/mgg berisiko macet karena stok draf belum siap."
-            StressVerdict.KUNING -> "Target $target konten/mgg masih bisa dikejar tapi perlu isi stok mingguan."
-            StressVerdict.AMAN -> "Stok draf dan ritme publikasi mendukung target $target konten/mgg."
-        }
-
-        return DomainImpact(
-            domain = "KontenKu",
-            verdict = verdict,
-            isImpactedByScenario = true,
-            headline = headline,
-            metrics = listOf(
-                "Target: $target/mgg (sudah sync Daily OS: ${kb.syncedThisWeek}, slot baru: +$netNew)",
-                "Stok draf: ${kb.readyCount} READY + ${kb.scriptingCount} SCRIPTING + ${kb.ideaCount} IDEA"
-            ),
-            risks = risks
-        )
-    }
-
     private data class EnergyBaseline(
         val entriesCount: Int,
         val lowEnergyRatio: Double
@@ -732,8 +594,7 @@ object FutureStressTestEngine {
     ): DomainImpact {
         val addsWorkload = scenario.addedActiveProjects > 0 ||
             effectiveWeeklyHours > 0f ||
-            effectiveWeeklyTodos > 0 ||
-            scenario.targetWeeklyContent != null
+            effectiveWeeklyTodos > 0
 
         if (!addsWorkload) {
             return DomainImpact(
@@ -800,8 +661,7 @@ object FutureStressTestEngine {
         snapshot: StressTestSnapshot,
         scenario: StressTestScenario,
         financeImpact: DomainImpact,
-        capacityImpact: DomainImpact,
-        kontenImpact: DomainImpact
+        capacityImpact: DomainImpact
     ): List<String> {
         val out = mutableListOf<String>()
         if (financeImpact.isImpactedByScenario && financeImpact.verdict != StressVerdict.AMAN && scenario.oneTimeSpendRupiah > 0L) {
@@ -833,21 +693,7 @@ object FutureStressTestEngine {
             )
             out.add("Parkirkan 1 proyek Proses sebelum mulai: ${parkReport.overallVerdict.label}")
         }
-        if (kontenImpact.isImpactedByScenario && kontenImpact.verdict != StressVerdict.AMAN && (scenario.targetWeeklyContent ?: 0) > 1) {
-            val lowerTarget = (scenario.targetWeeklyContent ?: 2) - 1
-            val lowerReport = evaluateInternal(
-                snapshot = snapshot,
-                scenario = scenario.copy(targetWeeklyContent = lowerTarget),
-                includeAlternatives = false
-            )
-            out.add("Turunkan target ke $lowerTarget konten/mgg: ${lowerReport.overallVerdict.label}")
-        }
         return out
-    }
-
-    private fun formatRate(v: Double): String {
-        val rounded = (v * 10.0).roundToInt() / 10.0
-        return if (rounded == rounded.toInt().toDouble()) rounded.toInt().toString() else rounded.toString()
     }
 
     private fun formatHours(h: Float): String {

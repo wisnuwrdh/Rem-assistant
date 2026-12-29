@@ -27,7 +27,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
-import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -118,7 +117,6 @@ internal fun LinkkuDialogsHost(
     onResetComplete: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
-    onSaveToHookBank: ((LinkkuLinkEntity) -> Unit)?,
     showToast: (String, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -137,7 +135,6 @@ internal fun LinkkuDialogsHost(
                 onEditingLinkChange(target)
                 onShowLinkDialogChange(true)
             },
-            onSaveToHookBank = onSaveToHookBank,
             onDeleteRequest = { target ->
                 onConfirmDialogChange(
                     ConfirmDialogData(
@@ -338,7 +335,6 @@ internal fun LinkkuLinkActionsSheet(
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
     onEdit: (LinkkuLinkEntity) -> Unit,
-    onSaveToHookBank: ((LinkkuLinkEntity) -> Unit)?,
     onDeleteRequest: (LinkkuLinkEntity) -> Unit
 ) {
     val domain = LinkkuHelpers.extractDomain(sheetTarget.url)
@@ -410,14 +406,6 @@ internal fun LinkkuLinkActionsSheet(
                 val target = sheetTarget
                 onDismiss()
                 onEdit(target)
-            }
-            if (!sheetTarget.isPrivate && onSaveToHookBank != null) {
-                HorizontalDivider(color = LkBorder)
-                BottomSheetActionRow(Icons.Outlined.Campaign, "Simpan ke Bank Hook", LkText) {
-                    val target = sheetTarget
-                    onDismiss()
-                    onSaveToHookBank(target)
-                }
             }
             HorizontalDivider(color = LkBorder)
             BottomSheetActionRow(Icons.Outlined.DeleteOutline, "Hapus", LkRed) {

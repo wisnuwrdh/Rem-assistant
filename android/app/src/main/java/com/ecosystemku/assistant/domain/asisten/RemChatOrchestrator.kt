@@ -262,7 +262,7 @@ class RemChatOrchestrator(
         val snap0 = callbacks.getSnapshot()
         val isVoiceSuppressed = snap0.isMuted || (snap0.suppressChatAudio && !isCallMode)
         val rawSourceMessages = if (historyOverride == null) {
-            chatDao.getRecentBySessionDesc(sessionId, 10).reversed()
+            chatDao.getRecentBySessionDesc(sessionId, RAW_HISTORY_WINDOW_SIZE).reversed()
         } else null
         var baseRecent = historyOverride ?: buildHistoryTurns(rawSourceMessages.orEmpty())
         val hasVisionInputs = baseRecent.any { it.imageDataUrls.isNotEmpty() }
@@ -382,7 +382,6 @@ class RemChatOrchestrator(
                     cuciMoneyState = subCtx.cuciMoneyState,
                     idekuState = subCtx.idekuState,
                     dailyOsState = subCtx.dailyOsState,
-                    kontenKuState = subCtx.kontenKuState,
                     useNativeTools = useNativeTools && executedWriteRoundResult == null,
                     searchContextOverride = accumulatedSearch.toString().takeIf { it.isNotBlank() },
                     forbidMoreSearch = searchRound >= (if (hasSessionDocuments) 5 else 3),
@@ -722,7 +721,6 @@ class RemChatOrchestrator(
                                 dailyOsState = subCtx.dailyOsState,
                                 deviceLocationOptIn = snap.deviceLocationOptIn,
                                 onDevicePermissionNeeded = callbacks::onDevicePermissionNeeded,
-                                kontenKuState = subCtx.kontenKuState,
                                 userMessageContext = lastUserText.orEmpty()
                             )
                         }
@@ -838,7 +836,7 @@ class RemChatOrchestrator(
                     promptTurnCache.invalidateSubAppContext()
                 }
                 if (dispatchRes.didMutateMemory) {
-                    callbacks.onMemoryMutated(true)
+                    callbacks.onMemoryMutated(dispatchRes.didRequestProfileSummarize)
                 }
                 dispatchRes.bannerMessage?.let(callbacks::showBanner)
 
@@ -979,7 +977,7 @@ class RemChatOrchestrator(
                 promptTurnCache.invalidateSubAppContext()
             }
             if (res.didMutateMemory) {
-                callbacks.onMemoryMutated(true)
+                callbacks.onMemoryMutated(res.didRequestProfileSummarize)
             }
             res.bannerMessage?.let(callbacks::showBanner)
             res
@@ -1049,7 +1047,7 @@ class RemChatOrchestrator(
         val lastUserMsg = baseRecent.lastOrNull { it.role == "user" }
             ?.let { it.rawUserText ?: it.content }
             .orEmpty()
-        val didOpenApp = parsed.openApp in setOf("kronik", "linkku", "cucimoney", "ideku", "dailyos", "kontenku") &&
+        val didOpenApp = parsed.openApp in setOf("kronik", "linkku", "cucimoney", "ideku", "dailyos") &&
             SseTagParser.shouldAllowOpenApp(lastUserMsg, parsed.openApp.orEmpty())
         if (didOpenApp && !isCallMode) {
             callbacks.setPendingOpenApp(parsed.openApp)
@@ -1254,11 +1252,18 @@ class RemChatOrchestrator(
                 }
                 if (newEntities.none { it.role == "user" }) return@launch
 
+                val activeSessTitle = if (sessionId > 0L) chatDao.getSessionById(sessionId)?.title.orEmpty() else ""
+                val isKenaliSession = activeSessTitle.contains("Kenali Aku", ignoreCase = true)
+                val maxNewId = newEntities.maxOfOrNull { it.id } ?: 0L
+                val newUserTexts = newEntities.filter { it.role == "user" }.map { it.content }
+                if (MemoryClient.shouldSkipExtraction(newUserTexts, isKenaliSession = isKenaliSession)) {
+                    writeLastExtractedMsgId(sessionId, maxNewId)
+                    return@launch
+                }
+
                 val combinedTurns = (contextEntities + newEntities)
                     .map { ChatTurnDto(role = it.role, content = it.content) }
-                val queryText = newEntities
-                    .filter { it.role == "user" }
-                    .joinToString(" ") { it.content }
+                val queryText = newUserTexts.joinToString(" ")
 
                 val activeMemories = userMemoryDao.getActiveMemories().toMutableList()
                 val existing = MemoryClient.selectExistingFactsForExtraction(
@@ -1273,10 +1278,10 @@ class RemChatOrchestrator(
                     messages = combinedTurns,
                     existingFacts = existing,
                     existingKgNodes = existingKgNodes,
-                    newTurnCount = newEntities.size
+                    newTurnCount = newEntities.size,
+                    newUserText = queryText
                 ) ?: return@launch
 
-                val maxNewId = newEntities.maxOfOrNull { it.id } ?: 0L
                 writeLastExtractedMsgId(sessionId, maxNewId)
 
                 var memoryChanged = false
@@ -1313,8 +1318,6 @@ class RemChatOrchestrator(
                 }
                 val summary = result.summary?.trim().orEmpty()
                 if (summary.length > 8 && !didMutateModuleAction && recentEntities.size >= 4) {
-                    val activeSessTitle = if (sessionId > 0L) chatDao.getSessionById(sessionId)?.title.orEmpty() else ""
-                    val isKenaliSession = activeSessTitle.contains("Kenali Aku", ignoreCase = true)
                     val lastSummaryEntity = userMemoryDao.getLatestSummaries(1).firstOrNull()
                     val tooSoon = lastSummaryEntity != null &&
                         !isKenaliSession &&
@@ -1363,10 +1366,10 @@ class RemChatOrchestrator(
         if (sessionId <= 0L || !ApiKeyStore.isLlmConfigured(appContext)) return
         scope.launch {
             runCatching {
-                if (chatDao.countBySession(sessionId) <= 10) return@launch
+                if (chatDao.countBySession(sessionId) <= RAW_HISTORY_WINDOW_SIZE) return@launch
                 val allMsgs = chatDao.getBySessionAsc(sessionId)
-                if (allMsgs.size <= 10) return@launch
-                val overflowMsgs = allMsgs.dropLast(10)
+                if (allMsgs.size <= RAW_HISTORY_WINDOW_SIZE) return@launch
+                val overflowMsgs = allMsgs.dropLast(RAW_HISTORY_WINDOW_SIZE)
                 val overflowCount = overflowMsgs.size
                 val session = chatDao.getSessionById(sessionId) ?: return@launch
                 val alreadySummarized = session.summarizedCount.coerceIn(0, overflowCount)
@@ -1437,7 +1440,6 @@ class RemChatOrchestrator(
             "manage_kronik" -> "Menyiapkan catatan Kronik..."
             "manage_ideku" -> "Menyiapkan aksi IdeKu..."
             "manage_linkku" -> "Menyiapkan bookmark LinkKu..."
-            "manage_konten" -> "Menyiapkan aksi KontenKu..."
             "manage_memory_kg" -> "Memperbarui memori & Otak Digital..."
             "device_action" -> "Menyiapkan aksi perangkat..."
             else -> "Menyiapkan aksi..."
@@ -1445,6 +1447,7 @@ class RemChatOrchestrator(
     }
 
     companion object {
+        const val RAW_HISTORY_WINDOW_SIZE = 16
         private const val PREF_MEM_LAST_EXTRACTED_IDS = "asisten_mem_last_extracted_msg_ids"
 
         fun hasWriteActions(parsed: SseTagParser.ParsedFinal): Boolean =
@@ -1471,7 +1474,6 @@ class RemChatOrchestrator(
                 RemPromptBuilder.FocusDomain.CUCI in domains ||
                     RemPromptBuilder.FocusDomain.DEVICE in domains
                 ) &&
-                RemPromptBuilder.FocusDomain.KONTEN !in domains &&
                 RemPromptBuilder.FocusDomain.IDEKU !in domains &&
                 RemPromptBuilder.FocusDomain.KRONIK !in domains
             return if (isPrecisionDomain) 0.4 else 0.75
@@ -1711,10 +1713,6 @@ class RemChatOrchestrator(
             val docs = traces.filter { it.kind == "doc" }
             if (docs.isNotEmpty()) {
                 return "Membaca dokumen: ${docs.first().label.take(34)}..."
-            }
-            val konten = traces.filter { it.kind == "konten" }
-            if (konten.isNotEmpty()) {
-                return "Membaca KontenKu: \"${konten.first().label.take(32)}\"..."
             }
             val ideku = traces.filter { it.kind == "ideku" }
             if (ideku.isNotEmpty()) {

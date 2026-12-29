@@ -120,4 +120,49 @@ class RemEmotionalStateTest {
             )
         )
     }
+
+    @Test
+    fun formatMoodCarryOverIncludesDoubtAndAccountabilityNuance() {
+        val doubt = RemEmotionalState.formatMoodCarryOverLine("doubt", ageMs = 60_000L)
+        assertNotNull(doubt)
+        assertTrue(doubt!!.contains("kritik jujur"))
+
+        val angry = RemEmotionalState.formatMoodCarryOverLine("angry", ageMs = 60_000L)
+        assertNotNull(angry)
+        assertTrue(angry!!.contains("melunak"))
+
+        val withinExtendedWindow = RemEmotionalState.formatMoodCarryOverLine("sad", ageMs = 30L * 60L * 1000L)
+        assertNotNull(withinExtendedWindow)
+    }
+
+    @Test
+    fun formatRelationshipDurationLineHandlesDaysMonthsYearsAndInvalidInputs() {
+        val dayMs = 24L * 60L * 60L * 1000L
+        val now = 1000L * dayMs
+
+        assertNull(RemEmotionalState.formatRelationshipDurationLine(null, now))
+        assertNull(RemEmotionalState.formatRelationshipDurationLine(0L, now))
+        assertNull(RemEmotionalState.formatRelationshipDurationLine(now + dayMs, now))
+        assertNull(RemEmotionalState.formatRelationshipDurationLine(now - 3_600_000L, now))
+
+        assertTrue(RemEmotionalState.formatRelationshipDurationLine(now - 5L * dayMs, now)!!.contains("5 hari"))
+        assertTrue(RemEmotionalState.formatRelationshipDurationLine(now - 75L * dayMs, now)!!.contains("2 bulan 15 hari"))
+        assertTrue(RemEmotionalState.formatRelationshipDurationLine(now - 65L * dayMs, now)!!.contains("2 bulan"))
+        assertTrue(RemEmotionalState.formatRelationshipDurationLine(now - 425L * dayMs, now)!!.contains("1 tahun 2 bulan"))
+        assertTrue(RemEmotionalState.formatRelationshipDurationLine(now - 370L * dayMs, now)!!.contains("1 tahun"))
+    }
+
+    @Test
+    fun formatLateNightLineAndFamiliarityDescriptionsMatchPartnershipTone() {
+        assertNull(RemEmotionalState.formatLateNightLine(14))
+        assertNotNull(RemEmotionalState.formatLateNightLine(23))
+        assertNotNull(RemEmotionalState.formatLateNightLine(2))
+
+        assertTrue(RemEmotionalState.formatFamiliarityLine(FamiliarityLevel.INITIAL).contains("Awal"))
+        assertTrue(RemEmotionalState.formatFamiliarityLine(FamiliarityLevel.FAMILIAR).contains("menunda"))
+        val close = RemEmotionalState.formatFamiliarityLine(FamiliarityLevel.CLOSE)
+        assertTrue(close.contains("partner"))
+        assertTrue(close.contains("berani jujur"))
+        assertTrue(close.contains("merasa bersalah"))
+    }
 }

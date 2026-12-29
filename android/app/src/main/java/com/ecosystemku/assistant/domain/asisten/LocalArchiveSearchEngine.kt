@@ -6,10 +6,8 @@ import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.ChatContextTraceCodec
 import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatDao
-import com.ecosystemku.assistant.data.local.ContentItemEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.IdekuDao
-import com.ecosystemku.assistant.data.local.KontenKuDao
 import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.RemReminderDao
 import com.ecosystemku.assistant.data.local.UserMemoryDao
@@ -25,7 +23,6 @@ import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsHelpers
 import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import java.text.SimpleDateFormat
@@ -51,8 +48,7 @@ class LocalArchiveSearchEngine(
     private val remReminderDao: RemReminderDao,
     private val kgRepository: KnowledgeGraphRepository,
     private val linkkuMetaClient: LinkkuMetaClient,
-    private val skillReferenceRetriever: SkillReferenceRetriever? = null,
-    private val kontenKuDao: KontenKuDao? = null
+    private val skillReferenceRetriever: SkillReferenceRetriever? = null
 ) {
     suspend fun search(
         scope: String,
@@ -62,8 +58,7 @@ class LocalArchiveSearchEngine(
         idekuState: IdekuUiState,
         dailyOsState: DailyOsUiState,
         deviceLocationOptIn: Boolean,
-        onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit,
-        kontenKuState: KontenKuUiState = KontenKuUiState()
+        onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit
     ): String {
         return searchWithMeta(
             scope = scope,
@@ -73,8 +68,7 @@ class LocalArchiveSearchEngine(
             idekuState = idekuState,
             dailyOsState = dailyOsState,
             deviceLocationOptIn = deviceLocationOptIn,
-            onDevicePermissionNeeded = onDevicePermissionNeeded,
-            kontenKuState = kontenKuState
+            onDevicePermissionNeeded = onDevicePermissionNeeded
         ).output
     }
 
@@ -87,7 +81,6 @@ class LocalArchiveSearchEngine(
         dailyOsState: DailyOsUiState,
         deviceLocationOptIn: Boolean,
         onDevicePermissionNeeded: (DeviceActionEvent.RequestPermission) -> Unit,
-        kontenKuState: KontenKuUiState = KontenKuUiState(),
         userMessageContext: String = ""
     ): ArchiveSearchResult {
         if (scope == "stress_test") {
@@ -105,7 +98,6 @@ class LocalArchiveSearchEngine(
                 habits = dailyOsState.habits,
                 todos = dailyOsState.todos,
                 ideas = idekuState.ideas,
-                kontenItems = kontenKuState.items,
                 kronikEntries = kronikEntries,
                 kgTriples = kgTriples
             )
@@ -484,158 +476,6 @@ class LocalArchiveSearchEngine(
             }
         }
 
-        if (scope == "konten" || scope == "all") {
-            val (kontenOutput, kontenTraces) = searchKontenScopeWithTraces(
-                rawQuery = rawQuery,
-                kontenKuDao = kontenKuDao,
-                kontenKuState = kontenKuState,
-                itemLimit = if (scope == "konten") 15 else limitPerMod,
-                hookLimit = if (scope == "konten") 8 else limitPerMod,
-                nowMs = nowMs
-            )
-            if (kontenOutput.isNotBlank()) {
-                traceItems.addAll(kontenTraces)
-                out.append(kontenOutput)
-            }
-        }
-
-        if (scope == "chat" || scope == "all") {
-            val sessMap = chatDao.getAllSessions().associateBy { it.id }
-            val sdf = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
-            val ftsMsgs = if (ftsMatch.isNotBlank()) {
-                runCatching { chatDao.searchFts(ftsMatch, limit = 50) }.getOrDefault(emptyList())
-            } else emptyList()
-            val candidateMsgs = if (ftsMsgs.isNotEmpty()) ftsMsgs else chatDao.getRecentDesc(120)
-
-            val hits = candidateMsgs.mapNotNull { m ->
-                val sTitle = sessMap[m.sessionId]?.title.orEmpty()
-                if (ftsMatch.isBlank() || m in ftsMsgs || matchesExpanded("$sTitle ${m.content}")) {
-                    val score = HybridSearchScorer.scoreDocument(
-                        rawQuery = rawQuery,
-                        title = sTitle,
-                        body = m.content,
-                        timestampMs = m.createdAt,
-                        nowMs = nowMs
-                    )
-                    m to score
-                } else null
-            }.sortedByDescending { it.second }.take(limitPerMod).map { it.first }
-
-            if (hits.isNotEmpty()) {
-                traceItems.add(
-                    ChatContextTraceItem(
-                        kind = "chat",
-                        label = "Arsip Obrolan",
-                        detail = "${hits.size} pesan cocok"
-                    )
-                )
-                out.append("Arsip Obrolan (${hits.size} pesan cocok):\n")
-                hits.forEach { m ->
-                    val sTitle = sessMap[m.sessionId]?.title ?: "Sesi"
-                    val who = if (m.role == "user") "Tuan" else "Rem"
-                    val dt = sdf.format(Date(m.createdAt))
-                    out.append("- [$sTitle · $dt] $who: ${m.content.replace('\n', ' ').take(150)}\n")
-                }
-            }
-        }
-
-        if (scope == "all" && ftsMatch.isNotBlank()) {
-            val memHits = runCatching { userMemoryDao.searchFtsActive(ftsMatch, limit = 10) }
-                .getOrDefault(emptyList())
-                .take(limitPerMod)
-            if (memHits.isNotEmpty()) {
-                out.append("Memori Personal (${memHits.size} cocok):\n")
-                memHits.forEach { m ->
-                    out.append("- [${m.category}] ${m.factKey}: ${m.factValue}\n")
-                }
-            }
-        }
-
-        if (scope == "device") {
-            val wantBattery = q.contains("baterai") || q.contains("battery")
-            val wantCalendar = q.contains("kalender") || q.contains("calendar") || q.contains("jadwal") || q.contains("agenda")
-            val wantLocation = q.contains("lokasi") || q.contains("location") || q.contains("dimana") || q.contains("di mana")
-            val wantReminders = q.contains("reminder") || q.contains("pengingat")
-            val wantApps = q.contains("app") || q.contains("aplikasi")
-            val wantMusic = q.contains("music") || q.contains("musik") || q.contains("lagu") || q.contains("song") || q.contains("audio")
-            val generic = !wantBattery && !wantCalendar && !wantLocation && !wantReminders && !wantApps && !wantMusic
-
-            traceItems.add(
-                ChatContextTraceItem(
-                    kind = "device",
-                    label = "Info Perangkat",
-                    detail = rawQuery.trim().take(50)
-                )
-            )
-            if (wantBattery || generic) {
-                out.append(AndroidDeviceBridge.readBatteryStatus(appContext)).append("\n")
-            }
-            if (wantApps) {
-                out.append(AndroidDeviceBridge.listLaunchableApps(appContext, rawQuery)).append("\n")
-            }
-            if (wantMusic) {
-                if (!com.ecosystemku.assistant.data.audio.LocalMusicRepository.hasLinkedMusicFolder(appContext)) {
-                    out.append("Folder musik lokal belum dipilih oleh pengguna. Sarankan pengguna mengetik @playmusic atau membuka Musik Lokal untuk memilih folder musik (mis. folder Music).\n")
-                } else {
-                    val snapshot = com.ecosystemku.assistant.data.audio.LocalMusicRepository.queryLibrary(appContext, limit = 250)
-                    val allTracks = snapshot.tracks
-                    val cleanFilter = rawQuery.trim()
-                        .replace(Regex("""(?i)\b(music|musik|lagu|song|audio)\b"""), " ")
-                        .replace(Regex("""\s{2,}"""), " ")
-                        .trim()
-                    val matched = com.ecosystemku.assistant.data.audio.LocalMusicSearchHelpers.filterTracks(allTracks, cleanFilter)
-                    val folderLabel = com.ecosystemku.assistant.data.audio.LocalMusicRepository.getLinkedMusicFolderLabel(appContext) ?: "Folder Musik"
-                    if (snapshot.folders.isNotEmpty()) {
-                        val folderSummary = snapshot.folders.joinToString(", ") { folder ->
-                            val count = allTracks.count { it.folderName.equals(folder, ignoreCase = true) }
-                            "$folder ($count lagu)"
-                        }
-                        out.append("Subfolder Musik di \"$folderLabel\": $folderSummary\n")
-                    }
-                    if (matched.isEmpty()) {
-                        out.append("Tidak ditemukan lagu lokal yang cocok di folder \"$folderLabel\" (total musik terindeks: ${allTracks.size}).\n")
-                    } else {
-                        out.append("Daftar Lagu Lokal di \"$folderLabel\" (${matched.size} lagu, tampilkan maks 25):\n")
-                        matched.take(25).forEach { tr ->
-                            val dur = com.ecosystemku.assistant.data.audio.DocumentSpeechPlanner.formatDurationLabel(tr.durationMs)
-                            val sub = if (tr.folderName.isNotBlank()) " [Folder: ${tr.folderName}]" else ""
-                            out.append("- \"${tr.title}\" — ${tr.artist}$sub [$dur]\n")
-                        }
-                    }
-                }
-            }
-            if (wantReminders || generic) {
-                val active = remReminderDao.getActive(nowMs)
-                if (active.isNotEmpty()) {
-                    val rFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
-                    out.append("Pengingat Terjadwal Rem (${active.size}):\n")
-                    active.take(10).forEach { rem ->
-                        val whenStr = Instant.ofEpochMilli(rem.triggerAtMs).atZone(zone).format(rFmt)
-                        out.append("- [id=${rem.id}] $whenStr: ${rem.title}\n")
-                    }
-                } else if (wantReminders) {
-                    out.append("Tidak ada pengingat terjadwal aktif saat ini.\n")
-                }
-            }
-            if (wantCalendar || (generic && AndroidDeviceBridge.hasCalendarPermission(appContext))) {
-                val dateArg = Regex("""\d{4}-\d{2}-\d{2}""").find(rawQuery)?.value
-                if (!AndroidDeviceBridge.hasCalendarPermission(appContext)) {
-                    onDevicePermissionNeeded(
-                        DeviceActionEvent.RequestPermission(Manifest.permission.READ_CALENDAR, "Kalender")
-                    )
-                }
-                out.append(AndroidDeviceBridge.readCalendarEvents(appContext, dateArg)).append("\n")
-            }
-            if (wantLocation) {
-                if (deviceLocationOptIn && !AndroidDeviceBridge.hasLocationPermission(appContext)) {
-                    onDevicePermissionNeeded(
-                        DeviceActionEvent.RequestPermission(Manifest.permission.ACCESS_COARSE_LOCATION, "Lokasi")
-                    )
-                }
-                out.append(AndroidDeviceBridge.readCoarseLocation(appContext, deviceLocationOptIn)).append("\n")
-            }
-        }
-
         if (scope == "kg" || scope == "all") {
             val kgResult = kgRepository.searchGraph(rawQuery)
             if (scope == "kg" || !kgResult.startsWith("Tidak ditemukan")) {
@@ -752,168 +592,5 @@ class LocalArchiveSearchEngine(
     }
 
     companion object {
-        suspend fun rankKontenItems(
-            rawQuery: String,
-            kontenKuDao: KontenKuDao?,
-            kontenKuState: KontenKuUiState = KontenKuUiState(),
-            limit: Int = 15,
-            nowMs: Long = System.currentTimeMillis()
-        ): List<ContentItemEntity> {
-            val ftsMatch = IndonesianQueryExpander.buildFts4MatchQuery(rawQuery)
-            val baseTokens = IndonesianQueryExpander.extractQueryTokens(rawQuery)
-            val expandedTokens = IndonesianQueryExpander.expandTokens(rawQuery)
-
-            val ftsHits = if (ftsMatch.isNotBlank() && kontenKuDao != null) {
-                runCatching { kontenKuDao.searchItemsFts(ftsMatch, limit = 50) }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-            val daoFallback = if (ftsHits.isEmpty() && kontenKuDao != null) {
-                runCatching { kontenKuDao.getAllItemsOnce() }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-            val pool = (ftsHits + daoFallback + kontenKuState.items).distinctBy { item ->
-                if (item.id > 0L) "id:${item.id}" else "obj:${System.identityHashCode(item)}:${item.title}:${item.hook}"
-            }
-            if (pool.isEmpty()) return emptyList()
-
-            val ftsIds = ftsHits.mapNotNull { it.id.takeIf { id -> id > 0L } }.toSet()
-            return pool.mapNotNull { item ->
-                val titleField = "${item.title} ${item.pillar} ${item.hook}"
-                val bodyField = "${item.platform} ${item.format} ${item.status} ${item.funnel} ${item.body} ${item.cta} ${item.learningNote} ${item.actualNote} ${item.targetNote}"
-                val hayLower = "$titleField $bodyField".lowercase(Locale.ROOT)
-                val ts = maxOf(item.updatedAt, item.createdAt)
-
-                if (baseTokens.isEmpty() && expandedTokens.isEmpty()) {
-                    val recencyScore = HybridSearchScorer.recencyBoost(ts, nowMs) + 0.1f
-                    item to recencyScore
-                } else {
-                    val inFts = item.id > 0L && item.id in ftsIds
-                    val matched = inFts || expandedTokens.any { hayLower.contains(it) }
-                    if (!matched) return@mapNotNull null
-
-                    val score = HybridSearchScorer.scoreDocument(
-                        rawQuery = rawQuery,
-                        title = titleField,
-                        body = bodyField,
-                        timestampMs = ts,
-                        nowMs = nowMs
-                    )
-                    if (score > 0.05f || inFts) item to score else null
-                }
-            }
-                .sortedByDescending { it.second }
-                .take(limit)
-                .map { it.first }
-        }
-
-        suspend fun searchKontenScope(
-            rawQuery: String,
-            kontenKuDao: KontenKuDao?,
-            kontenKuState: KontenKuUiState = KontenKuUiState(),
-            itemLimit: Int = 15,
-            hookLimit: Int = 8,
-            nowMs: Long = System.currentTimeMillis()
-        ): String = searchKontenScopeWithTraces(
-            rawQuery = rawQuery,
-            kontenKuDao = kontenKuDao,
-            kontenKuState = kontenKuState,
-            itemLimit = itemLimit,
-            hookLimit = hookLimit,
-            nowMs = nowMs
-        ).first
-
-        suspend fun searchKontenScopeWithTraces(
-            rawQuery: String,
-            kontenKuDao: KontenKuDao?,
-            kontenKuState: KontenKuUiState = KontenKuUiState(),
-            itemLimit: Int = 15,
-            hookLimit: Int = 8,
-            nowMs: Long = System.currentTimeMillis()
-        ): Pair<String, List<ChatContextTraceItem>> {
-            val rankedItems = rankKontenItems(
-                rawQuery = rawQuery,
-                kontenKuDao = kontenKuDao,
-                kontenKuState = kontenKuState,
-                limit = itemLimit,
-                nowMs = nowMs
-            )
-
-            val expandedTokens = IndonesianQueryExpander.expandTokens(rawQuery)
-            val daoHooks = if (kontenKuDao != null) {
-                runCatching { kontenKuDao.getAllHooksOnce() }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-            val hookPool = (daoHooks + kontenKuState.hooks).distinctBy { hook ->
-                if (hook.id > 0L) "id:${hook.id}" else "obj:${System.identityHashCode(hook)}:${hook.hookText}"
-            }
-            val rankedHooks = hookPool.mapNotNull { hook ->
-                val hayLower = "${hook.patternType} ${hook.hookText} ${hook.notes} ${hook.sourceUrl}".lowercase(Locale.ROOT)
-                if (expandedTokens.isEmpty() || expandedTokens.any { hayLower.contains(it) }) {
-                    val score = if (expandedTokens.isEmpty()) {
-                        HybridSearchScorer.recencyBoost(hook.createdAt, nowMs) + 0.1f
-                    } else {
-                        HybridSearchScorer.scoreDocument(
-                            rawQuery = rawQuery,
-                            title = "${hook.patternType} ${hook.hookText}",
-                            body = hook.notes,
-                            timestampMs = hook.createdAt,
-                            nowMs = nowMs
-                        )
-                    }
-                    hook to score
-                } else {
-                    null
-                }
-            }
-                .sortedByDescending { it.second }
-                .take(hookLimit)
-                .map { it.first }
-
-            if (rankedItems.isEmpty() && rankedHooks.isEmpty()) return "" to emptyList()
-
-            val traces = mutableListOf<ChatContextTraceItem>()
-            rankedItems.take(2).forEach { item ->
-                traces.add(
-                    ChatContextTraceItem(
-                        kind = "konten",
-                        label = item.title.ifBlank { "Draf KontenKu" }.take(60),
-                        detail = "${item.platform} · ${item.status}"
-                    )
-                )
-            }
-            if (rankedItems.isEmpty() && rankedHooks.isNotEmpty()) {
-                traces.add(
-                    ChatContextTraceItem(
-                        kind = "konten",
-                        label = "Bank Hook (${rankedHooks.size})",
-                        detail = rankedHooks.first().hookText.replace('\n', ' ').trim().take(60)
-                    )
-                )
-            }
-
-            val text = buildString {
-                if (rankedItems.isNotEmpty()) {
-                    append("KontenKu (${rankedItems.size} draf cocok):\n")
-                    rankedItems.forEach { item ->
-                        val pillarPart = if (item.pillar.isNotBlank()) ", ${item.pillar}" else ""
-                        val datePart = if (item.scheduledDate.isNotBlank()) ", tgl ${item.scheduledDate}" else ""
-                        val hookPart = if (item.hook.isNotBlank()) " — Hook: ${item.hook.replace('\n', ' ').trim().take(80)}" else ""
-                        val learningPart = if (item.learningNote.isNotBlank()) " (Learning: ${item.learningNote.replace('\n', ' ').trim().take(70)})" else ""
-                        append("- [id=${item.id}] [${item.status} | ${item.platform} ${item.format} | ${item.funnel}$pillarPart$datePart] ${item.title}$hookPart$learningPart\n")
-                    }
-                }
-                if (rankedHooks.isNotEmpty()) {
-                    append("Bank Hook KontenKu (${rankedHooks.size} cocok):\n")
-                    rankedHooks.forEach { h ->
-                        val notePart = if (h.notes.isNotBlank()) " — ${h.notes.replace('\n', ' ').trim().take(60)}" else ""
-                        append("- [id=${h.id}] [${h.patternType}] ${h.hookText.replace('\n', ' ').trim().take(120)}$notePart\n")
-                    }
-                }
-            }
-            return text to traces
-        }
     }
 }

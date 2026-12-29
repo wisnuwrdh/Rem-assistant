@@ -51,9 +51,9 @@ class AssistantDatabaseMigrationSqlTest {
         assertTrue(sqls.any { it.contains("`index_ideku_ideas_type_status`") })
         assertTrue(sqls.any { it.contains("`index_content_items_scheduledDate_status`") })
         assertTrue(sqls.any { it.contains("`index_content_items_updatedAt`") })
-        assertEquals(22, AssistantDatabase.ALL_MIGRATIONS.size)
-        assertEquals(22, AssistantDatabase.ALL_MIGRATIONS.last().startVersion)
-        assertEquals(23, AssistantDatabase.ALL_MIGRATIONS.last().endVersion)
+        assertEquals(23, AssistantDatabase.ALL_MIGRATIONS.size)
+        assertEquals(23, AssistantDatabase.ALL_MIGRATIONS.last().startVersion)
+        assertEquals(24, AssistantDatabase.ALL_MIGRATIONS.last().endVersion)
     }
 
     @Test
@@ -69,29 +69,40 @@ class AssistantDatabaseMigrationSqlTest {
     }
 
     @Test
-    fun allMigrationsFormContiguousChainAndMigration22To23ExecutesAllIndexSql() {
+    fun allMigrationsFormContiguousChainAndMigration23To24DropsKontenKuSafely() {
         val migrations = AssistantDatabase.ALL_MIGRATIONS
-        assertEquals(22, migrations.size)
+        assertEquals(23, migrations.size)
         migrations.forEachIndexed { idx, migration ->
             assertEquals(idx + 1, migration.startVersion)
             assertEquals(idx + 2, migration.endVersion)
         }
 
-        val executedSql = mutableListOf<String>()
-        val recordingDb = Proxy.newProxyInstance(
+        val executedSql22To23 = mutableListOf<String>()
+        val db22To23 = Proxy.newProxyInstance(
             SupportSQLiteDatabase::class.java.classLoader,
             arrayOf(SupportSQLiteDatabase::class.java)
         ) { _, method, args ->
             if (method.name == "execSQL") {
                 val sql = args?.singleOrNull() as? String
-                if (sql != null) {
-                    executedSql.add(sql)
-                }
+                if (sql != null) executedSql22To23.add(sql)
             }
             null
         } as SupportSQLiteDatabase
+        migrations.first { it.startVersion == 22 && it.endVersion == 23 }.migrate(db22To23)
+        assertEquals(AssistantDatabase.MIGRATION_22_23_INDEX_SQL, executedSql22To23)
 
-        migrations.last().migrate(recordingDb)
-        assertEquals(AssistantDatabase.MIGRATION_22_23_INDEX_SQL, executedSql)
+        val executedSql23To24 = mutableListOf<String>()
+        val db23To24 = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java)
+        ) { _, method, args ->
+            if (method.name == "execSQL") {
+                val sql = args?.singleOrNull() as? String
+                if (sql != null) executedSql23To24.add(sql)
+            }
+            null
+        } as SupportSQLiteDatabase
+        migrations.last().migrate(db23To24)
+        assertEquals(AssistantDatabase.MIGRATION_23_24_DROP_SQL, executedSql23To24)
     }
 }

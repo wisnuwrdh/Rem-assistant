@@ -69,9 +69,6 @@ import com.ecosystemku.assistant.data.local.ChatAttachmentsCodec
 import com.ecosystemku.assistant.data.local.ChatChoicesCodec
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
-import com.ecosystemku.assistant.data.local.ContentHookEntity
-import com.ecosystemku.assistant.data.local.ContentItemEntity
-import com.ecosystemku.assistant.data.local.ContentProfileEntity
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
@@ -80,12 +77,8 @@ import com.ecosystemku.assistant.data.local.CuciMasterBudgetEntity
 import com.ecosystemku.assistant.data.local.CuciMemberEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
 import com.ecosystemku.assistant.data.local.CuciWishlistEntity
-import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
-import com.ecosystemku.assistant.data.local.IdekuIdeaEntity
 import com.ecosystemku.assistant.data.local.KgEdgeEntity
 import com.ecosystemku.assistant.data.local.KgNodeEntity
-import com.ecosystemku.assistant.data.local.KronikEntryEntity
-import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.ChatSseClient
 import com.ecosystemku.assistant.data.network.ChatTurnDto
@@ -93,18 +86,14 @@ import com.ecosystemku.assistant.data.network.DailyOsAiClient
 import com.ecosystemku.assistant.data.network.DailyOsAiResult
 import com.ecosystemku.assistant.data.network.DailyOsCoachMemoryDto
 import com.ecosystemku.assistant.data.network.DirectLlmClient
-import com.ecosystemku.assistant.data.network.HookVariationOption
 import com.ecosystemku.assistant.data.network.IdekuAiClient
-import com.ecosystemku.assistant.data.network.KontenKuAiClient
 import com.ecosystemku.assistant.data.network.KronikMoodClient
 import com.ecosystemku.assistant.data.network.MemoryClient
 import com.ecosystemku.assistant.data.network.MemoryNoiseFilter
 import com.ecosystemku.assistant.data.network.MemoryProfileData
 import com.ecosystemku.assistant.data.network.MemoryProfileSectionDto
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
-import com.ecosystemku.assistant.data.network.PlannedScheduleSuggestion
 import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
-import com.ecosystemku.assistant.data.network.RepurposeDraftResult
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.DeviceActionEvent
 import com.ecosystemku.assistant.domain.asisten.AmbientMood
@@ -152,11 +141,6 @@ import com.ecosystemku.assistant.ui.apps.ideku.IdekuActions
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuHelpers
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuViewMode
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentFunnel
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentStage
-import com.ecosystemku.assistant.ui.apps.kontenku.HookPattern
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuActions
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.kronik.KronikActions
 import com.ecosystemku.assistant.ui.apps.kronik.KronikHelpers
 import com.ecosystemku.assistant.ui.apps.kronik.KronikWindowUiState
@@ -471,7 +455,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val cuciMoneyDao = db.cuciMoneyDao()
     private val idekuDao = db.idekuDao()
     private val dailyOsDao = db.dailyOsDao()
-    private val kontenKuDao = db.kontenKuDao()
     private val remReminderDao = db.remReminderDao()
     private val kgDao = db.knowledgeGraphDao()
     private val skillDao = db.skillDao()
@@ -486,7 +469,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private val kronikMoodClient = KronikMoodClient(sseClient.httpClient)
     private val idekuAiClient = IdekuAiClient(sseClient.httpClient)
     private val dailyOsAiClient = DailyOsAiClient(sseClient.httpClient)
-    private val kontenKuAiClient = KontenKuAiClient(sseClient.httpClient)
     private val audioManager = TtsAudioManager(application, sseClient.httpClient)
     private val callAudioLoopController = RemCallAudioLoopController(
         appContext = application,
@@ -840,23 +822,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 initialValue = dailyOsPrefsFlow.value.notifHabitTime to dailyOsPrefsFlow.value.notifTodoTime
             )
 
-    val kontenKuState: StateFlow<KontenKuUiState> =
-        combine(
-            kontenKuDao.observeProfile(),
-            kontenKuDao.observeItems(),
-            kontenKuDao.observeHooks()
-        ) { profile, items, hooks ->
-            KontenKuUiState(
-                profile = profile ?: ContentProfileEntity(),
-                items = items,
-                hooks = hooks
-            )
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = KontenKuUiState()
-        )
-
     private val subAppActions = AsistenSubAppActions(
         SubAppActionDeps(
             scope = viewModelScope,
@@ -911,14 +876,11 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                     extraTagsPriv = prefs.extraTagsPriv
                 )
             },
-            currentKontenKuState = { kontenKuState.value },
             onRefreshDailyOsPrefs = ::refreshDailyOsPrefsIntoState,
             onRefreshIdekuPrefs = ::refreshIdekuPrefsIntoState,
             onRefreshCuciPrefs = ::refreshCuciPrefsIntoState,
             onRefreshLinkkuPrefs = ::refreshLinkkuPrefsIntoState,
             onRefreshCoachMemory = ::checkAndRefreshCoachMemoryInBackground,
-            onSyncKontenToDailyOs = ::syncKontenScheduleToDailyOs,
-            onStartKontenHandoff = { item, evaluateMode -> startKontenHandoffSession(item, evaluateMode) },
             onResetCuciMoney = ::resetCuciMoneyData,
             onResetLinkku = ::resetLinkkuData,
             onResetKronik = ::resetKronikData
@@ -3633,19 +3595,26 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         launchedJob = viewModelScope.launch {
             val allMemories = userMemoryDao.getActiveMemories()
             val allSummaries = userMemoryDao.getLatestSummaries(MemoryClient.MAX_PROFILE_SOURCE_SUMMARIES)
+            val current = readStoredMemoryProfile()
             if (allMemories.isEmpty() && allSummaries.isEmpty()) {
-                clearMemoryProfile(showBanner = false)
+                if (force || current.sections.isEmpty()) {
+                    clearMemoryProfile(showBanner = false)
+                }
                 return@launch
             }
-            val current = readStoredMemoryProfile()
             if (!force && MemoryClient.shouldSkipAutoProfileRefresh(current, System.currentTimeMillis())) {
                 return@launch
             }
             _uiState.update { it.copy(isSynthesizingMemoryProfile = true) }
             try {
-                val res = memoryClient.synthesizeProfileSummaryResult(allMemories, allSummaries)
+                val res = memoryClient.synthesizeProfileSummaryResult(
+                    memories = allMemories,
+                    summaries = allSummaries,
+                    existingProfile = current.takeIf { it.sections.isNotEmpty() }
+                )
                 res.onSuccess { synthesized ->
-                    if (!force && readStoredMemoryProfile().manuallyEdited) {
+                    val latestStored = readStoredMemoryProfile()
+                    if (!MemoryClient.shouldAcceptAutoProfileUpdate(latestStored, synthesized, force)) {
                         return@onSuccess
                     }
                     val encoded = DailyOsHelpers.json.encodeToString(synthesized)
@@ -4219,58 +4188,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun startKontenHandoffSession(
-        item: ContentItemEntity? = null,
-        evaluateMode: Boolean = false
-    ): Boolean {
-        if (_uiState.value.isThinking) {
-            showBannerMessage("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
-            return false
-        }
-        val titleSuffix = item?.title?.trim()?.take(36).orEmpty()
-        val sessionTitle = when {
-            evaluateMode && titleSuffix.isNotEmpty() -> "Evaluasi Konten: $titleSuffix"
-            titleSuffix.isNotEmpty() -> "Poles Konten: $titleSuffix"
-            evaluateMode -> "Evaluasi KontenKu"
-            else -> "Diskusi KontenKu"
-        }
-        val starterText = when {
-            item == null && evaluateMode ->
-                "Rem, ayo evaluasi hasil performa kontenku yang sudah tayang dan tentukan apa yang perlu dipertahankan atau diperbaiki."
-            item == null ->
-                "Rem, ayo diskusi strategi dan ide konten baru untuk KontenKu."
-            evaluateMode -> buildString {
-                append("Rem, bantu evaluasi hasil konten yang sudah tayang ini:\n")
-                append("- ID: ${item.id} | Status: ${ContentStage.fromKey(item.status).label}\n")
-                append("- Judul: ${item.title.ifBlank { "(tanpa judul)" }}\n")
-                append("- Platform & Format: ${item.platform} / ${item.format}\n")
-                append("- Pilar & Tujuan: ${item.pillar.ifBlank { "-" }} | ${ContentFunnel.fromKey(item.funnel).label}\n")
-                if (item.hook.isNotBlank()) append("- Pembuka (Hook): ${item.hook.take(240)}\n")
-                if (item.targetNote.isNotBlank()) append("- Target: ${item.targetNote.take(240)}\n")
-                if (item.actualNote.isNotBlank()) append("- Hasil Aktual: ${item.actualNote.take(300)}\n")
-                if (item.learningNote.isNotBlank()) append("- Catatan Pembelajaran: ${item.learningNote.take(300)}\n")
-                append("Tolong analisis hasilnya dan beri saran tindak lanjut yang konkret ya.")
-            }
-            else -> buildString {
-                append("Rem, bantu poles dan kembangkan draf konten ini bareng aku:\n")
-                append("- ID: ${item.id} | Status: ${ContentStage.fromKey(item.status).label}\n")
-                append("- Judul: ${item.title.ifBlank { "(belum ada judul)" }}\n")
-                append("- Platform & Format: ${item.platform} / ${item.format}\n")
-                append("- Pilar & Tujuan: ${item.pillar.ifBlank { "-" }} | ${ContentFunnel.fromKey(item.funnel).label}\n")
-                if (item.hook.isNotBlank()) append("- Pembuka (Hook): ${item.hook.take(240)}\n")
-                if (item.body.isNotBlank()) append("- Isi Draf: ${item.body.take(500)}\n")
-                if (item.cta.isNotBlank()) append("- CTA: ${item.cta.take(200)}\n")
-                if (item.scheduledDate.isNotBlank()) append("- Jadwal: ${item.scheduledDate}\n")
-                append("Menurutmu bagian pembuka, alur isi, dan ajakan bertindaknya bisa dibuat lebih tajam seperti apa?")
-            }
-        }
-        return startGuidedSession(
-            sessionTitle = sessionTitle,
-            starterText = starterText,
-            initialActiveSkills = listOf(RemSkillSelector.SKILL_KONTENKU_STRATEGIST)
-        )
-    }
-
     suspend fun buildStressTestSnapshot(bookIdOverride: Long? = null): com.ecosystemku.assistant.domain.stresstest.StressTestSnapshot {
         val subCtx = subAppSnapshotLoader.loadContext()
         val kronikEntries = withContext(Dispatchers.IO) { db.kronikDao().getVisibleEntries(200) }
@@ -4286,7 +4203,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             habits = subCtx.dailyOsState.habits,
             todos = subCtx.dailyOsState.todos,
             ideas = subCtx.idekuState.ideas,
-            kontenItems = subCtx.kontenKuState.items,
             kronikEntries = kronikEntries,
             kgTriples = kgTriples
         )
@@ -4313,103 +4229,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             starterText = starterText,
             initialActiveSkills = listOf(RemSkillSelector.SKILL_STRESS_TEST)
         )
-    }
-
-    suspend fun syncKontenScheduleToDailyOs(item: ContentItemEntity) {
-        val persisted = if (item.id > 0L) {
-            kontenKuDao.getItemById(item.id) ?: item
-        } else {
-            val now = System.currentTimeMillis()
-            val newId = kontenKuDao.insertItem(item.copy(createdAt = now, updatedAt = now))
-            kontenKuDao.getItemById(newId) ?: item.copy(id = newId)
-        }
-        val cleanDate = persisted.scheduledDate.trim()
-        if (cleanDate.isEmpty()) {
-            showBannerMessage("KontenKu: Pilih tanggal tayang dulu sebelum kirim ke Daily OS")
-            return
-        }
-        val todoTitle = "Posting ${persisted.platform.ifBlank { "Konten" }}: ${persisted.title.trim().ifBlank { "KontenKu" }}".take(120)
-        val existingTodoId = persisted.dailyOsTodoId?.trim()?.takeIf { it.isNotEmpty() }
-        val existingTodo = existingTodoId?.let { dailyOsDao.getTodoById(it) }
-        if (existingTodo != null) {
-            dailyOsDao.upsertTodo(
-                existingTodo.copy(
-                    title = todoTitle,
-                    deadline = cleanDate
-                )
-            )
-            showBannerMessage("Daily OS: Jadwal konten diperbarui ($cleanDate)")
-        } else {
-            val nextSort = dailyOsDao.getMaxTodoSortOrder() + 1
-            val newTodoId = "todo_konten_${persisted.id}_${System.currentTimeMillis()}"
-            dailyOsDao.upsertTodo(
-                DailyOsTodoEntity(
-                    id = newTodoId,
-                    title = todoTitle,
-                    priority = "soon",
-                    deadline = cleanDate,
-                    done = false,
-                    completedAt = null,
-                    subtasksJson = "[]",
-                    sortOrder = nextSort
-                )
-            )
-            if (persisted.id > 0L) {
-                kontenKuDao.updateItem(
-                    persisted.copy(
-                        dailyOsTodoId = newTodoId,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                )
-            }
-            showBannerMessage("Daily OS: Tugas posting ditambahkan ($cleanDate)")
-        }
-    }
-
-    fun promoteIdekuToKontenKu(idea: IdekuIdeaEntity) {
-        if (idea.type != "Idea") return
-        viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val cleanPillar = idea.category.trim().takeIf {
-                it.isNotBlank() && !it.equals("Personal", ignoreCase = true) && !it.equals("Belanja", ignoreCase = true)
-            }.orEmpty()
-            val bodyParts = listOfNotNull(
-                idea.notes.trim().takeIf { it.isNotEmpty() },
-                idea.nextStep.trim().takeIf { it.isNotEmpty() }?.let { "Langkah awal: $it" }
-            )
-            val entity = ContentItemEntity(
-                title = idea.title.trim().ifBlank { "Ide dari IdeKu" },
-                platform = "TikTok",
-                format = "Video",
-                status = ContentStage.IDEA.key,
-                pillar = cleanPillar,
-                funnel = ContentFunnel.TOFU.key,
-                hook = "",
-                body = bodyParts.joinToString("\n\n"),
-                cta = "",
-                origin = "ideku:${idea.id}",
-                createdAt = now,
-                updatedAt = now
-            )
-            kontenKuDao.insertItem(entity)
-            showBannerMessage("KontenKu: \"${entity.title}\" masuk ke Dapur Konten")
-        }
-    }
-
-    fun saveLinkkuToHookBank(link: LinkkuLinkEntity) {
-        if (link.isPrivate) return
-        viewModelScope.launch {
-            val cleanTitle = link.title.trim().ifBlank { LinkkuHelpers.extractDomain(link.url) }
-            val hook = ContentHookEntity(
-                patternType = HookPattern.OTHER.key,
-                hookText = cleanTitle,
-                sourceUrl = link.url.trim(),
-                notes = link.note.trim(),
-                createdAt = System.currentTimeMillis()
-            )
-            kontenKuDao.insertHook(hook)
-            showBannerMessage("KontenKu: Disimpan ke Bank Hook")
-        }
     }
 
     private fun startGuidedSession(
@@ -4633,15 +4452,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun resetKontenKuData() {
-        viewModelScope.launch {
-            kontenKuDao.deleteAllItems()
-            kontenKuDao.deleteAllHooks()
-            kontenKuDao.deleteAllProfiles()
-            showBannerMessage("Data KontenKu berhasil direset")
-        }
-    }
-
     fun resetAllEcosystemData() {
         viewModelScope.launch {
             audioManager.stop()
@@ -4655,9 +4465,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             idekuDao.clearAll()
             idekuPrefs.edit().remove("ik_categories").remove("ik_view_mode").apply()
             kronikDao.clearAll()
-            kontenKuDao.deleteAllItems()
-            kontenKuDao.deleteAllHooks()
-            kontenKuDao.deleteAllProfiles()
             cuciMoneyDao.replaceAllData(
                 books = CuciMoneyHelpers.DEFAULT_BOOKS,
                 accounts = CuciMoneyHelpers.DEFAULT_ACCOUNTS,
@@ -4798,44 +4605,6 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun createKronikActions(): KronikActions = subAppActions.createKronikActions()
-
-    fun createKontenKuActions(): KontenKuActions = subAppActions.createKontenKuActions()
-
-    suspend fun generateKontenHookVariations(item: ContentItemEntity): Result<List<HookVariationOption>> {
-        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
-        return kontenKuAiClient.generateHookVariations(item, profile)
-    }
-
-    suspend fun repurposeKontenContent(
-        item: ContentItemEntity,
-        targetPlatform: String,
-        targetFormat: String
-    ): Result<RepurposeDraftResult> {
-        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
-        return kontenKuAiClient.repurposeContent(
-            item = item,
-            targetPlatform = targetPlatform,
-            targetFormat = targetFormat,
-            profile = profile
-        )
-    }
-
-    suspend fun planKontenWeeklySchedule(
-        unscheduled: List<ContentItemEntity>,
-        weekStartDate: String
-    ): Result<List<PlannedScheduleSuggestion>> {
-        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
-        return kontenKuAiClient.planWeeklySchedule(
-            unscheduled = unscheduled,
-            weekStartDate = weekStartDate,
-            profile = profile
-        )
-    }
-
-    suspend fun suggestKontenPillars(nicheHint: String): Result<List<String>> {
-        val profile = withContext(Dispatchers.IO) { kontenKuDao.getProfileOnce() } ?: ContentProfileEntity()
-        return kontenKuAiClient.suggestPillars(nicheHint, profile)
-    }
 
     // ── Ambient Sound Mixer (Foreground Service via AmbientPlaybackController) ──
     fun executeAmbientCommand(query: String, durationMinutes: Int?) {

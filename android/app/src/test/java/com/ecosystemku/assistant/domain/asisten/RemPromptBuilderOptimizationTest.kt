@@ -171,9 +171,193 @@ class RemPromptBuilderOptimizationTest {
 
         // Cached across step 0 -> step 1: zero extra DB reads!
         assertEquals(1, callCounts["mem.getTopMemories"])
+        assertEquals(1, callCounts["mem.searchFtsActive"])
         assertEquals(1, callCounts["chat.getSessionById"])
         assertEquals(1, callCounts["kg.getAllNodes"])
         assertEquals(1, callCounts["linkku.getPublicLinks"])
         assertEquals(1, callCounts["rem.getActive"])
+    }
+
+    @Test
+    fun selectRelevantMemoriesPrioritizesQueryMatchesAndCoreIdentityOrGoals() {
+        val coreGoal = UserMemoryEntity(
+            id = 1L,
+            category = "tujuan",
+            factKey = "target_utama",
+            factValue = "Meluncurkan produk digital pertama tahun ini",
+            confidence = 0.95f,
+            updatedAt = 100L
+        )
+        val coreIdentity = UserMemoryEntity(
+            id = 2L,
+            category = "identitas",
+            factKey = "profesi",
+            factValue = "Desainer grafis freelance",
+            confidence = 0.95f,
+            updatedAt = 100L
+        )
+        val fillers = (3..22).map { idx ->
+            UserMemoryEntity(
+                id = idx.toLong(),
+                category = "preferensi",
+                factKey = "pref_$idx",
+                factValue = "Preferensi filler nomor $idx",
+                confidence = 0.8f,
+                updatedAt = idx.toLong()
+            )
+        }
+        val ftsRelevant = UserMemoryEntity(
+            id = 99L,
+            category = "catatan",
+            factKey = "pengalaman_klien",
+            factValue = "Pernah kesulitan saat klien menawar harga desain",
+            confidence = 0.7f,
+            updatedAt = 50L
+        )
+        val ftsDup = coreGoal.copy(id = 100L, factKey = "TARGET_UTAMA")
+
+        val selected = RemPromptBuilder.selectRelevantMemories(
+            queryText = "klien menawar harga desain kemahalan",
+            ftsMatches = listOf(ftsRelevant, ftsDup),
+            topMemories = listOf(coreGoal, coreIdentity) + fillers,
+            maxCount = 20,
+            nowMs = 200L
+        )
+
+        assertEquals(20, selected.size)
+        assertEquals("pengalaman_klien", selected.first().factKey)
+        assertTrue(selected.any { it.factKey.equals("target_utama", ignoreCase = true) })
+        assertTrue(selected.any { it.factKey == "profesi" })
+        assertEquals(1, selected.count { it.factKey.equals("target_utama", ignoreCase = true) })
+    }
+
+    @Test
+    fun casualCurhatKeepsSuasanaNearTailOmitsFinanceRulesAndAvoidsFamiliarityRegression() = runBlocking {
+        val dayMs = 24L * 60L * 60L * 1000L
+        val nowMs = System.currentTimeMillis()
+        var kronikFullLoadCount = 0
+
+        val curhatMsg = ChatMessageEntity(
+            id = 55L,
+            role = "user",
+            content = "Hari ini capek banget, mau curhat dikit",
+            createdAt = nowMs,
+            sessionId = 9L
+        )
+        val chatDao = daoProxy<ChatDao> { name, args ->
+            when (name) {
+                "getSessionById" -> ChatSessionEntity(id = 9L, title = "Obrolan")
+                "getMessageById" -> curhatMsg
+                "getLatestBySessionAndRole" -> if (args.getOrNull(1) == "assistant") null else curhatMsg
+                "getLatestContextTraceBySessionAndRoleExcludingId" -> null
+                "getLatestCreatedAtBySessionAndRoleExcludingId" -> nowMs - 60_000L
+                "getLatestCreatedAtByRoleExcludingId" -> null
+                "countBySessionAndRole" -> 1
+                "countByRole" -> 12
+                "getEarliestCreatedAtByRole" -> nowMs - 40L * dayMs
+                else -> null
+            }
+        }
+        val stableMemories = (1..8).map { idx ->
+            UserMemoryEntity(
+                id = idx.toLong(),
+                category = "preferensi",
+                factKey = "fakta_$idx",
+                factValue = "Nilai stabil $idx",
+                confidence = 0.9f,
+                updatedAt = nowMs - idx * 1000L
+            )
+        }
+        val memoryDao = daoProxy<UserMemoryDao> { name, _ ->
+            when (name) {
+                "getTopMemories" -> stableMemories
+                "getLatestSummaries" -> emptyList<Any>()
+                else -> emptyList<Any>()
+            }
+        }
+        val kgDao = daoProxy<KnowledgeGraphDao> { _, _ -> emptyList<Any>() }
+        val kronikDao = daoProxy<KronikDao> { name, _ ->
+            when (name) {
+                "countVisible" -> 5
+                "getVisibleEntries" -> {
+                    kronikFullLoadCount++
+                    emptyList<Any>()
+                }
+                else -> emptyList<Any>()
+            }
+        }
+        val linkkuDao = daoProxy<LinkkuDao> { _, _ -> emptyList<Any>() }
+        val reminderDao = daoProxy<RemReminderDao> { _, _ -> emptyList<Any>() }
+
+        val builder = RemPromptBuilder(
+            chatDao = chatDao,
+            userMemoryDao = memoryDao,
+            kgRepository = KnowledgeGraphRepository(kgDao),
+            kronikDao = kronikDao,
+            linkkuDao = linkkuDao,
+            remReminderDao = reminderDao,
+            skillRegistry = null
+        )
+
+        val built = builder.buildPersonalizedPromptWithMeta(
+            PromptBuildRequest(
+                sessionId = 9L,
+                currentUserMsgId = 55L,
+                profileName = "Wisnu",
+                memoryProfile = MemoryProfileData(),
+                kgMicroQuestionsEnabled = false,
+                skillsEnabled = false,
+                totalKronikCount = 5,
+                cuciMoneyState = CuciMoneyUiState(),
+                idekuState = IdekuUiState(),
+                dailyOsState = DailyOsUiState(),
+                useNativeTools = true
+            )
+        )
+
+        val prompt = built.systemPrompt
+        val timeIdx = prompt.indexOf("## Konteks Waktu Saat Ini")
+        val memIdx = prompt.indexOf("## Memori Personal Tentang Tuan")
+        val suasanaIdx = prompt.indexOf("## Suasana & Kedekatan")
+        assertTrue(timeIdx >= 0 && memIdx > timeIdx && suasanaIdx > memIdx)
+        assertTrue(prompt.contains("Tahap kedekatan saat ini: Akrab"))
+        assertTrue(prompt.contains("Riwayat kebersamaan: sudah sekitar 1 bulan"))
+        assertFalse(prompt.contains("ATURAN PENTING KEUANGAN"))
+        assertEquals(0, kronikFullLoadCount)
+    }
+
+    @Test
+    fun selectLayeredSummariesKeepsRecentRelevantAndOldestMilestoneInChronologicalOrder() {
+        val dayMs = 24L * 60L * 60L * 1000L
+        val base = 1_700_000_000_000L
+        val summaries = (1..12).map { idx ->
+            val text = if (idx == 4) {
+                "Evaluasi desain produk pertama dan cara menghadapi klien yang menawar harga."
+            } else {
+                "Ringkasan sesi umum nomor $idx."
+            }
+            com.ecosystemku.assistant.data.local.ConversationSummaryEntity(
+                id = idx.toLong(),
+                summaryText = text,
+                turnCount = 6,
+                createdAt = base + idx * 10L * dayMs
+            )
+        }
+
+        val layered = RemPromptBuilder.selectLayeredSummaries(
+            summaries = summaries,
+            queryText = "klien menawar harga desain",
+            maxCount = 5
+        )
+        assertEquals(5, layered.size)
+        val ids = layered.map { it.id }
+        // Oldest milestone anchor (1), relevant older summary (4), and 2 newest (11, 12) must be kept chronologically
+        assertTrue(1L in ids)
+        assertTrue(4L in ids)
+        assertTrue(11L in ids)
+        assertTrue(12L in ids)
+        assertEquals(ids, ids.sorted())
+        assertEquals("", RemPromptBuilder.formatSummaryMonthPrefix(0L))
+        assertTrue(RemPromptBuilder.formatSummaryMonthPrefix(base).matches(Regex("""\[\d{4}-\d{2}] """)))
     }
 }

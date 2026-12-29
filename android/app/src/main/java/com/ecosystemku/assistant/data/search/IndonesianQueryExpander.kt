@@ -46,7 +46,7 @@ object IndonesianQueryExpander {
         listOf("persuasi", "persuasion", "psikologi", "anchoring", "bias", "scarcity", "urgency", "framing"),
         listOf("copywriting", "headline", "hook", "offer", "penawaran", "cta", "naskah", "landing", "caption"),
         listOf("pelanggan", "customer", "klien", "audiens", "client", "audience", "konsumen", "pembeli", "buyer", "pasar", "market"),
-        listOf("bisnis", "business", "margin", "profit", "laba", "untung", "modal", "cac", "ltv", "roi", "positioning"),
+        listOf("bisnis", "business", "margin", "profit", "laba", "untung", "modal", "cac", "ltv", "roi"),
         listOf("roas", "ctr", "cpc", "cpa", "cpm", "impresi", "retargeting"),
         listOf("retensi", "retention", "churn", "loyalitas", "repeat", "langganan")
     )

@@ -55,7 +55,6 @@ import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsScreen
 import com.ecosystemku.assistant.ui.apps.hesych.HesychScreen
 import com.ecosystemku.assistant.ui.apps.hesych.HesychViewModel
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuScreen
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuScreen
 import com.ecosystemku.assistant.ui.apps.kronik.KronikScreen
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuScreen
 import com.ecosystemku.assistant.ui.asisten.AsistenScreen
@@ -127,7 +126,6 @@ fun EcosystemKuShell(
     var showIdeku by rememberSaveable { mutableStateOf(false) }
     var showDailyOs by rememberSaveable { mutableStateOf(false) }
     var showHesych by rememberSaveable { mutableStateOf(false) }
-    var showKontenKu by rememberSaveable { mutableStateOf(false) }
     var showKnowledgeGraph by rememberSaveable { mutableStateOf(false) }
     val asistenState by asistenViewModel.uiState.collectAsStateWithLifecycle()
     val listeningState by asistenViewModel.listeningPlayerState.collectAsStateWithLifecycle()
@@ -165,19 +163,6 @@ fun EcosystemKuShell(
         val idekuActions = remember(asistenViewModel) { asistenViewModel.createIdekuActions() }
         val dailyOsActions = remember(asistenViewModel) { asistenViewModel.createDailyOsActions() }
         val toastController = remember { RemToastController() }
-        val kontenKuActions = remember(asistenViewModel) { asistenViewModel.createKontenKuActions() }
-        val wrappedKontenKuActions = remember(kontenKuActions, asistenViewModel, toastController) {
-            kontenKuActions.copy(
-                onStartHandoff = { item, evaluateMode ->
-                    if (asistenViewModel.uiState.value.isThinking) {
-                        toastController.warning("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
-                    } else if (asistenViewModel.startKontenHandoffSession(item, evaluateMode)) {
-                        showKontenKu = false
-                        selectedTab = AppTab.ASISTEN
-                    }
-                }
-            )
-        }
         var activeStressTestSeed by remember {
             mutableStateOf<Pair<com.ecosystemku.assistant.ui.components.StressPreviewMode, com.ecosystemku.assistant.domain.stresstest.StressTestScenario>?>(null)
         }
@@ -189,7 +174,7 @@ fun EcosystemKuShell(
             !asistenState.isCallModeActive &&
             !asistenState.showListeningPlayer &&
             !showKronik && !showLinkku && !showCuciMoney && !showIdeku &&
-            !showDailyOs && !showHesych && !showKontenKu && !showKnowledgeGraph
+            !showDailyOs && !showHesych && !showKnowledgeGraph
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         var wasImeVisible by remember { mutableStateOf(false) }
         var showLlmSetupAlert by remember { mutableStateOf(false) }
@@ -201,7 +186,6 @@ fun EcosystemKuShell(
             showIdeku = false
             showDailyOs = false
             showHesych = false
-            showKontenKu = false
             showKnowledgeGraph = false
         }
 
@@ -302,11 +286,6 @@ fun EcosystemKuShell(
                     closeAllModuleOverlays()
                     showLinkku = true
                 }
-                DailyOsNotificationHelper.ACTION_OPEN_KONTENKU -> {
-                    onConsumeLaunchAction()
-                    closeAllModuleOverlays()
-                    showKontenKu = true
-                }
                 DailyOsNotificationHelper.ACTION_OPEN_ASISTEN -> {
                     onConsumeLaunchAction()
                     closeAllModuleOverlays()
@@ -362,7 +341,6 @@ fun EcosystemKuShell(
                 msg.startsWith("CuciMoney+:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showCuciMoney = true })
                 msg.startsWith("IdeKu:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showIdeku = true })
                 msg.startsWith("Daily OS:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showDailyOs = true })
-                msg.startsWith("KontenKu:") -> toastController.action(msg, "Lihat", onAction = { closeAllModuleOverlays(); showKontenKu = true })
                 msg.startsWith("Kostum · ") -> toastController.compactSuccess(msg)
                 com.ecosystemku.assistant.data.audio.TtsHttpHelpers.isCloudTtsErrorBanner(msg) -> {
                     toastController.warning(msg)
@@ -457,11 +435,6 @@ fun EcosystemKuShell(
                     showDailyOs = true
                     asistenViewModel.consumeOpenApp()
                 }
-                "kontenku" -> {
-                    closeAllModuleOverlays()
-                    showKontenKu = true
-                    asistenViewModel.consumeOpenApp()
-                }
             }
         }
 
@@ -490,7 +463,6 @@ fun EcosystemKuShell(
                                 "cucimoney" -> showCuciMoney = true
                                 "ideku" -> showIdeku = true
                                 "dailyos" -> showDailyOs = true
-                                "kontenku" -> showKontenKu = true
                                 "kg" -> showKnowledgeGraph = true
                             }
                         },
@@ -506,7 +478,6 @@ fun EcosystemKuShell(
                         val cuciMoneyState by asistenViewModel.cuciMoneyState.collectAsStateWithLifecycle()
                         val idekuState by asistenViewModel.idekuState.collectAsStateWithLifecycle()
                         val dailyOsState by asistenViewModel.dailyOsState.collectAsStateWithLifecycle()
-                        val kontenKuState by asistenViewModel.kontenKuState.collectAsStateWithLifecycle()
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -522,14 +493,12 @@ fun EcosystemKuShell(
                                 cuciMoneyState = cuciMoneyState,
                                 idekuState = idekuState,
                                 dailyOsState = dailyOsState,
-                                kontenKuState = kontenKuState,
                                 onOpenKronik = { showKronik = true },
                                 onOpenLinkku = { showLinkku = true },
                                 onOpenCuciMoney = { showCuciMoney = true },
                                 onOpenIdeku = { showIdeku = true },
                                 onOpenDailyOs = { showDailyOs = true },
                                 onOpenHesych = { showHesych = true },
-                                onOpenKontenKu = { showKontenKu = true },
                                 onToggleCuciVisibility = cuciMoneyActions.onToggleVisibility,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -660,7 +629,6 @@ fun EcosystemKuShell(
                     uiState = linkkuState,
                     actions = linkkuActions,
                     onClose = { showLinkku = false },
-                    onSaveToHookBank = asistenViewModel::saveLinkkuToHookBank,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -697,7 +665,6 @@ fun EcosystemKuShell(
                     uiState = idekuState,
                     actions = idekuActions,
                     onClose = { showIdeku = false },
-                    onPromoteToKontenKu = asistenViewModel::promoteIdekuToKontenKu,
                     onOpenStressTest = { mode, scenario -> activeStressTestSeed = mode to scenario },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -738,31 +705,6 @@ fun EcosystemKuShell(
             }
         }
 
-        if (showKontenKu) {
-            val kontenKuState by asistenViewModel.kontenKuState.collectAsStateWithLifecycle()
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(14.8f)
-                    .background(DominantBg)
-                    .clickable(interactionSource = blockerInteraction, indication = null) {}
-            ) {
-                KontenKuScreen(
-                    uiState = kontenKuState,
-                    actions = wrappedKontenKuActions,
-                    onClose = { showKontenKu = false },
-                    profileName = asistenState.profileName,
-                    voiceAutoSendEnabled = asistenState.voiceAutoSendEnabled,
-                    onToggleVoiceAutoSend = asistenViewModel::setVoiceAutoSendEnabled,
-                    onGenerateHookVariations = asistenViewModel::generateKontenHookVariations,
-                    onRepurposeContent = asistenViewModel::repurposeKontenContent,
-                    onPlanWeeklySchedule = asistenViewModel::planKontenWeeklySchedule,
-                    onSuggestPillars = asistenViewModel::suggestKontenPillars,
-                    onOpenStressTest = { mode, scenario -> activeStressTestSeed = mode to scenario },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
 
         if (showKnowledgeGraph) {
             BackHandler(enabled = true) { showKnowledgeGraph = false }

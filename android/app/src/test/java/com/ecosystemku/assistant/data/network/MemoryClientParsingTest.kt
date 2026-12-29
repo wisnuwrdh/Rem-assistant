@@ -180,4 +180,166 @@ class MemoryClientParsingTest {
         assertEquals("fakta_16", selected.last().factKey)
         assertTrue(selected.none { it.factKey == "fakta_1" })
     }
+
+    @Test
+    fun shouldSkipExtractionSkipsTrivialTurnsAndKeepsRealPersonalMessages() {
+        assertTrue(MemoryClient.shouldSkipExtraction(listOf("Pagi Rem")))
+        assertTrue(MemoryClient.shouldSkipExtraction(listOf("oke siap", "makasih ya")))
+        assertTrue(MemoryClient.shouldSkipExtraction(listOf("wkwk")))
+        assertTrue(MemoryClient.shouldSkipExtraction(listOf("https://example.com/artikel")))
+        assertTrue(MemoryClient.shouldSkipExtraction(listOf("capek banget")))
+
+        assertFalse(MemoryClient.shouldSkipExtraction(listOf("Pagi Rem"), isKenaliSession = true))
+        assertFalse(MemoryClient.shouldSkipExtraction(listOf("Namaku Wisnu")))
+        assertFalse(MemoryClient.shouldSkipExtraction(listOf("Aku rutin tidur jam 11 malam sekarang")))
+        assertFalse(MemoryClient.shouldSkipExtraction(listOf("ok", "hobi baru aku lari pagi")))
+    }
+
+    @Test
+    fun parseAndFilterExtractionEnforcesConfidenceThresholdAndGroundedEvidence() {
+        val rawJson = """
+            {
+              "facts": [
+                {
+                  "category": "preferensi",
+                  "factKey": "kopi_pagi",
+                  "factValue": "Suka kopi hitam tanpa gula setiap pagi",
+                  "confidence": 0.82,
+                  "evidence": "aku suka kopi hitam tanpa gula tiap pagi"
+                },
+                {
+                  "category": "tujuan",
+                  "factKey": "tebakan_lemah",
+                  "factValue": "Ingin pindah kota tahun depan",
+                  "confidence": 0.55,
+                  "evidence": "aku suka kopi hitam tanpa gula tiap pagi"
+                },
+                {
+                  "category": "catatan",
+                  "factKey": "bukti_metafora",
+                  "factValue": "Merasa sering tertekan saat bekerja",
+                  "confidence": 0.90,
+                  "evidence": "ibarat tenggelam di tugas"
+                },
+                {
+                  "category": "catatan",
+                  "factKey": "bukti_halusinasi",
+                  "factValue": "Punya anjing di rumah",
+                  "confidence": 0.90,
+                  "evidence": "aku pelihara anjing di rumah"
+                },
+                {
+                  "category": "identitas",
+                  "factKey": "tanpa_bukti_sedang",
+                  "factValue": "Bekerja di bank",
+                  "confidence": 0.78
+                },
+                {
+                  "category": "identitas",
+                  "factKey": "nama_user",
+                  "factValue": "Wisnu",
+                  "confidence": 0.92
+                }
+              ],
+              "deleteKeys": [],
+              "summary": null,
+              "triples": [
+                {
+                  "fromType": "POLA_PIKIR",
+                  "fromLabel": "Ketenangan",
+                  "relation": "MENDUKUNG",
+                  "toType": "KEBIASAAN",
+                  "toLabel": "Kopi pagi tanpa gula",
+                  "evidence": "rutin minum kopi hitam tanpa gula",
+                  "confidence": 0.80
+                },
+                {
+                  "fromType": "SELF",
+                  "fromLabel": "Wisnu",
+                  "relation": "TERKAIT",
+                  "toType": "KONTEKS",
+                  "toLabel": "Tebakan lemah",
+                  "evidence": "mungkin saja",
+                  "confidence": 0.50
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = client.parseAndFilterExtraction(
+            rawContent = rawJson,
+            newUserText = "Namaku Wisnu. Aku suka kopi hitam tanpa gula tiap pagi, rasanya tenang. Kadang kerjaan ibarat tenggelam di tugas."
+        )
+        assertNotNull(parsed)
+        assertEquals(listOf("kopi_pagi", "nama_user"), parsed!!.facts.map { it.factKey })
+        assertEquals(1, parsed.triples.size)
+        assertEquals("Kopi pagi tanpa gula", parsed.triples.first().toLabel)
+    }
+
+    @Test
+    fun shouldAcceptAutoProfileUpdateProtectsManualAndShrunkProfiles() {
+        val richProfile = MemoryProfileData(
+            sections = listOf(
+                MemoryProfileSectionDto("Gambaran Umum", "A".repeat(120)),
+                MemoryProfileSectionDto("Tujuan", "B".repeat(120)),
+                MemoryProfileSectionDto("Kebiasaan", "C".repeat(120))
+            ),
+            updatedAt = 1L,
+            manuallyEdited = false
+        )
+        val tinyProfile = MemoryProfileData(
+            sections = listOf(MemoryProfileSectionDto("Gambaran Umum", "Ringkas banget.")),
+            updatedAt = 2L
+        )
+        val updatedRich = MemoryProfileData(
+            sections = listOf(
+                MemoryProfileSectionDto("Gambaran Umum", "A".repeat(110)),
+                MemoryProfileSectionDto("Tujuan", "B".repeat(110)),
+                MemoryProfileSectionDto("Jejak Perjalanan", "C".repeat(110))
+            ),
+            updatedAt = 2L
+        )
+
+        assertFalse(MemoryClient.shouldAcceptAutoProfileUpdate(richProfile, MemoryProfileData(), force = false))
+        assertFalse(MemoryClient.shouldAcceptAutoProfileUpdate(richProfile, tinyProfile, force = false))
+        assertTrue(MemoryClient.shouldAcceptAutoProfileUpdate(richProfile, tinyProfile, force = true))
+        assertFalse(
+            MemoryClient.shouldAcceptAutoProfileUpdate(
+                richProfile.copy(manuallyEdited = true),
+                updatedRich,
+                force = false
+            )
+        )
+        assertTrue(MemoryClient.shouldAcceptAutoProfileUpdate(richProfile, updatedRich, force = false))
+    }
+
+    @Test
+    fun synthesizeProfileSummaryWithIncludesExistingProfileForIncrementalUpdates() = runBlocking {
+        val existing = MemoryProfileData(
+            sections = listOf(
+                MemoryProfileSectionDto(
+                    "Jejak Perjalanan",
+                    "Tahun lalu kamu sempat kewalahan saat merintis proyek pertama namun akhirnya tetap konsisten."
+                )
+            ),
+            updatedAt = 100L
+        )
+        val memories = listOf(
+            UserMemoryEntity(id = 1L, category = "tujuan", factKey = "target_baru", factValue = "Merilis versi stabil bulan depan")
+        )
+        var capturedUserPayload = ""
+        val result = client.synthesizeProfileSummaryWith(memories, emptyList(), existingProfile = existing) { msgs, _, _ ->
+            capturedUserPayload = msgs.last().content
+            Result.success(
+                CompletionPayload(
+                    content = """{"sections":[{"title":"Jejak Perjalanan","body":"Kamu sempat kewalahan di proyek pertama, lalu bangkit hingga menargetkan versi stabil bulan depan."}]}""",
+                    finishReason = "stop"
+                )
+            )
+        }
+        assertTrue(result.isSuccess)
+        assertTrue(capturedUserPayload.contains("Ringkasan Memori sebelumnya"))
+        assertTrue(capturedUserPayload.contains("merintis proyek pertama"))
+        assertEquals("Jejak Perjalanan", result.getOrThrow().sections.first().title)
+    }
 }

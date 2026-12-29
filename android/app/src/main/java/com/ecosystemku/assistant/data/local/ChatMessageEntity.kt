@@ -85,8 +85,7 @@ object ChatContextTraceCodec {
         "dailyos" to "check",
         "kronik" to "add",
         "ideku" to "add",
-        "linkku" to "add",
-        "konten" to "add_draft"
+        "linkku" to "add"
     )
 
     fun normalizeItems(items: List<ChatContextTraceItem>): List<ChatContextTraceItem> {
@@ -207,7 +206,6 @@ object ChatContextTraceCodec {
     fun moduleRoute(kind: String): String? = when (kind.trim().lowercase()) {
         "kronik" -> "kronik"
         "ideku" -> "ideku"
-        "konten" -> "kontenku"
         "linkku" -> "linkku"
         "cuci" -> "cucimoney"
         "dailyos" -> "dailyos"

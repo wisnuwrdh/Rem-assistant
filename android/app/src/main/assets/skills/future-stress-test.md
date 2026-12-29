@@ -1,15 +1,15 @@
 ---
 name: future-stress-test
-description: Use when testing the 30-90 day impact of a decision before taking it (mampu beli, cicil vs tunai, tunda beli, ambil proyek baru, target konten mingguan, or trade-off uang vs waktu/energi).
-triggers: [stress test, uji dampak, simulasi keputusan, mampu beli, worth it, cicil vs tunai, tunda beli, kalau beli, kuat beli, ambil proyek, target konten, uji target]
-modules: [cuci, ideku, dailyos, kontenku, kronik, kg]
+description: Use when testing the 30-90 day impact of a decision before taking it (mampu beli, cicil vs tunai, tunda beli, ambil proyek baru, or trade-off uang vs waktu/energi).
+triggers: [stress test, uji dampak, simulasi keputusan, mampu beli, cicil vs tunai, tunai vs cicil, tunda beli, kuat beli, uji kapasitas]
+modules: [cuci, ideku, dailyos, kronik, kg]
 ---
 
 # Future-Self Stress Test
 
 ## Alur Wajib (Jangan Menebak Angka)
 1. Jika skenario melibatkan uang (`spend`, `monthly_cost`, `monthly_income`) sementara ada > 1 buku CuciMoney+ dan Tuan belum menyebut nama buku, tanya dulu bukunya pakai `[CHOICES:single|...]` sebelum memanggil simulasi.
-2. Begitu parameter jelas (atau skenario non-finansial seperti kapasitas proyek/konten), WAJIB panggil tool `stress_test` (atau tag `[STRESS:title=...|book=...|spend=...|monthly_cost=...|monthly_income=...|projects=...|hours=...|todos=...|content_target=...|delay_months=...|horizon=60]`) agar engine lokal menghitung baseline 60 hari dan proyeksi dampak 30-90 hari secara akurat.
+2. Begitu parameter jelas (atau skenario non-finansial seperti kapasitas proyek), WAJIB panggil tool `stress_test` (atau tag `[STRESS:title=...|book=...|spend=...|monthly_cost=...|monthly_income=...|projects=...|hours=...|todos=...|delay_months=...|horizon=60]`) agar engine lokal menghitung baseline 60 hari dan proyeksi dampak 30-90 hari secara akurat.
 3. JANGAN pernah mengarang angka rupiah, persentase budget, atau pergeseran tanggal di luar hasil tool `stress_test`.
 4. Jangan mencatat transaksi atau proyek ke modul selama Tuan masih dalam tahap simulasi/pertimbangan.
 

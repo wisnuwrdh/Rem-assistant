@@ -32,7 +32,7 @@ class StressTestToolMappingTest {
             id = "call_1",
             function = LlmToolCallFunctionDto(
                 name = "stress_test",
-                arguments = """{"title":"Side Project","book":"Bisnis","monthly_income":2500000,"projects":1,"hours":8,"content_target":3,"delay_months":1,"horizon":90}"""
+                arguments = """{"title":"Side Project","book":"Bisnis","monthly_income":2500000,"projects":1,"hours":8,"delay_months":1,"horizon":90}"""
             )
         )
         val mapped = ToolCallMapper.mapToolCalls(listOf(call))
@@ -46,7 +46,6 @@ class StressTestToolMappingTest {
         assertEquals(2_500_000L, scenario.monthlyIncomeDeltaRupiah)
         assertEquals(1, scenario.addedActiveProjects)
         assertEquals(8f, scenario.addedWeeklyHours, 0.01f)
-        assertEquals(3, scenario.targetWeeklyContent)
         assertEquals(1, scenario.delayStartMonths)
         assertEquals(StressHorizon.DAYS_90, scenario.horizon)
     }

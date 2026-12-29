@@ -1,19 +1,10 @@
 package com.ecosystemku.assistant.ui.asisten
 
-import com.ecosystemku.assistant.data.local.ContentProfileEntity
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuBackupWrapperDto
 import com.ecosystemku.assistant.data.local.LinkkuCategoryEntity
 import com.ecosystemku.assistant.data.local.LinkkuEncryptedPrivatePayloadDto
 import com.ecosystemku.assistant.data.local.LinkkuLinkEntity
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentCtaTemplateDto
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentFunnel
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentPersonaDto
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentReviewEntryDto
-import com.ecosystemku.assistant.ui.apps.kontenku.ContentStage
-import com.ecosystemku.assistant.ui.apps.kontenku.HookPattern
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuActions
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuHelpers
 import com.ecosystemku.assistant.ui.apps.kronik.KronikActions
 import com.ecosystemku.assistant.ui.apps.kronik.KronikHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuActions
@@ -21,14 +12,13 @@ import com.ecosystemku.assistant.ui.apps.linkku.LinkkuCrypto
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers.toEntity
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuImportResult
-import java.time.LocalDate
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Membangun implementasi aksi sub-aplikasi pengetahuan, jurnal, dan konten:
- * [LinkkuActions], [KronikActions], dan [KontenKuActions].
+ * Membangun implementasi aksi sub-aplikasi pengetahuan dan jurnal:
+ * [LinkkuActions] dan [KronikActions].
  */
 internal fun buildLinkkuActions(deps: SubAppActionDeps): LinkkuActions {
     val linkkuDao = deps.db.linkkuDao()
@@ -291,137 +281,3 @@ internal fun buildKronikActions(
     )
 }
 
-internal fun buildKontenKuActions(deps: SubAppActionDeps): KontenKuActions {
-    val kontenKuDao = deps.db.kontenKuDao()
-
-    return KontenKuActions(
-        onSaveItem = { item ->
-            val now = System.currentTimeMillis()
-            val cleanPlatform = item.platform.trim().ifBlank { "TikTok" }
-            val cleanFormat = item.format.trim().ifBlank {
-                KontenKuHelpers.PLATFORM_FORMATS[cleanPlatform]?.firstOrNull() ?: "Video"
-            }
-            val cleanTitle = item.title.trim()
-            val normalized = item.copy(
-                title = cleanTitle.ifBlank { item.hook.trim().take(48).ifBlank { "Draf Konten" } },
-                platform = cleanPlatform,
-                format = cleanFormat,
-                status = ContentStage.fromKey(item.status).key,
-                pillar = item.pillar.trim(),
-                funnel = ContentFunnel.fromKey(item.funnel).key,
-                hook = item.hook.trim(),
-                body = item.body.trim(),
-                cta = item.cta.trim(),
-                scheduledDate = item.scheduledDate.trim(),
-                targetNote = item.targetNote.trim(),
-                actualNote = item.actualNote.trim(),
-                learningNote = item.learningNote.trim(),
-                origin = item.origin.trim().ifBlank { "manual" },
-                createdAt = if (item.id <= 0L) now else item.createdAt,
-                updatedAt = now
-            )
-            if (normalized.id > 0L) {
-                kontenKuDao.updateItem(normalized)
-                normalized.id
-            } else {
-                kontenKuDao.insertItem(normalized)
-            }
-        },
-        onDeleteItem = { id ->
-            kontenKuDao.deleteItemById(id)
-        },
-        onUpdateItemStage = { id, stage ->
-            val existing = kontenKuDao.getItemById(id) ?: return@KontenKuActions
-            kontenKuDao.updateItem(
-                existing.copy(
-                    status = stage.key,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        },
-        onUpdateItemSchedule = { id, scheduledDate ->
-            val existing = kontenKuDao.getItemById(id) ?: return@KontenKuActions
-            kontenKuDao.updateItem(
-                existing.copy(
-                    scheduledDate = scheduledDate.trim(),
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        },
-        onSaveProfile = { profile ->
-            val now = System.currentTimeMillis()
-            val cleanPillars = KontenKuHelpers.decodePillars(profile.pillarsJson)
-            val cleanPersonas = KontenKuHelpers.decodePersonas(profile.personasJson)
-                .mapIndexedNotNull { idx, p ->
-                    val name = p.name.trim()
-                    if (name.isEmpty()) null
-                    else ContentPersonaDto(
-                        id = p.id.trim().ifBlank { "persona_${idx}_$now" },
-                        name = name,
-                        ageRange = p.ageRange.trim(),
-                        painPoints = p.painPoints.map { it.trim() }.filter { it.isNotEmpty() },
-                        favoriteWords = p.favoriteWords.trim()
-                    )
-                }
-            val cleanCtas = KontenKuHelpers.decodeCtas(profile.ctaTemplatesJson)
-                .mapIndexedNotNull { idx, c ->
-                    val label = c.label.trim()
-                    val text = c.text.trim()
-                    if (label.isEmpty() && text.isEmpty()) null
-                    else ContentCtaTemplateDto(
-                        id = c.id.trim().ifBlank { "cta_${idx}_$now" },
-                        label = label.ifBlank { text.take(28) },
-                        funnel = ContentFunnel.fromKey(c.funnel).key,
-                        text = text
-                    )
-                }
-            val cleanReviews = KontenKuHelpers.decodeReviews(profile.reviewsJson)
-                .mapNotNull { r ->
-                    val summary = r.summary.trim()
-                    val kept = r.kept.map { it.trim() }.filter { it.isNotEmpty() }
-                    val stopped = r.stopped.map { it.trim() }.filter { it.isNotEmpty() }
-                    val iterate = r.iterate.map { it.trim() }.filter { it.isNotEmpty() }
-                    if (summary.isEmpty() && kept.isEmpty() && stopped.isEmpty() && iterate.isEmpty()) null
-                    else ContentReviewEntryDto(
-                        date = r.date.trim().ifBlank { LocalDate.now().toString() },
-                        kept = kept,
-                        stopped = stopped,
-                        iterate = iterate,
-                        summary = summary
-                    )
-                }
-            kontenKuDao.upsertProfile(
-                ContentProfileEntity(
-                    id = 1L,
-                    audienceSummary = profile.audienceSummary.trim(),
-                    brandTone = profile.brandTone.trim(),
-                    guardrails = profile.guardrails.trim(),
-                    pillarsJson = KontenKuHelpers.encodePillars(cleanPillars),
-                    personasJson = KontenKuHelpers.encodePersonas(cleanPersonas),
-                    ctaTemplatesJson = KontenKuHelpers.encodeCtas(cleanCtas),
-                    reviewsJson = KontenKuHelpers.encodeReviews(cleanReviews),
-                    updatedAt = now
-                )
-            )
-        },
-        onSaveHook = { hook ->
-            val cleanText = hook.hookText.trim()
-            if (cleanText.isEmpty()) return@KontenKuActions 0L
-            val now = System.currentTimeMillis()
-            kontenKuDao.insertHook(
-                hook.copy(
-                    patternType = HookPattern.fromKey(hook.patternType).key,
-                    hookText = cleanText,
-                    sourceUrl = hook.sourceUrl.trim(),
-                    notes = hook.notes.trim(),
-                    createdAt = if (hook.id <= 0L) now else hook.createdAt
-                )
-            )
-        },
-        onDeleteHook = { id ->
-            kontenKuDao.deleteHookById(id)
-        },
-        onSyncToDailyOs = deps.onSyncKontenToDailyOs,
-        onStartHandoff = deps.onStartKontenHandoff
-    )
-}

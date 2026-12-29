@@ -39,7 +39,6 @@ object RemSkillSelector {
     const val SKILL_FINANCIAL_ADVISOR = "cucimoney-financial-advisor"
     const val SKILL_KRONIK_THERAPIST = "kronik-reflection-therapist"
     const val SKILL_IDEKU_STRATEGIST = "ideku-execution-strategist"
-    const val SKILL_KONTENKU_STRATEGIST = "kontenku-strategist"
     const val SKILL_STRESS_TEST = "future-stress-test"
     const val SKILL_ARCHITECT = "rem-skill-architect"
     const val HYBRID_AUTO_TRIGGER_MIN_SCORE = 64f
@@ -53,7 +52,6 @@ object RemSkillSelector {
         SKILL_FINANCIAL_ADVISOR,
         SKILL_KRONIK_THERAPIST,
         SKILL_IDEKU_STRATEGIST,
-        SKILL_KONTENKU_STRATEGIST,
         SKILL_STRESS_TEST,
         SKILL_ARCHITECT
     )
@@ -64,7 +62,6 @@ object RemSkillSelector {
         SKILL_FINANCIAL_ADVISOR to "CuciMoney Financial Advisor",
         SKILL_KRONIK_THERAPIST to "Kronik Reflection Therapist",
         SKILL_IDEKU_STRATEGIST to "IdeKu Execution Strategist",
-        SKILL_KONTENKU_STRATEGIST to "KontenKu Strategist",
         SKILL_STRESS_TEST to "Future-Self Stress Test",
         SKILL_ARCHITECT to "Rem Skill Architect"
     )
@@ -128,9 +125,7 @@ object RemSkillSelector {
         "capek mental",
         "pemicu emosi",
         "refleksi diri",
-        "refleksi emosi",
-        "curhat",
-        "kepikiran"
+        "refleksi emosi"
     )
 
     private val IDEKU_PHRASES = listOf(
@@ -150,30 +145,6 @@ object RemSkillSelector {
         "langkah pertama",
         "proses vs parkir",
         "parkir ide"
-    )
-
-    private val KONTENKU_PHRASES = listOf(
-        "buatin hook",
-        "buat hook",
-        "bikin hook",
-        "skrip reels",
-        "skrip tiktok",
-        "naskah konten",
-        "ide konten",
-        "kontenku",
-        "bank hook",
-        "pilar konten",
-        "funnel konten",
-        "tofu mofu bofu",
-        "repurpose konten",
-        "jadwal posting",
-        "jadwal konten",
-        "review konten",
-        "evaluasi konten",
-        "bedah insight",
-        "screenshot insight",
-        "brand iq",
-        "voice to script"
     )
 
     private val ARCHITECT_PHRASES = listOf(
@@ -261,9 +232,6 @@ object RemSkillSelector {
         }
         if (Regex("""\b(linkku|bookmark|tautan)\b""").containsMatchIn(text) || URL_REGEX.containsMatchIn(userMessage)) {
             found.add("linkku")
-        }
-        if (Regex("""\b(kontenku|reels|tiktok|shorts|carousel|hook|skrip|naskah konten)\b""").containsMatchIn(text)) {
-            found.add("kontenku")
         }
         return found
     }
@@ -459,7 +427,7 @@ object RemSkillSelector {
             sessionTitle = null,
             eligiblePool = eligible
         )
-        return scored.any { it.second >= 44f }
+        return scored.any { it.second >= 58f }
     }
 
     private fun isCasualOrDeviceTurn(text: String): Boolean {
@@ -529,9 +497,6 @@ object RemSkillSelector {
         }
         if (matchesIdekuStrategy(text)) {
             selected.add(SKILL_IDEKU_STRATEGIST)
-        }
-        if (matchesKontenkuStrategy(text)) {
-            selected.add(SKILL_KONTENKU_STRATEGIST)
         }
         return selected.distinct().take(maxSkills)
     }
@@ -643,19 +608,21 @@ object RemSkillSelector {
             if (triggers.isNotEmpty()) {
                 val exactHits = triggers.filter { trig ->
                     val trigNorm = normalizeSpaces(trig)
-                    text.contains(trig) || (trigNorm.length >= 2 && containsWholePhrase(textNorm, trigNorm))
+                    trigNorm.length >= 2 && containsWholePhrase(textNorm, trigNorm)
                 }
                 if (exactHits.isNotEmpty()) {
                     val maxLen = exactHits.maxOf { it.length }
                     score = maxOf(score, 55f + (exactHits.size * 15f) + (maxLen * 0.2f))
                 } else {
+                    val queryStems = queryTokens.map { IndonesianQueryExpander.stemIndonesian(it) }.toSet()
                     val stemTriggerHits = triggers.count { trig ->
                         val trigTokens = IndonesianQueryExpander.extractQueryTokens(trig)
                         val trigCanon = IndonesianQueryExpander.semanticTokens(trig)
                         when {
                             trigCanon.size == 1 -> {
-                                val c = trigCanon.first()
-                                c in queryCanon || trigTokens.any { it in queryTokenSet }
+                                trigTokens.isNotEmpty() && trigTokens.all {
+                                    it in queryTokenSet || IndonesianQueryExpander.stemIndonesian(it) in queryStems
+                                }
                             }
                             trigCanon.size >= 2 -> {
                                 val matched = trigCanon.count { it in queryCanon }
@@ -703,11 +670,6 @@ object RemSkillSelector {
                 }
                 SKILL_IDEKU_STRATEGIST -> {
                     if (matchesIdekuStrategy(text, includePhraseList = !hasConfiguredTriggers)) {
-                        score = maxOf(score, 64f)
-                    }
-                }
-                SKILL_KONTENKU_STRATEGIST -> {
-                    if (matchesKontenkuStrategy(text, includePhraseList = !hasConfiguredTriggers)) {
                         score = maxOf(score, 64f)
                     }
                 }
@@ -863,11 +825,15 @@ object RemSkillSelector {
     }
 
     private fun matchesStressTest(text: String, includePhraseList: Boolean = true): Boolean {
-        if (includePhraseList && STRESS_TEST_PHRASES.any { text.contains(it) }) return true
-        val asksAffordability = hasAny(text, "beli", "cicil", "langganan", "ambil proyek", "target konten") &&
-            hasAny(text, "mampu", "kuat", "worth it", "aman gak", "aman nggak", "aman tidak", "dampak", "risiko", "tunda")
+        val textNorm = normalizeSpaces(text)
+        if (includePhraseList && STRESS_TEST_PHRASES.any { containsWholePhrase(textNorm, normalizeSpaces(it)) }) return true
+        val asksAffordability = hasWholeAny(textNorm, "beli", "cicil", "langganan", "ambil proyek") &&
+            hasWholeAny(textNorm, "mampu", "kuat", "worth it", "aman gak", "aman nggak", "aman tidak", "dampak", "risiko", "tunda")
         return asksAffordability
     }
+
+    private fun hasWholeAny(normalizedHaystack: String, vararg phrases: String): Boolean =
+        phrases.any { containsWholePhrase(normalizedHaystack, normalizeSpaces(it)) }
 
     private fun matchesFinancialAdvice(text: String, includePhraseList: Boolean = true): Boolean {
         if (includePhraseList && FINANCIAL_PHRASES.any { text.contains(it) }) return true
@@ -887,12 +853,10 @@ object RemSkillSelector {
         if (includePhraseList && REFLECTION_PHRASES.any { text.contains(it) }) return true
 
         val mentionsJournal = text.contains("kronik") || text.contains("jurnal")
-        if (mentionsJournal && hasAny(text, "refleksi", "mood", "emosi", "pola", "baca ulang", "evaluasi", "sedih", "stres", "stress", "berat", "tertekan")) {
-            return true
-        }
-
-        return includePhraseList &&
-            hasAny(text, "stres", "stress", "tertekan", "cemas", "frustrasi", "kecewa berat", "down banget", "sedih banget")
+        return mentionsJournal && hasAny(
+            text,
+            "refleksi", "mood", "emosi", "pola", "baca ulang", "evaluasi", "sedih", "stres", "stress", "berat", "tertekan"
+        )
     }
 
     private fun matchesIdekuStrategy(text: String, includePhraseList: Boolean = true): Boolean {
@@ -903,21 +867,6 @@ object RemSkillSelector {
             text,
             "rapikan", "rapihin", "pilah", "fokus", "prioritas", "parkir", "validasi", "layak", "eksekusi", "pecah", "gabung"
         )
-    }
-
-    private fun matchesKontenkuStrategy(text: String, includePhraseList: Boolean = true): Boolean {
-        if (includePhraseList && KONTENKU_PHRASES.any { text.contains(it) }) return true
-
-        val mentionsContentSurface = hasAny(
-            text,
-            "konten", "kontenku", "reels", "tiktok", "shorts", "carousel", "threads", "hook", "skrip", "naskah", "cta"
-        )
-        val mentionsContentAction = hasAny(
-            text,
-            "buat", "buatin", "bikin", "tulis", "susun", "draft", "draf", "jadwal",
-            "repurpose", "turunan", "review", "evaluasi", "bedah", "insight", "posting", "upload", "pilar", "funnel"
-        ) || Regex("""\bide\b""").containsMatchIn(text)
-        return mentionsContentSurface && mentionsContentAction
     }
 
     private fun hasAny(text: String, vararg terms: String): Boolean = terms.any { text.contains(it) }

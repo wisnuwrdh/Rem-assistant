@@ -22,10 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -52,7 +50,6 @@ import com.ecosystemku.assistant.domain.stresstest.StressVerdict
 import com.ecosystemku.assistant.ui.theme.AccentBlue
 import com.ecosystemku.assistant.ui.theme.BorderLight
 import com.ecosystemku.assistant.ui.theme.BorderSubtle
-import com.ecosystemku.assistant.ui.theme.DominantBg
 import com.ecosystemku.assistant.ui.theme.ElevatedSurface
 import com.ecosystemku.assistant.ui.theme.SecondarySurface
 import com.ecosystemku.assistant.ui.theme.SemanticDanger
@@ -66,8 +63,7 @@ import kotlinx.coroutines.withContext
 
 enum class StressPreviewMode {
     WISHLIST,
-    IDEA_PROJECT,
-    KONTEN_TARGET
+    IDEA_PROJECT
 }
 
 @Composable
@@ -84,11 +80,8 @@ fun StressTestPreviewSheet(
     var horizon by remember(initialScenario) { mutableStateOf(initialScenario.horizon) }
     var wishlistOption by remember(initialScenario) { mutableIntStateOf(0) } // 0=Tunai, 1=Cicil 6 bln, 2=Tunda 2 bln
     var ideaLoadOption by remember(initialScenario) { mutableIntStateOf(1) } // 0=3h, 1=7h, 2=12h
-    var kontenTarget by remember(initialScenario) {
-        mutableIntStateOf((initialScenario.targetWeeklyContent ?: 3).coerceIn(1, 7))
-    }
 
-    val activeScenario = remember(initialScenario, mode, horizon, wishlistOption, ideaLoadOption, kontenTarget) {
+    val activeScenario = remember(initialScenario, mode, horizon, wishlistOption, ideaLoadOption) {
         when (mode) {
             StressPreviewMode.WISHLIST -> {
                 val baseAmount = initialScenario.oneTimeSpendRupiah
@@ -128,13 +121,6 @@ fun StressTestPreviewSheet(
                     addedActiveProjects = 1,
                     addedWeeklyHours = hours,
                     addedWeeklyTodos = todos
-                )
-            }
-            StressPreviewMode.KONTEN_TARGET -> {
-                initialScenario.copy(
-                    title = "Target $kontenTarget Konten/Minggu",
-                    horizon = horizon,
-                    targetWeeklyContent = kontenTarget
                 )
             }
         }
@@ -232,46 +218,6 @@ fun StressTestPreviewSheet(
                                 onClick = { ideaLoadOption = idx },
                                 modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-                }
-                StressPreviewMode.KONTEN_TARGET -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ElevatedSurface)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Target tayang mingguan", color = TextMuted, fontSize = 12.sp)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(DominantBg)
-                                    .clickable { if (kontenTarget > 1) kontenTarget-- },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Remove, null, tint = TextPrimary, modifier = Modifier.size(15.dp))
-                            }
-                            Text("$kontenTarget / mgg", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(DominantBg)
-                                    .clickable { if (kontenTarget < 7) kontenTarget++ },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Add, null, tint = TextPrimary, modifier = Modifier.size(15.dp))
-                            }
                         }
                     }
                 }

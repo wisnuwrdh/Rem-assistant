@@ -51,8 +51,7 @@ fun LinkkuScreen(
     uiState: LinkkuUiState,
     actions: LinkkuActions,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    onSaveToHookBank: ((LinkkuLinkEntity) -> Unit)? = null
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -336,7 +335,6 @@ fun LinkkuScreen(
         onImport = {
             importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         },
-        onSaveToHookBank = onSaveToHookBank,
         showToast = ::showToast
     )
 }

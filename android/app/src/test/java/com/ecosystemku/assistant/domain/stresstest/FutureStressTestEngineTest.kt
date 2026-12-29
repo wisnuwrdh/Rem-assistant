@@ -1,7 +1,6 @@
 package com.ecosystemku.assistant.domain.stresstest
 
 import com.ecosystemku.assistant.data.kg.KgTripleSummary
-import com.ecosystemku.assistant.data.local.ContentItemEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.local.CuciMasterBudgetEntity
@@ -68,7 +67,6 @@ class FutureStressTestEngineTest {
             habits = emptyList(),
             todos = emptyList(),
             ideas = emptyList(),
-            kontenItems = emptyList(),
             kronikEntries = emptyList()
         )
     }
@@ -165,55 +163,6 @@ class FutureStressTestEngineTest {
     }
 
     @Test
-    fun evaluate_kontenZeroHistory_returnsKuningForLowTargetAndCouplesNetNewTodos() {
-        val snap = baseFinancialSnapshot().copy(
-            habits = listOf(
-                DailyOsHabitEntity(
-                    id = "h1",
-                    name = "Olahraga",
-                    historyJson = """{"${today.minusDays(1)}":[{"id":"1"}]}"""
-                )
-            ),
-            todos = listOf(
-                DailyOsTodoEntity("t1", "Tugas 1", priority = "urgent", deadline = today.minusDays(1).toString()),
-                DailyOsTodoEntity("t2", "Tugas 2", priority = "urgent", deadline = today.minusDays(2).toString()),
-                DailyOsTodoEntity("t3", "Tugas 3", priority = "urgent", deadline = today.toString())
-            ),
-            kontenItems = listOf(
-                ContentItemEntity(
-                    id = 1L,
-                    title = "Konten Sudah Sync",
-                    status = "READY",
-                    scheduledDate = today.toString(),
-                    dailyOsTodoId = "t1"
-                ),
-                ContentItemEntity(
-                    id = 2L,
-                    title = "Konten Siap 2",
-                    status = "READY"
-                )
-            )
-        )
-
-        val reportLow = FutureStressTestEngine.evaluate(
-            snapshot = snap,
-            scenario = StressTestScenario(
-                title = "Target 2 Konten/Minggu",
-                targetWeeklyContent = 2
-            )
-        )
-        val kontenLow = reportLow.domainImpacts.first { it.domain == "KontenKu" }
-        val capLow = reportLow.domainImpacts.first { it.domain == "Kapasitas & Habit" }
-        val energyLow = reportLow.domainImpacts.first { it.domain == "Energi & Kronik" }
-
-        assertEquals(StressVerdict.KUNING, kontenLow.verdict)
-        assertTrue(capLow.isImpactedByScenario)
-        assertTrue(energyLow.isImpactedByScenario)
-        // 2 target - 1 synced = 1 net new slot -> 1 todo / 1.5h, not 2
-        assertTrue(capLow.metrics.any { it.contains("+1 to-do") })
-    }
-
-    @Test
     fun requiresBookClarification_returnsBookNames_whenFinancialScenarioOmitsBookAcrossMultipleBooks() {
         val snap = baseFinancialSnapshot(
             books = listOf(
@@ -256,7 +205,6 @@ class FutureStressTestEngineTest {
             habits = emptyList(),
             todos = emptyList(),
             ideas = emptyList(),
-            kontenItems = emptyList(),
             kronikEntries = emptyList(),
             kgTriples = listOf(
                 KgTripleSummary(

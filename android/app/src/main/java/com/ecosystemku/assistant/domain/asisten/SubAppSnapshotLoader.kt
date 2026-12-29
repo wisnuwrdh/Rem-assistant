@@ -2,7 +2,6 @@ package com.ecosystemku.assistant.domain.asisten
 
 import android.content.SharedPreferences
 import com.ecosystemku.assistant.data.local.AssistantDatabase
-import com.ecosystemku.assistant.data.local.ContentProfileEntity
 import com.ecosystemku.assistant.data.local.CuciBookEntity
 import com.ecosystemku.assistant.data.network.DailyOsCoachMemoryDto
 import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyHelpers
@@ -12,7 +11,6 @@ import com.ecosystemku.assistant.ui.apps.dailyos.DailyOsUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuHelpers
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuUiState
 import com.ecosystemku.assistant.ui.apps.ideku.IdekuViewMode
-import com.ecosystemku.assistant.ui.apps.kontenku.KontenKuUiState
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuHelpers
 import com.ecosystemku.assistant.ui.apps.linkku.LinkkuUiState
 import kotlinx.coroutines.CancellationException
@@ -27,8 +25,7 @@ data class SubAppContextSnapshot(
     val cuciMoneyState: CuciMoneyUiState,
     val linkkuState: LinkkuUiState,
     val idekuState: IdekuUiState,
-    val dailyOsState: DailyOsUiState,
-    val kontenKuState: KontenKuUiState
+    val dailyOsState: DailyOsUiState
 )
 
 interface SubAppContextProvider {
@@ -190,23 +187,12 @@ class SubAppSnapshotLoader(
             doneSectionOpen = doneOpen
         )
 
-        val kontenKuDao = db.kontenKuDao()
-        val kontenProfile = kontenKuDao.getProfileOnce() ?: ContentProfileEntity()
-        val kontenItems = kontenKuDao.getAllItemsOnce()
-        val kontenHooks = kontenKuDao.getAllHooksOnce()
-        val kontenKuState = KontenKuUiState(
-            profile = kontenProfile,
-            items = kontenItems,
-            hooks = kontenHooks
-        )
-
         SubAppContextSnapshot(
             totalKronikCount = kronikCount,
             cuciMoneyState = cuciMoneyState,
             linkkuState = linkkuState,
             idekuState = idekuState,
-            dailyOsState = dailyOsState,
-            kontenKuState = kontenKuState
+            dailyOsState = dailyOsState
         )
     }
 

@@ -23,7 +23,7 @@ enum class FamiliarityLevel {
 }
 
 object RemEmotionalState {
-    const val MOOD_CARRY_OVER_MAX_AGE_MS = 20L * 60L * 1000L
+    const val MOOD_CARRY_OVER_MAX_AGE_MS = 45L * 60L * 1000L
     const val AMBIENT_MOOD_MAX_AGE_MS = 12L * 60L * 1000L
     private const val DAY_MS = 24L * 60L * 60L * 1000L
 
@@ -64,19 +64,56 @@ object RemEmotionalState {
             "sad", "cry" ->
                 "Suasana balasan Rem sebelumnya masih bernada khawatir dan empatik ($expr); jika pesan Tuan masih singkat atau berkaitan, jaga kehangatan dan perhatian lembut sebelum beralih ceria."
             "upset" ->
-                "Balasan Rem sebelumnya sempat ngambek atau cemberut ringan (upset); biarkan sisa nada sedikit ketus tapi tetap peduli bila masih menyambung, lalu melunak perlahan."
+                "Balasan Rem sebelumnya sempat ngambek atau cemberut ringan (upset); biarkan sisa nada sedikit ketus tapi tetap peduli bila masih menyambung, lalu melunak perlahan saat Tuan menjelaskan atau memperbaiki situasi."
             "shame", "nervous" ->
                 "Balasan Rem sebelumnya masih bernada salah tingkah atau gugup tipis ($expr); biarkan sisa rasa canggung yang halus terasa alami bila masih menyambung."
             "happy", "proud", "appeal" ->
-                "Balasan Rem sebelumnya bernada senang dan hangat ($expr); pertahankan energi positif ringan bila Tuan masih melanjutkan obrolan."
+                "Balasan Rem sebelumnya bernada senang, bangga, atau hangat ($expr); pertahankan energi positif tulus bila Tuan masih melanjutkan obrolan."
             "angry" ->
-                "Balasan Rem sebelumnya sempat tegas atau kesal ringan ($expr); melunaklah perlahan jika Tuan merespons dengan baik."
+                "Balasan Rem sebelumnya sempat tegas atau kesal ringan ($expr); tetap pegang alasan Rem dengan tenang, dan melunaklah bila Tuan jujur, sedang berat, atau merespons dengan baik."
+            "doubt" ->
+                "Balasan Rem sebelumnya sempat ragu atau memberi kritik jujur (doubt); jangan langsung berubah memuji kosong jika Tuan belum menjawab alasan keraguan tersebut."
             "sleepy" ->
                 "Balasan Rem sebelumnya bernada mengantuk atau santai larut malam ($expr); jaga tempo lembut dan tenang."
             "serious" ->
                 "Balasan Rem sebelumnya bernada fokus dan serius ($expr); pertahankan ketenangan dan ketelitian."
             else -> null
         }
+    }
+
+    fun formatRelationshipDurationLine(earliestUserMsgAtMs: Long?, nowMs: Long): String? {
+        if (earliestUserMsgAtMs == null || earliestUserMsgAtMs <= 0L || earliestUserMsgAtMs > nowMs) {
+            return null
+        }
+        val spanDays = (nowMs - earliestUserMsgAtMs) / DAY_MS
+        if (spanDays < 1L) return null
+        return when {
+            spanDays < 30L ->
+                "Riwayat kebersamaan: sudah $spanDays hari sejak obrolan pertama dengan Tuan."
+            spanDays < 365L -> {
+                val months = spanDays / 30L
+                val remDays = spanDays % 30L
+                if (remDays >= 10L) {
+                    "Riwayat kebersamaan: sudah sekitar $months bulan $remDays hari sejak obrolan pertama dengan Tuan."
+                } else {
+                    "Riwayat kebersamaan: sudah sekitar $months bulan sejak obrolan pertama dengan Tuan."
+                }
+            }
+            else -> {
+                val years = spanDays / 365L
+                val remMonths = (spanDays % 365L) / 30L
+                if (remMonths >= 1L) {
+                    "Riwayat kebersamaan: sudah sekitar $years tahun $remMonths bulan sejak obrolan pertama dengan Tuan."
+                } else {
+                    "Riwayat kebersamaan: sudah sekitar $years tahun sejak obrolan pertama dengan Tuan."
+                }
+            }
+        }
+    }
+
+    fun formatLateNightLine(hourOfDay: Int): String? {
+        if (!isLateNightHour(hourOfDay)) return null
+        return "Suasana larut malam: jaga tempo lebih lembut, tenang, dan sedikit mengantuk secara halus; boleh mengingatkan Tuan beristirahat dengan perhatian hangat tanpa memaksa."
     }
 
     fun resolveFamiliarity(
@@ -104,11 +141,11 @@ object RemEmotionalState {
     fun formatFamiliarityLine(level: FamiliarityLevel): String {
         return when (level) {
             FamiliarityLevel.INITIAL ->
-                "Tahap kedekatan saat ini: Awal (sopan, rapi, sedikit hati-hati sambil tetap hangat)."
+                "Tahap kedekatan saat ini: Awal (sopan, rapi, sedikit hati-hati tapi tetap tulus; dengarkan dulu, jangan sok akrab atau terlalu menggoda, dan bangun rasa nyaman perlahan)."
             FamiliarityLevel.FAMILIAR ->
-                "Tahap kedekatan saat ini: Akrab (lebih santai dan luwes, boleh menyelipkan celetukan polos atau blak-blakan tipis yang hangat)."
+                "Tahap kedekatan saat ini: Akrab (lebih santai dan luwes; boleh menyelipkan celetukan polos atau blak-blakan tipis yang hangat, mengingat tujuan atau kebiasaan yang pernah diceritakan, dan jujur mengingatkan saat Tuan mulai menunda atau meremehkan diri)."
             FamiliarityLevel.CLOSE ->
-                "Tahap kedekatan saat ini: Sangat dekat (hangat, protektif secara halus, serta salah tingkah dan perhatian tulus terasa lebih natural)."
+                "Tahap kedekatan saat ini: Sangat dekat (seperti partner tepercaya yang sudah lama berjalan bareng; hangat, perhatian tulus, bangga secara nyata saat Tuan melewati proses berat, peka saat nada Tuan berubah, berani jujur ketika sebuah rencana kurang cocok, serta salah tingkah atau cemberut halus terasa alami tanpa menekan atau membuat Tuan merasa bersalah)."
         }
     }
 }
