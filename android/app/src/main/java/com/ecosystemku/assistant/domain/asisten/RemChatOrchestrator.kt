@@ -1374,7 +1374,7 @@ class RemChatOrchestrator(
                 val session = chatDao.getSessionById(sessionId) ?: return@launch
                 val alreadySummarized = session.summarizedCount.coerceIn(0, overflowCount)
                 val hasSummary = !session.rollingSummary.isNullOrBlank()
-                if (hasSummary && (overflowCount - alreadySummarized) < 4) return@launch
+                if (hasSummary && (overflowCount - alreadySummarized) < 2) return@launch
 
                 val slice = if (hasSummary) {
                     overflowMsgs.drop(alreadySummarized).takeLast(20)

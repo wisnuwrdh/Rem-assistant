@@ -34,9 +34,9 @@ class RemSessionStoreTest {
     }
 
     @Test
-    fun shouldRolloverSessionReturnsFalseOnSameDayUnderFiveHours() {
+    fun shouldRolloverSessionReturnsFalseUnderTwelveHours() {
         val last = ZonedDateTime.of(2026, 12, 6, 10, 0, 0, 0, jakarta).toInstant().toEpochMilli()
-        val now = ZonedDateTime.of(2026, 12, 6, 14, 59, 0, 0, jakarta).toInstant().toEpochMilli()
+        val now = ZonedDateTime.of(2026, 12, 6, 21, 59, 0, 0, jakarta).toInstant().toEpochMilli()
         assertFalse(
             RemSessionStore.shouldRolloverSession(
                 hasUserTurn = true,
@@ -48,9 +48,9 @@ class RemSessionStoreTest {
     }
 
     @Test
-    fun shouldRolloverSessionReturnsTrueAtFiveHoursOrMore() {
+    fun shouldRolloverSessionReturnsTrueAtTwelveHoursOrMore() {
         val last = ZonedDateTime.of(2026, 12, 6, 9, 0, 0, 0, jakarta).toInstant().toEpochMilli()
-        val now = ZonedDateTime.of(2026, 12, 6, 14, 0, 0, 0, jakarta).toInstant().toEpochMilli()
+        val now = ZonedDateTime.of(2026, 12, 6, 21, 0, 0, 0, jakarta).toInstant().toEpochMilli()
         assertTrue(
             RemSessionStore.shouldRolloverSession(
                 hasUserTurn = true,
@@ -62,10 +62,10 @@ class RemSessionStoreTest {
     }
 
     @Test
-    fun shouldRolloverSessionReturnsTrueWhenCalendarDateChanged() {
+    fun shouldRolloverSessionKeepsSameSessionAcrossMidnightWhenUnderTwelveHours() {
         val last = ZonedDateTime.of(2026, 12, 6, 23, 30, 0, 0, jakarta).toInstant().toEpochMilli()
         val now = ZonedDateTime.of(2026, 12, 7, 0, 15, 0, 0, jakarta).toInstant().toEpochMilli()
-        assertTrue(
+        assertFalse(
             RemSessionStore.shouldRolloverSession(
                 hasUserTurn = true,
                 lastMsgAtMs = last,

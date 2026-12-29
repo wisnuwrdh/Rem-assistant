@@ -19,14 +19,14 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * Helper bersama untuk resolusi sesi aktif, aturan rollover (jeda >= 5 jam / ganti hari),
+ * Helper bersama untuk resolusi sesi aktif, aturan rollover (jeda >= 12 jam),
  * serta sinkronisasi dan mutasi Wishlist antara IdeKu dan CuciMoney+ agar [AsistenViewModel]
  * dan [com.ecosystemku.assistant.ui.assist.AssistOverlayViewModel] memakai perilaku yang konsisten.
  */
 object RemSessionStore {
 
     const val PREF_ACTIVE_SESSION_ID = "asisten_current_session_id"
-    private const val SESSION_ROLLOVER_GAP_HOURS = 5L
+    const val SESSION_ROLLOVER_GAP_HOURS = 12L
     private val sessionMutex = Mutex()
 
     fun buildGreetingMessage(
@@ -47,13 +47,11 @@ object RemSessionStore {
         hasUserTurn: Boolean,
         lastMsgAtMs: Long,
         nowMs: Long = System.currentTimeMillis(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        @Suppress("UNUSED_PARAMETER") zoneId: ZoneId = ZoneId.systemDefault()
     ): Boolean {
         if (!hasUserTurn || lastMsgAtMs <= 0L) return false
-        val lastDate = Instant.ofEpochMilli(lastMsgAtMs).atZone(zoneId).toLocalDate()
-        val todayDate = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()
         val gapHours = (nowMs - lastMsgAtMs) / (1000L * 60L * 60L)
-        return lastDate != todayDate || gapHours >= SESSION_ROLLOVER_GAP_HOURS
+        return gapHours >= SESSION_ROLLOVER_GAP_HOURS
     }
 
     suspend fun createSessionWithGreeting(

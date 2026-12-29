@@ -1333,7 +1333,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
 
     private fun startObservers() {
         viewModelScope.launch {
-            // Inisialisasi sesi aktif + auto sesi baru jika jeda >= 5 jam atau berganti hari
+            // Inisialisasi sesi aktif + auto sesi baru jika jeda >= 12 jam
             val activeId = RemSessionStore.resolveOrCreateActiveSessionId(
                 asistenPrefs = asistenPrefs,
                 chatDao = chatDao,

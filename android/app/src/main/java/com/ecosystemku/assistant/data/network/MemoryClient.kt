@@ -579,7 +579,7 @@ Tugasmu: gabungkan ringkasan sebelumnya (jika ada) dengan potongan percakapan la
 
 Aturan ketat:
 1. Jawab HANYA teks ringkasan biasa bahasa Indonesia (tanpa JSON, tanpa markdown **tebal**/*miring*/bullet, tanpa tanda em dash —).
-2. Pertahankan topik utama, keputusan penting, angka/nama spesifik, pertanyaan terbuka, dan janji/rencana yang disebut.
+2. Pertahankan topik utama, keputusan penting, angka/nama spesifik, pertanyaan terbuka, janji/rencana yang disebut, serta kesepakatan atau aturan sementara di sesi ini (mis. panggilan sementara, roleplay, atau batas waktu).
 3. Panjang 3 sampai 6 kalimat ringkas (maksimal 650 karakter).
 4. Jangan mengarang fakta di luar isi percakapan.
         """.trimIndent()
