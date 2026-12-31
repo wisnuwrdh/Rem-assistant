@@ -634,7 +634,13 @@ class KnowledgeGraphRepository(
         if (hits.isEmpty()) {
             return "Tidak ditemukan koneksi Knowledge Graph yang cocok untuk \"$query\"."
         }
-        return hits.joinToString("\n") { (from, edge, to) ->
+        val hasHistorical = hits.any { (from, edge, to) ->
+            KnowledgeGraphHelpers.isHistoricalEdge(edge) || !KnowledgeGraphHelpers.isActiveNode(from) || !KnowledgeGraphHelpers.isActiveNode(to)
+        }
+        val header = if (hasHistorical) {
+            "Catatan: entri bertanda [HISTORIS] adalah kondisi/relasi lama yang sudah digantikan atau tidak otomatis berlaku saat ini.\n"
+        } else ""
+        return header + hits.joinToString("\n") { (from, edge, to) ->
             val ev = if (edge.evidence.isNotBlank()) " — bukti: ${edge.evidence}" else ""
             val histTag = if (KnowledgeGraphHelpers.isHistoricalEdge(edge) || !KnowledgeGraphHelpers.isActiveNode(from) || !KnowledgeGraphHelpers.isActiveNode(to)) "[HISTORIS] " else ""
             "- $histTag[${from.nodeType}] ${from.label} --(${edge.relation})--> [${to.nodeType}] ${to.label} (kekuatan ${"%.1f".format(edge.weight)})$ev"

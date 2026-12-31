@@ -94,7 +94,159 @@ enum class AiConfigField(
         placeholder = "sk-...",
         helper = "Opsional: isi hanya jika penyedia STT membutuhkan API Key terpisah dari LLM utama.",
         emptyLabel = "Pakai API Key Utama"
+    ),
+    LLM_PRIMARY_LABEL(
+        prefKey = "llm_primary_label",
+        title = "Nama Profil Utama",
+        isSecret = false,
+        placeholder = "Mis. Paket 170M",
+        helper = "Label pendek untuk tombol pindah cepat profil utama di chat & Setelan.",
+        emptyLabel = "Utama"
+    ),
+    LLM_ALT_LABEL(
+        prefKey = "llm_alt_label",
+        title = "Nama Profil Alternatif",
+        isSecret = false,
+        placeholder = "Mis. Uncensored / Cadangan",
+        helper = "Label pendek untuk tombol pindah cepat profil alternatif di chat & Setelan.",
+        emptyLabel = "Alternatif"
+    ),
+    LLM_ALT_BASE_URL(
+        prefKey = "llm_alt_base_url",
+        title = "Base URL Alternatif",
+        isSecret = false,
+        placeholder = "https://openrouter.ai/api/v1",
+        helper = "Endpoint OpenAI-compatible untuk profil alternatif (dipakai khusus chat saat aktif; latar belakang tetap memakai Profil Utama).",
+        emptyLabel = "Belum diisi (opsional)"
+    ),
+    LLM_ALT_MODEL(
+        prefKey = "llm_alt_model",
+        title = "Model LLM Alternatif",
+        isSecret = false,
+        placeholder = "deepseek-v4.1-flash:uncensored",
+        helper = "Nama ID model persis untuk profil alternatif.",
+        emptyLabel = "Belum diisi (opsional)"
+    ),
+    LLM_ALT_API_KEY(
+        prefKey = "llm_alt_api_key",
+        title = "API Key Alternatif",
+        isSecret = true,
+        placeholder = "sk-...",
+        helper = "Disimpan terenkripsi AES-256-GCM di Android Keystore perangkat ini.",
+        emptyLabel = "Belum diisi (opsional)"
     )
+}
+
+enum class LlmProfileSlot(
+    val key: String,
+    val defaultLabel: String
+) {
+    PRIMARY("primary", "Utama"),
+    ALT("alt", "Alternatif");
+
+    companion object {
+        fun fromKey(raw: String?): LlmProfileSlot =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: PRIMARY
+    }
+}
+
+internal object LlmProfileConfigStoreLogic {
+    const val PREF_ACTIVE_PROFILE = "cfg_llm_active_profile"
+
+    fun baseUrlField(slot: LlmProfileSlot): AiConfigField = when (slot) {
+        LlmProfileSlot.PRIMARY -> AiConfigField.LLM_BASE_URL
+        LlmProfileSlot.ALT -> AiConfigField.LLM_ALT_BASE_URL
+    }
+
+    fun modelField(slot: LlmProfileSlot): AiConfigField = when (slot) {
+        LlmProfileSlot.PRIMARY -> AiConfigField.LLM_MODEL
+        LlmProfileSlot.ALT -> AiConfigField.LLM_ALT_MODEL
+    }
+
+    fun apiKeyField(slot: LlmProfileSlot): AiConfigField = when (slot) {
+        LlmProfileSlot.PRIMARY -> AiConfigField.LLM_API_KEY
+        LlmProfileSlot.ALT -> AiConfigField.LLM_ALT_API_KEY
+    }
+
+    fun labelField(slot: LlmProfileSlot): AiConfigField = when (slot) {
+        LlmProfileSlot.PRIMARY -> AiConfigField.LLM_PRIMARY_LABEL
+        LlmProfileSlot.ALT -> AiConfigField.LLM_ALT_LABEL
+    }
+
+    fun isValidHttpUrl(url: String): Boolean =
+        url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("https://", ignoreCase = true)
+
+    fun readField(
+        field: AiConfigField,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): String = if (field.isSecret) {
+        val raw = storage.getString("enc_${field.prefKey}")
+        if (raw.isNullOrEmpty()) "" else decrypt(raw).trim()
+    } else {
+        storage.getString("cfg_${field.prefKey}")?.trim().orEmpty()
+    }
+
+    fun isProfileConfigured(
+        slot: LlmProfileSlot,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): Boolean {
+        val base = readField(baseUrlField(slot), storage, decrypt)
+        val model = readField(modelField(slot), storage, decrypt)
+        val key = readField(apiKeyField(slot), storage, decrypt)
+        return isValidHttpUrl(base) && model.isNotBlank() && key.isNotBlank()
+    }
+
+    fun getProfileLabel(
+        slot: LlmProfileSlot,
+        storage: TtsPrefsStorage
+    ): String = storage.getString("cfg_${labelField(slot).prefKey}")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.take(28)
+        ?: slot.defaultLabel
+
+    fun getActiveChatProfile(
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): LlmProfileSlot {
+        val saved = LlmProfileSlot.fromKey(storage.getString(PREF_ACTIVE_PROFILE))
+        return if (saved == LlmProfileSlot.ALT && isProfileConfigured(LlmProfileSlot.ALT, storage, decrypt)) {
+            LlmProfileSlot.ALT
+        } else {
+            LlmProfileSlot.PRIMARY
+        }
+    }
+
+    fun setActiveChatProfile(
+        slot: LlmProfileSlot,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ): Boolean {
+        if (slot == LlmProfileSlot.ALT && !isProfileConfigured(LlmProfileSlot.ALT, storage, decrypt)) {
+            return false
+        }
+        storage.putString(PREF_ACTIVE_PROFILE, slot.key)
+        return true
+    }
+
+    fun sanitizeActiveProfileAfterEdit(
+        editedField: AiConfigField,
+        storage: TtsPrefsStorage,
+        decrypt: (String) -> String
+    ) {
+        val affectsAlt = editedField == AiConfigField.LLM_ALT_BASE_URL ||
+            editedField == AiConfigField.LLM_ALT_MODEL ||
+            editedField == AiConfigField.LLM_ALT_API_KEY
+        if (affectsAlt &&
+            LlmProfileSlot.fromKey(storage.getString(PREF_ACTIVE_PROFILE)) == LlmProfileSlot.ALT &&
+            !isProfileConfigured(LlmProfileSlot.ALT, storage, decrypt)
+        ) {
+            storage.putString(PREF_ACTIVE_PROFILE, LlmProfileSlot.PRIMARY.key)
+        }
+    }
 }
 
 enum class TtsFieldKind(
@@ -285,6 +437,13 @@ data class AiConfigSnapshot(
     val llmBaseUrl: String = AiConfigField.LLM_BASE_URL.emptyLabel,
     val llmModel: String = AiConfigField.LLM_MODEL.emptyLabel,
     val llmMaskedKey: String = AiConfigField.LLM_API_KEY.emptyLabel,
+    val llmPrimaryLabel: String = AiConfigField.LLM_PRIMARY_LABEL.emptyLabel,
+    val llmAltLabel: String = AiConfigField.LLM_ALT_LABEL.emptyLabel,
+    val llmAltBaseUrl: String = AiConfigField.LLM_ALT_BASE_URL.emptyLabel,
+    val llmAltModel: String = AiConfigField.LLM_ALT_MODEL.emptyLabel,
+    val llmAltMaskedKey: String = AiConfigField.LLM_ALT_API_KEY.emptyLabel,
+    val activeChatProfile: LlmProfileSlot = LlmProfileSlot.PRIMARY,
+    val isAltLlmConfigured: Boolean = false,
     val llmVisionModel: String = AiConfigField.LLM_VISION_MODEL.emptyLabel,
     val llmVisionBaseUrl: String = AiConfigField.LLM_VISION_BASE_URL.emptyLabel,
     val llmVisionMaskedKey: String = AiConfigField.LLM_VISION_API_KEY.emptyLabel,
@@ -298,6 +457,11 @@ data class AiConfigSnapshot(
         AiConfigField.LLM_BASE_URL -> llmBaseUrl
         AiConfigField.LLM_MODEL -> llmModel
         AiConfigField.LLM_API_KEY -> llmMaskedKey
+        AiConfigField.LLM_PRIMARY_LABEL -> llmPrimaryLabel
+        AiConfigField.LLM_ALT_LABEL -> llmAltLabel
+        AiConfigField.LLM_ALT_BASE_URL -> llmAltBaseUrl
+        AiConfigField.LLM_ALT_MODEL -> llmAltModel
+        AiConfigField.LLM_ALT_API_KEY -> llmAltMaskedKey
         AiConfigField.LLM_VISION_MODEL -> llmVisionModel
         AiConfigField.LLM_VISION_BASE_URL -> llmVisionBaseUrl
         AiConfigField.LLM_VISION_API_KEY -> llmVisionMaskedKey
@@ -307,6 +471,25 @@ data class AiConfigSnapshot(
     }
 
     fun isFilled(field: AiConfigField): Boolean = displayFor(field) != field.emptyLabel
+
+    fun labelFor(slot: LlmProfileSlot): String = when (slot) {
+        LlmProfileSlot.PRIMARY -> llmPrimaryLabel.ifBlank { LlmProfileSlot.PRIMARY.defaultLabel }
+        LlmProfileSlot.ALT -> llmAltLabel.ifBlank { LlmProfileSlot.ALT.defaultLabel }
+    }
+
+    fun activeChatProfileLabel(): String = labelFor(activeChatProfile)
+
+    fun activeChatModelLabel(): String = when (activeChatProfile) {
+        LlmProfileSlot.PRIMARY -> llmModel
+        LlmProfileSlot.ALT -> llmAltModel
+    }
+
+    fun isProfileConfigured(slot: LlmProfileSlot): Boolean = when (slot) {
+        LlmProfileSlot.PRIMARY -> isLlmConfigured
+        LlmProfileSlot.ALT -> isAltLlmConfigured
+    }
+
+    fun isActiveChatConfigured(): Boolean = isProfileConfigured(activeChatProfile)
 
     fun ttsSnapshot(providerId: TtsProviderId): TtsProviderSnapshot =
         ttsProviders[providerId] ?: TtsProviderSnapshot(providerId = providerId)
@@ -349,7 +532,32 @@ object ApiKeyStore {
             if (clean.isEmpty()) editor.remove(key) else editor.putString(key, clean)
         }
         editor.apply()
+        LlmProfileConfigStoreLogic.sanitizeActiveProfileAfterEdit(field, SharedPrefsTtsStorage(p), ::decrypt)
     }
+
+    fun getActiveChatProfile(context: Context? = appContext): LlmProfileSlot {
+        val p = prefs(context) ?: return LlmProfileSlot.PRIMARY
+        return LlmProfileConfigStoreLogic.getActiveChatProfile(SharedPrefsTtsStorage(p), ::decrypt)
+    }
+
+    fun setActiveChatProfile(slot: LlmProfileSlot, context: Context? = appContext): Boolean {
+        val p = prefs(context) ?: return false
+        return LlmProfileConfigStoreLogic.setActiveChatProfile(slot, SharedPrefsTtsStorage(p), ::decrypt)
+    }
+
+    fun getProfileLabel(slot: LlmProfileSlot, context: Context? = appContext): String {
+        val p = prefs(context) ?: return slot.defaultLabel
+        return LlmProfileConfigStoreLogic.getProfileLabel(slot, SharedPrefsTtsStorage(p))
+    }
+
+    fun isProfileConfigured(slot: LlmProfileSlot, context: Context? = appContext): Boolean {
+        val p = prefs(context) ?: return false
+        return LlmProfileConfigStoreLogic.isProfileConfigured(slot, SharedPrefsTtsStorage(p), ::decrypt)
+    }
+
+    fun isChatLlmConfigured(context: Context? = appContext): Boolean =
+        isProfileConfigured(getActiveChatProfile(context), context) ||
+            isProfileConfigured(LlmProfileSlot.PRIMARY, context)
 
     fun displayValue(field: AiConfigField, context: Context? = appContext): String {
         val raw = getValue(field, context)
@@ -394,15 +602,8 @@ object ApiKeyStore {
         context: Context? = appContext
     ): Boolean = TtsProviderRegistry.get(providerId).isConfigured(getTtsProviderConfig(providerId, context))
 
-    fun isLlmConfigured(context: Context? = appContext): Boolean {
-        val base = getValue(AiConfigField.LLM_BASE_URL, context)
-        val model = getValue(AiConfigField.LLM_MODEL, context)
-        val key = getValue(AiConfigField.LLM_API_KEY, context)
-        return (base.startsWith("http://", ignoreCase = true) ||
-            base.startsWith("https://", ignoreCase = true)) &&
-            model.isNotBlank() &&
-            key.isNotBlank()
-    }
+    fun isLlmConfigured(context: Context? = appContext): Boolean =
+        isProfileConfigured(LlmProfileSlot.PRIMARY, context)
 
     fun snapshot(context: Context? = appContext): AiConfigSnapshot {
         val p = prefs(context)
@@ -419,10 +620,18 @@ object ApiKeyStore {
                 )
             }
         }
+        val activeProfile = getActiveChatProfile(context)
         return AiConfigSnapshot(
             llmBaseUrl = displayValue(AiConfigField.LLM_BASE_URL, context),
             llmModel = displayValue(AiConfigField.LLM_MODEL, context),
             llmMaskedKey = displayValue(AiConfigField.LLM_API_KEY, context),
+            llmPrimaryLabel = getProfileLabel(LlmProfileSlot.PRIMARY, context),
+            llmAltLabel = getProfileLabel(LlmProfileSlot.ALT, context),
+            llmAltBaseUrl = displayValue(AiConfigField.LLM_ALT_BASE_URL, context),
+            llmAltModel = displayValue(AiConfigField.LLM_ALT_MODEL, context),
+            llmAltMaskedKey = displayValue(AiConfigField.LLM_ALT_API_KEY, context),
+            activeChatProfile = activeProfile,
+            isAltLlmConfigured = isProfileConfigured(LlmProfileSlot.ALT, context),
             llmVisionModel = displayValue(AiConfigField.LLM_VISION_MODEL, context),
             llmVisionBaseUrl = displayValue(AiConfigField.LLM_VISION_BASE_URL, context),
             llmVisionMaskedKey = displayValue(AiConfigField.LLM_VISION_API_KEY, context),

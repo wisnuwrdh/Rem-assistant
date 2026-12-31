@@ -44,6 +44,7 @@ import com.ecosystemku.assistant.data.audio.TtsProviderRegistry
 import com.ecosystemku.assistant.data.audio.TwsMicMode
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
+import com.ecosystemku.assistant.data.local.LlmProfileSlot
 import com.ecosystemku.assistant.data.local.TtsFieldKind
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
 import com.ecosystemku.assistant.data.network.ToolCallMode
@@ -71,6 +72,7 @@ internal fun LazyListScope.setelanAiSuaraItems(
     aiConfig: AiConfigSnapshot,
     toolCallMode: ToolCallMode,
     maxTokensPreset: MaxTokensPreset,
+    customStyleInstructions: String,
     ttsEngineMode: TtsEngineMode,
     inspectedTtsProvider: TtsProviderId,
     isTestingTts: Boolean,
@@ -90,6 +92,8 @@ internal fun LazyListScope.setelanAiSuaraItems(
     onEditAiField: (AiConfigField) -> Unit,
     onSetToolCallMode: (ToolCallMode) -> Unit,
     onSetMaxTokensPreset: (MaxTokensPreset) -> Unit,
+    onEditCustomStyleInstructions: () -> Unit,
+    onSelectLlmProfile: (LlmProfileSlot) -> Unit,
     onSetTtsEngineMode: (TtsEngineMode) -> Unit,
     onSelectInspectedTtsProvider: (TtsProviderId) -> Unit,
     onEditTtsField: (TtsProviderId, TtsFieldKind) -> Unit,
@@ -108,18 +112,71 @@ internal fun LazyListScope.setelanAiSuaraItems(
     item(key = "ai_suara_main") {
         SettingsSection(title = "AI & SUARA", trailing = "Full Custom") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "LLM (Chat & Semua Fitur AI)",
-                    fontFamily = UiSans,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextMuted
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Profil LLM Aktif untuk Chat",
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextMuted
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LlmProfileSlot.entries.forEach { slot ->
+                            AiOptionChip(
+                                label = aiConfig.labelFor(slot),
+                                active = aiConfig.activeChatProfile == slot,
+                                onClick = { onSelectLlmProfile(slot) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Chat utama, Mode Telepon, & Overlay memakai profil aktif. Tugas latar belakang (Memori, Otak Digital, Daily OS, IdeKu, Kronik) selalu memakai Profil Utama agar kuota alternatif hemat.",
+                        fontFamily = UiSans,
+                        fontSize = 10.5.sp,
+                        color = TextSubtle
+                    )
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Profil Utama — ${aiConfig.labelFor(LlmProfileSlot.PRIMARY)} (Default & Latar Belakang)",
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextMuted
+                    )
                     listOf(
+                        AiConfigField.LLM_PRIMARY_LABEL,
                         AiConfigField.LLM_BASE_URL,
                         AiConfigField.LLM_MODEL,
                         AiConfigField.LLM_API_KEY
+                    ).forEach { field ->
+                        AiConfigRow(
+                            label = field.title,
+                            displayValue = aiConfig.displayFor(field),
+                            filled = aiConfig.isFilled(field),
+                            isSecret = field.isSecret,
+                            onClick = { onEditAiField(field) }
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Profil Alternatif — ${aiConfig.labelFor(LlmProfileSlot.ALT)} (Opsional — khusus chat)",
+                        fontFamily = UiSans,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextMuted
+                    )
+                    listOf(
+                        AiConfigField.LLM_ALT_LABEL,
+                        AiConfigField.LLM_ALT_BASE_URL,
+                        AiConfigField.LLM_ALT_MODEL,
+                        AiConfigField.LLM_ALT_API_KEY
                     ).forEach { field ->
                         AiConfigRow(
                             label = field.title,
@@ -206,6 +263,30 @@ internal fun LazyListScope.setelanAiSuaraItems(
                             )
                         }
                     }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Instruksi Gaya Tambahan (Opsional)",
+                        fontFamily = UiSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextMuted
+                    )
+                    val trimmedStyle = customStyleInstructions.replace('\n', ' ').trim()
+                    AiConfigRow(
+                        label = "Gaya & Persona",
+                        displayValue = trimmedStyle.ifEmpty { "Bawaan Rem" },
+                        filled = trimmedStyle.isNotEmpty(),
+                        isSecret = false,
+                        onClick = onEditCustomStyleInstructions
+                    )
+                    Text(
+                        text = "Ditempel setelah persona Rem tanpa menimpa protokol tag ekspresi, pilihan cepat, atau izin tulis modul.",
+                        fontFamily = UiSans,
+                        fontSize = 10.5.sp,
+                        color = TextSubtle
+                    )
                 }
 
                 HorizontalDivider(thickness = 1.dp, color = BorderSubtle)

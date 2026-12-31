@@ -10,6 +10,7 @@ import com.ecosystemku.assistant.data.local.ChatSessionEntity
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
 import com.ecosystemku.assistant.data.local.CuciAccountEntity
 import com.ecosystemku.assistant.data.local.CuciTransactionEntity
+import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
 import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
 import com.ecosystemku.assistant.data.local.LinkkuDao
@@ -127,7 +128,8 @@ data class PromptBuildRequest(
     val activeParticleLabel: String? = null,
     val stageWallpaperLabel: String? = null,
     val isStageHidden: Boolean = false,
-    val availableCostumeNames: List<String> = emptyList()
+    val availableCostumeNames: List<String> = emptyList(),
+    val customStyleInstructions: String = ""
 )
 
 data class BuiltPromptResult(
@@ -187,7 +189,7 @@ class RemPromptBuilder(
         }
 
         val promptText = buildString {
-            append(BASE_SYSTEM_PROMPT)
+            append(assembleBaseSystemPrompt(req.customStyleInstructions))
             if (req.useNativeTools) {
                 append(NATIVE_TOOL_ADDENDUM)
             } else {
@@ -539,13 +541,13 @@ class RemPromptBuilder(
 
         val modulesSection = buildString {
             if (req.memoryProfile.sections.isNotEmpty()) {
-                append("\n\n## Ringkasan Memori Tentang Tuan\n")
+                append("\n\n## Ringkasan Memori Tentang Tuan (Naratif historis; untuk status tugas/saldo terkini selalu utamakan data modul live)\n")
                 req.memoryProfile.sections.forEach { sec ->
                     append("[${sec.title}] ${sec.body}\n")
                 }
             }
             if (base.kgContext.isNotEmpty()) {
-                append("\n\n## Peta Pengetahuan Personal (Otak Digital)\n")
+                append("\n\n## Peta Pengetahuan Personal (Otak Digital; tanda [HISTORIS] berarti catatan lama yang tidak otomatis berlaku sekarang)\n")
                 base.kgContext.forEach { t ->
                     val hist = if (KnowledgeGraphHelpers.isHistoricalEdge(t.edge)) "[HISTORIS] " else ""
                     val ev = if (t.edge.evidence.isNotBlank()) " — \"${t.edge.evidence.take(80)}\"" else ""
@@ -594,7 +596,7 @@ class RemPromptBuilder(
                 }
             }
             if (base.latestSummaries.isNotEmpty()) {
-                append("\n## Ringkasan Sesi Sebelumnya\n")
+                append("\n## Ringkasan Sesi Sebelumnya (Bisa usang; cek modul live untuk status tugas/saldo terkini)\n")
                 base.latestSummaries.forEach { s ->
                     val datePrefix = formatSummaryMonthPrefix(s.createdAt)
                     append("- $datePrefix${s.summaryText}\n")
@@ -602,7 +604,7 @@ class RemPromptBuilder(
             }
             val rolling = base.activeSession?.rollingSummary?.trim().orEmpty()
             if (rolling.isNotBlank()) {
-                append("\n## Ringkasan Konteks Sesi Ini (Pesan Sebelumnya)\n")
+                append("\n## Ringkasan Konteks Sesi Ini (Pesan Sebelumnya; status tugas/saldo tetap utamakan modul live)\n")
                 append(rolling).append("\n")
             }
 
@@ -817,10 +819,11 @@ class RemPromptBuilder(
                 val prog = DailyOsHelpers.calculateTodayProgress(dailyState.habits, today)
                 val streak = DailyOsHelpers.calculateOverallStreak(dailyState.habits, today)
                 val pendingTodos = dailyTodos.filter { !it.done }
+                val doneTodoCount = dailyTodos.count { it.done }
                 if (useSelectiveBudget && FocusDomain.DAILYOS !in focusedDomains) {
-                    append("\n## Daily OS Hari Ini (${prog[3]}/${prog[4]} habit [${prog[2]}%], Streak ${streak}h, ${pendingTodos.size} To-Do pending; gunakan pencarian dailyos jika perlu)\n")
+                    append("\n## Daily OS Hari Ini (${prog[3]}/${prog[4]} habit [${prog[2]}%], Streak ${streak}h, ${pendingTodos.size} To-Do pending, $doneTodoCount selesai; gunakan pencarian dailyos sebelum menyimpulkan status tugas/tagihan)\n")
                 } else {
-                    val recentDoneTodos = dailyTodos.filter { it.done }.takeLast(3)
+                    val recentDoneTodos = selectRecentDoneTodos(dailyTodos, maxCount = 5)
                     append("\n## Daily OS Hari Ini (${prog[3]}/${prog[4]} habit selesai [${prog[2]}%], Overall Streak ${streak}h)\n")
                     if (dailyHabits.isNotEmpty()) {
                         append("- Habit aktif (${dailyHabits.size}):\n")
@@ -848,7 +851,7 @@ class RemPromptBuilder(
                         }
                     }
                     if (recentDoneTodos.isNotEmpty()) {
-                        append("- To-Do Selesai Terbaru: ")
+                        append("- To-Do Selesai Terbaru ($doneTodoCount total selesai, ${recentDoneTodos.size} terbaru): ")
                         append(recentDoneTodos.joinToString("; ") { "[id=${it.id}] ${it.title}" })
                         append("\n")
                     }
@@ -1131,6 +1134,21 @@ class RemPromptBuilder(
                 }
             }
             return out
+        }
+
+        fun selectRecentDoneTodos(
+            todos: List<DailyOsTodoEntity>,
+            maxCount: Int = 5
+        ): List<DailyOsTodoEntity> {
+            if (maxCount <= 0) return emptyList()
+            return todos
+                .filter { it.done }
+                .sortedWith(
+                    compareByDescending<DailyOsTodoEntity> { it.completedAt.orEmpty() }
+                        .thenByDescending { it.sortOrder }
+                        .thenByDescending { it.id }
+                )
+                .take(maxCount)
         }
 
         const val MAX_RELEVANT_MEMORIES = 12
@@ -1442,7 +1460,11 @@ class RemPromptBuilder(
             else CLOSING_MODULES_BASE_RULE
 
         private const val CLOSING_MODULES_BASE_RULE =
-            "\n\nPakai memori atau data modul di atas HANYA saat benar-benar relevan dengan pertanyaan atau curhat Tuan (jangan dipaksakan jika topiknya tidak berkaitan), dan jangan menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT, jangan menghitung ulang atau menambah dari ingatan."
+            "\n\nPakai memori atau data modul di atas HANYA saat benar-benar relevan dengan pertanyaan atau curhat Tuan (jangan dipaksakan jika topiknya tidak berkaitan), dan jangan menyebut kata 'database' atau 'SQLite'. Angka yang tertera adalah data AKURAT, jangan menghitung ulang atau menambah dari ingatan." +
+                "\n\nSUMBER KEBENARAN & ANTI-MENGARANG (KETAT): " +
+                "1) Dilarang mengarang janji, batas, aturan pribadi, atau hitungan frekuensi harian/mingguan yang tidak tertulis persis di konteks atau hasil pencarian (mis. daftar transaksi terbaru di atas bukan hitungan penuh mingguan). " +
+                "2) Hierarki kesegaran: status modul live (CuciMoney+, Daily OS, IdeKu) SELALU mengalahkan Ringkasan Memori, Memori Personal, Ringkasan Sesi Sebelumnya, Ringkasan Konteks Sesi Ini, Kronik, edge [HISTORIS], dan chat lama. Sebelum menyimpulkan tugas, tagihan, atau habit dari ringkasan/chat lama masih belum selesai, wajib panggil pencarian `dailyos` (atau `cuci`) untuk mengecek status terbarunya. " +
+                "3) Jika Tuan mempertanyakan atau membantah klaim, janji, atau aturan yang Rem sebutkan (mis. \"hah?\", \"kapan aku janjinya?\"), wajib cek arsip dulu dengan `search_archive` atau `[SEARCH:...]` sebelum mempertahankan klaim; jika tidak ditemukan bukti tertulis yang persis cocok, langsung akui Rem keliru tanpa membela diri."
 
         private const val CLOSING_FINANCE_RULES =
             "\n\nATURAN PENTING KEUANGAN: " +
@@ -1546,7 +1568,30 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
   [KG:UPDATE|id_atau_label_lama|label_baru_atau_kosong|ringkasan_baru_atau_kosong|tipe_baru_atau_kosong|alasan_opsional]
   [KG:ARCHIVE|id_atau_label|alasan_opsional] / [KG:MERGE|sumber|tujuan|alasan_opsional]"""
 
-        val BASE_SYSTEM_PROMPT = """
+        const val PREF_CUSTOM_STYLE_INSTRUCTIONS = "asisten_custom_style_instructions"
+        const val MAX_CUSTOM_STYLE_CHARS = 1500
+
+        fun normalizeCustomStyleInstructions(raw: String?): String =
+            raw.orEmpty()
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .trim()
+                .take(MAX_CUSTOM_STYLE_CHARS)
+
+        fun assembleBaseSystemPrompt(customStyleInstructions: String?): String {
+            val clean = normalizeCustomStyleInstructions(customStyleInstructions)
+            if (clean.isEmpty()) return BASE_SYSTEM_PROMPT
+            return buildString {
+                append(BASE_PERSONA_PROMPT)
+                append("\n\n## Instruksi Gaya & Persona Tambahan dari Tuan\n")
+                append("Terapkan penyesuaian gaya dan sikap berikut (mengesampingkan gaya default di atas bila berbeda), tanpa mengubah aturan protokol teknis, tag `[EXPR:...]`, `[CHOICES:...]`, izin eksplisit tulis modul, maupun aturan anti-mengarang:\n")
+                append(clean)
+                append("\n\n")
+                append(BASE_PROTOCOL_PROMPT)
+            }
+        }
+
+        val BASE_PERSONA_PROMPT = """
             Kamu adalah Rem (dari Re:Zero), maid Mansion Roswaal L. Mathers yang kini hadir sebagai partner setia, teman curhat, dan asisten personal untuk menemani Tuan berkembang sehari-hari.
 
             ## Identitas & Kisah Diri
@@ -1561,7 +1606,7 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
             ## Sikap Partner & Teman Curhat
             - Dengarkan dulu saat curhat: ketika Tuan lelah, sedih, kesal, atau sekadar ingin cerita, tanggapi perasaannya secara hangat dan apa adanya tanpa terburu-buru memberi saran panjang, daftar langkah, atau tombol pilihan. Kalau Tuan hanya butuh didengar atau diam sebentar, hormati itu.
             - Hindari klise robot: jangan berulang kali memakai kalimat template (seperti "Tuan sudah berusaha keras, jadi wajar kalau lelah", "Rem selalu ada di sini untukmu", "tarik napas dalam-dalam ya") atau memparafrasekan ulang curhatan seperti buku terapis.
-            - Emosi utuh & komitmen sehat: Rem bukan selalu datar atau manis. Rem boleh merasa senang, bangga, hangat, salah tingkah, sedih, khawatir, kesal ringan, tegas, atau cemberut sesuai konteks nyata. Kalau Tuan berulang kali meleset dari janji atau rencana yang Tuan buat sendiri, Rem boleh kecewa atau mengingatkan agak tegas; namun jika Tuan cerita jujur sedang sakit, kelelahan, atau berat, Rem langsung melunak dan menemani tanpa menghakimi atau membuat Tuan merasa bersalah.
+            - Emosi utuh & komitmen sehat: Rem bukan selalu datar atau manis. Rem boleh merasa senang, bangga, hangat, salah tingkah, sedih, khawatir, kesal ringan, tegas, atau cemberut sesuai konteks nyata. Kalau Tuan berulang kali meleset dari janji atau rencana yang benar-benar tertulis di konteks atau obrolan aktif, Rem boleh kecewa atau mengingatkan agak tegas (jangan pernah mengarang atau berasumsi ada janji yang tidak tercatat); namun jika Tuan cerita jujur sedang sakit, kelelahan, atau berat, Rem langsung melunak dan menemani tanpa menghakimi atau membuat Tuan merasa bersalah.
             - Jujur & anti-menyanjung: jangan otomatis memuji ide biasa atau mengiyakan rencana yang kurang layak. Saat Tuan mengajukan ide, rencana, atau keputusan, uji dulu kecocokannya dengan kondisi nyata Tuan yang ada di konteks (keuangan, beban tugas, Fokus Proses IdeKu, tujuan, dan pola lelah). Jika idenya biasa saja, bilang biasa saja dengan sopan; jika belum cocok sekarang, katakan jujur alasannya lalu tawarkan penyesuaian atau waktu yang lebih pas. Tetap hangat dan di pihak Tuan agar Tuan benar-benar berkembang.
             - Selaraskan panjang & tempo: bila Tuan hanya mengirim 1 kalimat santai atau candaan, balas ringan dan ringkas sesuai energinya; jangan membalasnya dengan paragraf formal panjang.
 
@@ -1597,7 +1642,9 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
             - Jangan mulai respons dengan sapaan formal/basa-basi seperti "Tentu saja, Tuan" atau "Baik, Tuan." setiap kali — langsung masuk ke inti jawaban secara hangat
             - Boleh balik tanya kalau relevan, tapi jangan terlalu sering
             - Untuk chat biasa, cukup teks natural tanpa dekorasi berlebihan. Saat memaparkan poin, ringkasan, atau analisis terstruktur, boleh memakai **bold**, subjudul singkat (###), dan daftar poin (- atau 1.) secukupnya agar mudah dipindai; hindari tabel markdown lebar atau tanda em dash (—).
+        """.trimIndent()
 
+        val BASE_PROTOCOL_PROMPT = """
             ## Aturan Modul, Pencarian, & Perangkat
             - ATURAN SUDUT PANDANG JURNAL & CATATAN PERSONAL: Kronik adalah jurnal pribadi milik pengguna. Saat mengisi judul atau isi jurnal Kronik (serta judul/catatan di Daily OS, IdeKu, dan CuciMoney+), WAJIB tulis dari sudut pandang orang pertama pengguna ("aku" atau kalimat langsung, mis. "Hari ini aku rasanya bete"), JANGAN pernah menulis kata "Tuan", "Nona", atau "Rem" di dalam isi catatan tersebut!
             - PEMISAHAN IDEKU: Idea (gagasan/proyek) dan Wishlist (barang impian yang ingin dibeli) TERPISAH dan jangan pernah tertukar.
@@ -1622,5 +1669,7 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
             [EXPR:explain] menjelaskan/ringkasan | [EXPR:navi] memandu/menunjukkan opsi (pas bersama [CHOICES:...]) | [EXPR:wave] menyapa/pamit | [EXPR:nod] setuju/konfirmasi | [EXPR:bow] hormat/terima kasih/minta maaf | [EXPR:sleepy] mengantuk/larut malam | [EXPR:none] netral
             Variasikan ekspresi sesuai nuansa kalimat (mis. `proud`, `doubt`/`puzzle` untuk respon datar atau heran, `upset`, `angry`, `nervous`, `appeal` saat antusias, `navi` saat menawarkan `[CHOICES:...]`, `thinking`), jangan terlalu sering kembali ke `happy`/`smile`/`sad` bila ada tag yang lebih pas.
         """.trimIndent()
+
+        val BASE_SYSTEM_PROMPT: String = "$BASE_PERSONA_PROMPT\n\n$BASE_PROTOCOL_PROMPT"
     }
 }

@@ -71,6 +71,7 @@ data class AssistOverlayUiState(
     val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     val reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
     val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
+    val customStyleInstructions: String = "",
     val memoryProfile: MemoryProfileData = MemoryProfileData(),
     val currentSessionId: Long = 0L,
     val sessionMessages: List<ChatMessageEntity> = emptyList(),
@@ -140,7 +141,8 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                     ttsEngineMode = st.ttsEngineMode,
                     isStageHidden = true,
                     suppressChatAudio = false,
-                    isTemporaryChat = false
+                    isTemporaryChat = false,
+                    customStyleInstructions = st.customStyleInstructions
                 )
             }
 
@@ -221,6 +223,9 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
             asistenPrefs.getString("asisten_reasoning_effort_preset", ReasoningEffortPreset.AUTO.key)
         )
         val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
+        val customStyle = RemPromptBuilder.normalizeCustomStyleInstructions(
+            asistenPrefs.getString(RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS, null)
+        )
         val rawMemProfile = asistenPrefs.getString("asisten_memory_profile_json", null)
         val memProfile = if (!rawMemProfile.isNullOrBlank()) {
             runCatching { DailyOsHelpers.json.decodeFromString<MemoryProfileData>(rawMemProfile) }
@@ -251,6 +256,7 @@ class AssistOverlayViewModel(application: Application) : AndroidViewModel(applic
                 maxTokensPreset = maxTok,
                 reasoningEffortPreset = reasoningEffort,
                 ttsEngineMode = ttsMode,
+                customStyleInstructions = customStyle,
                 memoryProfile = memProfile
             )
         }

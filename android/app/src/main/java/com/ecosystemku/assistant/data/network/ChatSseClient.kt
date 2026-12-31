@@ -84,15 +84,25 @@ class ChatSseClient {
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    suspend fun testConnection(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val llmBase = ApiKeyStore.getValue(AiConfigField.LLM_BASE_URL)
-        val llmModel = ApiKeyStore.getValue(AiConfigField.LLM_MODEL)
-        val llmKey = ApiKeyStore.getValue(AiConfigField.LLM_API_KEY)
+    suspend fun testConnection(
+        profile: com.ecosystemku.assistant.data.local.LlmProfileSlot =
+            com.ecosystemku.assistant.data.local.LlmProfileSlot.PRIMARY
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val profileLabel = ApiKeyStore.getProfileLabel(profile)
+        val llmBase = ApiKeyStore.getValue(
+            com.ecosystemku.assistant.data.local.LlmProfileConfigStoreLogic.baseUrlField(profile)
+        )
+        val llmModel = ApiKeyStore.getValue(
+            com.ecosystemku.assistant.data.local.LlmProfileConfigStoreLogic.modelField(profile)
+        )
+        val llmKey = ApiKeyStore.getValue(
+            com.ecosystemku.assistant.data.local.LlmProfileConfigStoreLogic.apiKeyField(profile)
+        )
         if (llmBase.isBlank() || llmModel.isBlank() || llmKey.isBlank()) {
-            return@withContext false to "Lengkapi Base URL, Model, & API Key LLM"
+            return@withContext false to "Lengkapi Base URL, Model, & API Key $profileLabel"
         }
-        val config = DirectLlmClient.resolveConfig()
-            ?: return@withContext false to "Base URL harus diawali http:// atau https://"
+        val config = DirectLlmClient.resolveProfileConfig(profile)
+            ?: return@withContext false to "Base URL $profileLabel harus diawali http:// atau https://"
 
         runCatching {
             val pingJson = VisionPayloadHelper.buildChatRequestJson(
@@ -112,18 +122,18 @@ class ChatSseClient {
                 val rawBody = resp.body?.string().orEmpty()
                 val upstreamErr = DirectLlmClient.extractErrorMessage(rawBody)
                 when {
-                    resp.isSuccessful -> true to "Terhubung (${config.model})"
+                    resp.isSuccessful -> true to "Terhubung ($profileLabel: ${config.model})"
                     resp.code == 401 || resp.code == 403 ->
-                        false to (upstreamErr ?: "API Key LLM ditolak (${resp.code})")
+                        false to (upstreamErr ?: "API Key $profileLabel ditolak (${resp.code})")
                     resp.code == 404 ->
-                        false to (upstreamErr ?: "Base URL / Model tidak ditemukan (404)")
+                        false to (upstreamErr ?: "Base URL / Model $profileLabel tidak ditemukan (404)")
                     resp.code == 429 ->
-                        false to "Rate limit / kuota LLM habis (429)"
-                    else -> false to (upstreamErr ?: "LLM HTTP ${resp.code}")
+                        false to "Rate limit / kuota $profileLabel habis (429)"
+                    else -> false to (upstreamErr ?: "$profileLabel HTTP ${resp.code}")
                 }
             }
         }.getOrElse { err ->
-            false to "LLM gagal: ${err.message?.take(40) ?: "Tidak terjangkau"}"
+            false to "$profileLabel gagal: ${err.message?.take(40) ?: "Tidak terjangkau"}"
         }
     }
 
@@ -148,7 +158,10 @@ class ChatSseClient {
         }
 
         val hasVisionInputs = sanitized.any { it.imageDataUrls.isNotEmpty() }
-        val config = DirectLlmClient.resolveActiveConfig(forVision = hasVisionInputs)
+        val config = DirectLlmClient.resolveActiveConfig(
+            forVision = hasVisionInputs,
+            useActiveChatProfile = true
+        )
         if (config == null) {
             trySend(ChatStreamEvent.Error(DirectLlmClient.LLM_MISSING_MESSAGE))
             close()

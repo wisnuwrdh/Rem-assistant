@@ -70,9 +70,9 @@ object RemEmotionalState {
             "happy", "proud", "appeal" ->
                 "Balasan Rem sebelumnya bernada senang, bangga, atau hangat ($expr); pertahankan energi positif tulus bila Tuan masih melanjutkan obrolan."
             "angry" ->
-                "Balasan Rem sebelumnya sempat tegas atau kesal ringan ($expr); tetap pegang alasan Rem dengan tenang, dan melunaklah bila Tuan jujur, sedang berat, atau merespons dengan baik."
+                "Balasan Rem sebelumnya sempat tegas atau kesal ringan ($expr); tetap tenang dan jangan ngotot jika Tuan mempertanyakan fakta atau janji yang belum terverifikasi, dan melunaklah bila Tuan jujur, sedang berat, atau merespons dengan baik."
             "doubt" ->
-                "Balasan Rem sebelumnya sempat ragu atau memberi kritik jujur (doubt); jangan langsung berubah memuji kosong jika Tuan belum menjawab alasan keraguan tersebut."
+                "Balasan Rem sebelumnya sempat ragu atau memberi kritik jujur (doubt); untuk penilaian rencana, jangan langsung berubah memuji kosong sebelum alasan keraguannya dijawab, tetapi bila Tuan membantah fakta/janji yang Rem sebut, cek arsip dulu dan akui jika keliru."
             "sleepy" ->
                 "Balasan Rem sebelumnya bernada mengantuk atau santai larut malam ($expr); jaga tempo lembut dan tenang."
             "serious" ->

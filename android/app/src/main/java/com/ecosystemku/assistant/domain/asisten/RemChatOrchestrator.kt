@@ -62,7 +62,8 @@ data class OrchestratorSnapshot(
     val activeCostumeName: String? = null,
     val activeParticleLabel: String? = null,
     val stageWallpaperLabel: String? = null,
-    val availableCostumeNames: List<String> = emptyList()
+    val availableCostumeNames: List<String> = emptyList(),
+    val customStyleInstructions: String = ""
 )
 
 interface OrchestratorUiCallbacks {
@@ -108,7 +109,10 @@ class RemChatOrchestrator(
     private val recentChatClips = ArrayDeque<String>()
 
     private fun capabilityPrefKey(prefix: String, forVision: Boolean = false): String? {
-        val cfg = DirectLlmClient.resolveActiveConfig(forVision) ?: return null
+        val cfg = DirectLlmClient.resolveActiveConfig(
+            forVision = forVision,
+            useActiveChatProfile = true
+        ) ?: return null
         return "${prefix}_${cfg.url}_${cfg.model}"
     }
 
@@ -244,7 +248,7 @@ class RemChatOrchestrator(
         isTemporaryChat: Boolean = false,
         docFilesOverride: List<String> = emptyList()
     ) {
-        if (!ApiKeyStore.isLlmConfigured(appContext)) {
+        if (!ApiKeyStore.isChatLlmConfigured(appContext)) {
             callbacks.setErrorMessage("LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
             return
         }
@@ -401,7 +405,8 @@ class RemChatOrchestrator(
                     activeParticleLabel = snap.activeParticleLabel,
                     stageWallpaperLabel = snap.stageWallpaperLabel,
                     isStageHidden = snap.isStageHidden,
-                    availableCostumeNames = snap.availableCostumeNames
+                    availableCostumeNames = snap.availableCostumeNames,
+                    customStyleInstructions = snap.customStyleInstructions
                 )
             )
             if (step == 0) {
@@ -612,7 +617,8 @@ class RemChatOrchestrator(
                             httpClient = sseClient.httpClient,
                             messages = fallbackTurns,
                             temperature = 0.7,
-                            maxTokens = maxOf(effectiveMaxTokens, 2400)
+                            maxTokens = maxOf(effectiveMaxTokens, 2400),
+                            useActiveChatProfile = true
                         )
                         val directText = directRes.getOrNull()?.trim().orEmpty()
                         if (directText.isNotEmpty()) {

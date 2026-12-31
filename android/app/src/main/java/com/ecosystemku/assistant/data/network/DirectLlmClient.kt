@@ -2,6 +2,8 @@ package com.ecosystemku.assistant.data.network
 
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.ApiKeyStore
+import com.ecosystemku.assistant.data.local.LlmProfileConfigStoreLogic
+import com.ecosystemku.assistant.data.local.LlmProfileSlot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -43,25 +45,51 @@ object DirectLlmClient {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    fun resolveConfig(): LlmConfig? {
-        val base = ApiKeyStore.getValue(AiConfigField.LLM_BASE_URL).trim()
-        val model = ApiKeyStore.getValue(AiConfigField.LLM_MODEL).trim()
-        val key = ApiKeyStore.getValue(AiConfigField.LLM_API_KEY).trim()
+    fun resolveProfileConfig(slot: LlmProfileSlot): LlmConfig? {
+        val base = ApiKeyStore.getValue(LlmProfileConfigStoreLogic.baseUrlField(slot)).trim()
+        val model = ApiKeyStore.getValue(LlmProfileConfigStoreLogic.modelField(slot)).trim()
+        val key = ApiKeyStore.getValue(LlmProfileConfigStoreLogic.apiKeyField(slot)).trim()
         return buildConfig(base = base, model = model, key = key)
     }
 
-    fun resolveVisionConfig(): LlmConfig? {
-        val base = ApiKeyStore.getValue(AiConfigField.LLM_VISION_BASE_URL).trim()
+    fun resolveConfig(): LlmConfig? = resolveProfileConfig(LlmProfileSlot.PRIMARY)
+
+    fun resolveChatConfig(): LlmConfig? {
+        val activeSlot = ApiKeyStore.getActiveChatProfile()
+        return resolveProfileConfig(activeSlot) ?: resolveProfileConfig(LlmProfileSlot.PRIMARY)
+    }
+
+    fun resolveVisionConfig(useActiveChatProfile: Boolean = false): LlmConfig? {
+        val visionBase = ApiKeyStore.getValue(AiConfigField.LLM_VISION_BASE_URL).trim()
+        val visionModel = ApiKeyStore.getValue(AiConfigField.LLM_VISION_MODEL).trim()
+        val visionKey = ApiKeyStore.getValue(AiConfigField.LLM_VISION_API_KEY).trim()
+        val hasCustomVision = visionBase.isNotEmpty() || visionModel.isNotEmpty() || visionKey.isNotEmpty()
+        val fallbackSlot = if (useActiveChatProfile && !hasCustomVision) {
+            ApiKeyStore.getActiveChatProfile()
+        } else {
+            LlmProfileSlot.PRIMARY
+        }
+        val fallbackBase = ApiKeyStore.getValue(LlmProfileConfigStoreLogic.baseUrlField(fallbackSlot)).trim()
             .ifEmpty { ApiKeyStore.getValue(AiConfigField.LLM_BASE_URL).trim() }
-        val model = ApiKeyStore.getValue(AiConfigField.LLM_VISION_MODEL).trim()
+        val fallbackModel = ApiKeyStore.getValue(LlmProfileConfigStoreLogic.modelField(fallbackSlot)).trim()
             .ifEmpty { ApiKeyStore.getValue(AiConfigField.LLM_MODEL).trim() }
-        val key = ApiKeyStore.getValue(AiConfigField.LLM_VISION_API_KEY).trim()
+        val fallbackKey = ApiKeyStore.getValue(LlmProfileConfigStoreLogic.apiKeyField(fallbackSlot)).trim()
             .ifEmpty { ApiKeyStore.getValue(AiConfigField.LLM_API_KEY).trim() }
-        return buildConfig(base = base, model = model, key = key)
+        return buildConfig(
+            base = visionBase.ifEmpty { fallbackBase },
+            model = visionModel.ifEmpty { fallbackModel },
+            key = visionKey.ifEmpty { fallbackKey }
+        )
     }
 
-    fun resolveActiveConfig(forVision: Boolean): LlmConfig? =
-        if (forVision) resolveVisionConfig() else resolveConfig()
+    fun resolveActiveConfig(
+        forVision: Boolean,
+        useActiveChatProfile: Boolean = false
+    ): LlmConfig? = when {
+        forVision -> resolveVisionConfig(useActiveChatProfile = useActiveChatProfile)
+        useActiveChatProfile -> resolveChatConfig()
+        else -> resolveConfig()
+    }
 
     private fun buildConfig(base: String, model: String, key: String): LlmConfig? {
         if (base.isEmpty() || model.isEmpty() || key.isEmpty()) return null
@@ -86,14 +114,16 @@ object DirectLlmClient {
         temperature: Double = 0.6,
         maxTokens: Int = 700,
         forVision: Boolean = false,
-        reasoningEffort: String? = null
+        reasoningEffort: String? = null,
+        useActiveChatProfile: Boolean = false
     ): Result<String> = completeWithMeta(
         httpClient = httpClient,
         messages = messages,
         temperature = temperature,
         maxTokens = maxTokens,
         forVision = forVision,
-        reasoningEffort = reasoningEffort
+        reasoningEffort = reasoningEffort,
+        useActiveChatProfile = useActiveChatProfile
     ).map { it.content }
 
     suspend fun completeWithMeta(
@@ -102,7 +132,8 @@ object DirectLlmClient {
         temperature: Double = 0.6,
         maxTokens: Int = 700,
         forVision: Boolean = false,
-        reasoningEffort: String? = null
+        reasoningEffort: String? = null,
+        useActiveChatProfile: Boolean = false
     ): Result<CompletionPayload> {
         val first = executeCompletionCall(
             httpClient = httpClient,
@@ -110,7 +141,8 @@ object DirectLlmClient {
             temperature = temperature,
             maxTokens = maxTokens,
             forVision = forVision,
-            reasoningEffort = reasoningEffort
+            reasoningEffort = reasoningEffort,
+            useActiveChatProfile = useActiveChatProfile
         )
         if (first.isSuccess || reasoningEffort.isNullOrBlank()) return first
         val err = first.exceptionOrNull()
@@ -121,7 +153,8 @@ object DirectLlmClient {
                 temperature = temperature,
                 maxTokens = maxTokens,
                 forVision = forVision,
-                reasoningEffort = null
+                reasoningEffort = null,
+                useActiveChatProfile = useActiveChatProfile
             )
         }
         return first
@@ -135,9 +168,13 @@ object DirectLlmClient {
         temperature: Double,
         maxTokens: Int,
         forVision: Boolean,
-        reasoningEffort: String?
+        reasoningEffort: String?,
+        useActiveChatProfile: Boolean
     ): Result<CompletionPayload> = withContext(Dispatchers.IO) {
-        val config = resolveActiveConfig(forVision) ?: return@withContext Result.failure(
+        val config = resolveActiveConfig(
+            forVision = forVision,
+            useActiveChatProfile = useActiveChatProfile
+        ) ?: return@withContext Result.failure(
             IllegalStateException(LLM_MISSING_MESSAGE)
         )
 

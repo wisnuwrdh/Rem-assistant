@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -171,17 +173,30 @@ fun RemInputDialog(
                         .background(ElevatedSurface)
                         .border(borderWidth, borderColor, RoundedCornerShape(14.dp))
                         .padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    val inputScrollState = rememberScrollState()
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (singleLine) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .heightIn(min = 112.dp, max = 220.dp)
+                                        .verticalScroll(inputScrollState)
+                                }
+                            )
+                    ) {
                         if (value.isEmpty() && placeholder.isNotEmpty()) {
                             Text(
                                 text = placeholder,
                                 fontFamily = UiSans,
                                 fontSize = 14.5.sp,
                                 color = TextSubtle,
-                                maxLines = 1,
+                                maxLines = if (singleLine) 1 else 4,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

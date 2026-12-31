@@ -60,6 +60,7 @@ import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
 import com.ecosystemku.assistant.data.local.ApiKeyStore
 import com.ecosystemku.assistant.data.local.AssistantDatabase
+import com.ecosystemku.assistant.data.local.LlmProfileSlot
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.local.SkillReferenceOrigin
 import com.ecosystemku.assistant.data.local.SkillSourceType
@@ -103,6 +104,7 @@ import com.ecosystemku.assistant.domain.asisten.QuickMentionCommandExecutor
 import com.ecosystemku.assistant.domain.asisten.OrchestratorSnapshot
 import com.ecosystemku.assistant.domain.asisten.OrchestratorUiCallbacks
 import com.ecosystemku.assistant.domain.asisten.RemEmotionalState
+import com.ecosystemku.assistant.domain.asisten.RemPromptBuilder
 import com.ecosystemku.assistant.domain.asisten.RemSessionStore
 import com.ecosystemku.assistant.domain.asisten.RemVoiceClipSelector
 import com.ecosystemku.assistant.domain.asisten.SubAppSnapshotLoader
@@ -409,6 +411,7 @@ data class AsistenUiState(
     val toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     val maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
     val reasoningEffortPreset: ReasoningEffortPreset = ReasoningEffortPreset.AUTO,
+    val customStyleInstructions: String = "",
     val ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
     val inspectedTtsProvider: TtsProviderId = TtsProviderId.ELEVENLABS,
     val isTestingTts: Boolean = false,
@@ -1026,7 +1029,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 displayedStageWallpaperFile,
                 st.stageWallpaperDim
             ),
-            availableCostumeNames = st.availableCostumes.map { it.displayName }
+            availableCostumeNames = st.availableCostumes.map { it.displayName },
+            customStyleInstructions = st.customStyleInstructions
         )
     }
 
@@ -1101,6 +1105,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         val maxTok = MaxTokensPreset.fromTokens(asistenPrefs.getInt("asisten_max_tokens_preset", MaxTokensPreset.NORMAL.tokens))
         val reasoningEffort = ReasoningEffortPreset.fromKey(
             asistenPrefs.getString("asisten_reasoning_effort_preset", ReasoningEffortPreset.AUTO.key)
+        )
+        val customStyle = RemPromptBuilder.normalizeCustomStyleInstructions(
+            asistenPrefs.getString(RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS, null)
         )
         val ttsMode = TtsEngineMode.fromKey(asistenPrefs.getString("asisten_tts_engine_mode", TtsEngineMode.AUTO.key))
         val voiceAutoSend = asistenPrefs.getBoolean("asisten_voice_auto_send", false)
@@ -1240,9 +1247,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 includeCostumesInManualBackup = includeCostumesManual,
                 includeCostumesInCloudBackup = includeCostumesCloud,
                 aiConfig = aiSnap,
-                apiConnectionOk = aiSnap.isLlmConfigured,
-                apiConnectionLabel = if (aiSnap.isLlmConfigured) {
-                    "Siap (${aiSnap.llmModel})"
+                apiConnectionOk = aiSnap.isActiveChatConfigured(),
+                apiConnectionLabel = if (aiSnap.isActiveChatConfigured()) {
+                    "Siap (${aiSnap.activeChatProfileLabel()}: ${aiSnap.activeChatModelLabel()})"
                 } else {
                     "LLM belum diatur"
                 },
@@ -1276,6 +1283,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 toolCallMode = toolMode,
                 maxTokensPreset = maxTok,
                 reasoningEffortPreset = reasoningEffort,
+                customStyleInstructions = customStyle,
                 ttsEngineMode = ttsMode,
                 inspectedTtsProvider = nextInspected,
                 localPiperStatus = localPiperSnap,
@@ -3108,11 +3116,39 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         showBannerMessage(label)
     }
 
+    fun setActiveLlmProfile(slot: LlmProfileSlot) {
+        val app = getApplication<Application>()
+        if (slot == LlmProfileSlot.ALT && !ApiKeyStore.isProfileConfigured(LlmProfileSlot.ALT, app)) {
+            showBannerMessage("Lengkapi Base URL, Model, & API Key profil alternatif di Setelan terlebih dahulu")
+            return
+        }
+        val switched = ApiKeyStore.setActiveChatProfile(slot, app)
+        if (!switched) {
+            showBannerMessage("Gagal mengganti profil LLM")
+            return
+        }
+        refreshAsistenPrefsIntoState()
+        val label = ApiKeyStore.getProfileLabel(slot, app)
+        val model = ApiKeyStore.getValue(
+            when (slot) {
+                LlmProfileSlot.PRIMARY -> AiConfigField.LLM_MODEL
+                LlmProfileSlot.ALT -> AiConfigField.LLM_ALT_MODEL
+            },
+            app
+        )
+        showBannerMessage(
+            if (model.isNotBlank()) "Profil chat aktif: $label ($model)"
+            else "Profil chat aktif: $label"
+        )
+    }
+
     fun testApiConnection() {
         if (_uiState.value.isTestingApi) return
+        val activeSlot = ApiKeyStore.getActiveChatProfile(getApplication())
+        val activeLabel = ApiKeyStore.getProfileLabel(activeSlot, getApplication())
         viewModelScope.launch {
-            _uiState.update { it.copy(isTestingApi = true, apiConnectionLabel = "Menguji…") }
-            val (ok, label) = sseClient.testConnection()
+            _uiState.update { it.copy(isTestingApi = true, apiConnectionLabel = "Menguji $activeLabel…") }
+            val (ok, label) = sseClient.testConnection(activeSlot)
             _uiState.update {
                 it.copy(
                     isTestingApi = false,
@@ -3274,6 +3310,22 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     fun setReasoningEffortPreset(preset: ReasoningEffortPreset) {
         asistenPrefs.edit().putString("asisten_reasoning_effort_preset", preset.key).apply()
         _uiState.update { it.copy(reasoningEffortPreset = preset) }
+    }
+
+    fun setCustomStyleInstructions(raw: String) {
+        val normalized = RemPromptBuilder.normalizeCustomStyleInstructions(raw)
+        val editor = asistenPrefs.edit()
+        if (normalized.isEmpty()) {
+            editor.remove(RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS)
+        } else {
+            editor.putString(RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS, normalized)
+        }
+        editor.apply()
+        _uiState.update { it.copy(customStyleInstructions = normalized) }
+        showBannerMessage(
+            if (normalized.isEmpty()) "Instruksi gaya dikembalikan ke bawaan Rem"
+            else "Instruksi gaya tambahan disimpan"
+        )
     }
 
     fun setTtsEngineMode(mode: TtsEngineMode) {
@@ -4240,7 +4292,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             showBannerMessage("Tunggu Rem selesai menjawab dulu sebelum membuka sesi baru")
             return false
         }
-        if (!ApiKeyStore.isLlmConfigured(getApplication())) {
+        if (!ApiKeyStore.isChatLlmConfigured(getApplication())) {
             _uiState.update {
                 it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
             }
@@ -4297,6 +4349,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
                 skillRegistry.ensureBuiltinsSeeded()
             }
             chatOrchestrator.lastBehavioralKgSyncAt = 0L
+            asistenPrefs.edit().remove(RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS).apply()
+            _uiState.update { it.copy(customStyleInstructions = "") }
             clearMemoryProfile(showBanner = false)
             _activeSessionId.value = createSessionWithGreeting()
             showBannerMessage("Data Asisten berhasil direset")
@@ -4504,6 +4558,8 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             userMemoryDao.clearSummaries()
             kgDao.clearAll()
             chatOrchestrator.lastBehavioralKgSyncAt = 0L
+            asistenPrefs.edit().remove(RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS).apply()
+            _uiState.update { it.copy(customStyleInstructions = "") }
             clearMemoryProfile(showBanner = false)
             _activeSessionId.value = createSessionWithGreeting()
             refreshDailyOsPrefsIntoState()
@@ -5378,7 +5434,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             }
             return
         }
-        if (!ApiKeyStore.isLlmConfigured(getApplication())) {
+        if (!ApiKeyStore.isChatLlmConfigured(getApplication())) {
             _uiState.update {
                 it.copy(errorMessage = "LLM belum diatur. Isi Base URL, Model, & API Key di Setelan.")
             }

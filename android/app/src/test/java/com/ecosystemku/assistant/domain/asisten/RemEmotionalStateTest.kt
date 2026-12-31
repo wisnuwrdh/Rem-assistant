@@ -126,10 +126,12 @@ class RemEmotionalStateTest {
         val doubt = RemEmotionalState.formatMoodCarryOverLine("doubt", ageMs = 60_000L)
         assertNotNull(doubt)
         assertTrue(doubt!!.contains("kritik jujur"))
+        assertTrue(doubt.contains("cek arsip dulu"))
 
         val angry = RemEmotionalState.formatMoodCarryOverLine("angry", ageMs = 60_000L)
         assertNotNull(angry)
         assertTrue(angry!!.contains("melunak"))
+        assertTrue(angry.contains("jangan ngotot"))
 
         val withinExtendedWindow = RemEmotionalState.formatMoodCarryOverLine("sad", ageMs = 30L * 60L * 1000L)
         assertNotNull(withinExtendedWindow)

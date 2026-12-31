@@ -4,6 +4,7 @@ import com.ecosystemku.assistant.data.kg.KnowledgeGraphRepository
 import com.ecosystemku.assistant.data.local.ChatDao
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
+import com.ecosystemku.assistant.data.local.DailyOsTodoEntity
 import com.ecosystemku.assistant.data.local.KnowledgeGraphDao
 import com.ecosystemku.assistant.data.local.KronikDao
 import com.ecosystemku.assistant.data.local.KronikEntryEntity
@@ -359,5 +360,37 @@ class RemPromptBuilderOptimizationTest {
         assertEquals(ids, ids.sorted())
         assertEquals("", RemPromptBuilder.formatSummaryMonthPrefix(0L))
         assertTrue(RemPromptBuilder.formatSummaryMonthPrefix(base).matches(Regex("""\[\d{4}-\d{2}] """)))
+    }
+
+    @Test
+    fun selectRecentDoneTodosSortsByCompletedAtDescendingAndCapsResults() {
+        val todos = listOf(
+            DailyOsTodoEntity(id = "pending", title = "Belum bayar", done = false, completedAt = "2026-12-31T08:00:00Z", sortOrder = 99),
+            DailyOsTodoEntity(id = "legacy_low", title = "Lama tanpa tanggal 1", done = true, completedAt = null, sortOrder = 1),
+            DailyOsTodoEntity(id = "legacy_high", title = "Lama tanpa tanggal 2", done = true, completedAt = "", sortOrder = 10),
+            DailyOsTodoEntity(id = "old", title = "Selesai lama", done = true, completedAt = "2026-12-10T09:00:00Z", sortOrder = 50),
+            DailyOsTodoEntity(id = "mid1", title = "Selesai sedang 1", done = true, completedAt = "2026-12-20T09:00:00Z", sortOrder = 2),
+            DailyOsTodoEntity(id = "mid2", title = "Selesai sedang 2", done = true, completedAt = "2026-12-25T09:00:00Z", sortOrder = 3),
+            DailyOsTodoEntity(id = "paylater", title = "Bayar paylater 109 ribu", done = true, completedAt = "2026-12-30T10:00:00Z", sortOrder = 0),
+            DailyOsTodoEntity(id = "newest", title = "Selesai barusan", done = true, completedAt = "2026-12-31T07:00:00Z", sortOrder = 1)
+        )
+
+        val picked = RemPromptBuilder.selectRecentDoneTodos(todos, maxCount = 5)
+        assertEquals(listOf("newest", "paylater", "mid2", "mid1", "old"), picked.map { it.id })
+        assertTrue(RemPromptBuilder.selectRecentDoneTodos(todos, maxCount = 0).isEmpty())
+    }
+
+    @Test
+    fun closingRuleAndBasePromptEnforceSourceOfTruthAndAntiFabrication() {
+        val baseClosing = RemPromptBuilder.formatClosingModulesRule(includeFinanceRules = false)
+        assertTrue(baseClosing.contains("SUMBER KEBENARAN & ANTI-MENGARANG"))
+        assertTrue(baseClosing.contains("Dilarang mengarang janji"))
+        assertTrue(baseClosing.contains("status modul live"))
+        assertTrue(baseClosing.contains("[HISTORIS]"))
+        assertTrue(baseClosing.contains("wajib cek arsip dulu"))
+        assertFalse(baseClosing.contains("ATURAN PENTING KEUANGAN"))
+
+        val basePrompt = RemPromptBuilder.BASE_SYSTEM_PROMPT
+        assertTrue(basePrompt.contains("jangan pernah mengarang atau berasumsi ada janji yang tidak tercatat"))
     }
 }

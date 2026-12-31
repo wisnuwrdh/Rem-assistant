@@ -155,6 +155,7 @@ import com.ecosystemku.assistant.data.local.ChatContextTraceItem
 import com.ecosystemku.assistant.data.local.ChatDocumentProcessor
 import com.ecosystemku.assistant.data.local.ChatMessageEntity
 import com.ecosystemku.assistant.data.local.ChatSessionEntity
+import com.ecosystemku.assistant.data.local.LlmProfileSlot
 import com.ecosystemku.assistant.data.local.PreparedDocument
 import com.ecosystemku.assistant.data.local.SkillJsonListCodec
 import com.ecosystemku.assistant.data.network.ReasoningEffortPreset
@@ -229,6 +230,7 @@ fun AsistenScreen(
     onDetachActiveSkill: (String) -> Unit = {},
     onTogglePinSkill: (String) -> Unit = {},
     onSetReasoningEffortPreset: (ReasoningEffortPreset) -> Unit = {},
+    onSelectLlmProfile: (LlmProfileSlot) -> Unit = {},
     onOpenModule: (String) -> Unit = {},
     onUndoActionReceipt: (Long, ChatActionReceiptItem) -> Unit = { _, _ -> },
     listeningState: ListeningPlayerState = ListeningPlayerState(),
@@ -798,6 +800,49 @@ fun AsistenScreen(
                                         }
                                     )
                                     HorizontalDivider(color = BorderSubtle)
+                                    if (uiState.aiConfig.isAltLlmConfigured) {
+                                        val isAltActive = uiState.aiConfig.activeChatProfile == LlmProfileSlot.ALT
+                                        val targetSlot = if (isAltActive) LlmProfileSlot.PRIMARY else LlmProfileSlot.ALT
+                                        val targetLabel = uiState.aiConfig.labelFor(targetSlot)
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(
+                                                        text = if (isAltActive) {
+                                                            "Kembali ke: $targetLabel"
+                                                        } else {
+                                                            "Pakai Profil: $targetLabel"
+                                                        },
+                                                        fontFamily = UiSans,
+                                                        fontSize = 13.sp,
+                                                        color = if (isAltActive) AccentBlue else SemanticWarning
+                                                    )
+                                                    Text(
+                                                        text = "Aktif: ${uiState.aiConfig.activeChatProfileLabel()} (${uiState.aiConfig.activeChatModelLabel()})",
+                                                        fontFamily = UiSans,
+                                                        fontSize = 10.5.sp,
+                                                        color = TextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Tune,
+                                                    contentDescription = null,
+                                                    tint = if (isAltActive) AccentBlue else SemanticWarning,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            enabled = !uiState.isThinking,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onSelectLlmProfile(targetSlot)
+                                            }
+                                        )
+                                        HorizontalDivider(color = BorderSubtle)
+                                    }
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -881,6 +926,55 @@ fun AsistenScreen(
                             isThinking = uiState.isThinking,
                             onDetachSkill = onDetachActiveSkill
                         )
+                    }
+
+                    if (uiState.aiConfig.activeChatProfile == LlmProfileSlot.ALT && uiState.aiConfig.isAltLlmConfigured) {
+                        val altLabel = uiState.aiConfig.labelFor(LlmProfileSlot.ALT)
+                        val primaryLabel = uiState.aiConfig.labelFor(LlmProfileSlot.PRIMARY)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SemanticWarning.copy(alpha = 0.1f))
+                                .border(1.dp, SemanticWarning.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = null,
+                                tint = SemanticWarning,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Profil $altLabel aktif · ${uiState.aiConfig.llmAltModel}",
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Ke $primaryLabel",
+                                fontFamily = UiSans,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentBlue,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !uiState.isThinking) {
+                                        onSelectLlmProfile(LlmProfileSlot.PRIMARY)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
 
                     if (uiState.isTemporaryChat) {

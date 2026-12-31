@@ -95,6 +95,7 @@ import com.ecosystemku.assistant.data.cloud.CloudRestoreFetchResult
 import com.ecosystemku.assistant.data.local.AiConfigField
 import com.ecosystemku.assistant.data.local.AiConfigSnapshot
 import com.ecosystemku.assistant.data.local.ConversationSummaryEntity
+import com.ecosystemku.assistant.data.local.LlmProfileSlot
 import com.ecosystemku.assistant.data.local.TtsFieldKind
 import com.ecosystemku.assistant.data.local.UserMemoryEntity
 import com.ecosystemku.assistant.data.network.MaxTokensPreset
@@ -176,6 +177,7 @@ fun SetelanScreen(
     isTestingApi: Boolean = false,
     toolCallMode: ToolCallMode = ToolCallMode.AUTO,
     maxTokensPreset: MaxTokensPreset = MaxTokensPreset.NORMAL,
+    customStyleInstructions: String = "",
     ttsEngineMode: TtsEngineMode = TtsEngineMode.AUTO,
     inspectedTtsProvider: TtsProviderId = TtsProviderId.ELEVENLABS,
     isTestingTts: Boolean = false,
@@ -258,6 +260,8 @@ fun SetelanScreen(
     onTestApiConnection: () -> Unit = {},
     onSetToolCallMode: (ToolCallMode) -> Unit = {},
     onSetMaxTokensPreset: (MaxTokensPreset) -> Unit = {},
+    onSaveCustomStyleInstructions: (String) -> Unit = {},
+    onSelectLlmProfile: (LlmProfileSlot) -> Unit = {},
     onSetTtsEngineMode: (TtsEngineMode) -> Unit = {},
     onSelectInspectedTtsProvider: (TtsProviderId) -> Unit = {},
     onGetTtsFieldValue: (TtsProviderId, TtsFieldKind) -> String = { _, _ -> "" },
@@ -419,6 +423,8 @@ fun SetelanScreen(
 
     var editingAiField by remember { mutableStateOf<AiConfigField?>(null) }
     var aiFieldInput by remember { mutableStateOf("") }
+    var showCustomStyleDialog by remember { mutableStateOf(false) }
+    var customStyleInput by remember { mutableStateOf("") }
     var editingTtsField by remember { mutableStateOf<Pair<TtsProviderId, TtsFieldKind>?>(null) }
     var ttsFieldInput by remember { mutableStateOf("") }
 
@@ -689,6 +695,32 @@ fun SetelanScreen(
                 editingAiField = null
             },
             onDismiss = { editingAiField = null }
+        )
+    }
+
+    if (showCustomStyleDialog) {
+        RemInputDialog(
+            subtitle = "Instruksi Gaya Tambahan",
+            value = customStyleInput,
+            onValueChange = { customStyleInput = it },
+            placeholder = "Contoh: bicara lebih blak-blakan, santai, tanpa terlalu formal...",
+            helperText = "Ditempel setelah persona bawaan Rem. Protokol teknis ([EXPR:...], [CHOICES:...], izin tulis modul, anti-mengarang) tetap terkunci.",
+            maxLength = com.ecosystemku.assistant.domain.asisten.RemPromptBuilder.MAX_CUSTOM_STYLE_CHARS,
+            singleLine = false,
+            confirmText = "Simpan",
+            dismissText = "Batal",
+            destructiveActionText = if (customStyleInput.isNotBlank() || customStyleInstructions.isNotBlank()) "Kosongkan" else null,
+            onDestructiveAction = if (customStyleInput.isNotBlank() || customStyleInstructions.isNotBlank()) {
+                {
+                    onSaveCustomStyleInstructions("")
+                    showCustomStyleDialog = false
+                }
+            } else null,
+            onConfirm = {
+                onSaveCustomStyleInstructions(customStyleInput)
+                showCustomStyleDialog = false
+            },
+            onDismiss = { showCustomStyleDialog = false }
         )
     }
 
@@ -1539,6 +1571,7 @@ fun SetelanScreen(
                             aiConfig = aiConfig,
                             toolCallMode = toolCallMode,
                             maxTokensPreset = maxTokensPreset,
+                            customStyleInstructions = customStyleInstructions,
                             ttsEngineMode = ttsEngineMode,
                             inspectedTtsProvider = inspectedTtsProvider,
                             isTestingTts = isTestingTts,
@@ -1561,6 +1594,11 @@ fun SetelanScreen(
                             },
                             onSetToolCallMode = onSetToolCallMode,
                             onSetMaxTokensPreset = onSetMaxTokensPreset,
+                            onEditCustomStyleInstructions = {
+                                customStyleInput = customStyleInstructions
+                                showCustomStyleDialog = true
+                            },
+                            onSelectLlmProfile = onSelectLlmProfile,
                             onSetTtsEngineMode = onSetTtsEngineMode,
                             onSelectInspectedTtsProvider = onSelectInspectedTtsProvider,
                             onEditTtsField = { providerId, kind ->

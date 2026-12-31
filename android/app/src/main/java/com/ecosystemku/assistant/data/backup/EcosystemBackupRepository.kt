@@ -115,7 +115,8 @@ private data class AsistenBackupWrapperDto(
     val sessions: List<AsistenBackupSessionDto> = emptyList(),
     val memories: List<AsistenBackupMemoryDto> = emptyList(),
     val summaries: List<AsistenBackupSummaryDto> = emptyList(),
-    val memoryProfileJson: String? = null
+    val memoryProfileJson: String? = null,
+    val customStyleInstructions: String? = null
 )
 
 sealed interface EcosystemZipImportResult {
@@ -250,7 +251,12 @@ class EcosystemBackupRepository(private val appContext: Context) {
             summaries = userMemoryDao.getAllSummaries().map {
                 AsistenBackupSummaryDto(it.summaryText, it.turnCount, it.createdAt)
             },
-            memoryProfileJson = asistenPrefs.getString("asisten_memory_profile_json", null)
+            memoryProfileJson = asistenPrefs.getString("asisten_memory_profile_json", null),
+            customStyleInstructions = asistenPrefs.getString(
+                com.ecosystemku.assistant.domain.asisten.RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS,
+                null
+            )?.let(com.ecosystemku.assistant.domain.asisten.RemPromptBuilder::normalizeCustomStyleInstructions)
+                ?.takeIf { it.isNotEmpty() }
         )
         val asistenJson = DailyOsHelpers.json.encodeToString(asistenWrapper)
         val kgJson = DailyOsHelpers.json.encodeToString(
@@ -596,6 +602,26 @@ class EcosystemBackupRepository(private val appContext: Context) {
                         asistenPrefs.edit().putString("asisten_memory_profile_json", wrapper.memoryProfileJson).apply()
                     } else if (replaceAll) {
                         asistenPrefs.edit().remove("asisten_memory_profile_json").apply()
+                    }
+                    if (wrapper.customStyleInstructions != null) {
+                        val normalizedStyle = com.ecosystemku.assistant.domain.asisten.RemPromptBuilder
+                            .normalizeCustomStyleInstructions(wrapper.customStyleInstructions)
+                        if (normalizedStyle.isNotEmpty()) {
+                            asistenPrefs.edit()
+                                .putString(
+                                    com.ecosystemku.assistant.domain.asisten.RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS,
+                                    normalizedStyle
+                                )
+                                .apply()
+                        } else if (replaceAll) {
+                            asistenPrefs.edit()
+                                .remove(com.ecosystemku.assistant.domain.asisten.RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS)
+                                .apply()
+                        }
+                    } else if (replaceAll) {
+                        asistenPrefs.edit()
+                            .remove(com.ecosystemku.assistant.domain.asisten.RemPromptBuilder.PREF_CUSTOM_STYLE_INSTRUCTIONS)
+                            .apply()
                     }
 
                     if (replaceAll) {
