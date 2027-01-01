@@ -75,6 +75,10 @@ class RemArtifactHelperTest {
         assertFalse(html.contains("<script", ignoreCase = true))
         assertFalse(html.contains("onload=", ignoreCase = true))
         assertFalse(html.contains("onclick=", ignoreCase = true))
+        assertTrue(html.contains("svg[viewBox]"))
+        assertTrue(html.contains("background-image:"))
+        assertFalse(html.contains("92vh"))
+        assertFalse(html.contains("svg:not([viewBox])"))
     }
 
     @Test

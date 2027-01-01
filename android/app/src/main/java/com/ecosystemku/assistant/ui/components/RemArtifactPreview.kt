@@ -1,6 +1,9 @@
 package com.ecosystemku.assistant.ui.components
 
 import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -215,15 +218,11 @@ object RemArtifactHelper {
                   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
                   $SVG_CSP_META
                   <style>
-                    html, body {
+                    html {
                       margin: 0;
-                      padding: 20px;
+                      padding: 0;
                       width: 100%;
                       height: 100%;
-                      box-sizing: border-box;
-                      display: flex;
-                      align-items: center;
-                      justify-content: center;
                       background-color: $bg;
                       background-image:
                         linear-gradient(45deg, $checker 25%, transparent 25%),
@@ -232,14 +231,27 @@ object RemArtifactHelper {
                         linear-gradient(-45deg, transparent 75%, $checker 75%);
                       background-size: 24px 24px;
                       background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+                    }
+                    body {
+                      margin: 0;
+                      padding: 20px;
+                      width: 100%;
+                      height: 100%;
+                      box-sizing: border-box;
+                      display: flex;
+                      align-items: center;
+                      justify-content: center;
+                      background: transparent;
                       overflow: auto;
                     }
                     svg {
-                      width: min(92vw, 92vh);
+                      display: block;
                       max-width: 100%;
                       max-height: 100%;
-                      height: auto;
-                      display: block;
+                    }
+                    svg[viewBox] {
+                      width: 100%;
+                      height: 100%;
                     }
                   </style>
                 </head>
@@ -297,9 +309,9 @@ internal fun RemArtifactCard(
     val iconTint = if (isSvg) AccentBlue else SemanticWarning
     val iconBg = iconTint.copy(alpha = 0.13f)
     val subtitle = if (isReady) {
-        "${spec.kind.shortLabel} · ${spec.lineCount} baris · Ketuk untuk pratinjau"
+        "${spec.kind.shortLabel} · ${spec.lineCount} baris · Pratinjau"
     } else {
-        "${spec.kind.shortLabel} · Menyusun pratinjau..."
+        "${spec.kind.shortLabel} · Menyusun..."
     }
 
     Row(
@@ -592,10 +604,25 @@ internal fun RemArtifactViewerDialog(
                             )
                         }
                     } else {
+                        val webBgColorInt = AndroidColor.parseColor(
+                            when {
+                                spec.kind == RemArtifactKind.SVG && darkBackdrop -> "#161513"
+                                spec.kind == RemArtifactKind.SVG -> "#F4F6FA"
+                                isEcosystemLightTheme -> "#FFFFFF"
+                                else -> "#1A1917"
+                            }
+                        )
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { ctx ->
+                                val state = ArtifactWebViewState(pendingHtml = previewHtml)
                                 WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    setBackgroundColor(webBgColorInt)
+                                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
                                     settings.apply {
                                         javaScriptEnabled = spec.kind == RemArtifactKind.HTML
                                         allowFileAccess = false
@@ -603,6 +630,8 @@ internal fun RemArtifactViewerDialog(
                                         blockNetworkLoads = true
                                         blockNetworkImage = true
                                         domStorageEnabled = false
+                                        useWideViewPort = false
+                                        loadWithOverviewMode = false
                                         setSupportMultipleWindows(false)
                                         javaScriptCanOpenWindowsAutomatically = false
                                         builtInZoomControls = true
@@ -629,17 +658,27 @@ internal fun RemArtifactViewerDialog(
                                             }
                                         }
                                     }
-                                    tag = previewHtml
-                                    loadDataWithBaseURL(null, previewHtml, "text/html", "utf-8", null)
+                                    tag = state
+                                    addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                                        v.post {
+                                            loadArtifactIfMeasured(v as WebView, state)
+                                        }
+                                    }
+                                    post {
+                                        loadArtifactIfMeasured(this, state)
+                                    }
                                 }
                             },
                             update = { view ->
-                                if (view.tag != previewHtml) {
-                                    view.tag = previewHtml
-                                    view.loadDataWithBaseURL(null, previewHtml, "text/html", "utf-8", null)
+                                view.setBackgroundColor(webBgColorInt)
+                                val state = view.tag as? ArtifactWebViewState ?: return@AndroidView
+                                if (state.pendingHtml != previewHtml) {
+                                    state.pendingHtml = previewHtml
+                                    loadArtifactIfMeasured(view, state)
                                 }
                             },
                             onRelease = { view ->
+                                (view.tag as? ArtifactWebViewState)?.released = true
                                 view.stopLoading()
                                 view.destroy()
                             }
@@ -686,6 +725,20 @@ internal fun RemArtifactViewerDialog(
             }
         }
     }
+}
+
+private class ArtifactWebViewState(
+    var pendingHtml: String,
+    var loadedHtml: String = "",
+    var released: Boolean = false
+)
+
+private fun loadArtifactIfMeasured(view: WebView, state: ArtifactWebViewState) {
+    if (state.released || view.width <= 0 || view.height <= 0) return
+    val html = state.pendingHtml
+    if (state.loadedHtml == html) return
+    state.loadedHtml = html
+    view.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
 }
 
 @Composable
