@@ -251,12 +251,14 @@ object RemArtifactHelper {
             }
             RemArtifactKind.HTML -> {
                 val raw = spec.code
+                val headMatch = HEAD_OPEN_REGEX.find(raw)
+                val htmlMatch = HTML_OPEN_REGEX.find(raw)
                 when {
-                    HEAD_OPEN_REGEX.containsMatchIn(raw) -> {
-                        HEAD_OPEN_REGEX.replaceFirst(raw) { m -> "${m.value}\n$HTML_CSP_META" }
+                    headMatch != null -> {
+                        raw.replaceRange(headMatch.range, "${headMatch.value}\n$HTML_CSP_META")
                     }
-                    HTML_OPEN_REGEX.containsMatchIn(raw) -> {
-                        HTML_OPEN_REGEX.replaceFirst(raw) { m -> "${m.value}\n<head>$HTML_CSP_META</head>" }
+                    htmlMatch != null -> {
+                        raw.replaceRange(htmlMatch.range, "${htmlMatch.value}\n<head>$HTML_CSP_META</head>")
                     }
                     else -> {
                         """
