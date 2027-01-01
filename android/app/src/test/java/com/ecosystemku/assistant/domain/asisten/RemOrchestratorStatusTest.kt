@@ -1,8 +1,10 @@
 package com.ecosystemku.assistant.domain.asisten
 
 import com.ecosystemku.assistant.data.local.ChatContextTraceItem
+import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.skills.RetrievedReferenceChunk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -271,6 +273,35 @@ class RemOrchestratorStatusTest {
     @Test
     fun rawHistoryWindowMatchesSseWindow() {
         assertEquals(16, RemChatOrchestrator.RAW_HISTORY_WINDOW_SIZE)
+    }
+
+    @Test
+    fun temporaryStageActionsAllowedWhileOtherWritesStayBlocked() {
+        val stageOnly = SseTagParser.ParsedFinal(
+            cleanText = "Baik Tuan, Rem ganti kostumnya.",
+            expression = "smile",
+            deviceActions = listOf(
+                SseTagParser.DeviceChatAction.SetStageCostume("swimsuit"),
+                SseTagParser.DeviceChatAction.SetStageParticle("sakura", "sedang"),
+                SseTagParser.DeviceChatAction.SetStageHidden(false)
+            )
+        )
+        assertFalse(RemChatOrchestrator.isWriteBlockedInTemporary(isReadOnlyTemporary = true, parsed = stageOnly))
+        assertEquals(3, RemChatOrchestrator.filterTemporaryAllowedParsed(stageOnly).deviceActions.size)
+
+        val mixedAlarm = stageOnly.copy(
+            deviceActions = stageOnly.deviceActions + SseTagParser.DeviceChatAction.SetAlarm(7, 0, "Bangun")
+        )
+        assertTrue(RemChatOrchestrator.isWriteBlockedInTemporary(isReadOnlyTemporary = true, parsed = mixedAlarm))
+        val filteredMixed = RemChatOrchestrator.filterTemporaryAllowedParsed(mixedAlarm)
+        assertEquals(3, filteredMixed.deviceActions.size)
+        assertTrue(filteredMixed.deviceActions.none { it is SseTagParser.DeviceChatAction.SetAlarm })
+
+        val withMemory = stageOnly.copy(
+            memoryActions = listOf(SseTagParser.MemoryChatAction.SetMemory("preferensi", "kopi", "hitam"))
+        )
+        assertTrue(RemChatOrchestrator.isWriteBlockedInTemporary(isReadOnlyTemporary = true, parsed = withMemory))
+        assertTrue(RemChatOrchestrator.filterTemporaryAllowedParsed(withMemory).memoryActions.isEmpty())
     }
 }
 

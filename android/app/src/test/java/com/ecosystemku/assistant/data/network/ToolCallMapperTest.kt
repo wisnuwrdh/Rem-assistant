@@ -288,6 +288,14 @@ class ToolCallMapperTest {
         val tempTools = RemToolDefinitions.toolsForContext(isTemporary = true, includeManageSkill = true)
         assertEquals(true, tempTools.any { it.function.name == "load_skill" })
         assertEquals(false, tempTools.any { it.function.name == "manage_skill" })
+        val tempDeviceTool = tempTools.firstOrNull { it.function.name == "device_action" }
+        assertEquals(true, tempDeviceTool != null)
+        val tempDeviceParams = tempDeviceTool?.function?.parameters.toString()
+        assertEquals(true, tempDeviceParams.contains("set_costume"))
+        assertEquals(true, tempDeviceParams.contains("set_particle"))
+        assertEquals(true, tempDeviceParams.contains("set_stage"))
+        assertEquals(false, tempDeviceParams.contains("alarm"))
+        assertEquals(false, tempDeviceParams.contains("open_app"))
     }
 
     @Test

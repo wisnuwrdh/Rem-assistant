@@ -39,32 +39,32 @@ class AsistenUiHelpersTest {
     }
 
     @Test
-    fun stageBubbleClipPolicyMutesOnlyAutoIdleDuringChatOrTyping() {
+    fun stageBubbleClipPolicyMutesOnlyAutoIdleWhileTyping() {
         assertTrue(
             AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
                 isAutoIdle = true,
-                isChatOpen = false,
+                isImeVisible = false,
                 hasInputText = false
             )
         )
         assertFalse(
             AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
                 isAutoIdle = true,
-                isChatOpen = true,
+                isImeVisible = true,
                 hasInputText = false
             )
         )
         assertFalse(
             AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
                 isAutoIdle = true,
-                isChatOpen = false,
+                isImeVisible = false,
                 hasInputText = true
             )
         )
         assertTrue(
             AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
                 isAutoIdle = false,
-                isChatOpen = true,
+                isImeVisible = true,
                 hasInputText = true
             )
         )

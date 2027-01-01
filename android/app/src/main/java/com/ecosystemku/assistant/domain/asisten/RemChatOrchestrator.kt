@@ -33,6 +33,7 @@ import com.ecosystemku.assistant.data.network.SseTagParser
 import com.ecosystemku.assistant.data.network.ToolCallMapper
 import com.ecosystemku.assistant.data.network.ToolCallMode
 import com.ecosystemku.assistant.device.DeviceActionEvent
+import com.ecosystemku.assistant.ui.apps.cucimoney.CuciMoneyUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -969,7 +970,20 @@ class RemChatOrchestrator(
         val choicesJson = ChatChoicesCodec.encode(parsed.choices)
 
         val roundDispatch = if (isTemporaryChat) {
-            ActionDispatchResult()
+            val allowedStageOnly = filterTemporaryAllowedParsed(parsed)
+            if (allowedStageOnly.deviceActions.isNotEmpty()) {
+                val res = actionDispatcher.dispatch(
+                    parsed = allowedStageOnly,
+                    sourceUserMsgId = sourceUserMsgId,
+                    cuciState = CuciMoneyUiState(),
+                    sessionId = sessionId,
+                    deferExternalLaunches = true
+                )
+                res.bannerMessage?.let(callbacks::showBanner)
+                res
+            } else {
+                ActionDispatchResult()
+            }
         } else if (executedWriteRoundResult == null) {
             val subCtxEnd = resolveTurnSubAppContext(promptTurnCache, subAppContextProvider)
             val res = actionDispatcher.dispatch(
@@ -1459,10 +1473,34 @@ class RemChatOrchestrator(
         fun hasWriteActions(parsed: SseTagParser.ParsedFinal): Boolean =
             parsed.hasAnyWriteAction()
 
+        fun isTemporaryAllowedDeviceAction(action: SseTagParser.DeviceChatAction): Boolean =
+            action is SseTagParser.DeviceChatAction.SetStageCostume ||
+                action is SseTagParser.DeviceChatAction.SetStageParticle ||
+                action is SseTagParser.DeviceChatAction.SetStageHidden
+
+        fun filterTemporaryAllowedParsed(parsed: SseTagParser.ParsedFinal): SseTagParser.ParsedFinal =
+            SseTagParser.ParsedFinal(
+                cleanText = "",
+                expression = null,
+                deviceActions = parsed.deviceActions.filter(::isTemporaryAllowedDeviceAction)
+            )
+
         fun isWriteBlockedInTemporary(
             isReadOnlyTemporary: Boolean,
             parsed: SseTagParser.ParsedFinal
-        ): Boolean = isReadOnlyTemporary && hasWriteActions(parsed)
+        ): Boolean {
+            if (!isReadOnlyTemporary) return false
+            val hasNonStageDeviceAction = parsed.deviceActions.any { !isTemporaryAllowedDeviceAction(it) }
+            return parsed.memoryActions.isNotEmpty() ||
+                parsed.kgActions.isNotEmpty() ||
+                parsed.kronikActions.isNotEmpty() ||
+                parsed.linkkuActions.isNotEmpty() ||
+                parsed.cuciActions.isNotEmpty() ||
+                parsed.idekuActions.isNotEmpty() ||
+                parsed.dailyOsActions.isNotEmpty() ||
+                parsed.skillActions.isNotEmpty() ||
+                hasNonStageDeviceAction
+        }
 
         fun resolveAdaptiveTemperature(
             userMessage: String,

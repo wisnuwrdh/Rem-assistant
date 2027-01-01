@@ -928,55 +928,6 @@ fun AsistenScreen(
                         )
                     }
 
-                    if (uiState.aiConfig.activeChatProfile == LlmProfileSlot.ALT && uiState.aiConfig.isAltLlmConfigured) {
-                        val altLabel = uiState.aiConfig.labelFor(LlmProfileSlot.ALT)
-                        val primaryLabel = uiState.aiConfig.labelFor(LlmProfileSlot.PRIMARY)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .padding(bottom = 8.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(SemanticWarning.copy(alpha = 0.1f))
-                                .border(1.dp, SemanticWarning.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Tune,
-                                contentDescription = null,
-                                tint = SemanticWarning,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Profil $altLabel aktif · ${uiState.aiConfig.llmAltModel}",
-                                fontFamily = UiSans,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "Ke $primaryLabel",
-                                fontFamily = UiSans,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AccentBlue,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !uiState.isThinking) {
-                                        onSelectLlmProfile(LlmProfileSlot.PRIMARY)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
                     if (uiState.isTemporaryChat) {
                         Row(
                             modifier = Modifier

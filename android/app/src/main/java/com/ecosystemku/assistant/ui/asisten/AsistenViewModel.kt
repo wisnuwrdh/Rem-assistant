@@ -225,9 +225,9 @@ object AsistenSessionModeHelpers {
 
     fun shouldPlayStageBubbleClip(
         isAutoIdle: Boolean,
-        isChatOpen: Boolean,
+        isImeVisible: Boolean,
         hasInputText: Boolean
-    ): Boolean = !isAutoIdle || (!isChatOpen && !hasInputText)
+    ): Boolean = !isAutoIdle || (!isImeVisible && !hasInputText)
 }
 
 internal data class CuciMoneyPrimaryDbBundle(
@@ -533,6 +533,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private var isForeground = true
     private val _isForegroundFlow = MutableStateFlow(true)
     private var isAsistenTabActive = true
+    private var isImeVisible = false
 
     private val pipeline = AsistenPipelineFactory.create(
         appContext = application,
@@ -4752,6 +4753,17 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setImeVisible(visible: Boolean) {
+        if (isImeVisible == visible) return
+        isImeVisible = visible
+        if (visible) {
+            idleTimerJob?.cancel()
+            idleTimerJob = null
+        } else {
+            resetIdleTimer()
+        }
+    }
+
     fun startCallMode() {
         if (_uiState.value.isCallModeActive) return
         if (!ApiKeyStore.isLlmConfigured(getApplication())) {
@@ -5616,7 +5628,7 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
         if (
             AsistenSessionModeHelpers.shouldPlayStageBubbleClip(
                 isAutoIdle = isAutoIdle,
-                isChatOpen = _uiState.value.isChatOpen,
+                isImeVisible = isImeVisible,
                 hasInputText = _inputText.value.isNotBlank()
             )
         ) {
@@ -5638,10 +5650,10 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
     private fun resetIdleTimer() {
         idleTimerJob?.cancel()
         idleTimerJob = null
-        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return
+        if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden || isImeVisible) return
         idleTimerJob = viewModelScope.launch {
             delay(30_000)
-            if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) return@launch
+            if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden || isImeVisible) return@launch
             syncAmbientMood()
             showIdleBubble(pickStageBubbleLine(idleLines), 5_000L, isAutoIdle = true)
             val startHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -5650,9 +5662,9 @@ class AsistenViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 stageController.playMotion("idle")
             }
-            while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive && !_uiState.value.isStageHidden) {
+            while (isForeground && isAsistenTabActive && !_uiState.value.isCallModeActive && !_uiState.value.isStageHidden && !isImeVisible) {
                 delay((25_000L..40_000L).random())
-                if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden) break
+                if (!isForeground || !isAsistenTabActive || _uiState.value.isCallModeActive || _uiState.value.isStageHidden || isImeVisible) break
                 syncAmbientMood()
                 showIdleBubble(pickStageBubbleLine(idleLines), 5_000L, isAutoIdle = true)
                 val loopHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)

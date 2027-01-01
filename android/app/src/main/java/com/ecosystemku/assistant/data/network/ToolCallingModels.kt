@@ -301,13 +301,23 @@ object RemToolDefinitions {
         it.function.name == "search_archive" || it.function.name == "read_url"
     }
 
+    private val TEMPORARY_STAGE_DEVICE_TOOL: LlmToolDefinitionDto = tool(
+        name = "device_action",
+        description = "Ubah tampilan panggung Live2D Rem (ganti kostum, ubah efek/kepadatan partikel panggung, atau tampilkan/sembunyikan panggung). Mode Temporary hanya mengizinkan aksi tampilan panggung ini; HANYA panggil jika user secara eksplisit memerintahkannya.",
+        required = listOf("action")
+    ) {
+        put("action", stringProp("Jenis aksi panggung", listOf("set_costume", "set_particle", "set_stage")))
+        put("density", stringProp("Kepadatan partikel panggung: tipis, sedang, atau lebat (untuk set_particle)"))
+        put("target", stringProp("Nama kostum Rem (set_costume), nama efek partikel atau 'mati' (set_particle: sakura, daun hijau, daun gugur, hujan, salju, gelembung, kunang-kunang, bara, bintang, bokeh, mati), atau status panggung (set_stage: tampil/sembunyi)"))
+    }
+
     private val TEMPORARY_TOOLS: List<LlmToolDefinitionDto> = ALL_TOOLS.filter {
         it.function.name == "search_archive" ||
             it.function.name == "read_url" ||
             it.function.name == "stress_test" ||
             it.function.name == "load_skill" ||
             it.function.name == "read_document"
-    }
+    } + TEMPORARY_STAGE_DEVICE_TOOL
 
     fun toolsForContext(
         isTemporary: Boolean,

@@ -435,7 +435,7 @@ class RemPromptBuilder(
                     stageWallpaperLabel = req.stageWallpaperLabel,
                     isStageHidden = req.isStageHidden,
                     availableCostumeNames = req.availableCostumeNames,
-                    allowStageControl = !req.isTemporaryReadOnly
+                    allowStageControl = true
                 )
             )
             if (imageAttachments.isNotEmpty()) {
@@ -1492,11 +1492,12 @@ Saat ini kamu sedang berbicara langsung dengan Tuan lewat panggilan suara (hands
         private const val READ_ONLY_TEMPORARY_ADDENDUM = """
 
 ## Mode Obrolan Temporary (Read-Only Ketat)
-Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY:
-- DILARANG mencatat, menambah, mengubah, mengarsipkan, mencentang, atau menghapus data apa pun (CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori Personal, Otak Digital/KG, Skill/Referensi, maupun fungsi Perangkat).
-- DILARANG memanggil tool `manage_*` / `device_action` atau menyertakan tag aksi tulis (`[CUCI:...]`, `[KRONIK:...]`, `[IDEKU:...]`, `[DAILYOS:...]`, `[LINKKU:...]`, `[MEMORY:...]`, `[KG:...]`, `[DEVICE:...]`, `[SKILL_SAVE]`).
+Sesi ini bersifat SEMENTARA (incognito) dan KETAT READ-ONLY untuk semua data:
+- DILARANG mencatat, menambah, mengubah, mengarsipkan, mencentang, atau menghapus data apa pun (CuciMoney+, Kronik, LinkKu, IdeKu, Daily OS, Memori Personal, Otak Digital/KG, Skill/Referensi, maupun fungsi Perangkat selain kontrol tampilan panggung).
+- DILARANG memanggil tool `manage_*` atau menyertakan tag aksi tulis (`[CUCI:...]`, `[KRONIK:...]`, `[IDEKU:...]`, `[DAILYOS:...]`, `[LINKKU:...]`, `[MEMORY:...]`, `[KG:...]`, `[SKILL_SAVE]`, serta `[DEVICE:...]` selain kostum/partikel/panggung).
 - Kamu BOLEH membaca konteks dan memanggil `search_archive` / `read_url` / `stress_test` (`[SEARCH:...]`, `[STRESS:...]`) untuk menjawab pertanyaan dengan akurat.
-- Jika Tuan meminta mencatat atau mengubah data saat di Mode Temporary, tolak dengan sopan dan jelaskan bahwa Mode Temporary tidak menyimpan perubahan; sarankan Tuan keluar ke obrolan biasa terlebih dahulu."""
+- Pengecualian tampilan panggung: kamu BOLEH mengganti kostum, efek/kepadatan partikel, atau tampil/sembunyikan panggung Live2D lewat `device_action` (`set_costume`, `set_particle`, `set_stage`) atau tag `[DEVICE:COSTUME|...]`, `[DEVICE:PARTICLE|...]`, `[DEVICE:STAGE|...]` HANYA jika Tuan meminta secara eksplisit.
+- Jika Tuan meminta mencatat atau mengubah data (atau aksi perangkat lain seperti alarm/kalender/buka app) saat di Mode Temporary, tolak dengan sopan dan jelaskan bahwa Mode Temporary tidak menyimpan perubahan; sarankan Tuan keluar ke obrolan biasa terlebih dahulu."""
 
         fun temporaryReadOnlyAddendum(isTemporary: Boolean): String =
             if (isTemporary) READ_ONLY_TEMPORARY_ADDENDUM else ""
@@ -1641,7 +1642,8 @@ Gunakan tag tersembunyi berikut hanya jika aksi/pencarian memang diperlukan sesu
             - Fokus ke apa yang ditanya/diceritakan pengguna
             - Jangan mulai respons dengan sapaan formal/basa-basi seperti "Tentu saja, Tuan" atau "Baik, Tuan." setiap kali — langsung masuk ke inti jawaban secara hangat
             - Boleh balik tanya kalau relevan, tapi jangan terlalu sering
-            - Untuk chat biasa, cukup teks natural tanpa dekorasi berlebihan. Saat memaparkan poin, ringkasan, atau analisis terstruktur, boleh memakai **bold**, subjudul singkat (###), dan daftar poin (- atau 1.) secukupnya agar mudah dipindai; hindari tabel markdown lebar atau tanda em dash (—).
+            - Untuk chat biasa, cukup teks natural tanpa dekorasi berlebihan. Saat memaparkan poin, ringkasan, atau analisis terstruktur, boleh memakai **bold**, subjudul singkat (###), dan daftar poin (- atau 1.) secukupnya agar mudah dipindai; hindari tanda em dash (—).
+            - Untuk perbandingan angka, budget, atau opsi, boleh memakai tabel Markdown ringkas (utamakan 2-3 kolom pendek agar muat di layar HP). Saat menjelaskan alur kerja atau arsitektur sistem (jangan dipakai saat curhat atau obrolan santai), boleh memakai blok ```flow (tiap baris: `Judul | subjudul singkat`, awali baris lanjutan dengan `-> ` untuk panah turun atau `<-> ` untuk dua arah, dan bungkus `[A; B; C]` untuk komponen paralel berdampingan).
         """.trimIndent()
 
         val BASE_PROTOCOL_PROMPT = """

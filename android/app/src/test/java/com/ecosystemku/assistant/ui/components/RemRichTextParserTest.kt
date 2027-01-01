@@ -80,4 +80,48 @@ class RemRichTextParserTest {
         assertFalse(shouldGlueCodeToNext(""))
         assertFalse(shouldGlueCodeToNext(null))
     }
+
+    @Test
+    fun parseBlocksExtractsMarkdownTableWithAlignmentsAndEscapedPipe() {
+        val input = """
+            Perbandingan singkat:
+            | Komponen | Full elektrik | Hybrid |
+            | :--- | :---: | ---: |
+            | Penggerak | Rp800 rb | Rp400 rb |
+            | Catatan \| lain | **Cepat** | `Ringan` |
+            Semoga membantu.
+        """.trimIndent()
+
+        val blocks = RemRichTextParser.parseBlocks(input)
+        assertEquals(3, blocks.size)
+        assertEquals(RemRichBlock.Prose("Perbandingan singkat:"), blocks[0])
+        val table = blocks[1] as RemRichBlock.Table
+        assertEquals(listOf("Komponen", "Full elektrik", "Hybrid"), table.headers)
+        assertEquals(listOf(RemTableAlign.START, RemTableAlign.CENTER, RemTableAlign.END), table.alignments)
+        assertEquals(2, table.rows.size)
+        assertEquals("Catatan | lain", table.rows[1][0])
+        assertEquals(RemRichBlock.Prose("Semoga membantu."), blocks[2])
+        assertFalse(RemMarkdownTableHelper.shouldScrollHorizontally(table.headers, table.rows))
+    }
+
+    @Test
+    fun parseBlocksIgnoresIncompleteTableAndScrollsWideTables() {
+        val notTable = "A | B | C\nBukan garis pemisah"
+        val blocks = RemRichTextParser.parseBlocks(notTable)
+        assertEquals(1, blocks.size)
+        assertTrue(blocks.first() is RemRichBlock.Prose)
+
+        assertTrue(
+            RemMarkdownTableHelper.shouldScrollHorizontally(
+                headers = listOf("A", "B", "C", "D"),
+                rows = listOf(listOf("1", "2", "3", "4"))
+            )
+        )
+        assertTrue(
+            RemMarkdownTableHelper.shouldScrollHorizontally(
+                headers = listOf("Nama", "URL"),
+                rows = listOf(listOf("Link", "https://example.com/panjang"))
+            )
+        )
+    }
 }

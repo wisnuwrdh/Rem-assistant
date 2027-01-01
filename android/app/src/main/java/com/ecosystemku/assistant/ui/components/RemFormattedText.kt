@@ -49,6 +49,11 @@ import kotlinx.coroutines.delay
 internal sealed class RemRichBlock {
     data class Prose(val text: String) : RemRichBlock()
     data class Code(val language: String, val code: String) : RemRichBlock()
+    data class Table(
+        val headers: List<String>,
+        val alignments: List<RemTableAlign>,
+        val rows: List<List<String>>
+    ) : RemRichBlock()
 }
 
 internal data class RemFormattedSegment(
@@ -92,16 +97,26 @@ internal object RemRichTextParser {
             codeLang = ""
         }
 
-        for (line in lines) {
+        var lineIdx = 0
+        while (lineIdx < lines.size) {
+            val line = lines[lineIdx]
             if (!inCode) {
                 val open = FENCE_OPEN_REGEX.matchEntire(line)
                 if (open != null) {
                     flushProse()
                     inCode = true
                     codeLang = open.groupValues[1].trim()
-                } else {
-                    proseBuf.add(line)
+                    lineIdx++
+                    continue
                 }
+                val parsedTable = RemMarkdownTableHelper.parseTableAt(lines, lineIdx)
+                if (parsedTable != null) {
+                    flushProse()
+                    out.add(parsedTable.first)
+                    lineIdx = parsedTable.second
+                    continue
+                }
+                proseBuf.add(line)
             } else {
                 if (FENCE_CLOSE_REGEX.matches(line)) {
                     flushCode()
@@ -110,6 +125,7 @@ internal object RemRichTextParser {
                     codeBuf.add(line)
                 }
             }
+            lineIdx++
         }
         if (inCode) {
             flushCode()
@@ -413,6 +429,7 @@ fun RemFormattedText(
     selectable: Boolean = true
 ) {
     val blocks = remember(text) { RemRichTextParser.parseBlocks(text) }
+    var openedArtifact by remember { mutableStateOf<RemArtifactSpec?>(null) }
 
     val content: @Composable () -> Unit = {
         if (blocks.size == 1 && blocks.first() is RemRichBlock.Prose) {
@@ -457,12 +474,46 @@ fun RemFormattedText(
                                 color = color
                             )
                         }
+                        is RemRichBlock.Table -> {
+                            DisableSelection {
+                                RemMarkdownTableCard(
+                                    table = block,
+                                    baseFontSize = fontSize,
+                                    codeBgColor = codeBgColor,
+                                    linkColor = linkColor
+                                )
+                            }
+                        }
                         is RemRichBlock.Code -> {
-                            RemCodeBlockCard(
-                                language = block.language,
-                                code = block.code,
-                                codeBgColor = codeBgColor
-                            )
+                            val artifact = remember(block.language, block.code) {
+                                RemArtifactHelper.resolveArtifact(block.language, block.code)
+                            }
+                            if (artifact != null) {
+                                DisableSelection {
+                                    RemArtifactCard(
+                                        spec = artifact,
+                                        isReady = RemArtifactHelper.isPreviewReady(artifact),
+                                        onOpen = { openedArtifact = artifact }
+                                    )
+                                }
+                            } else {
+                                val flowDiagram = remember(block.language, block.code) {
+                                    if (RemFlowParser.isFlowLanguage(block.language)) {
+                                        RemFlowParser.parse(block.code)
+                                    } else null
+                                }
+                                if (flowDiagram != null) {
+                                    DisableSelection {
+                                        RemFlowDiagramCard(diagram = flowDiagram)
+                                    }
+                                } else {
+                                    RemCodeBlockCard(
+                                        language = block.language,
+                                        code = block.code,
+                                        codeBgColor = codeBgColor
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -474,6 +525,14 @@ fun RemFormattedText(
         SelectionContainer(content = content)
     } else {
         content()
+    }
+
+    openedArtifact?.let { artifact ->
+        RemArtifactViewerDialog(
+            spec = artifact,
+            initialTabPreview = RemArtifactHelper.isPreviewReady(artifact),
+            onDismiss = { openedArtifact = null }
+        )
     }
 }
 

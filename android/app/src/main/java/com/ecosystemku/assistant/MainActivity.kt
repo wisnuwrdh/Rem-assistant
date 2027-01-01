@@ -239,6 +239,7 @@ fun EcosystemKuShell(
         }
 
         LaunchedEffect(imeVisible) {
+            asistenViewModel.setImeVisible(imeVisible)
             if (wasImeVisible && !imeVisible) {
                 focusManager.clearFocus(force = true)
             }
